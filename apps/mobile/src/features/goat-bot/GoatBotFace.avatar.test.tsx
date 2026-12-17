@@ -37,8 +37,10 @@ vi.mock("react-native", () => ({
   Easing: { linear: (value: number) => value },
   useAnimatedValue: () => ({ setValue: () => {}, interpolate: () => 0 }),
   Animated: {
-    View: ({ children, testID }: { children?: ReactNode; testID?: string }) => (
-      <div data-testid={testID}>{children}</div>
+    View: ({ children, testID, style }: { children?: ReactNode; testID?: string; style?: unknown }) => (
+      <div data-testid={testID} data-style={JSON.stringify(style ?? null)}>
+        {children}
+      </div>
     ),
   },
 }));
@@ -195,6 +197,27 @@ it("renders Unified Seamless 3D GOAT Bot (> 20px) without medallion backing, kee
   expect(nearEye.scaleX).toBeCloseTo(1.112, 2);
   expect(farEye.scaleX).toBeCloseTo(0.715, 2);
   expect(nearEye.translateX).toBeGreaterThan(farEye.translateX);
+
+  await act(async () => root.unmount());
+});
+
+it("dims both 3D eye layers to 0.72 while connecting and leaves idle eyes fully opaque", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const eyeOpacities = () =>
+    ["goat-bot-eye-l", "goat-bot-eye-r"].map((testId) => {
+      const style = JSON.parse(
+        container.querySelector(`[data-testid="${testId}"]`)?.getAttribute("data-style") ?? "null",
+      ) as Array<{ opacity?: number } | null> | null;
+      return (style ?? []).find((entry) => entry?.opacity !== undefined)?.opacity ?? null;
+    });
+
+  await act(async () => root.render(<GoatBotFace state="connecting" size={64} motion={null} />));
+  expect(eyeOpacities()).toEqual([0.72, 0.72]);
+
+  await act(async () => root.render(<GoatBotFace state="idle" size={64} motion={null} />));
+  expect(eyeOpacities()).toEqual([null, null]);
 
   await act(async () => root.unmount());
 });

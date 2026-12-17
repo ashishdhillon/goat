@@ -120,6 +120,7 @@ export function GoatBotFace(props: {
   const groundGradientId = `${idPrefix}-g3d-ground`;
 
   const art = goatBotSplitHeadArt(props.state);
+  const eyesOpacity = art.eyesOpacity === undefined ? null : { opacity: art.eyesOpacity };
   const motion = props.motion ?? null;
   const progress = useAnimatedValue(0);
   // oxlint-disable-next-line goat/react-effect-budget -- drives the eyes' native-driver loop while this face holds the motion
@@ -288,6 +289,7 @@ export function GoatBotFace(props: {
                   { scaleY },
                 ],
               },
+              eyesOpacity,
             ]}
           >
             <EyeLayerSvg size={props.size} eye={art.left} eyeColor={material.eye} />
@@ -306,6 +308,7 @@ export function GoatBotFace(props: {
                   { scaleY },
                 ],
               },
+              eyesOpacity,
             ]}
           >
             <EyeLayerSvg size={props.size} eye={art.right} eyeColor={material.eye} />
