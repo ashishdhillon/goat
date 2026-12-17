@@ -207,10 +207,12 @@ it("dims both 3D eye layers to 0.72 while connecting and leaves idle eyes fully 
   const root = createRoot(container);
   const eyeOpacities = () =>
     ["goat-bot-eye-l", "goat-bot-eye-r"].map((testId) => {
-      const style = JSON.parse(
-        container.querySelector(`[data-testid="${testId}"]`)?.getAttribute("data-style") ?? "null",
-      ) as Array<{ opacity?: number } | null> | null;
-      return (style ?? []).find((entry) => entry?.opacity !== undefined)?.opacity ?? null;
+      const layer = container.querySelector(`[data-testid="${testId}"]`);
+      expect(layer, testId).not.toBeNull();
+      const style = JSON.parse(layer?.getAttribute("data-style") ?? "null") as Array<{ opacity?: number } | null>;
+      expect(Array.isArray(style), testId).toBe(true);
+      // React Native flattens a style array left to right, so the last opacity wins.
+      return style.findLast((entry) => entry?.opacity !== undefined)?.opacity ?? null;
     });
 
   await act(async () => root.render(<GoatBotFace state="connecting" size={64} motion={null} />));
