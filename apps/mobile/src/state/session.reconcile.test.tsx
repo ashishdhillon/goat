@@ -332,7 +332,8 @@ it("marks cached grants stale on disconnect without showing denied, blocks stale
     canUnlinkPrMenu: false,
     canUpdateSettingsRpc: false,
     canRunStorageCleanupRpc: false,
-    canRotateWebhookTokenRpc: false,
+    // W2-B09: owner phones with settings:write rotate webhook routines.
+    canRotateWebhookTokenRpc: true,
     canPrepareAcpRpc: false,
     canCreateBranchRefRpc: true,
     canRemoveWorktreeRpc: true,
