@@ -88,9 +88,8 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             "BotsTabView must never pass display name bot.machineName as machineID"
         )
         XCTAssertTrue(
-            botsTabSource.contains("openLaunchedThreadIfContextUnchanged")
-                || botsTabSource.contains("machineID: created.machineID"),
-            "BotsTabView must preserve created.machineID when opening a newly launched bot thread"
+            botsTabSource.contains("result.machineID"),
+            "A create that went to another machine opens that thread with the server machine id"
         )
     }
 
@@ -162,11 +161,12 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
         let client = PreviewGoatCoreClient()
         let workspace = WorkspaceViewModel(client: client, identity: .preview)
         let threadsVM = ThreadsViewModel()
-        let botsVM = BotsViewModel()
-
-        // Before snapshot loads (no hosts/bots) -> fallback to pairing.
+        // Before snapshot loads, + ignores the tap while the catalog is still loading.
         XCTAssertEqual(threadsVM.resolvePrimaryHeaderAction(snapshot: nil), .pairMachine)
-        XCTAssertEqual(botsVM.resolvePrimaryHeaderAction(snapshot: nil), .pairMachine)
+        XCTAssertEqual(
+            BotsNewBotGate.evaluate(BotsNewBotContext(loadingCatalog: true, hasMachine: false)),
+            .ignore
+        )
 
         // Loaded snapshot with active machine & bots -> Threads composes, Bots quick-launches primary bot.
         await workspace.refresh()
@@ -174,12 +174,17 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             return XCTFail("Expected loaded snapshot")
         }
 
-        switch botsVM.resolvePrimaryHeaderAction(snapshot: snapshot) {
-        case .quickLaunch(let bot):
-            XCTAssertEqual(bot.id, "bot-main")
-        case .pairMachine:
-            XCTFail("Expected Bots header + to quick-launch primary bot when host and bots exist")
-        }
+        XCTAssertEqual(
+            BotsNewBotGate.evaluate(
+                BotsNewBotContext(
+                    hasMachine: true,
+                    activeMachineID: snapshot.activeMachine?.id,
+                    activeMachineName: snapshot.activeMachine?.name,
+                    activeMachineOnline: snapshot.activeMachine?.status == .online
+                )
+            ),
+            .present(machineID: snapshot.activeMachine?.id ?? "")
+        )
 
         switch threadsVM.resolvePrimaryHeaderAction(snapshot: snapshot) {
         case .composeNewThread(let defaultBot, let availableBots):
@@ -216,7 +221,18 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             librarySections: []
         )
         XCTAssertEqual(threadsVM.resolvePrimaryHeaderAction(snapshot: emptyBotsSnapshot), .pairMachine)
-        XCTAssertEqual(botsVM.resolvePrimaryHeaderAction(snapshot: emptyBotsSnapshot), .pairMachine)
+        XCTAssertEqual(
+            BotsNewBotGate.evaluate(
+                BotsNewBotContext(
+                    hasMachine: !emptyBotsSnapshot.machines.isEmpty,
+                    activeMachineID: emptyBotsSnapshot.activeMachine?.id,
+                    activeMachineName: emptyBotsSnapshot.activeMachine?.name,
+                    activeMachineOnline: emptyBotsSnapshot.activeMachine?.status == .online
+                )
+            ),
+            .present(machineID: "mac-studio")
+        )
+        XCTAssertEqual(BotsNewBotGate.evaluate(BotsNewBotContext(hasMachine: false)), .openAddEnvironment)
     }
 
     func testP0_4_HeaderTrailingActionsDoNotUnconditionallyOpenPairing() throws {
@@ -296,15 +312,28 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
         XCTAssertEqual(ThreadRowStatusPresentation.presentation(for: .failed)?.tone, .neutral)
         XCTAssertEqual(ThreadRowStatusPresentation.presentation(for: .needsApproval)?.tone, .attention)
 
-        // Bots: idle is silent, working is neutral, needsAttention is attention, offline is danger; OK/Success hidden.
-        XCTAssertNil(BotActivityPresentation.presentation(for: .idle))
-        XCTAssertEqual(BotActivityPresentation.presentation(for: .working)?.tone, .neutral)
-        XCTAssertEqual(BotActivityPresentation.presentation(for: .needsAttention)?.tone, .attention)
-        XCTAssertEqual(BotActivityPresentation.presentation(for: .offline)?.tone, .danger)
-        XCTAssertFalse(BotActivityPresentation.shouldDisplayScheduleOutcome("OK"))
-        XCTAssertFalse(BotActivityPresentation.shouldDisplayScheduleOutcome("Success"))
-        XCTAssertFalse(BotActivityPresentation.shouldDisplayScheduleOutcome("   "))
-        XCTAssertTrue(BotActivityPresentation.shouldDisplayScheduleOutcome("Paused by operator"))
+        let workingBot = BotRosterItem(
+            id: "m", name: "M", roleSummary: "ignored", machineName: "Studio",
+            activityState: .working, needsYou: false, unreadCount: 0, activeThreadID: nil
+        )
+        let workingLine = BotStatusLine.resolve(workingBot, isMain: false)
+        XCTAssertEqual(workingLine.subtitle, "Working · Studio")
+        XCTAssertTrue(workingLine.working)
+        let attentionBot = BotRosterItem(
+            id: "a", name: "A", roleSummary: "", machineName: "Studio",
+            activityState: .needsAttention, needsYou: false, unreadCount: 4, activeThreadID: nil
+        )
+        XCTAssertEqual(BotStatusLine.resolve(attentionBot, isMain: false).subtitle, "Needs you · Studio")
+        let idleMain = BotRosterItem(
+            id: "bot-main", name: "GOAT", roleSummary: "Coordinator", machineName: "Studio",
+            activityState: .idle, needsYou: false, unreadCount: 0, activeThreadID: nil
+        )
+        XCTAssertEqual(BotStatusLine.resolve(idleMain, isMain: true).subtitle, "Main assistant")
+        let offlineBot = BotRosterItem(
+            id: "o", name: "O", roleSummary: "", machineName: "Studio",
+            activityState: .offline, needsYou: false, unreadCount: 0, activeThreadID: nil
+        )
+        XCTAssertEqual(BotStatusLine.resolve(offlineBot, isMain: false).subtitle, "Member bot")
 
         // Inbox bucket headers: only needsYou uses attention; running is neutral; unreadDone & snoozed omit dots.
         XCTAssertEqual(InboxBucketHeaderPresentation.presentation(for: .needsYou), InboxBucketHeaderPresentation(showsDot: true, tone: .attention))
@@ -372,7 +401,10 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
         XCTAssertFalse(threadRowCardSection.contains("palette.danger"), "Failed thread rows must stay neutral ink, never red")
 
         let botsComponents = try readSource("Features/Bots/BotsComponents.swift")
-        XCTAssertFalse(botsComponents.contains("palette.statusOnline"), "Working bots must not use green statusOnline")
+        XCTAssertTrue(
+            botsComponents.contains("palette.statusOnline"),
+            "Working rows use the RN online dot, not a fabricated Offline pill"
+        )
         XCTAssertFalse(botsComponents.contains("return \"Idle\""), "Default idle bots must be silent (PHIL-02)")
 
         let inboxComponents = try readSource("Features/Inbox/InboxComponents.swift")
@@ -481,7 +513,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
     func testCGateR1_CancelAndReopenDuringInFlightLaunchDoesNotClobberNewDraftOrNavigateStaleThread() async {
         let client = PausableLaunchClient()
         let threadsVM = ThreadsViewModel()
-        let botsVM = BotsViewModel()
         let bot = PreviewGoatCoreFixtures.sampleBots[0]
 
         // 1. ThreadsViewModel race: launch -> cancel + reopen -> type new draft -> stale response returns
@@ -501,24 +532,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
         XCTAssertNil(staleThreadResult, "Cancelled launch must not return a stale thread to navigate to")
         XCTAssertTrue(threadsVM.isNewThreadSheetPresented, "Reopened compose sheet must remain open")
         XCTAssertEqual(threadsVM.composePromptText, "Fresh second draft", "Stale launch must not wipe newer draft")
-
-        // 2. BotsViewModel race: quick launch -> cancel + reopen -> type new draft -> stale response returns
-        botsVM.beginQuickLaunch(for: bot)
-        botsVM.quickPromptText = "Stale bot prompt"
-        let staleBotTask = Task { @MainActor in
-            await botsVM.submitQuickLaunch(using: client)
-        }
-        await client.waitUntilLaunchPaused()
-
-        botsVM.cancelQuickLaunch()
-        botsVM.beginQuickLaunch(for: bot)
-        botsVM.quickPromptText = "Fresh bot draft"
-
-        client.resumePausedLaunch()
-        let staleBotResult = await staleBotTask.value
-        XCTAssertNil(staleBotResult, "Cancelled bot launch must not return a stale thread")
-        XCTAssertEqual(botsVM.launchingBot?.id, bot.id)
-        XCTAssertEqual(botsVM.quickPromptText, "Fresh bot draft", "Stale bot launch must not wipe newer draft")
     }
 
     @MainActor

@@ -7,59 +7,6 @@ public enum BotQuickLaunchState: Sendable, Equatable {
     case failed(String)
 }
 
-public struct BotsFilterState: Sendable, Equatable {
-    public var searchQuery: String
-    public var ownedAgentsOnly: Bool
-
-    public init(searchQuery: String = "", ownedAgentsOnly: Bool = false) {
-        self.searchQuery = searchQuery
-        self.ownedAgentsOnly = ownedAgentsOnly
-    }
-}
-
-public enum BotsPrimaryHeaderAction: Sendable, Equatable {
-    case quickLaunch(BotRosterItem)
-    case pairMachine
-}
-
-/// Pure presentation contract for bot row activity badges (`PHIL-02` Default Is Silent, `PHIL-03` Tactile Monochrome).
-public struct BotActivityPresentation: Sendable, Equatable {
-    public enum Tone: Sendable, Equatable {
-        case neutral
-        case attention
-        case danger
-    }
-
-    public let label: String
-    public let tone: Tone
-
-    public init(label: String, tone: Tone) {
-        self.label = label
-        self.tone = tone
-    }
-
-    /// Returns `nil` for `.idle` so default/resting bots stay silent without redundant status badges.
-    public static func presentation(for state: BotActivityState) -> BotActivityPresentation? {
-        switch state {
-        case .working:
-            return BotActivityPresentation(label: "Working", tone: .neutral)
-        case .needsAttention:
-            return BotActivityPresentation(label: "Needs you", tone: .attention)
-        case .idle:
-            return nil
-        case .offline:
-            return BotActivityPresentation(label: "Offline", tone: .danger)
-        }
-    }
-
-    /// Suppresses redundant default `"OK"` / `"Success"` routine outcome pills (`PHIL-02`).
-    public static func shouldDisplayScheduleOutcome(_ outcomeLabel: String) -> Bool {
-        let normalized = outcomeLabel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !normalized.isEmpty else { return false }
-        return normalized != "ok" && normalized != "success"
-    }
-}
-
 /// Roster split shared with RN rosterSections (apps/mobile/modules/goat-bot-roster/src/layout.ts:31-58).
 public enum BotRosterKind: String, Sendable, Equatable {
     case main
@@ -78,10 +25,12 @@ public struct BotRosterEntry: Sendable, Equatable, Identifiable {
     /// Native BotRosterItem has no role field. bot-main is main, otherwise the first entry is.
     /// RN BotsTabScreen.tsx:509-511.
     public static func entries(from bots: [BotRosterItem]) -> [BotRosterEntry] {
+        var seen: Set<String> = []
+        let unique = bots.filter { seen.insert($0.id).inserted }
         guard let mainID = bots.first(where: { $0.id == "bot-main" })?.id ?? bots.first?.id else {
             return []
         }
-        return bots.map { BotRosterEntry(id: $0.id, kind: $0.id == mainID ? .main : .member) }
+        return unique.map { BotRosterEntry(id: $0.id, kind: $0.id == mainID ? .main : .member) }
     }
 }
 
@@ -121,15 +70,24 @@ public struct BotRosterSections: Sendable, Equatable {
         customPinnedIds: [String]?,
         showAll: Bool
     ) -> BotRosterSections {
-        _ = (entries, customPinnedIds, showAll)
+        let defaultPinnedIds = entries.prefix(min(defaultPinnedBots, entries.count)).map(\.id)
+        let active = Set(customPinnedIds ?? defaultPinnedIds)
+        let matched = entries.filter { $0.kind == .main || active.contains($0.id) }
+        let pinned = Array(
+            (matched.filter { $0.kind == .main } + matched.filter { $0.kind != .main })
+                .prefix(maxPinnedBots)
+        )
+        let pinnedIDs = Set(pinned.map(\.id))
+        let unpinned = entries.filter { !pinnedIDs.contains($0.id) }
+        let visibleUnpinned = showAll ? unpinned : Array(unpinned.prefix(collapsedUnpinnedBots))
         return BotRosterSections(
-            defaultPinnedIds: [],
-            pinned: [],
-            unpinned: [],
-            visibleUnpinned: [],
-            hiddenCount: -1,
-            canPinMore: false,
-            collapsible: false
+            defaultPinnedIds: defaultPinnedIds,
+            pinned: pinned,
+            unpinned: unpinned,
+            visibleUnpinned: visibleUnpinned,
+            hiddenCount: max(0, unpinned.count - visibleUnpinned.count),
+            canPinMore: pinned.count < maxPinnedBots,
+            collapsible: unpinned.count > collapsedUnpinnedBots
         )
     }
 }
@@ -147,8 +105,24 @@ public struct BotStatusLine: Sendable, Equatable {
     }
 
     public static func resolve(_ bot: BotRosterItem, isMain: Bool) -> BotStatusLine {
-        _ = (bot, isMain)
-        return BotStatusLine(needsYou: false, working: false, subtitle: "stub")
+        let needsYou = bot.activityState == .needsAttention || bot.needsYou
+        let working = !needsYou && bot.activityState == .working
+        let subtitle: String
+        if bot.activityState == .needsAttention {
+            subtitle = "Needs you · \(bot.machineName)"
+        } else if bot.needsYou, bot.unreadCount > 0 {
+            subtitle = bot.unreadCount == 1 ? "1 item needs you" : "\(bot.unreadCount) items need you"
+        } else if bot.needsYou {
+            subtitle = "Needs you · \(bot.machineName)"
+        } else if bot.activityState == .working {
+            subtitle = "Working · \(bot.machineName)"
+        } else if isMain {
+            subtitle = "Main assistant"
+        } else {
+            let purpose = bot.roleSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+            subtitle = purpose.isEmpty ? "Member bot" : purpose
+        }
+        return BotStatusLine(needsYou: needsYou, working: working, subtitle: subtitle)
     }
 }
 
@@ -246,9 +220,73 @@ public enum BotsBodyState: Sendable, Equatable {
     case pairCard
     case roster(strip: BotsConnectionStrip?)
 
+    public static let syncingLine = "Syncing your bots and recent activity."
+    public static let offlineBody = "Check that GOAT Desktop is awake and reachable, or open Machines to inspect connection status."
+
     public static func resolve(_ input: BotsBodyInput) -> BotsBodyState {
-        _ = input
-        return .roster(strip: nil)
+        let waiting = !input.hasSnapshot && (input.phase == .idle || input.phase == .loading)
+        if waiting {
+            return .pending(pendingBody(for: input))
+        }
+        if input.machineCount == 0 {
+            return .pairCard
+        }
+        return .roster(strip: connectionStrip(for: input))
+    }
+
+    private static func pendingBody(for input: BotsBodyInput) -> BotsPendingBody {
+        let recovery: BotsRecoveryControl?
+        if input.machineCount > 0 {
+            let retry = input.retryPossible
+            let immediate = retry || input.activeMachineName == nil
+            recovery = BotsRecoveryControl(
+                label: retry ? "Try again" : "Manage machines",
+                kind: retry ? .retry : .manageMachines,
+                delaySeconds: immediate ? 0 : 8
+            )
+        } else {
+            recovery = nil
+        }
+        return BotsPendingBody(
+            facePlaceholders: BotRosterSections.defaultPinnedBots,
+            rowPlaceholders: 0,
+            showsMorePlaceholder: false,
+            syncingLine: syncingLine,
+            recovery: recovery
+        )
+    }
+
+    private static func connectionStrip(for input: BotsBodyInput) -> BotsConnectionStrip? {
+        let failed: String?
+        if case .failed(let message) = input.phase {
+            failed = message
+        } else {
+            failed = nil
+        }
+        let activeOffline = input.activeMachineName != nil && !input.activeMachineOnline
+        guard failed != nil || activeOffline || input.onlineCount == 0 else { return nil }
+        if let failed {
+            return BotsConnectionStrip(
+                title: input.activeMachineName ?? "GOAT Bot",
+                message: failed,
+                symbolName: "bolt.horizontal.circle",
+                recovery: BotsRecoveryControl(label: "Try again", kind: .retry, delaySeconds: 0)
+            )
+        }
+        if activeOffline, let name = input.activeMachineName {
+            return BotsConnectionStrip(
+                title: "Unavailable while \(name) is offline",
+                message: offlineBody,
+                symbolName: "bolt.horizontal.circle",
+                recovery: BotsRecoveryControl(label: "Manage machines", kind: .manageMachines, delaySeconds: 0)
+            )
+        }
+        return BotsConnectionStrip(
+            title: "Paired machine is offline",
+            message: offlineBody,
+            symbolName: "bolt.horizontal.circle",
+            recovery: BotsRecoveryControl(label: "Manage machines", kind: .manageMachines, delaySeconds: 0)
+        )
     }
 }
 
@@ -287,16 +325,38 @@ public enum BotsNewBotOutcome: Sendable, Equatable {
 /// Plus gate (BotsTabScreen.tsx:624-649).
 public enum BotsNewBotGate {
     public static func evaluate(_ context: BotsNewBotContext) -> BotsNewBotOutcome {
-        _ = context
-        return .present(machineID: "stub")
+        if context.loadingCatalog {
+            return .ignore
+        }
+        if !context.hasMachine {
+            return .openAddEnvironment
+        }
+        if context.syncing {
+            return .alert(title: "New bot", message: "Syncing your bots and recent activity.")
+        }
+        guard let machineID = context.activeMachineID else {
+            return .alert(title: "New bot", message: "Unavailable until a computer with GOAT Bot connects")
+        }
+        if !context.activeMachineOnline {
+            let computer = context.activeMachineName?.isEmpty == false ? context.activeMachineName! : "its computer"
+            return .alert(title: "New bot", message: "Unavailable while \(computer) is offline")
+        }
+        return .present(machineID: machineID)
     }
 }
 
 public enum NewBotNaming {
     /// packages/goat2-client/src/shared/goatBotNames.ts:6-12.
     public static func generatedName(taken: [String]) -> String {
-        _ = taken
-        return "stub"
+        let used = Set(taken)
+        var number = 1
+        while true {
+            let name = number == 1 ? "New bot" : "New bot \(number)"
+            if !used.contains(name) {
+                return name
+            }
+            number += 1
+        }
     }
 }
 
@@ -316,8 +376,12 @@ public enum NewBotCreateRouting {
         botID: String,
         sessionThreadID: String?
     ) -> CreatedBotOpen {
-        _ = (tabMounted, activeMachineID, openedOnMachineID, resultMachineID, botID, sessionThreadID)
-        return .none
+        guard tabMounted, activeMachineID == openedOnMachineID else { return .none }
+        if resultMachineID == openedOnMachineID {
+            return .goatBot(botID)
+        }
+        guard let sessionThreadID else { return .none }
+        return .thread(threadID: sessionThreadID, machineID: resultMachineID)
     }
 }
 
