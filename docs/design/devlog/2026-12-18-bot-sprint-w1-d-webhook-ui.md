@@ -1,0 +1,42 @@
+# 2026-12-18 — Bot Sprint W1-D: Webhook Presets, Controls, Capture Mode & Deliveries UI (`B-03` + `B-01/B-04` Web UI)
+
+- **Lane:** W1-D (`feat/bot-sprint-w1-d-webhook-ui`)
+- **Base commit:** `441e3b2f407aeee39322b0aab0322c057985158b` (`origin/goat2`)
+- **Work class:** C3 (Web UI + host adapter + additive W1-A wire contract bridge + 9-locale i18n + visual proof)
+- **Write scope:** `apps/web/src/settings/routines/**`, `apps/web/src/settings/RoutinesSettingsPage.tsx`, `apps/web/src/settings/RoutinesSettingsPage.test.tsx`, `apps/web/src/i18n/translations/*/settings.routines.json`, `docs/design/devlog/2026-12-18-bot-sprint-w1-d-webhook-ui.md`
+- **Explicitly untouched:** Rust crates (`crates/**`), `packages/goat2-client/src/shared/scheduledTaskWebhook.ts` (conflict-free merge after W1-A), `ActiveWaitsPanel`, `GateScriptSection`, `TeamRoutinesPanel` (W1-E).
+
+## P — Plan & Architecture
+
+1. **Unhide Webhooks:** Add `"webhook"` to `CREATABLE_SCHEDULE_TYPES` in `apps/web/src/settings/routines/globalSettings.ts` and update `globalSettings.test.ts`.
+2. **Webhook Preset Catalog & Filter Helpers (`webhookPresets.ts`):**
+   - Six jargon-light 1-click presets: `Simple URL`, `Bearer Token`, `GitHub`, `Slack`, `Standard Webhooks / Svix`, `Custom HMAC`.
+   - 5-operator JSON-Path filter builder (`equals`, `notEquals`, `startsWith`, `in`, `exists`) + `event_type` shortcut (`body.event_type`), importing base filter types from `@goat2/client/scheduled-task-webhook` without editing that file.
+   - Additive W1-A compatibility parsers for `list_webhook_deliveries`, `test_webhook_task`, `replay_webhook_delivery`, `rotate_webhook_secret`, `capture_mode` / `captureMode`, `StandardWebhooksSvix`, and `BearerOrPathSecret`.
+3. **Create Flow (`RoutineCreatePanel.tsx` + `WebhookPresetPicker.tsx` + `WebhookFilterBuilder.tsx`):**
+   - Neutral Recessed Precision preset tiles (`INV-01..INV-10`, `1.75px` monochrome SVG icons, zero side stripes, zero emoji).
+   - Progressive disclosure for `Custom HMAC` header/prefix/encoding fields.
+   - Inline 5-operator filter builder with 1-click `event_type` shortcut and client-side validation preserving user input on failure.
+4. **Routine Card Controls & Drawer (`RoutineRowCard.tsx` + `WebhookRoutinePanel.tsx` + `WebhookDeliveriesDrawer.tsx`):**
+   - 1-click copy for Webhook URL, masked Secret, and `Authorization: Bearer` header.
+   - Rotate Secret action with inline confirmation and busy guard.
+   - Capture Mode (0-LLM) toggle (`role="switch"`) and verified sample payload preview (`--surface-code-well`).
+   - 1-click Test Event button with inline verification feedback.
+   - Recent Deliveries drawer showing status (`✓`/`✗` SVG), reason, timestamp (`tabular-nums`), expandable payload preview, and 1-click Replay.
+5. **Delegation Plan (A/B/C):**
+   - Slice 1 (`xai/grok-4.7`, `high`/`default`): `globalSettings.ts`, `globalSettings.test.ts`, `webhookPresets.ts`, `webhookPresets.test.ts`.
+   - Slice 2 (`kimi/k3.1-pro`, `high`): `WebhookIcons.tsx`, `WebhookDeliveriesDrawer.tsx`.
+   - Coordinator integration: `types.ts`, `hostAdapter.ts`, `useRoutinesController.ts`, `copy.ts`, 9-locale `settings.routines.json`, `WebhookPresetPicker.tsx`, `WebhookFilterBuilder.tsx`, `WebhookRoutinePanel.tsx`, `RoutineCreatePanel.tsx`, `RoutineRowCard.tsx`, `RoutinesSettingsPage.tsx`, `routines.css`, comprehensive tests, and live rendered screenshots.
+   - Independent C-Gate (`gpt-6.3-astra`, `high`/`default`): full review via `task.create(role: "review")` + `continueFrom` until 0 P0/P1 findings.
+
+## Progress Log
+
+- **2026-12-18 (Setup):** Cloned fresh `origin/goat2` (`441e3b2f407a`) on internal SSD scratch checkout (avoiding unmounted/stalled external volumes). Baseline routines Vitest suites pass (`34/34` tests in 3 files).
+- **2026-12-18 (Delegation):**
+  - Slice 1 (`xai/grok-4.7`, `high`/`default`) landed `0b771fea6`: unhid `"webhook"` in `globalSettings.ts`, implemented 6 presets + 5-operator filter parser + `event_type` shortcut + secret masking + W1-A camelCase/snake_case wire parsers in `webhookPresets.ts` (`40/40` tests passing).
+  - Slice 2 (`kimi/k3.1-pro`, `high`) landed `95f002224`: unified `1.75px` monochrome SVG `WebhookIcons.tsx` and accessible `WebhookDeliveriesDrawer.tsx`.
+- **2026-12-18 (Integration & Visual Proof):**
+  - Wired `types.ts`, `hostAdapter.ts`, `useRoutinesController.ts`, `copy.ts`, all 9 locale `settings.routines.json` files (92 new webhook keys each), `WebhookPresetPicker.tsx`, `WebhookFilterBuilder.tsx`, `WebhookRoutinePanel.tsx`, `RoutineCreatePanel.tsx`, `RoutineRowCard.tsx`, `RoutinesSettingsPage.tsx`, and `routines.css`.
+  - Fixed React Compiler `try/finally` bailouts (`0` bailouts across all 6 touched JSX components), CJK IME Enter guard (`goat2(ime-enter-guard)`), and functional state updaters in `WebhookFilterBuilder.tsx` (red → green on batched filter adds).
+  - Captured and inspected real Chromium Light & Dark screenshots (`webhook-create-presets-light.png`, `webhook-card-capture-light.png`, `webhook-deliveries-drawer-dark.png`); refined preset grid to balanced 3×2 layout (`minmax(240px, 1fr)`) and removed orphan wrap on Capture Mode hint.
+  - Targeted routines Vitest suite: `8/8` files, `83/83` tests green.

@@ -1,0 +1,682 @@
+import { useRef, useState, type CSSProperties } from "react";
+import { CardPreview } from "../../CardPreview.tsx";
+import { HostErrorText } from "../../i18n/HostErrorText";
+import type { WebLocale } from "../../i18n/index.ts";
+import { FAINT, INK, LINE, MUTED, Toggle, text } from "../../providers/ui.tsx";
+import {
+  disabledStyle,
+  MONO_TEXT,
+  SECONDARY_BUTTON,
+  StatusPill,
+  SUBTLE_BOX_STYLE,
+} from "../projects/styles.tsx";
+import type { RoutinesCopy } from "./copy.ts";
+import {
+  formatRoutineTimestamp,
+  type RoutineEntry,
+  type RoutinesMutationResult,
+  type RoutineWebhookSchedule,
+  type WebhookDeliveriesListResult,
+} from "./types.ts";
+import { WebhookDeliveriesDrawer } from "./WebhookDeliveriesDrawer.tsx";
+import {
+  CaptureIcon,
+  CheckIcon,
+  CopyIcon,
+  CrossIcon,
+  DeliveriesIcon,
+  RotateIcon,
+  TestPlayIcon,
+} from "./WebhookIcons.tsx";
+import {
+  formatBearerAuthHeader,
+  formatJsonPreview,
+  getWebhookPreset,
+  inferWebhookPreset,
+  maskWebhookSecret,
+  type WebhookDeliveryRecord,
+  type WebhookSecretRotateResult,
+  type WebhookTestEventResult,
+} from "./webhookPresets.ts";
+
+export interface WebhookRoutinePanelProps {
+  readonly routine: RoutineEntry;
+  readonly schedule: RoutineWebhookSchedule;
+  readonly locale: WebLocale;
+  readonly copy: RoutinesCopy;
+  readonly disabled?: boolean;
+  readonly onRotateSecret?: (
+    id: string,
+  ) => Promise<RoutinesMutationResult<WebhookSecretRotateResult>>;
+  readonly onToggleCaptureMode?: (
+    id: string,
+    captureMode: boolean,
+  ) => Promise<RoutinesMutationResult<RoutineEntry>>;
+  readonly onSendTestEvent?: (
+    id: string,
+  ) => Promise<RoutinesMutationResult<WebhookTestEventResult>>;
+  readonly onListDeliveries?: (
+    id: string,
+    limit?: number,
+  ) => Promise<WebhookDeliveriesListResult>;
+  readonly onReplayDelivery?: (
+    id: string,
+    deliveryId: string,
+  ) => Promise<RoutinesMutationResult<WebhookDeliveryRecord>>;
+  readonly onOpenThread?: (threadId: string) => void;
+}
+
+type CopyTarget = "url" | "secret" | "bearer";
+
+const CREDENTIAL_ROW: CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: 8,
+  flexWrap: "wrap",
+};
+
+const CODE_CHIP_STYLE: CSSProperties = {
+  ...MONO_TEXT,
+  ...text(12, INK),
+  backgroundColor: "var(--surface-well, var(--goat2-surface, #FFFFFF))",
+  border: "1px solid var(--border-subtle, var(--goat2-border, #ECECEC))",
+  borderRadius: 6,
+  padding: "4px 8px",
+  minWidth: 0,
+  flex: "1 1 220px",
+};
+
+const ACTION_BTN_CONTENT: CSSProperties = {
+  ...SECONDARY_BUTTON,
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 6,
+};
+
+async function copyTextToClipboard(value: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function WebhookRoutinePanel({
+  routine,
+  schedule,
+  locale,
+  copy,
+  disabled = false,
+  onRotateSecret,
+  onToggleCaptureMode,
+  onSendTestEvent,
+  onListDeliveries,
+  onReplayDelivery,
+  onOpenThread,
+}: WebhookRoutinePanelProps) {
+  const [copiedTarget, setCopiedTarget] = useState<CopyTarget | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const [confirmingRotate, setConfirmingRotate] = useState(false);
+  const [rotatePending, setRotatePending] = useState(false);
+  const [capturePending, setCapturePending] = useState(false);
+  const [testPending, setTestPending] = useState(false);
+  const [panelNotice, setPanelNotice] = useState<string | null>(null);
+  const [panelError, setPanelError] = useState<string | null>(null);
+
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [deliveriesLoading, setDeliveriesLoading] = useState(false);
+  const [deliveriesError, setDeliveriesError] = useState<string | null>(null);
+  const [deliveries, setDeliveries] = useState<readonly WebhookDeliveryRecord[]>([]);
+
+  const actionLockRef = useRef(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const presetId = inferWebhookPreset({
+    preset: schedule.preset ?? null,
+    scheme: schedule.scheme ?? null,
+    signatureSet: Boolean(schedule.signatureSet),
+    signatureHeader: schedule.signatureHeader ?? null,
+    signaturePrefix: schedule.signaturePrefix ?? null,
+    signatureEncoding: schedule.signatureEncoding ?? null,
+    timestampHeader: schedule.timestampHeader ?? null,
+  });
+  const presetConfig = getWebhookPreset(presetId);
+  const presetLabel = copy.webhook.presets[presetId].label;
+
+  const rawSecret = schedule.secret ?? null;
+  const rawBearerToken = schedule.bearerToken ?? rawSecret;
+  const maskedSecret = rawSecret
+    ? maskWebhookSecret(rawSecret)
+    : schedule.secretPreview ?? (schedule.signatureSet ? maskWebhookSecret(null) : null);
+  const maskedBearerHeader = formatBearerAuthHeader(rawBearerToken ?? schedule.secretPreview, true);
+  const copyableBearerHeader = rawBearerToken ? formatBearerAuthHeader(rawBearerToken, false) : null;
+  const captureModeOn = schedule.captureMode === true;
+  const filterCount = schedule.filters?.length ?? 0;
+
+  const markCopied = (target: CopyTarget) => {
+    setCopyError(null);
+    setCopiedTarget(target);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => {
+      setCopiedTarget((current) => (current === target ? null : current));
+    }, 1800);
+  };
+
+  const handleCopy = async (target: CopyTarget, value: string | null) => {
+    if (!value) return;
+    const ok = await copyTextToClipboard(value);
+    if (ok) {
+      markCopied(target);
+    } else {
+      setCopyError(copy.webhook.copyFailedError);
+    }
+  };
+
+  const loadDeliveries = async () => {
+    if (!onListDeliveries) {
+      setDeliveriesError(copy.webhook.deliveriesError);
+      return;
+    }
+    setDeliveriesLoading(true);
+    setDeliveriesError(null);
+    await (async () => {
+      try {
+        const result = await onListDeliveries(routine.id, 20);
+        if (result.ok) {
+          setDeliveries(result.deliveries);
+        } else {
+          setDeliveriesError(result.message || copy.webhook.deliveriesError);
+        }
+      } catch {
+        setDeliveriesError(copy.webhook.deliveriesError);
+      }
+    })().finally(() => {
+      setDeliveriesLoading(false);
+    });
+  };
+
+  const handleRotateConfirm = async () => {
+    if (!onRotateSecret || disabled || rotatePending || actionLockRef.current) return;
+    actionLockRef.current = true;
+    setRotatePending(true);
+    setPanelError(null);
+    setPanelNotice(null);
+    await (async () => {
+      try {
+        const result = await onRotateSecret(routine.id);
+        if (result.ok) {
+          setConfirmingRotate(false);
+          setPanelNotice(copy.webhook.rotateSuccessNotice);
+        } else {
+          setPanelError(result.message || copy.webhook.rotateError);
+        }
+      } catch {
+        setPanelError(copy.webhook.rotateError);
+      }
+    })().finally(() => {
+      actionLockRef.current = false;
+      setRotatePending(false);
+    });
+  };
+
+  const handleCaptureToggle = async (next: boolean) => {
+    if (!onToggleCaptureMode || disabled || capturePending || actionLockRef.current) return;
+    actionLockRef.current = true;
+    setCapturePending(true);
+    setPanelError(null);
+    await (async () => {
+      try {
+        const result = await onToggleCaptureMode(routine.id, next);
+        if (!result.ok) {
+          setPanelError(result.message || copy.webhook.captureModeError);
+        }
+      } catch {
+        setPanelError(copy.webhook.captureModeError);
+      }
+    })().finally(() => {
+      actionLockRef.current = false;
+      setCapturePending(false);
+    });
+  };
+
+  const handleTestEvent = async () => {
+    if (!onSendTestEvent || disabled || testPending || actionLockRef.current) return;
+    actionLockRef.current = true;
+    setTestPending(true);
+    setPanelError(null);
+    setPanelNotice(null);
+    await (async () => {
+      try {
+        const result = await onSendTestEvent(routine.id);
+        if (result.ok) {
+          setPanelNotice(result.routine?.message || copy.webhook.testEventSuccess);
+          const testDelivery = result.routine?.delivery ?? null;
+          if (testDelivery) {
+            setDeliveries((prev) => [
+              testDelivery,
+              ...prev.filter((item) => item.deliveryId !== testDelivery.deliveryId),
+            ]);
+          } else if (drawerOpen && onListDeliveries) {
+            void loadDeliveries();
+          }
+        } else {
+          setPanelError(result.message || copy.webhook.testEventError);
+        }
+      } catch {
+        setPanelError(copy.webhook.testEventError);
+      }
+    })().finally(() => {
+      actionLockRef.current = false;
+      setTestPending(false);
+    });
+  };
+
+  const handleOpenDeliveries = () => {
+    if (drawerOpen) {
+      setDrawerOpen(false);
+      return;
+    }
+    setDrawerOpen(true);
+    void loadDeliveries();
+  };
+
+  const handleReplay = async (
+    deliveryId: string,
+  ): Promise<{ readonly ok: boolean; readonly message?: string }> => {
+    if (!onReplayDelivery) {
+      return { ok: false, message: copy.webhook.deliveryReplayError };
+    }
+    const result = await onReplayDelivery(routine.id, deliveryId);
+    if (result.ok) {
+      const replayed = result.routine;
+      if (replayed) {
+        setDeliveries((prev) => [
+          replayed,
+          ...prev.filter((item) => item.deliveryId !== replayed.deliveryId),
+        ]);
+      }
+      return { ok: true, message: copy.webhook.deliveryReplaySuccess };
+    }
+    return { ok: false, message: result.message || copy.webhook.deliveryReplayError };
+  };
+
+  const capturedSample = schedule.capturedSample ?? null;
+  const formattedSample = capturedSample ? formatJsonPreview(capturedSample.payload) : "";
+
+  return (
+    <div data-webhook-panel={routine.id} style={{ ...SUBTLE_BOX_STYLE, gap: 10 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span
+          data-webhook-preset-badge={presetId}
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            padding: "2px 8px",
+            borderRadius: 6,
+            backgroundColor: "var(--surface-well, var(--goat2-surface, #FFFFFF))",
+            border: "1px solid var(--border-subtle, var(--goat2-border, #ECECEC))",
+            ...text(12, INK, 600),
+          }}
+        >
+          {presetLabel}
+        </span>
+        <StatusPill
+          label={schedule.signatureSet ? copy.webhookSignatureSet : copy.webhookSignatureNone}
+          tone={schedule.signatureSet ? "ready" : "muted"}
+          dot
+        />
+        {schedule.signatureHeader ?? presetConfig.defaultHeader ? (
+          <span style={{ ...text(12, MUTED), ...MONO_TEXT }}>
+            <CardPreview text={schedule.signatureHeader ?? presetConfig.defaultHeader ?? ""} />
+          </span>
+        ) : null}
+        {filterCount > 0 ? (
+          <span style={text(12, MUTED, 500)}>
+            {filterCount === 1
+              ? copy.webhook.activeFilterSingle
+              : copy.webhook.activeFiltersCount(filterCount)}
+          </span>
+        ) : null}
+      </div>
+
+      {/* Webhook URL row */}
+      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        <span style={text(12, FAINT, 500)}>{copy.webhook.urlLabel}</span>
+        {schedule.webhookUrl ? (
+          <div style={CREDENTIAL_ROW}>
+            <div data-webhook-url={routine.id} style={CODE_CHIP_STYLE}>
+              <CardPreview text={schedule.webhookUrl} />
+            </div>
+            <button
+              type="button"
+              data-routine-btn="secondary"
+              data-webhook-copy="url"
+              onClick={() => void handleCopy("url", schedule.webhookUrl ?? null)}
+              style={ACTION_BTN_CONTENT}
+            >
+              {copiedTarget === "url" ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+              <span>{copiedTarget === "url" ? copy.webhook.copiedButton : copy.webhook.copyUrlButton}</span>
+            </button>
+          </div>
+        ) : schedule.webhookUrlUnavailableReason ? (
+          <div style={{ ...text(12, MUTED), maxWidth: "65ch" }}>
+            <CardPreview text={schedule.webhookUrlUnavailableReason} />
+          </div>
+        ) : null}
+      </div>
+
+      {/* Masked Secret + Rotate Secret row */}
+      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        <span style={text(12, FAINT, 500)}>{copy.webhook.secretLabel}</span>
+        <div style={CREDENTIAL_ROW}>
+          <div data-webhook-secret-preview={routine.id} style={CODE_CHIP_STYLE}>
+            {maskedSecret ?? copy.webhook.secretStoredMasked}
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              data-routine-btn="secondary"
+              data-webhook-copy="secret"
+              disabled={!rawSecret}
+              onClick={() => void handleCopy("secret", rawSecret)}
+              style={{ ...ACTION_BTN_CONTENT, ...disabledStyle(!rawSecret) }}
+            >
+              {copiedTarget === "secret" ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+              <span>
+                {copiedTarget === "secret" ? copy.webhook.copiedButton : copy.webhook.copySecretButton}
+              </span>
+            </button>
+            {onRotateSecret ? (
+              <button
+                type="button"
+                data-routine-btn="secondary"
+                data-webhook-rotate-secret=""
+                disabled={disabled || rotatePending}
+                onClick={() => {
+                  setPanelError(null);
+                  setConfirmingRotate((open) => !open);
+                }}
+                style={{ ...ACTION_BTN_CONTENT, ...disabledStyle(disabled || rotatePending) }}
+              >
+                <RotateIcon size={13} />
+                <span>
+                  {rotatePending ? copy.webhook.rotatingSecretButton : copy.webhook.rotateSecretButton}
+                </span>
+              </button>
+            ) : null}
+          </div>
+        </div>
+        {confirmingRotate ? (
+          <div
+            role="region"
+            aria-label={copy.webhook.confirmRotateButton}
+            data-webhook-rotate-confirm=""
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+              padding: "8px 10px",
+              borderRadius: 8,
+              backgroundColor: "var(--surface-well, var(--goat2-surface, #FFFFFF))",
+              border: "1px solid var(--border-subtle, var(--goat2-border, #ECECEC))",
+            }}
+          >
+            <span style={{ ...text(12, INK), maxWidth: "65ch" }}>{copy.webhook.rotateSecretConfirm}</span>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                data-routine-btn="secondary"
+                data-webhook-rotate-confirm-btn=""
+                disabled={rotatePending}
+                onClick={() => void handleRotateConfirm()}
+                style={{ ...SECONDARY_BUTTON, ...disabledStyle(rotatePending) }}
+              >
+                {rotatePending ? copy.webhook.rotatingSecretButton : copy.webhook.confirmRotateButton}
+              </button>
+              <button
+                type="button"
+                data-routine-btn="secondary"
+                disabled={rotatePending}
+                onClick={() => setConfirmingRotate(false)}
+                style={{ ...SECONDARY_BUTTON, ...disabledStyle(rotatePending) }}
+              >
+                {copy.cancelButton}
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      {/* Authorization: Bearer header copy row */}
+      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        <span style={text(12, FAINT, 500)}>{copy.webhook.bearerHeaderLabel}</span>
+        <div style={CREDENTIAL_ROW}>
+          <div data-webhook-bearer-preview={routine.id} style={CODE_CHIP_STYLE}>
+            {maskedBearerHeader}
+          </div>
+          <button
+            type="button"
+            data-routine-btn="secondary"
+            data-webhook-copy="bearer"
+            disabled={!copyableBearerHeader}
+            onClick={() => void handleCopy("bearer", copyableBearerHeader)}
+            style={{ ...ACTION_BTN_CONTENT, ...disabledStyle(!copyableBearerHeader) }}
+          >
+            {copiedTarget === "bearer" ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+            <span>
+              {copiedTarget === "bearer" ? copy.webhook.copiedButton : copy.webhook.copyBearerButton}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* Capture Mode (0-LLM) toggle + Verified sample payload preview */}
+      <div
+        data-webhook-capture-section={routine.id}
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          gap: 8,
+          paddingTop: 8,
+          borderTop: `1px solid ${LINE}`,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "flex-start", gap: 8, minWidth: 0, flex: "1 1 240px" }}>
+            <span style={{ color: INK, marginTop: 2 }}>
+              <CaptureIcon size={15} />
+            </span>
+            <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+              <span style={text(12, INK, 600)}>{copy.webhook.captureModeLabel}</span>
+              <span style={{ ...text(12, MUTED), maxWidth: "68ch" }}>{copy.webhook.captureModeHint}</span>
+            </div>
+          </div>
+          <Toggle
+            on={captureModeOn}
+            disabled={disabled || capturePending || !onToggleCaptureMode}
+            label={copy.webhook.captureModeToggleLabel(routine.title)}
+            onChange={(next) => void handleCaptureToggle(next)}
+          />
+        </div>
+
+        {captureModeOn || capturedSample ? (
+          <div
+            data-webhook-captured-sample={routine.id}
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 6,
+              padding: "10px 12px",
+              borderRadius: 8,
+              backgroundColor: "var(--surface-well, var(--goat2-surface, #FFFFFF))",
+              border: "1px solid var(--border-subtle, var(--goat2-border, #ECECEC))",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <span style={text(12, INK, 600)}>{copy.webhook.captureSampleTitle}</span>
+              {capturedSample ? (
+                <>
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 4,
+                      ...text(
+                        12,
+                        capturedSample.verified
+                          ? "var(--signal-success, var(--goat2-status-ready, #0F6D43))"
+                          : "var(--signal-danger, var(--goat2-danger, #B51D2B))",
+                        600,
+                      ),
+                    }}
+                  >
+                    {capturedSample.verified ? <CheckIcon size={13} /> : <CrossIcon size={13} />}
+                    <span>
+                      {capturedSample.verified
+                        ? copy.webhook.captureSampleVerified
+                        : copy.webhook.captureSampleUnverified}
+                    </span>
+                  </span>
+                  {capturedSample.eventType ? (
+                    <span
+                      style={{
+                        ...MONO_TEXT,
+                        ...text(12, MUTED, 500),
+                        backgroundColor: "var(--surface-code-well)",
+                        borderRadius: 4,
+                        padding: "1px 6px",
+                      }}
+                    >
+                      {capturedSample.eventType}
+                    </span>
+                  ) : null}
+                  <span style={{ ...text(12, MUTED), fontVariantNumeric: "tabular-nums", marginLeft: "auto" }}>
+                    {formatRoutineTimestamp(capturedSample.receivedAt, locale)}
+                  </span>
+                </>
+              ) : null}
+            </div>
+            {capturedSample ? (
+              <pre
+                style={{
+                  ...MONO_TEXT,
+                  ...text(12, INK),
+                  margin: 0,
+                  padding: "8px 10px",
+                  borderRadius: 6,
+                  backgroundColor: "var(--surface-code-well)",
+                  maxHeight: 180,
+                  overflow: "auto",
+                  whiteSpace: "pre-wrap",
+                  wordBreak: "break-word",
+                }}
+              >
+                {formattedSample}
+              </pre>
+            ) : (
+              <span style={text(12, MUTED)}>{copy.webhook.captureSampleWaiting}</span>
+            )}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Test Event & Recent Deliveries toolbar */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+          flexWrap: "wrap",
+          paddingTop: 8,
+          borderTop: `1px solid ${LINE}`,
+        }}
+      >
+        {onSendTestEvent ? (
+          <button
+            type="button"
+            data-routine-btn="secondary"
+            data-webhook-test-event=""
+            disabled={disabled || testPending}
+            onClick={() => void handleTestEvent()}
+            style={{ ...ACTION_BTN_CONTENT, ...disabledStyle(disabled || testPending) }}
+          >
+            <TestPlayIcon size={14} />
+            <span>{testPending ? copy.webhook.testingEventButton : copy.webhook.testEventButton}</span>
+          </button>
+        ) : null}
+        {onListDeliveries ? (
+          <button
+            type="button"
+            data-routine-btn="secondary"
+            data-webhook-deliveries-toggle=""
+            aria-expanded={drawerOpen}
+            disabled={disabled}
+            onClick={handleOpenDeliveries}
+            style={{ ...ACTION_BTN_CONTENT, ...disabledStyle(disabled) }}
+          >
+            <DeliveriesIcon size={14} />
+            <span>{copy.webhook.deliveriesButton}</span>
+          </button>
+        ) : null}
+      </div>
+
+      {panelNotice ? (
+        <div role="status" aria-live="polite" style={text(12, MUTED)}>
+          {panelNotice}
+        </div>
+      ) : null}
+
+      {copyError || panelError ? (
+        <div
+          role="alert"
+          style={text(12, "var(--signal-danger, var(--goat2-danger, #B51D2B))")}
+        >
+          <HostErrorText message={copyError ?? panelError ?? ""} />
+        </div>
+      ) : null}
+
+      <WebhookDeliveriesDrawer
+        open={drawerOpen}
+        routineTitle={routine.title}
+        locale={locale}
+        labels={{
+          title: copy.webhook.deliveriesTitle,
+          closeLabel: copy.closeFormButton,
+          refreshLabel: copy.webhook.deliveriesRefresh,
+          loadingLabel: copy.webhook.deliveriesLoading,
+          emptyTitle: copy.webhook.deliveriesEmptyTitle,
+          emptyBody: copy.webhook.deliveriesEmptyBody,
+          errorFallback: copy.webhook.deliveriesError,
+          retryLabel: copy.retryButton,
+          statusVerified: copy.webhook.deliveryStatusVerified,
+          statusFailed: copy.webhook.deliveryStatusFailed,
+          statusCaptured: copy.webhook.deliveryStatusCaptured,
+          statusFiltered: copy.webhook.deliveryStatusFiltered,
+          payloadLabel: copy.webhook.deliveryPayloadLabel,
+          showPayloadLabel: copy.webhook.deliveryShowPayload,
+          hidePayloadLabel: copy.webhook.deliveryHidePayload,
+          replayLabel: copy.webhook.deliveryReplayButton,
+          replayingLabel: copy.webhook.deliveryReplayingButton,
+          replaySuccessNotice: copy.webhook.deliveryReplaySuccess,
+          replayErrorFallback: copy.webhook.deliveryReplayError,
+          replayedBadge: copy.webhook.deliveryReplayedBadge,
+          noPayloadLabel: copy.webhook.deliveryNoPayload,
+        }}
+        loading={deliveriesLoading}
+        error={deliveriesError}
+        deliveries={deliveries}
+        onClose={() => setDrawerOpen(false)}
+        onRefresh={() => void loadDeliveries()}
+        onReplay={handleReplay}
+        {...(onOpenThread
+          ? { onOpenThread, openThreadLabel: copy.openLastRunThreadButton }
+          : {})}
+      />
+    </div>
+  );
+}

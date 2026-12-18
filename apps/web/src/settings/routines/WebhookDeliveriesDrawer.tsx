@@ -1,4 +1,4 @@
-import { useId, useState, type CSSProperties } from "react";
+import { useId, useRef, useState, type CSSProperties } from "react";
 import type { WebLocale } from "../../i18n/index.ts";
 import { FAINT, INK, LINE, MUTED, text } from "../../providers/ui.tsx";
 import { MONO_TEXT, SECONDARY_BUTTON, disabledStyle } from "../projects/styles.tsx";
@@ -136,6 +136,7 @@ export function WebhookDeliveriesDrawer({
   const titleId = useId();
   const [expandedPayloadIds, setExpandedPayloadIds] = useState<readonly string[]>([]);
   const [pendingReplayIds, setPendingReplayIds] = useState<readonly string[]>([]);
+  const pendingReplayRef = useRef<Set<string>>(new Set());
   const [replayFeedback, setReplayFeedback] = useState<Readonly<Record<string, ReplayFeedback>>>({});
 
   if (!open) return null;
@@ -156,29 +157,33 @@ export function WebhookDeliveriesDrawer({
   };
 
   const replayDelivery = async (deliveryId: string) => {
-    if (pendingReplayIds.includes(deliveryId)) return;
+    if (pendingReplayRef.current.has(deliveryId) || pendingReplayIds.includes(deliveryId)) return;
+    pendingReplayRef.current.add(deliveryId);
     setPendingReplayIds((current) => [...current, deliveryId]);
     setReplayFeedback((current) => {
       const next = { ...current };
       delete next[deliveryId];
       return next;
     });
-    try {
-      const result = await onReplay(deliveryId);
-      setReplayFeedback((current) => ({
-        ...current,
-        [deliveryId]: result.ok
-          ? { kind: "success", message: result.message || labels.replaySuccessNotice }
-          : { kind: "error", message: result.message || labels.replayErrorFallback },
-      }));
-    } catch {
-      setReplayFeedback((current) => ({
-        ...current,
-        [deliveryId]: { kind: "error", message: labels.replayErrorFallback },
-      }));
-    } finally {
+    await (async () => {
+      try {
+        const result = await onReplay(deliveryId);
+        setReplayFeedback((current) => ({
+          ...current,
+          [deliveryId]: result.ok
+            ? { kind: "success", message: result.message || labels.replaySuccessNotice }
+            : { kind: "error", message: result.message || labels.replayErrorFallback },
+        }));
+      } catch {
+        setReplayFeedback((current) => ({
+          ...current,
+          [deliveryId]: { kind: "error", message: labels.replayErrorFallback },
+        }));
+      }
+    })().finally(() => {
+      pendingReplayRef.current.delete(deliveryId);
       setPendingReplayIds((current) => current.filter((id) => id !== deliveryId));
-    }
+    });
   };
 
   return (
@@ -236,7 +241,7 @@ export function WebhookDeliveriesDrawer({
 
       <div
         style={{
-          maxHeight: 440,
+          maxHeight: 480,
           overflowY: "auto",
           overscrollBehavior: "contain",
           padding: "0 16px",
@@ -422,7 +427,15 @@ export function WebhookDeliveriesDrawer({
                     <div
                       role={feedback.kind === "error" ? "alert" : "status"}
                       aria-live={feedback.kind === "error" ? "assertive" : "polite"}
-                      style={{ ...text(12, MUTED), overflowWrap: "anywhere" }}
+                      style={{
+                        ...text(
+                          12,
+                          feedback.kind === "error"
+                            ? "var(--signal-danger, var(--goat2-danger, #B51D2B))"
+                            : MUTED,
+                        ),
+                        overflowWrap: "anywhere",
+                      }}
                     >
                       {feedback.message}
                     </div>

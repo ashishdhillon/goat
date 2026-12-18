@@ -201,6 +201,11 @@ function RoutinesSettingsView({
     handleToggleEnabled,
     handleRunNow,
     handleDelete,
+    handleRotateWebhookSecret,
+    handleToggleCaptureMode,
+    handleSendWebhookTestEvent,
+    handleListWebhookDeliveries,
+    handleReplayWebhookDelivery,
   } = controller;
 
   const filterCounts = { ...summary, all: summary.total };
@@ -581,6 +586,11 @@ function RoutinesSettingsView({
                     onDelete={handleDelete}
                     bots={bots}
                     onChangeBot={handleChangeBot}
+                    onRotateWebhookSecret={handleRotateWebhookSecret}
+                    onToggleCaptureMode={handleToggleCaptureMode}
+                    onSendWebhookTestEvent={handleSendWebhookTestEvent}
+                    onListWebhookDeliveries={handleListWebhookDeliveries}
+                    onReplayWebhookDelivery={handleReplayWebhookDelivery}
                     {...(onOpenThread ? { onOpenThread } : {})}
                   />
                 ))}

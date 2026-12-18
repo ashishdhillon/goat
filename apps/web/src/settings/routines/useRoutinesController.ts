@@ -16,7 +16,13 @@ import {
   type RoutineStatusFilter,
   type RoutineSummaryCounts,
   type UpdateRoutineInput,
+  type WebhookDeliveriesListResult,
 } from "./types.ts";
+import type {
+  WebhookDeliveryRecord,
+  WebhookSecretRotateResult,
+  WebhookTestEventResult,
+} from "./webhookPresets.ts";
 
 /** How often an open Routines page lists its routines again while one shows Running (#5704): the host sends no
  * routine frame, so a run that ends is seen only by asking. */
@@ -65,6 +71,24 @@ export interface RoutinesController {
   readonly handleToggleEnabled: (id: string, enabled: boolean) => Promise<RoutinesMutationResult<RoutineEntry>>;
   readonly handleRunNow: (id: string) => Promise<RoutinesMutationResult<RoutineEntry>>;
   readonly handleDelete: (id: string) => Promise<RoutinesMutationResult>;
+  readonly handleRotateWebhookSecret: (
+    id: string,
+  ) => Promise<RoutinesMutationResult<WebhookSecretRotateResult>>;
+  readonly handleToggleCaptureMode: (
+    id: string,
+    captureMode: boolean,
+  ) => Promise<RoutinesMutationResult<RoutineEntry>>;
+  readonly handleSendWebhookTestEvent: (
+    id: string,
+  ) => Promise<RoutinesMutationResult<WebhookTestEventResult>>;
+  readonly handleListWebhookDeliveries: (
+    id: string,
+    limit?: number,
+  ) => Promise<WebhookDeliveriesListResult>;
+  readonly handleReplayWebhookDelivery: (
+    id: string,
+    deliveryId: string,
+  ) => Promise<RoutinesMutationResult<WebhookDeliveryRecord>>;
 }
 
 export function useRoutinesController({
@@ -306,6 +330,130 @@ export function useRoutinesController({
     return result;
   };
 
+  const handleRotateWebhookSecret = async (
+    id: string,
+  ): Promise<RoutinesMutationResult<WebhookSecretRotateResult>> => {
+    if (!activeStore.rotateWebhookSecret) {
+      return { ok: false, message: copy.webhook.rotateError, code: "unavailable" };
+    }
+    const rotate = activeStore.rotateWebhookSecret;
+    const result = await mutate(() => rotate(id));
+    if (result.ok && result.routine) {
+      const rotated = result.routine;
+      setLoadState((prev) => {
+        if (prev.kind !== "ready") return prev;
+        return {
+          ...prev,
+          routines: prev.routines.map((item) => {
+            if (item.id !== id || item.schedule.type !== "webhook") return item;
+            return {
+              ...item,
+              schedule: {
+                ...item.schedule,
+                ...(rotated.webhookUrl ? { webhookUrl: rotated.webhookUrl } : {}),
+                ...(rotated.secretPreview ? { secretPreview: rotated.secretPreview } : {}),
+                ...(rotated.secret ? { secret: rotated.secret } : {}),
+                ...(rotated.bearerToken ? { bearerToken: rotated.bearerToken } : {}),
+              },
+            };
+          }),
+        };
+      });
+      setStatusNotice(copy.webhook.rotateSuccessNotice);
+    }
+    return result;
+  };
+
+  const handleToggleCaptureMode = async (
+    id: string,
+    captureMode: boolean,
+  ): Promise<RoutinesMutationResult<RoutineEntry>> => {
+    if (!activeStore.setWebhookCaptureMode) {
+      return { ok: false, message: copy.webhook.captureModeError, code: "unavailable" };
+    }
+    const existing =
+      loadState.kind === "ready" ? loadState.routines.find((item) => item.id === id) : undefined;
+    const existingSchedule =
+      existing?.schedule.type === "webhook" ? existing.schedule : undefined;
+    const setCapture = activeStore.setWebhookCaptureMode;
+    const result = await mutate(() => setCapture(id, captureMode, existingSchedule));
+    if (result.ok) {
+      setLoadState((prev) => {
+        if (prev.kind !== "ready") return prev;
+        return {
+          ...prev,
+          routines: prev.routines.map((item) => {
+            if (item.id !== id) return item;
+            if (result.routine) return result.routine;
+            if (item.schedule.type !== "webhook") return item;
+            return {
+              ...item,
+              schedule: {
+                ...item.schedule,
+                captureMode,
+              },
+            };
+          }),
+        };
+      });
+    }
+    return result;
+  };
+
+  const handleSendWebhookTestEvent = async (
+    id: string,
+  ): Promise<RoutinesMutationResult<WebhookTestEventResult>> => {
+    if (!activeStore.sendWebhookTestEvent) {
+      return { ok: false, message: copy.webhook.testEventError, code: "unavailable" };
+    }
+    const sendTest = activeStore.sendWebhookTestEvent;
+    const result = await mutate(() => sendTest(id));
+    if (result.ok && result.routine) {
+      const capturedSample = result.routine.capturedSample;
+      if (capturedSample) {
+        setLoadState((prev) => {
+          if (prev.kind !== "ready") return prev;
+          return {
+            ...prev,
+            routines: prev.routines.map((item) => {
+              if (item.id !== id || item.schedule.type !== "webhook") return item;
+              return {
+                ...item,
+                schedule: {
+                  ...item.schedule,
+                  capturedSample,
+                },
+              };
+            }),
+          };
+        });
+      }
+      setStatusNotice(copy.webhook.testEventSuccess);
+    }
+    return result;
+  };
+
+  const handleListWebhookDeliveries = async (
+    id: string,
+    limit = 20,
+  ): Promise<WebhookDeliveriesListResult> => {
+    if (!activeStore.listWebhookDeliveries) {
+      return { ok: false, message: copy.webhook.deliveriesError, code: "unavailable" };
+    }
+    return activeStore.listWebhookDeliveries(id, limit);
+  };
+
+  const handleReplayWebhookDelivery = async (
+    id: string,
+    deliveryId: string,
+  ): Promise<RoutinesMutationResult<WebhookDeliveryRecord>> => {
+    if (!activeStore.replayWebhookDelivery) {
+      return { ok: false, message: copy.webhook.deliveryReplayError, code: "unavailable" };
+    }
+    const replay = activeStore.replayWebhookDelivery;
+    return mutate(() => replay(id, deliveryId));
+  };
+
   const routines = loadState.kind === "ready" ? loadState.routines : [];
   const summary = summarizeRoutines(routines);
   const filteredRoutines = filterRoutines(routines, statusFilter, searchQuery);
@@ -374,5 +522,10 @@ export function useRoutinesController({
     handleToggleEnabled,
     handleRunNow,
     handleDelete,
+    handleRotateWebhookSecret,
+    handleToggleCaptureMode,
+    handleSendWebhookTestEvent,
+    handleListWebhookDeliveries,
+    handleReplayWebhookDelivery,
   };
 }

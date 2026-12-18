@@ -16,6 +16,16 @@ import {
 import type { RoutinesCopy } from "./copy.ts";
 import { CREATABLE_SCHEDULE_TYPES, loadRoutinesGlobalSettings } from "./globalSettings.ts";
 import type { RoutineStarterTemplate } from "./starterTemplates.ts";
+import { WebhookFilterBuilder } from "./WebhookFilterBuilder.tsx";
+import { WebhookPresetPicker } from "./WebhookPresetPicker.tsx";
+import {
+  getWebhookPreset,
+  MAX_WEBHOOK_FILTER_ROWS,
+  parseWebhookFilterDraftRows,
+  type WebhookFilterDraft,
+  type WebhookPresetId,
+  type WebhookSignatureEncoding,
+} from "./webhookPresets.ts";
 import {
   allowedNotificationPolicies,
   getWeekdayLabels,
@@ -77,7 +87,6 @@ export function RoutineCreatePanel({ locale, copy, bots = [], initialBotThreadId
   const promptId = `${idPrefix}-prompt`;
   const intervalId = `${idPrefix}-interval`;
   const timeId = `${idPrefix}-time`;
-  const webhookHeaderId = `${idPrefix}-webhook-header`;
   const policyId = `${idPrefix}-policy`;
   const botId = `${idPrefix}-bot`;
 
@@ -97,7 +106,12 @@ export function RoutineCreatePanel({ locale, copy, bots = [], initialBotThreadId
   const [weekdays, setWeekdays] = useState<readonly number[]>(
     () => (initialTemplate ? [...initialTemplate.weekdays] : []),
   );
-  const [webhookHeader, setWebhookHeader] = useState("");
+  const [webhookPreset, setWebhookPreset] = useState<WebhookPresetId>("simple_url");
+  const [webhookHeader, setWebhookHeader] = useState("X-Signature-256");
+  const [webhookPrefix, setWebhookPrefix] = useState("sha256=");
+  const [webhookEncoding, setWebhookEncoding] = useState<WebhookSignatureEncoding>("hex");
+  const [webhookFilters, setWebhookFilters] = useState<readonly WebhookFilterDraft[]>([]);
+  const [webhookFilterError, setWebhookFilterError] = useState<string | null>(null);
   const [notificationPolicy, setNotificationPolicy] = useState<RoutineNotificationPolicy>(
     () => policyFor(initialTemplate?.notificationPolicy ?? initialDefaults.defaultNotificationPolicy, initialBotThreadId),
   );
@@ -134,6 +148,7 @@ export function RoutineCreatePanel({ locale, copy, bots = [], initialBotThreadId
 
     let schedule: RoutineSchedule | null = null;
     let nextScheduleError: string | null = null;
+    let nextFilterError: string | null = null;
 
     if (scheduleType === "interval") {
       const parsedMinutes = Number(intervalMinutes.trim());
@@ -158,20 +173,58 @@ export function RoutineCreatePanel({ locale, copy, bots = [], initialBotThreadId
         };
       }
     } else {
-      const trimmedHeader = webhookHeader.trim();
-      schedule = {
-        type: "webhook",
-        signatureSet: trimmedHeader.length > 0,
-        ...(trimmedHeader.length > 0 ? { signatureHeader: trimmedHeader } : {}),
-      };
+      const presetConfig = getWebhookPreset(webhookPreset);
+      const parsedFilters = parseWebhookFilterDraftRows(webhookFilters);
+      if (!parsedFilters.ok) {
+        if (parsedFilters.reason === "limit") {
+          nextFilterError = copy.webhook.filterErrorLimit(MAX_WEBHOOK_FILTER_ROWS);
+        } else if (parsedFilters.reason === "path") {
+          nextFilterError = copy.webhook.filterErrorPath(parsedFilters.rowIndex + 1);
+        } else if (parsedFilters.reason === "in_values") {
+          nextFilterError = copy.webhook.filterErrorInValues(parsedFilters.rowIndex + 1);
+        } else {
+          nextFilterError = copy.webhook.filterErrorValue(parsedFilters.rowIndex + 1);
+        }
+      }
+      if (webhookPreset === "custom_hmac") {
+        const trimmedHeader = webhookHeader.trim();
+        if (trimmedHeader.length === 0) {
+          nextScheduleError = copy.webhook.customHeaderRequiredError;
+        } else if (parsedFilters.ok) {
+          const trimmedPrefix = webhookPrefix.trim();
+          schedule = {
+            type: "webhook",
+            preset: webhookPreset,
+            scheme: presetConfig.scheme,
+            signatureSet: true,
+            signatureHeader: trimmedHeader,
+            ...(trimmedPrefix.length > 0 ? { signaturePrefix: trimmedPrefix } : {}),
+            signatureEncoding: webhookEncoding,
+            ...(parsedFilters.filters.length > 0 ? { filters: parsedFilters.filters } : {}),
+          };
+        }
+      } else if (parsedFilters.ok) {
+        schedule = {
+          type: "webhook",
+          preset: webhookPreset,
+          scheme: presetConfig.scheme,
+          signatureSet: presetConfig.requiresSignature,
+          ...(presetConfig.defaultHeader ? { signatureHeader: presetConfig.defaultHeader } : {}),
+          ...(presetConfig.defaultPrefix ? { signaturePrefix: presetConfig.defaultPrefix } : {}),
+          ...(presetConfig.defaultEncoding ? { signatureEncoding: presetConfig.defaultEncoding } : {}),
+          ...(presetConfig.timestampHeader ? { timestampHeader: presetConfig.timestampHeader } : {}),
+          ...(parsedFilters.filters.length > 0 ? { filters: parsedFilters.filters } : {}),
+        };
+      }
     }
 
     setTitleError(nextTitleError);
     setPromptError(nextPromptError);
     setScheduleError(nextScheduleError);
+    setWebhookFilterError(nextFilterError);
     setFormError(null);
 
-    if (nextTitleError || nextPromptError || nextScheduleError || !schedule) {
+    if (nextTitleError || nextPromptError || nextScheduleError || nextFilterError || !schedule) {
       return;
     }
 
@@ -196,7 +249,12 @@ export function RoutineCreatePanel({ locale, copy, bots = [], initialBotThreadId
           setTimeOfDay(nextDefaults.defaultTimeOfDay);
           setNotificationPolicy(policyFor(nextDefaults.defaultNotificationPolicy, botThreadId));
           setWeekdays([]);
-          setWebhookHeader("");
+          setWebhookPreset("simple_url");
+          setWebhookHeader("X-Signature-256");
+          setWebhookPrefix("sha256=");
+          setWebhookEncoding("hex");
+          setWebhookFilters([]);
+          setWebhookFilterError(null);
           setFormError(null);
         } else {
           setFormError(result.message || copy.genericCreateError);
@@ -346,12 +404,14 @@ export function RoutineCreatePanel({ locale, copy, bots = [], initialBotThreadId
                     event.preventDefault();
                     setScheduleType(nextItem);
                     setScheduleError(null);
+                    setWebhookFilterError(null);
                     const radios = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
                     radios?.[nextIdx]?.focus();
                   }}
                   onClick={() => {
                     setScheduleType(item);
                     setScheduleError(null);
+                    setWebhookFilterError(null);
                   }}
                   style={segmentButtonStyle(active)}
                 >
@@ -464,20 +524,38 @@ export function RoutineCreatePanel({ locale, copy, bots = [], initialBotThreadId
             </div>
           </div>
         ) : (
-          <div style={FIELD_STYLE}>
-            <label htmlFor={webhookHeaderId} style={text(12, INK, 500)}>
-              {copy.webhookHeaderLabel}
-            </label>
-            <input
-              id={webhookHeaderId}
-              name="webhookHeader"
-              type="text"
-              value={webhookHeader}
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <WebhookPresetPicker
+              copy={copy}
+              selectedPreset={webhookPreset}
+              customHeader={webhookHeader}
+              customPrefix={webhookPrefix}
+              customEncoding={webhookEncoding}
+              headerError={scheduleError}
               disabled={submitting}
-              placeholder={copy.webhookHeaderPlaceholder}
-              onChange={(event) => setWebhookHeader(event.target.value)}
-              style={{ ...INPUT_STYLE, maxWidth: 320 }}
+              onSelectPreset={(nextPreset) => {
+                setWebhookPreset(nextPreset);
+                setScheduleError(null);
+              }}
+              onCustomHeaderChange={(value) => {
+                setWebhookHeader(value);
+                if (scheduleError) setScheduleError(null);
+              }}
+              onCustomPrefixChange={setWebhookPrefix}
+              onCustomEncodingChange={setWebhookEncoding}
             />
+
+            <WebhookFilterBuilder
+              copy={copy}
+              drafts={webhookFilters}
+              error={webhookFilterError}
+              disabled={submitting}
+              onChange={(updater) => {
+                setWebhookFilters(updater);
+                if (webhookFilterError) setWebhookFilterError(null);
+              }}
+            />
+
             <div style={text(12, FAINT)}>{copy.webhookHint}</div>
           </div>
         )}
