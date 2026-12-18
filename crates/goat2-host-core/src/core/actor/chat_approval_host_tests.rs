@@ -318,3 +318,182 @@ fn input_provenance_reads_the_command_path() {
     let other = input_provenance(false, false);
     assert_eq!(other.source, goat2_contracts::InputSource::System);
 }
+
+/// Opens an engine (or agent) approval inside a run on the test's general user thread.
+fn open_in_run(
+    host: &Host,
+    thread: &ThreadId,
+    id: &str,
+    run: &str,
+    summary: &str,
+    origin: goat2_contracts::RequestOrigin,
+) -> RequestOpened {
+    let mut opened = open_approval_shape(id, summary);
+    opened.run_id = Some(goat2_contracts::RunId::new(run.to_owned()));
+    opened.origin = Some(origin);
+    host.append(thread, vec![LogEvent::RequestOpened(opened)])
+        .unwrap();
+    open_requests(host, thread)
+        .into_iter()
+        .find(|r| r.request_id.as_str() == id)
+        .expect("the fold lists the opened request")
+}
+
+fn open_approval_shape(id: &str, summary: &str) -> RequestOpened {
+    RequestOpened {
+        response_mode: None,
+        restart_questions: None,
+        resumed_after_restart: None,
+        opened_at: None,
+        computer_use_app: None,
+        request_id: RequestId::new(id.to_owned()),
+        run_id: None,
+        item_id: None,
+        kind: RequestKind::Approval,
+        summary: summary.to_owned(),
+        context: None,
+        options: None,
+        recommended: None,
+        item: None,
+        origin: None,
+        expires_at: None,
+        secret: None,
+        handoff: None,
+        code_cell_approval: None,
+    }
+}
+
+fn decline_on_card(thread: &ThreadId, id: &RequestId) -> ClientFrame {
+    ClientFrame::ResolveRequest {
+        machine: None,
+        req_id: "r".into(),
+        client_request_id: format!("card-{id}"),
+        thread_id: thread.clone(),
+        request_id: id.clone(),
+        outcome: RequestOutcome::Decline,
+        text: None,
+        answers: None,
+        option_id: None,
+    }
+}
+
+#[tokio::test]
+async fn a_general_thread_answers_an_engine_approval_in_its_run_from_chat() {
+    // The test host's thread is a plain user thread (ThreadKind::User, no bot).
+    let (_dir, host, thread) = host();
+    let shown = open_in_run(
+        &host,
+        &thread,
+        "req_gen",
+        "run_g",
+        "Run cargo test in the workspace",
+        goat2_contracts::RequestOrigin::Engine,
+    );
+    host.command_from_connection(
+        4,
+        alive(),
+        frame(&thread, "gen", "승인", binding_for(&shown).unwrap()),
+    )
+    .await
+    .expect("answered from chat");
+    assert_eq!(
+        resolutions(&host, &thread),
+        vec![("req_gen".to_owned(), RequestOutcome::Accept)]
+    );
+    assert_eq!(inputs(&host, &thread), 0);
+}
+
+#[tokio::test]
+async fn after_a_decline_in_the_run_the_next_card_needs_a_tap() {
+    let (_dir, host, thread) = host();
+    let first = open_in_run(
+        &host,
+        &thread,
+        "req_d1",
+        "run_d",
+        "Push the branch",
+        goat2_contracts::RequestOrigin::Engine,
+    );
+    // The person declines the first card on the card itself.
+    host.command(decline_on_card(&thread, &first.request_id))
+        .await
+        .unwrap();
+    // The agent asks again in the same run under other words: chat cannot answer it.
+    let again = open_in_run(
+        &host,
+        &thread,
+        "req_d2",
+        "run_d",
+        "Push the branch to a new remote",
+        goat2_contracts::RequestOrigin::Engine,
+    );
+    for (key, word) in [("d-yes", "yes"), ("d-ok", "승인"), ("d-no", "no")] {
+        let err = host
+            .command_from_connection(
+                4,
+                alive(),
+                frame(&thread, key, word, binding_for(&again).unwrap()),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.message, CARD_CHANGED, "{word}");
+    }
+    assert_eq!(open_requests(&host, &thread).len(), 1);
+    assert_eq!(
+        resolutions(&host, &thread),
+        vec![("req_d1".to_owned(), RequestOutcome::Decline)]
+    );
+    // A card in another run is unaffected.
+    host.command(ClientFrame::ResolveRequest {
+        machine: None,
+        req_id: "r".into(),
+        client_request_id: "cancel-d2".into(),
+        thread_id: thread.clone(),
+        request_id: again.request_id.clone(),
+        outcome: RequestOutcome::Cancel,
+        text: None,
+        answers: None,
+        option_id: None,
+    })
+    .await
+    .unwrap();
+    let other = open_in_run(
+        &host,
+        &thread,
+        "req_e1",
+        "run_e",
+        "Push the branch",
+        goat2_contracts::RequestOrigin::Engine,
+    );
+    host.command_from_connection(
+        4,
+        alive(),
+        frame(&thread, "e-yes", "yes", binding_for(&other).unwrap()),
+    )
+    .await
+    .expect("another run's card is answered");
+}
+
+#[tokio::test]
+async fn an_agents_request_ask_approval_needs_a_tap() {
+    let (_dir, host, thread) = host();
+    let ask = open_in_run(
+        &host,
+        &thread,
+        "req_ask",
+        "run_a",
+        "Ship the release now?",
+        goat2_contracts::RequestOrigin::Agent,
+    );
+    let err = host
+        .command_from_connection(
+            4,
+            alive(),
+            frame(&thread, "ask", "yes", binding_for(&ask).unwrap()),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.message, CARD_CHANGED);
+    assert_eq!(open_requests(&host, &thread).len(), 1);
+    assert!(resolutions(&host, &thread).is_empty());
+}

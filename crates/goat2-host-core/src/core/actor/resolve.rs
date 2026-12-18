@@ -75,9 +75,20 @@ impl Actor {
         let fold = self.host.inner.store.fold(&self.id);
         let open = fold.map(|f| f.open_requests).unwrap_or_default();
         let id = self.id.clone();
+        // An earlier Decline in the request's run, or an unreadable log, leaves the card for a tap.
+        let lines = self.host.inner.store.read_after(&self.id, 0).ok();
+        let declined = |r: &RequestOpened| {
+            lines.as_ref().is_none_or(|lines| {
+                goat2_host_ports::core::chat_approval::declined_earlier_in_run(
+                    lines.iter().map(|l| &l.event),
+                    r,
+                )
+            })
+        };
         let host_only = |r: &RequestOpened| {
             crate::cua::desk::is_person_cua_card(&id, r)
                 || crate::bot::escalation::is_request(&r.request_id)
+                || declined(r)
         };
         let (request_id, outcome) = goat2_host_ports::core::chat_approval::authorize(
             &open,

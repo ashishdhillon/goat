@@ -16,13 +16,19 @@
 //!   unknown kinds, computer-use app grants, phone waits, bot escalations, connector installs,
 //!   permanent email deletion, email sends, high-risk one-shot actions, or anything naming a
 //!   person-only setting ([goat2_host_ports::control::settings::is_person_only]).
+//! - Explicit-card boundaries, the same on bot and general threads (aligned with the full-access
+//!   operational approval boundaries): an agent's own ask (`request.ask`, any non-engine
+//!   origin), project deletion, storage cleaning, machine decommissioning, `handoff.create`,
+//!   SSH host key and machine identity trust ([EXPLICIT_CARD_PATHS]), any card naming an app
+//!   computer use excludes, and any card in a run where the person already declined something
+//!   ([declined_earlier_in_run]) always need a tap.
 //! - The answer is a single-use `accept` or `decline` of that one request. It never creates a
 //!   standing grant, an "always allow", or an accept-for-session.
 
 use crate::connectors::policy::{ExternalSendClassification, ExternalSendLabeler};
 use goat2_contracts::{
-    CHAT_APPROVAL_WINDOW_MS, ChatApprovalTargetBinding, InputSource, RequestKind, RequestOpened,
-    RequestOutcome,
+    CHAT_APPROVAL_WINDOW_MS, ChatApprovalTargetBinding, InputSource, LogEvent, RequestKind,
+    RequestOpened, RequestOrigin, RequestOutcome,
 };
 use goat2_host_api::{Reason, Refusal};
 use sha2::{Digest, Sha256};
@@ -39,6 +45,62 @@ pub const APPROVE_WORDS: [&str; 9] = [
 ];
 /// Words that decline the card (after [normalize]).
 pub const DENY_WORDS: [&str; 6] = ["no", "n", "deny", "reject", "거절", "취소"];
+
+/// Capability paths whose cards are answered only by a tap, in every runtime mode and on every
+/// thread kind: irreversible deletes and teardown, secrets, an agent's own ask, and changed or
+/// first-time SSH host keys and machine identities. Matched as a path (`storage.clean`), a
+/// direct tool name (`goat_storage_clean`, `mcp__goat__goat_storage_clean`) or a code-cell
+/// blocked path.
+pub const EXPLICIT_CARD_PATHS: [&str; 9] = [
+    "project.delete",
+    "storage.clean",
+    "machine.decommission",
+    "handoff.create",
+    "request.ask",
+    "ssh.host_add",
+    "machine.trust",
+    "host_key_changed",
+    "hostkeychanged",
+];
+
+/// Whether `token` names an [EXPLICIT_CARD_PATHS] entry in any of its spellings.
+fn names_explicit_card_path(token: &str) -> bool {
+    let lower = token.to_ascii_lowercase();
+    let tool = lower.rsplit("__").next().unwrap_or(&lower);
+    let dotted = tool.strip_prefix("goat_").unwrap_or(tool).replace('_', ".");
+    EXPLICIT_CARD_PATHS
+        .iter()
+        .any(|path| lower == *path || tool == *path || dotted == path.replace('_', "."))
+}
+
+/// Whether the person declined any request earlier in `request`'s run (read from the thread's
+/// log). Once they said no in a run, every later card of that run needs a tap, whatever its title,
+/// so an agent cannot re-ask under new words and collect a typed "yes".
+pub fn declined_earlier_in_run<'a>(
+    events: impl IntoIterator<Item = &'a LogEvent>,
+    request: &RequestOpened,
+) -> bool {
+    let Some(run) = request.run_id.as_ref() else {
+        return false;
+    };
+    let mut in_run = std::collections::HashSet::new();
+    for event in events {
+        match event {
+            LogEvent::RequestOpened(opened) if opened.run_id.as_ref() == Some(run) => {
+                in_run.insert(opened.request_id.clone());
+            }
+            LogEvent::RequestResolved(resolved)
+                if resolved.outcome == RequestOutcome::Decline
+                    && resolved.request_id != request.request_id
+                    && in_run.contains(&resolved.request_id) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
 
 /// Trim, strip trailing "." and "!", lowercase.
 pub fn normalize(text: &str) -> String {
@@ -171,6 +233,11 @@ pub fn ineligible_reason(
     if request.kind != RequestKind::Approval {
         return Some("only an approval can be answered from chat");
     }
+    // A pending approval the engine (or the host for the engine's run) opened. An agent's own
+    // ask (`request.ask`) and any origin this build does not know need a tap.
+    if !matches!(&request.origin, None | Some(RequestOrigin::Engine)) {
+        return Some("an agent's own ask needs a tap");
+    }
     // Phone authentication waits are `handoff` requests, excluded above.
     if request.computer_use_app.is_some() {
         return Some("computer use grants need a tap");
@@ -186,6 +253,12 @@ pub fn ineligible_reason(
     for token in request_tokens(request) {
         if crate::control::settings::is_person_only(&token) {
             return Some("a person-only setting needs a tap");
+        }
+        if names_explicit_card_path(&token) {
+            return Some("this action always needs a tap");
+        }
+        if goat2_host_cua::approvals::is_excluded(&token) {
+            return Some("an app computer use excludes needs a tap");
         }
         let lower = token.to_ascii_lowercase();
         if lower.contains("connector.install")
@@ -415,3 +488,7 @@ pub fn authorize(
 #[cfg(test)]
 #[path = "chat_approval_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "chat_approval_boundary_tests.rs"]
+mod boundary_tests;

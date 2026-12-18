@@ -187,3 +187,41 @@ second card while the first card's receipt was still unspent. Fixed:
   (`approval_scope_tests.rs:779`); restored afterwards.
 - `cargo clippy --all-targets -- -D warnings` on the six touched crates found three lane lints (a test builder's
   argument count, the dispatch helper's axum error type, a constant assertion); fixed in the same commit.
+
+## v2 follow-up: general threads and explicit-card boundaries (GOAT2GOAT alignment)
+
+Owner requirement relayed by the lane coordinator, on top of `4a6a73a062` (no rebase), aligned with the full-access
+operational approval boundaries in PR #6413 (read from `origin/pull/6413`, its devlog and
+`goat2-host-ports::grants::declined_in_run`). Followed as one plan, audit, build, check, done cycle (`$cxc-loop` is
+now installed on this VM; single-cycle work, so no roadmap cycle).
+
+Audit (read from code at `4a6a73a062`):
+
+- General threads already reached the same path: the composer (`ThreadColumn.tsx`) serves every thread kind and the host
+  check never reads the thread kind; the host tests already ran on a `ThreadKind::User` thread with no bot.
+- `request.ask` with `kind: approval` opened a plain `approval` (origin `agent`) that chat could answer. Fixed.
+- `project.delete`, `storage.clean` and `machine.decommission` cards name their path in the card context; code-cell
+  cards name it in `codeCellApproval.blockedPath`. Computer use cards carry `computerUseApp`; phone waits are
+  `handoff`; `handoff.create` secrets are `secret`; a changed SSH host key fails closed before any card.
+
+Changes (`goat2-host-ports/src/core/chat_approval.rs`; host-core only passes the run check in):
+
+- Only engine approvals (origin `engine` or absent) are answerable; an agent's own ask and unknown origins need a tap.
+- `EXPLICIT_CARD_PATHS`: `project.delete`, `storage.clean`, `machine.decommission`, `handoff.create`, `request.ask`,
+  `ssh.host_add`, `machine.trust` and the changed-host-key marker, matched as a path, a direct tool name
+  (`goat_storage_clean`, `mcp__goat__goat_storage_clean`) or a code-cell blocked path. `machine.trust` ("Trust changed
+  machine identity?") is included as the machine-identity counterpart of a changed key.
+- Any card naming an app computer use excludes (`goat2_host_cua::approvals::is_excluded`).
+- `declined_earlier_in_run`: once the person declined any request in a run, every later card of that run needs a tap,
+  whatever its title (stricter than a title match, so re-asking under new words cannot collect a typed "yes"). The
+  actor reads the thread log for it; an unreadable log also leaves the card for a tap.
+
+Tests: `chat_approval_boundary_tests.rs` (general-thread engine approval answered; deletes and teardown; secrets and
+`request.ask`; excluded apps and changed keys; same-run Decline; agent, system, child report, other thread, code cell
+and non-owner session refused) and three host tests through the real command path (general thread answers in its run,
+after a Decline in the run the next card needs a tap while another run's card is answered, `request.ask` needs a tap).
+Red-first: M9 origin allowlist off, M10 explicit paths off, M11 excluded apps off, M12 same-run scan off (ports) and
+M13 the actor's same-run wiring off (host) each turned their tests red; files restored. The general-thread tests are
+guards: that path already worked at `4a6a73a062`.
+
+Ratchets after the change: `host-core-src-lines` 91,408 / 91,495, `rust-file-lines-over-1000` 134 / 134.
