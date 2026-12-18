@@ -125,6 +125,8 @@
   "fleetUpdates.dialog.updating": "Mise à jour…",
   "fleetUpdates.dialog.waitingOne": "1 mise à jour attend, car des threads travaillent sur sa machine.",
   "fleetUpdates.dialog.waitingOther": "{count} mises à jour attendent, car des threads travaillent sur leurs machines.",
+  "fleetUpdates.fleet.hubOffline": "Hub hors ligne",
+  "fleetUpdates.fleet.hubUpdate": "Mettre le Hub à jour",
   "fleetUpdates.machine.hostTooOld": "{machine} utilise une ancienne version de GOAT 2 qui ne peut pas signaler ses mises à jour ici. Mettez à jour GOAT 2 directement sur {machine}, puis vérifiez à nouveau.",
   "fleetUpdates.machine.hubTooOld": "{machine}, le Hub de cette flotte, utilise une ancienne version de GOAT 2 qui ne peut pas partager les mises à jour de la flotte. Seule cette machine est affichée ; mettez à jour GOAT 2 sur {machine} pour voir le reste.",
   "fleetUpdates.machine.hubUnreachable": "Cette machine voit le reste de la flotte via {machine}, son Hub, injoignable pour le moment. Seule cette machine est affichée ; vérifiez à nouveau.",

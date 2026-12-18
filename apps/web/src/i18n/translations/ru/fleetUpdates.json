@@ -125,6 +125,8 @@
   "fleetUpdates.dialog.updating": "Обновление…",
   "fleetUpdates.dialog.waitingOne": "1 обновление ждёт, потому что на его машине работают потоки.",
   "fleetUpdates.dialog.waitingOther": "Обновлений в ожидании: {count}, потому что на их машинах работают потоки.",
+  "fleetUpdates.fleet.hubOffline": "Хаб недоступен",
+  "fleetUpdates.fleet.hubUpdate": "Обновить хаб",
   "fleetUpdates.machine.hostTooOld": "На {machine} старая версия GOAT 2, которая не может сообщить сюда о своих обновлениях. Обновите GOAT 2 прямо на {machine}, затем проверьте снова.",
   "fleetUpdates.machine.hubTooOld": "На {machine}, хабе этого парка, старая версия GOAT 2, которая не может поделиться обновлениями парка. Показана только эта машина; обновите GOAT 2 на {machine}, чтобы увидеть остальные.",
   "fleetUpdates.machine.hubUnreachable": "Эта машина видит остальные машины через {machine}, свой хаб, но до него сейчас не достучаться. Показана только эта машина; проверьте снова.",

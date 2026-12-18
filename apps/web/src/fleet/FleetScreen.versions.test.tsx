@@ -120,5 +120,46 @@ describe("Fleet table versions", () => {
     expect(row("dev-mini")?.querySelector("[data-fleet-version]")?.textContent).toBe("GOAT 0.1.19");
     expect(row("dev-mini")?.querySelector("[data-fleet-providers]")?.textContent).toBe("—");
   });
+
+  it.each([
+    {
+      reason: "hub_unreachable",
+      summary: "through mbp-hub, its Hub, which cannot be reached right now",
+      rowStatus: "Hub offline",
+      diagnostic: "The Hub mbp-hub cannot be reached: offline",
+    },
+    {
+      reason: "hub_too_old",
+      summary: "update GOAT 2 on mbp-hub to see the rest",
+      rowStatus: "Update Hub",
+      diagnostic: "Update GOAT 2 on the Hub mbp-hub to see this fleet.",
+    },
+  ])("shows a Child's $reason on Fleet and this machine's row", ({ reason, summary, rowStatus, diagnostic }) => {
+    const check = parseFleetUpdateCheckResult({
+      ...wire,
+      errors: [{ host: "goat2-pen-mbp-hub", reason, error: diagnostic }],
+    });
+    const { container, row } = mount(check);
+
+    const notice = container.querySelector(`[data-fleet-hub-notice="${reason}"]`);
+    expect(notice?.textContent).toContain(summary);
+    expect(notice?.textContent).toContain("Check again");
+    expect(notice?.querySelector("details")).not.toBeNull();
+    expect(notice?.querySelector("[data-fleet-hub-diagnostic]")?.textContent).toBe(diagnostic);
+
+    expect(row("dev-local")?.querySelector(`[data-fleet-hub-status="${reason}"]`)?.textContent).toBe(rowStatus);
+    expect(row("dev-mini")?.querySelector("[data-fleet-hub-status]")).toBeNull();
+    expect(row("dev-cc")?.querySelector("[data-fleet-hub-status]")).toBeNull();
+  });
+
+  it("stays silent for update errors unrelated to the Child's Hub", () => {
+    const check = parseFleetUpdateCheckResult({
+      ...wire,
+      errors: [{ host: "goat2-pen-build-mini", reason: "unreachable", error: "offline" }],
+    });
+    const { container, row } = mount(check);
+    expect(container.querySelector("[data-fleet-hub-notice]")).toBeNull();
+    expect(row("dev-local")?.querySelector("[data-fleet-hub-status]")).toBeNull();
+  });
 });
 

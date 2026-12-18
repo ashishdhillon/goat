@@ -8,6 +8,7 @@ import type {
   FleetUpdateApplyTarget,
   FleetUpdateCheckResult,
 } from "../host/fleetUpdateRpc.ts";
+import { isFleetHubErrorReason } from "../fleet/fleetHubStatus.ts";
 
 export type FleetUpdateTab = "app_and_servers" | "runtimes";
 
@@ -356,12 +357,9 @@ export function fleetMachineName(check: FleetUpdateCheckResult, host: string): s
  * first, then an OpenCodex Home before the rest of the fleet, which is the order updates run in.
  * A machine that could not be checked gets a section too, so its status shows once.
  */
-/** Reasons a Child gives when the Hub it reads the fleet through could not answer (goat2-contracts FleetHostErrorReason). */
-const HUB_REASONS: ReadonlySet<string> = new Set(["hub_unreachable", "hub_too_old"]);
-
 /** What a machine's Retry checks again: the whole fleet for a Hub notice (the Hub answers for every other machine). */
 export function retryScope(check: FleetUpdateCheckResult | null, host: string): { readonly hosts?: ReadonlyArray<string> } {
-  const hub = (check?.errors ?? []).some((entry) => entry.host === host && HUB_REASONS.has(entry.reason ?? ""));
+  const hub = (check?.errors ?? []).some((entry) => entry.host === host && isFleetHubErrorReason(entry.reason));
   return hub ? {} : { hosts: [host] };
 }
 
@@ -410,7 +408,7 @@ export function groupRuntimeItemsByMachine(
       items,
       offline: timedOut.has(host),
       status: statuses.length > 0 ? statuses.join(" ") : null,
-      ...(errors.length > 0 && errors.every((entry) => HUB_REASONS.has(entry.reason ?? "")) ? { hubNotice: true } : {}),
+      ...(errors.length > 0 && errors.every((entry) => isFleetHubErrorReason(entry.reason)) ? { hubNotice: true } : {}),
       serverUpdate: server
         ? { currentVersion: server.currentVersion ?? null, targetVersion: server.targetVersion ?? "" }
         : null,

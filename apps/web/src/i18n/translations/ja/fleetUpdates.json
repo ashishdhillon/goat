@@ -125,6 +125,8 @@
   "fleetUpdates.dialog.updating": "更新中…",
   "fleetUpdates.dialog.waitingOne": "マシンでスレッドが作業中のため、1 件の更新が待機しています。",
   "fleetUpdates.dialog.waitingOther": "マシンでスレッドが作業中のため、{count} 件の更新が待機しています。",
+  "fleetUpdates.fleet.hubOffline": "ハブはオフラインです",
+  "fleetUpdates.fleet.hubUpdate": "ハブを更新",
   "fleetUpdates.machine.hostTooOld": "{machine} の GOAT 2 は古く、更新情報をここに報告できません。{machine} で GOAT 2 を直接更新してから、もう一度確認してください。",
   "fleetUpdates.machine.hubTooOld": "このフリートのハブ {machine} の GOAT 2 は古く、フリートの更新情報を共有できません。このマシンのみ表示しています。他のマシンを見るには {machine} の GOAT 2 を更新してください。",
   "fleetUpdates.machine.hubUnreachable": "このマシンはハブの {machine} を通じてフリートの他のマシンを確認しますが、現在ハブに接続できません。このマシンのみ表示しています。もう一度確認してください。",

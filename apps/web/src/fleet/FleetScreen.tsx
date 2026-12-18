@@ -23,6 +23,8 @@ import {
 import { createGoat2FleetAdapter, fleetMachineState, type Goat2FleetView } from "./fleetAdapter";
 import { FleetAnalysis } from "./FleetAnalysis";
 import { FleetGraphCard } from "./FleetGraphCard";
+import { FleetHubStatusNotice } from "./FleetHubStatusNotice.tsx";
+import { fleetHubStatus } from "./fleetHubStatus.ts";
 import {
   countHostControlModes,
   pruneReconciledOverrides,
@@ -36,6 +38,7 @@ import { FleetLoadingSkeleton, FleetOfflineCard, FleetUnavailableCard } from "./
 import { FleetSummaryStrip } from "./FleetSummaryStrip";
 import { formatFleetErrorMessage } from "./fleetErrorFormat";
 import { fleetMachineVersions } from "./fleetVersions";
+import { fleetMachineName } from "../updates/updateEverything.logic.ts";
 import "../motion/microMotion.css";
 
 export type FleetTab = "table" | "devices" | "routing" | "analysis";
@@ -316,6 +319,8 @@ export function FleetScreen(props: FleetScreenProps) {
   const cards = props.cards ?? hostCards;
   const sharedCheck = useSharedFleetUpdateCheck(props.updateCheck === undefined);
   const updateCheck = props.updateCheck === undefined ? sharedCheck : props.updateCheck;
+  const hubStatus = fleetHubStatus(updateCheck);
+  const hubName = hubStatus !== null && updateCheck !== null ? fleetMachineName(updateCheck, hubStatus.host) : null;
   const versions =
     view === null
       ? null
@@ -610,6 +615,7 @@ export function FleetScreen(props: FleetScreenProps) {
             />
             {raftBanner}
             {props.alerts}
+            {hubStatus !== null && updateCheck !== null ? <FleetHubStatusNotice check={updateCheck} status={hubStatus} /> : null}
             <FleetGraphCard
               view={visibleView ?? view}
               live={live}
@@ -644,6 +650,8 @@ export function FleetScreen(props: FleetScreenProps) {
               view={view}
               live={live}
               versions={versions}
+              hubStatus={hubStatus}
+              hubName={hubName}
               selected={props.selectedMachineId}
               hostControls={hostControls}
               statusNotice={statusNotice}
