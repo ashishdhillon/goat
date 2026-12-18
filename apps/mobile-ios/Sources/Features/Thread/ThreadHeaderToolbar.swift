@@ -1,0 +1,145 @@
+import SwiftUI
+
+/// How the thread header lays out on this device: the iPad's split view and Terminal menu, or the phone's
+/// one-tap Terminal. Tests and headless renders set it; the screen otherwise derives it from the device.
+private struct ThreadHeaderLayoutKey: EnvironmentKey {
+    static let defaultValue: ThreadHeaderLayout? = nil
+}
+
+public extension EnvironmentValues {
+    var threadHeaderLayout: ThreadHeaderLayout? {
+        get { self[ThreadHeaderLayoutKey.self] }
+        set { self[ThreadHeaderLayoutKey.self] = newValue }
+    }
+}
+
+/// The thread screen's nav-bar items as system toolbar items (RN `unstable_headerRightItems`,
+/// `ThreadGitControls.tsx:347-519`, `ThreadHeader.tsx:112-134`). On iOS 26 they take the system glass; Git,
+/// Files and Terminal share one background and Thread actions sits apart, as RN's `sharesBackground` does.
+struct ThreadHeaderToolbar: ToolbarContent {
+    let items: [ThreadHeaderItem]
+    let gitEntries: [ThreadMenuEntry]
+    let terminalEntries: [ThreadMenuEntry]
+    let threadActionEntries: [ThreadMenuEntry]
+    let onAction: (ThreadChromeAction) -> Void
+
+    private var sharedItems: [ThreadHeaderItem] {
+        items.filter { $0 != .threadActions }
+    }
+
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            ForEach(sharedItems) { item in
+                itemView(item)
+            }
+        }
+        if items.contains(.threadActions) {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    ThreadMenuEntriesView(title: "Thread actions", entries: threadActionEntries, onAction: onAction)
+                } label: {
+                    Label("Thread actions", systemImage: "ellipsis")
+                }
+                .accessibilityLabel("Thread actions")
+                .accessibilityIdentifier("thread-actions")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func itemView(_ item: ThreadHeaderItem) -> some View {
+        switch item {
+        case .git:
+            Menu {
+                ThreadMenuEntriesView(title: "Git", entries: gitEntries, onAction: onAction)
+            } label: {
+                Label("Git", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
+            }
+            .accessibilityLabel("Git actions")
+            .accessibilityIdentifier(item.id)
+        case .files(let disabled):
+            Button {
+                onAction(.openFiles)
+            } label: {
+                Label("Files", systemImage: "folder")
+            }
+            .disabled(disabled)
+            .accessibilityLabel("Open files")
+            .accessibilityIdentifier(item.id)
+        case .terminalButton(let liveCount, let disabled):
+            Button {
+                onAction(.openTerminal(terminalID: nil))
+            } label: {
+                Label("Terminal", systemImage: ThreadHeaderLogic.terminalSymbol(liveCount: liveCount))
+            }
+            .disabled(disabled)
+            .accessibilityLabel(ThreadHeaderLogic.terminalButtonLabel(liveCount: liveCount))
+            .accessibilityIdentifier(item.id)
+        case .terminalMenu(let disabled):
+            Menu {
+                ThreadMenuEntriesView(title: "Terminal", entries: terminalEntries, onAction: onAction)
+            } label: {
+                Label("Terminal", systemImage: "terminal")
+            }
+            .disabled(disabled)
+            .accessibilityLabel("Open terminal")
+            .accessibilityIdentifier(item.id)
+        case .threadActions:
+            EmptyView()
+        }
+    }
+}
+
+/// A header menu's rows: title, the quiet description line iOS menus show under it, and the SF Symbol.
+struct ThreadMenuEntriesView: View {
+    let title: String
+    let entries: [ThreadMenuEntry]
+    let onAction: (ThreadChromeAction) -> Void
+
+    var body: some View {
+        Section(title) {
+            ForEach(entries) { entry in
+                row(entry)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func row(_ entry: ThreadMenuEntry) -> some View {
+        if let children = entry.children {
+            Menu {
+                ForEach(children) { child in
+                    button(child)
+                }
+            } label: {
+                rowLabel(entry)
+            }
+            .disabled(entry.disabled)
+        } else {
+            button(entry)
+        }
+    }
+
+    private func button(_ entry: ThreadMenuEntry) -> some View {
+        Button(role: entry.destructive ? .destructive : nil) {
+            onAction(entry.action)
+        } label: {
+            rowLabel(entry)
+        }
+        .disabled(entry.disabled)
+    }
+
+    /// iOS menus read the first `Text` as the row title and the second as its description line.
+    private func rowLabel(_ entry: ThreadMenuEntry) -> some View {
+        Label {
+            Text(entry.title)
+            if let subtitle = entry.subtitle {
+                Text(subtitle)
+            }
+        } icon: {
+            if let symbol = entry.symbol {
+                Image(systemName: symbol)
+            }
+        }
+    }
+}

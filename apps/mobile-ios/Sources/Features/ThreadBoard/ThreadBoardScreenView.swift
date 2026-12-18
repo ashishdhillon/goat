@@ -57,7 +57,7 @@ public struct ThreadBoardScreenView: View {
     private var boardHeader: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(viewModel.snapshot?.title ?? "Thread Board")
+                Text("Board")
                     .font(GoatTokens.Typography.headerTitle)
                     .foregroundStyle(palette.foreground.color)
                     .lineLimit(1)
@@ -89,17 +89,6 @@ public struct ThreadBoardScreenView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-
-            Button {
-                Task { await viewModel.load() }
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(palette.icon.color)
-                    .goatMinTouchTarget()
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Refresh board")
 
             if let onClose {
                 Button(action: onClose) {
