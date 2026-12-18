@@ -100,6 +100,18 @@ untouched: `Unshipped::WebhookSchedule` (W1-A), `CheckpointFork`, `CheckpointMer
   (`SessionSkills.goat_skills_dir`, `allows_listed`), whatever its frontmatter name says. The P2 (the walk
   still stopped at 1024 hops and then allowed every skill) is fixed in the same commit: the visited set alone
   bounds the walk.
+- Round 4 on `aa5d020276` (after merging `origin/goat2` `9eb862cf8a` as `412da286af`): FAIL, 2 P1. `BotTools::narrowed`
+  still compared skill names literally, so `Only([goat:report])` -> `Except([report])` (and a sender denied a
+  global its recipient may load) was not narrowing: no tools approval on a cross-thread send and no stop of
+  running work. A live capability update rebuilt the mask from settings alone and announced a built-in the bot's
+  skills deny (`screen-code` on the first turn, and with browser or computer use). Fixed in `60c07e0305`: skills
+  narrow by identity (each listed name stands for the workspace skill of that name and the GOAT global of it; MCP
+  servers keep exact names; the Web Tools card mirrors it), and the live mask and each delta section keep to the
+  session's scope.
+- Round 5 on `60c07e0305`: FAIL, 1 P1. A folder in another skills root that links to a GOAT global skill (one
+  physical file) was checked under its own frontmatter name, on the host's `$` injection and in Codex. Fixed by
+  `goat2_engine_api::goat_skill_folder`: a `SKILL.md` that is, as written or once links resolve,
+  `<data>/skills/<folder>/SKILL.md` is the GOAT skill `goat:<folder>` on both paths.
 
 ## Scope note
 All four unlocks are general-thread features: `freshSession` on any scheduled task, `reportDelivery: "inbox"` on
@@ -136,6 +148,18 @@ Red on the baseline, green on the branch (`RUST_TEST_THREADS=4`):
   (`Except([report])` left the GOAT skill on), green; `goat2-host-core`
   `a_thread_more_than_1024_hops_below_a_bot_still_belongs_to_it` red with the 1024-hop bound (owner `None`),
   green (23 s: it creates 1030 threads).
+- Round-4 fixes: `goat2-contracts` `bot_skills_narrow_across_both_spellings_of_a_goat_skill` and `apps/web`
+  `ToolsCard.test.tsx` "narrows: GOAT skill spellings" red with the literal rule, green (`src/settings/bot/` 59/59);
+  `goat2-host-skills` `a_capability_update_keeps_to_the_sessions_skill_limits` red without the scope, green. The
+  host-core call site (`begin_run_helpers.rs` `live_capability_update`) has no host-level test of its own.
+- Round-5 fix: `goat2-host-skills` `a_link_to_a_goat_skill_is_limited_as_that_goat_skill` (a `~/.codex/skills` link to a
+  GOAT skill, with a separate skill as control) and the linked case in `goat2-engine-codex`
+  `a_goat_global_skill_is_limited_by_its_goat_name_not_the_name_codex_lists`, both red without link resolution;
+  green (host-skills 94/94).
+- Ratchets on the merged head: every ceiling passes; `host-core-src-lines` is below `origin/goat2` `9eb862cf8a`, which
+  itself measures 91506 against its 91495 ceiling. `pnpm check:ratchets` stops at `check-perf-guards` on three
+  sites this branch does not touch (`goat2-client-cache` `sibling_store.rs`, `apps/mobile` `projectChipIconStore.ts`,
+  a stale `client-runtime` `shellProjection.ts` entry); catalog codegen, feature index and unwired seams pass.
 - Crate and integration suite results: see the PR body.
 - NOT RUN: `cargo test --workspace` (release-cut gate), Windows, opt-in CI (labels attached by Fleet Hub).
 

@@ -359,6 +359,22 @@ mod tests {
         // A workspace skill named `report` is not the GOAT one.
         let off = not_allowed(&scoped(SkillScope::Only(set("goat:report"))), &enabled);
         assert_eq!(off, ["/w/report/SKILL.md"]);
+        // B-14 round 5: listed through a link elsewhere, it is still the GOAT skill.
+        #[cfg(unix)]
+        {
+            let alias = tmp.join("home").join("shortcut");
+            std::fs::create_dir_all(alias.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(goat.join("report"), &alias).unwrap();
+            std::fs::write(&goat_path, "---\nname: daily\n---\n").unwrap();
+            let linked = alias.join("SKILL.md").to_string_lossy().into_owned();
+            let listed = [("daily".to_owned(), linked.clone())];
+            for name in ["report", "goat:report"] {
+                let off = not_allowed(&scoped(SkillScope::Except(set(name))), &listed);
+                assert_eq!(off, [linked.clone()], "{name}");
+            }
+            let off = not_allowed(&scoped(SkillScope::Only(set("goat:report"))), &listed);
+            assert!(off.is_empty(), "{off:?}");
+        }
         // Without the GOAT folder known, Codex's own name decides (the old rule).
         let plain = SessionSkills {
             skill_scope: SkillScope::Except(set("goat:report")),

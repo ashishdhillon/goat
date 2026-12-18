@@ -943,3 +943,48 @@ fn a_skill_scope_treats_both_spellings_of_a_goat_skill_as_one_skill() {
         }
     }
 }
+
+/// B-14 review round 5: a skill folder in another root that links to a GOAT global skill is that
+/// GOAT skill, whatever its folder or frontmatter name: a scope that keeps `goat:report` out keeps
+/// `$shortcut` out too. A separate skill of its own stays allowed (control).
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_goat_skill_is_limited_as_that_goat_skill() {
+    use goat2_engine_api::SkillScope;
+    let tmp = tempfile::tempdir().unwrap();
+    let data_dir = tmp.path().join("data");
+    let home = tmp.path().join("home");
+    let skills = GlobalSkills::for_data_dir(&data_dir);
+    write_skill(
+        skills.dir(),
+        "report",
+        "---\nname: daily\ndescription: x\n---\nREPORT_BODY\n",
+    );
+    let codex = home.join(".codex/skills");
+    std::fs::create_dir_all(&codex).unwrap();
+    std::os::unix::fs::symlink(skills.dir().join("report"), codex.join("shortcut")).unwrap();
+    write_skill(
+        &codex,
+        "plain",
+        "---\nname: plain\ndescription: x\n---\nPLAIN_BODY\n",
+    );
+    let search_roots = discover_skill_roots(&data_dir, None, Some(&home), true);
+    let read = |scope: &SkillScope, mention: &str| {
+        let ctx = TurnSkillContext {
+            search_roots: &search_roots,
+            skill_scope: Some(scope),
+            ..Default::default()
+        };
+        skills.prepare_turn_text(&format!("{mention} now"), &ctx, |_| false)
+    };
+    let set = |n: &str| [n.to_owned()].into_iter().collect();
+    for denied in ["goat:report", "report"] {
+        let text = read(&SkillScope::Except(set(denied)), "$shortcut");
+        assert!(!text.contains("REPORT_BODY"), "{denied}: {text}");
+        assert!(read(&SkillScope::Except(set(denied)), "$plain").contains("PLAIN_BODY"));
+    }
+    // The frontmatter name is not the GOAT skill's identity either way.
+    assert!(!read(&SkillScope::Only(set("daily")), "$shortcut").contains("REPORT_BODY"));
+    assert!(read(&SkillScope::Only(set("goat:report")), "$shortcut").contains("REPORT_BODY"));
+    assert!(read(&SkillScope::All, "$shortcut").contains("REPORT_BODY"));
+}

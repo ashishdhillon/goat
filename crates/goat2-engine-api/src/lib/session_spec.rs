@@ -372,7 +372,8 @@ impl SessionSkills {
     /// skill in [Self::goat_skills_dir] is checked as the GOAT skill it is (`<folder>` and
     /// `goat:<folder>` are one skill), as the host checks a `$` mention of it (B-14).
     pub fn allows_listed(&self, name: &str, path: &std::path::Path) -> bool {
-        match self.goat_folder_of(path) {
+        let goat_root = self.goat_skills_dir.as_deref();
+        match goat_root.and_then(|root| goat_skill_folder(root, path)) {
             Some(folder) => {
                 let goat = format!("{}{folder}", goat2_contracts::GOAT_SKILL_NAME_PREFIX);
                 self.skill_scope
@@ -381,24 +382,29 @@ impl SessionSkills {
             None => self.skill_scope.allows(name),
         }
     }
+}
 
-    /// `<folder>` when `path` is `<goat_skills_dir>/<folder>/SKILL.md` (paths compared as given and
-    /// canonicalized, since a driver may report either).
-    fn goat_folder_of(&self, path: &std::path::Path) -> Option<String> {
-        let root = self.goat_skills_dir.as_deref()?;
-        let dir = path.parent()?;
-        let parent = dir.parent()?;
-        let same = parent == root
-            || matches!(
-                (std::fs::canonicalize(parent), std::fs::canonicalize(root)),
-                (Ok(a), Ok(b)) if a == b
-            );
-        if !same {
-            return None;
-        }
+/// `<folder>` when `skill_md` is the `SKILL.md` of the GOAT global skill `<goat_root>/<folder>`, as
+/// written or once every link is resolved: a skill folder or `SKILL.md` elsewhere that links to a
+/// GOAT skill is that GOAT skill, so a scope that keeps it out holds under any alias (B-14).
+pub fn goat_skill_folder(
+    goat_root: &std::path::Path,
+    skill_md: &std::path::Path,
+) -> Option<String> {
+    let folder_in = |md: &std::path::Path, root: &std::path::Path| {
+        let dir = md.parent()?;
+        (dir.parent() == Some(root)).then_some(())?;
         dir.file_name()?.to_str().map(str::to_owned)
+    };
+    if let Some(folder) = folder_in(skill_md, goat_root) {
+        return Some(folder);
     }
+    let md = std::fs::canonicalize(skill_md).ok()?;
+    let root = std::fs::canonicalize(goat_root).ok()?;
+    folder_in(&md, &root)
+}
 
+impl SessionSkills {
     /// Drops the built-in skills [Self::skill_scope] does not allow, so the host never hands the
     /// engine one (B-14).
     pub fn keep_to_scope(&mut self) {
