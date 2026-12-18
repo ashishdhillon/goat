@@ -11,6 +11,7 @@ mod admission;
 mod dispatch;
 mod effects;
 mod membership;
+mod outbound_alerts;
 mod runtime;
 mod store_service;
 
@@ -46,6 +47,7 @@ pub use membership::{
     RemoteBoardMembershipOperation, RemoteBoardPolicyEvidence, evaluate_board_join_policy,
     lock_membership,
 };
+pub use outbound_alerts::OutboundBoardAlerts;
 pub use runtime::HostBoardRuntime;
 pub use store_service::{BoardEffects, StoreBoardService};
 

@@ -336,13 +336,15 @@ fn cache_shell_handle_contains_panics_and_validates_config() {
     assert!(matches!(err, CacheShellError::Internal { .. }));
     assert!(!err.to_string().contains(SENTINEL));
 
-    assert_eq!(CONVERSATION_SCHEMA_VERSION, 1);
+    assert_eq!(CONVERSATION_SCHEMA_VERSION, 2);
     assert!(matches!(
         CacheShellHandle::new(String::new(), default_cache_shell_config()),
         Err(CacheShellError::InvalidInput { .. })
     ));
-    let mut bad = CacheShellConfig::default();
-    bad.max_readers = 0;
+    let bad = CacheShellConfig {
+        max_readers: 0,
+        ..Default::default()
+    };
     assert!(matches!(
         CacheShellHandle::new("/tmp/shell-store.sqlite".into(), bad),
         Err(CacheShellError::InvalidConfig { .. })

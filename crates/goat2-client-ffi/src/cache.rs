@@ -130,7 +130,7 @@ impl ConversationCache {
 
     /// The open cache for work stamped with `generation`, opening it when the app is out of the background. Refused
     /// optional work never opens the file.
-    fn cache_for(
+    pub(crate) fn cache_for(
         &self,
         generation: u64,
         admitted_while_resigning: bool,
@@ -209,6 +209,39 @@ impl ConversationCache {
                 )
             }
         }
+    }
+    pub(crate) fn commit(
+        &self,
+        generation: u64,
+        kind: CacheWriteClass,
+        op: CacheWrite,
+    ) -> Result<CacheWriteReceipt, ConversationCacheError> {
+        let cache = self.cache_for(generation, kind == CacheWriteClass::Essential)?;
+        let receipt = cache.write(generation, kind.into(), op)?;
+        Ok(CacheWriteReceipt {
+            generation: receipt.generation,
+            tx_micros: receipt.tx_micros,
+        })
+    }
+
+    /// Crate-internal coordinated quiesce with explicit bounded deadline (`M1-INT` dual-SQLite
+    /// `0xdead10cc` fanout). Marks the driver backgrounded under lock, then closes connections
+    /// within `deadline_ms.min(MAX_DRAIN_BUDGET_MS)` without holding the facade mutex.
+    pub(crate) fn quiesce_with_deadline(&self, deadline_ms: u64) -> CacheQuiesceReport {
+        let clamped = deadline_ms.min(MAX_DRAIN_BUDGET_MS);
+        let (cache, generation) = {
+            let mut state = lock(&self.state);
+            if state.closed {
+                return CacheQuiesceReport::untouched(
+                    CacheQuiesceOutcome::NothingOpen,
+                    state.driver.generation,
+                    CachePhase::Closed,
+                );
+            }
+            state.driver.background();
+            (state.cache.clone(), state.driver.generation)
+        };
+        self.quiesce(cache, generation, clamped)
     }
 }
 
@@ -351,12 +384,7 @@ impl ConversationCache {
         kind: CacheWriteClass,
         op: CacheWriteOp,
     ) -> Result<CacheWriteReceipt, ConversationCacheError> {
-        let cache = self.cache_for(generation, kind == CacheWriteClass::Essential)?;
-        let receipt = cache.write(generation, kind.into(), op.into())?;
-        Ok(CacheWriteReceipt {
-            generation: receipt.generation,
-            tx_micros: receipt.tx_micros,
-        })
+        self.commit(generation, kind, op.into())
     }
 
     /// Commits every op in one transaction (at most 1024 ops, 256 deltas per append, 8 MiB of payload).
@@ -366,13 +394,8 @@ impl ConversationCache {
         kind: CacheWriteClass,
         ops: Vec<CacheWriteOp>,
     ) -> Result<CacheWriteReceipt, ConversationCacheError> {
-        let cache = self.cache_for(generation, kind == CacheWriteClass::Essential)?;
         let batch = CacheWrite::Batch(ops.into_iter().map(CacheWrite::from).collect());
-        let receipt = cache.write(generation, kind.into(), batch)?;
-        Ok(CacheWriteReceipt {
-            generation: receipt.generation,
-            tx_micros: receipt.tx_micros,
-        })
+        self.commit(generation, kind, batch)
     }
 
     /// Baseline, deltas and cursor of one scope from one read transaction; `None` when the scope is not stored.
