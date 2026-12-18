@@ -16,8 +16,6 @@ pub enum Unshipped {
     CheckpointFork,
     /// `thread.merge_back` from a checkpoint source point.
     CheckpointMergeBack,
-    /// `attachment.send` to a thread other than the caller's.
-    CrossThreadAttachment,
     /// A `watch_*` feed this host does not provide.
     Feed,
 }
@@ -34,9 +32,6 @@ impl Unshipped {
             }
             Self::CheckpointFork => "checkpoint fork is not available yet",
             Self::CheckpointMergeBack => "checkpoint merge-back is not available yet",
-            Self::CrossThreadAttachment => {
-                "Attachments can be sent only to the calling thread; other threads are not available yet"
-            }
             Self::Feed => "this feed is not available yet",
         }
     }
