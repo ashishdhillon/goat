@@ -56,6 +56,7 @@ describe("fake publish and home widget handlers", () => {
   it("masks passcodes in the fake host request log", async () => {
     const host = new FakeHost(demoWorld(), { connect: "open" });
     host.enableArtifacts();
+    // discipline-allow: test-fixed-sleep yields one macrotask so the fake host finishes opening; no child process or deadline
     await new Promise((resolve) => setTimeout(resolve, 0));
     host.send({ type: "update_published_app_visibility", reqId: "r", clientRequestId: "c", snapshotId: "snap_missing", visibility: "passcode_protected", passcode: "fake-passcode" });
     expect(host.received).toHaveLength(1);

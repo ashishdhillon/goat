@@ -278,14 +278,15 @@ describe("account API", () => {
       h.api(`/v1/snapshots/${id}/visibility`, TOKEN_A, {
         method: "POST", body: JSON.stringify({ visibility: "anyone_with_link" }),
       }),
+      // discipline-allow: test-fixed-sleep upper bound proving the committed reply never waits on a mirror write that never settles; no child process
       new Promise<null>(resolve => setTimeout(() => resolve(null), 500)),
     ]);
     expect(response?.status).toBe(200);
+    // discipline-allow: test-fixed-sleep waits past the coordinator's fixed 100 ms mirror-attempt timeout so the next access retries the mirror; no child process
     await new Promise(resolve => setTimeout(resolve, 150));
     stalled = false;
     expect((await h.fetch(`/a/${id}`)).status).toBe(200);
-    await new Promise(resolve => setTimeout(resolve, 50));
-    expect(JSON.stringify([...h.kv.values.values()])).toContain("anyone_with_link");
+    await waitUntil(() => JSON.stringify([...h.kv.values.values()]).includes("anyone_with_link"));
   });
 
   it("repairs a newer mirror if an older stalled write completes late", async () => {
@@ -306,7 +307,7 @@ describe("account API", () => {
     expect((await h.api(`/v1/snapshots/${id}/visibility`, TOKEN_A, {
       method: "POST", body: JSON.stringify({ visibility: "anyone_with_link" }),
     })).status).toBe(200);
-    await new Promise(resolve => setTimeout(resolve, 150));
+    await waitUntil(() => release !== undefined);
     expect((await h.api(`/v1/snapshots/${id}/visibility`, TOKEN_A, {
       method: "POST", body: JSON.stringify({ visibility: "private_owner_only" }),
     })).status).toBe(200);
@@ -414,3 +415,13 @@ it("serializes competing accounts and fencing of an ID", async () => {
   expect((await upload(h, { id, token: loser })).status).toBe(404);
   expect((await upload(h, { id, token: winner })).status).toBe(409);
 });
+
+/** Polls a condition every few milliseconds, failing after a bounded wait (no fixed sleeps). */
+async function waitUntil(condition: () => boolean, timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error("condition not met in time");
+    // discipline-allow: test-fixed-sleep polling interval of a bounded wait on an observable condition; no child process
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+}
