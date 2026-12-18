@@ -93,6 +93,7 @@ import { registerGoat2RemoteLiveAccessMethods } from "./remoteLiveAccessMethods.
 import { registerGoat2ScheduledTaskMethods } from "./scheduledTasksMethods.ts";
 import { registerGoat2SlackChannelMethods } from "./slackChannelMethods.ts";
 import { registerGoat2UnifiedBotChannelMethods } from "./unifiedBotChannelMethods.ts";
+import { registerGoat2UnifiedBotApiMethods } from "./unifiedBotChannelMethods.ts";
 import { executionSettingsFromFrame, registerGoat2NotificationsMethods } from "./notificationsMethods.ts";
 import { registerGoat2Methods } from "./shellMethod.ts";
 import { subscribeGoat2ProviderUpdates } from "./providersConfig.ts";
@@ -961,6 +962,7 @@ export const goat2Methods: Record<
   registerGoat2ScheduledTaskMethods(),
   registerGoat2SlackChannelMethods(),
   registerGoat2UnifiedBotChannelMethods(),
+  registerGoat2UnifiedBotApiMethods(),
   registerGoat2NotificationsMethods(),
   registerGoat2RemoteLiveAccessMethods(),
 );

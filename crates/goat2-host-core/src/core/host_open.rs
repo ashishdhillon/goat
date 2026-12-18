@@ -570,6 +570,7 @@ impl Host {
                 skills,
                 acp_registry: OnceLock::new(),
                 search: OnceLock::new(),
+                bot_api: OnceLock::new(),
                 secrets: host_secrets::SecretsState::new(
                     client_tokens,
                     secret_reader,

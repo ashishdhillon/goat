@@ -10,6 +10,17 @@ impl Host {
         process_generation: u64,
         screen_capable: bool,
     ) -> String {
+        // B-08 boundary 3: a confined API thread's session gets a token no grant answers, so no
+        // GOAT tool call from it can reach the host (its driver also starts it without servers).
+        if self
+            .inner
+            .store
+            .card(id)
+            .is_some_and(|card| card.execution_fence.is_confined())
+        {
+            self.revoke_tokens(id);
+            return crate::util::new_token();
+        }
         let (provider_instance_id, driver_kind, code_mode_setting) = self
             .inner
             .store

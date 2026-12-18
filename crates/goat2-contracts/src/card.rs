@@ -1063,6 +1063,21 @@ pub struct ThreadCard {
     #[serde(default, skip_serializing_if = "is_false")]
     #[ts(as = "Option<bool>", optional)]
     pub pre_compaction_recommended: bool,
+    /// B-08: how far this thread's runs may reach ([crate::bot_api::ExecutionFence]). Durable,
+    /// written by the host with `thread.changed` when an external API call starts the thread, and
+    /// sticky: the fold never lowers it. Absent = none.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::bot_api::ExecutionFence::is_none"
+    )]
+    #[ts(optional, as = "Option<crate::bot_api::ExecutionFence>")]
+    pub execution_fence: crate::bot_api::ExecutionFence,
+    /// B-08: the external bot API call that started this thread, checked again at every API check
+    /// point ([crate::bot_api::BotApiOriginStamp]). Durable, written by the host only. Absent for
+    /// every other thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub bot_api_origin: Option<crate::bot_api::BotApiOriginStamp>,
 }
 
 /// `threads/<threadId>/card.json`: `{"v":1,"card":ThreadCard,"fold":Fold}`, replaced atomically. `v` is
