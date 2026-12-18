@@ -36,7 +36,8 @@ extension PreviewGoatCoreClient {
                 autocompleteItems: PreviewGoatCoreFixtures.sampleAutocompleteItems,
                 outboxEntries: outbox,
                 isStreamingActive: streamingActiveByThreadID[threadID] ?? false,
-                isMachineOffline: simulateOfflineForThreadIDsUnsafe.contains(threadID)
+                isMachineOffline: simulateOfflineForThreadIDsUnsafe.contains(threadID),
+                feed: PreviewGoatCoreFixtures.sampleThreadFeed(threadID: threadID, messages: messagesByThreadID[threadID] ?? [])
             )
         }
     }

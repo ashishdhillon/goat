@@ -78,6 +78,11 @@ private struct ThreadMessageFooterView: View {
                     Spacer(minLength: 0)
                 }
 
+                // RN user row reads time, then copy (`thread-feed/renderMessageEntry.tsx:527-583`).
+                if alignment == .trailing, hasTimestamp {
+                    timestamp(metaColor)
+                }
+
                 if hasCopyableText {
                     Button {
                         copyToClipboard(copyText)
@@ -93,12 +98,8 @@ private struct ThreadMessageFooterView: View {
                     .accessibilityLabel(didCopy ? "Copied message" : "Copy message")
                 }
 
-                if hasTimestamp {
-                    Text(timestampLabel)
-                        .font(ThreadRNFeedStyle.footerTimestampFont)
-                        .foregroundStyle(metaColor)
-                        .goatTabularDigits()
-                        .lineLimit(1)
+                if alignment == .leading, hasTimestamp {
+                    timestamp(metaColor)
                 }
 
                 if alignment == .leading {
@@ -115,6 +116,14 @@ private struct ThreadMessageFooterView: View {
                 }
             }
         }
+    }
+
+    private func timestamp(_ color: Color) -> some View {
+        Text(timestampLabel)
+            .font(ThreadRNFeedStyle.footerTimestampFont)
+            .foregroundStyle(color)
+            .goatTabularDigits()
+            .lineLimit(1)
     }
 
     private func copyToClipboard(_ value: String) {
@@ -157,133 +166,7 @@ public struct StreamingMessageTailView: View {
             } else if !fallbackText.isEmpty {
                 ThreadMarkdownRendererView(markdown: fallbackText)
             }
-            if isStreaming {
-                // Monochrome streaming indicator (PHIL-03 / §1.2: zero raw green dot) with pinned height
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(palette.foregroundMuted.color)
-                        .frame(width: 6, height: 6)
-                    Text("Streaming response")
-                        .font(GoatTokens.Typography.badge)
-                        .foregroundStyle(palette.foregroundMuted.color)
-                }
-                .frame(minHeight: 20, alignment: .leading)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Streaming response")
-            }
-        }
-    }
-}
-
-/// Single-layer collapsible tool-call card displaying monochrome status, tabular duration,
-/// arguments, and output (`PHIL-01`, `PHIL-02`, `PHIL-03`: danger reserved strictly for `.failed`).
-public struct ThreadToolCallCardView: View {
-    @Environment(\.goatPalette) private var palette
-    public let toolCall: ThreadToolCallCard
-    @State private var isExpanded: Bool = false
-
-    public init(toolCall: ThreadToolCallCard) {
-        self.toolCall = toolCall
-    }
-
-    public var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                isExpanded.toggle()
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: statusSymbol)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(statusColor)
-                    Text(toolCall.toolName)
-                        .font(GoatTokens.Typography.mono)
-                        .foregroundStyle(palette.foreground.color)
-                        .lineLimit(1)
-                    Spacer()
-                    Text(toolCall.durationLabel)
-                        .font(GoatTokens.Typography.badge)
-                        .foregroundStyle(palette.foregroundMuted.color)
-                        .goatTabularDigits()
-                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(palette.iconMuted.color)
-                }
-                .padding(.horizontal, 12)
-                .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(toolCall.toolName), \(statusAccessibilityLabel), \(toolCall.durationLabel)")
-            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
-
-            if isExpanded {
-                Divider().overlay(ThreadRNFeedStyle.subtleBorder(for: palette).color)
-                VStack(alignment: .leading, spacing: 6) {
-                    if !toolCall.argumentsPreview.isEmpty {
-                        Text("Args: \(toolCall.argumentsPreview)")
-                            .font(ThreadRNFeedStyle.codeFont)
-                            .lineSpacing(ThreadRNFeedStyle.codeLineSpacing)
-                            .foregroundStyle(palette.foregroundMuted.color)
-                            .textSelection(.enabled)
-                    }
-                    if !toolCall.outputPreview.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            Text(toolCall.outputPreview)
-                                .font(ThreadRNFeedStyle.codeFont)
-                                .lineSpacing(ThreadRNFeedStyle.codeLineSpacing)
-                                .foregroundStyle(palette.foreground.color)
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: true, vertical: true)
-                                .textSelection(.enabled)
-                                .padding(.vertical, 8)
-                                .padding(.horizontal, 10)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(ThreadRNFeedStyle.mdCodeBg(for: palette).color)
-                        .clipShape(RoundedRectangle(cornerRadius: ThreadRNFeedStyle.codeBlockCornerRadius, style: .continuous))
-                    }
-                }
-                .padding(12)
-            }
-        }
-        .background(palette.card.color)
-        .clipShape(RoundedRectangle(cornerRadius: ThreadRNFeedStyle.toolCardCornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: ThreadRNFeedStyle.toolCardCornerRadius, style: .continuous)
-                .strokeBorder(ThreadRNFeedStyle.subtleBorder(for: palette).color, lineWidth: GoatTokens.Layout.borderWidth)
-        )
-    }
-
-    private var statusSymbol: String {
-        switch toolCall.status {
-        case .running:
-            return "clock"
-        case .succeeded:
-            return "checkmark.circle"
-        case .failed:
-            return "xmark.circle"
-        }
-    }
-
-    private var statusColor: Color {
-        switch toolCall.status {
-        case .running:
-            return palette.foreground.color
-        case .succeeded:
-            return palette.iconMuted.color
-        case .failed:
-            return palette.danger.color
-        }
-    }
-
-    private var statusAccessibilityLabel: String {
-        switch toolCall.status {
-        case .running:
-            return "running"
-        case .succeeded:
-            return "completed"
-        case .failed:
-            return "failed"
+            // RN streams the reply as plain markdown with no status label (`renderMessageEntry.tsx:617-632`).
         }
     }
 }
@@ -302,6 +185,8 @@ public struct ThreadMessageCardView: View {
     public let streamingTail: ThreadStreamingTailStore?
     @Binding public var askDraftText: String
     public let isDecisionInFlight: Bool
+    /// Copy and time sit only under a settled turn's last reply (RN `renderMessageEntry.tsx:85-93`, `:650-683`).
+    public let showsAssistantMeta: Bool
     public let onResolveApproval: (String, InboxDecisionAction) -> Void
     public let onAnswerAsk: (String, String) -> Void
 
@@ -310,6 +195,7 @@ public struct ThreadMessageCardView: View {
         streamingTail: ThreadStreamingTailStore?,
         askDraftText: Binding<String>,
         isDecisionInFlight: Bool = false,
+        showsAssistantMeta: Bool = true,
         onResolveApproval: @escaping (String, InboxDecisionAction) -> Void,
         onAnswerAsk: @escaping (String, String) -> Void
     ) {
@@ -317,6 +203,7 @@ public struct ThreadMessageCardView: View {
         self.streamingTail = streamingTail
         self._askDraftText = askDraftText
         self.isDecisionInFlight = isDecisionInFlight
+        self.showsAssistantMeta = showsAssistantMeta
         self.onResolveApproval = onResolveApproval
         self.onAnswerAsk = onAnswerAsk
     }
@@ -361,14 +248,6 @@ public struct ThreadMessageCardView: View {
         VStack(alignment: .leading, spacing: 10) {
             messageBodyContent(isMutedProse: message.role == .system, insideBorderedSurface: false)
 
-            ForEach(message.toolCalls) { toolCall in
-                ThreadToolCallCardView(toolCall: toolCall)
-            }
-
-            if let diff = message.diffPreview {
-                ThreadDiffPreviewCard(diff: diff)
-            }
-
             if let approval = message.inlineApproval {
                 inlineApprovalCard(approval)
             }
@@ -377,7 +256,8 @@ public struct ThreadMessageCardView: View {
                 inlineAskCard(ask)
             }
 
-            if !message.isStreaming {
+            // Tool calls and the diff preview render as work-log rows before the reply (ThreadFeedPresenter).
+            if !message.isStreaming, showsAssistantMeta {
                 ThreadMessageFooterView(
                     alignment: .leading,
                     copyText: message.body,

@@ -385,6 +385,8 @@ public final class ThreadDetailViewModel {
     public let renderContract: ThreadFeedRenderContract
     public let biometricAuthorizer: any BiometricApprovalAuthorizer
     public let streamingTail = ThreadStreamingTailStore()
+    /// Folds, groups and rows the reader opened; lives as long as this thread screen (RN `ThreadFeed.tsx:226-232`).
+    public let feedState = ThreadFeedState()
 
     public var draftText: String = ""
     public var sendErrorMessage: String?
@@ -1224,7 +1226,8 @@ public final class ThreadDetailViewModel {
                         autocompleteItems: existing.autocompleteItems,
                         outboxEntries: outboxEntries,
                         isStreamingActive: true,
-                        isMachineOffline: existing.isMachineOffline
+                        isMachineOffline: existing.isMachineOffline,
+                        feed: existing.feed
                     )
                 )
             }
@@ -1249,7 +1252,8 @@ public final class ThreadDetailViewModel {
                 autocompleteItems: existing.autocompleteItems,
                 outboxEntries: outboxEntries,
                 isStreamingActive: true,
-                isMachineOffline: existing.isMachineOffline
+                isMachineOffline: existing.isMachineOffline,
+                feed: existing.feed
             )
         )
         return ""
@@ -1311,7 +1315,8 @@ public final class ThreadDetailViewModel {
                 autocompleteItems: existing.autocompleteItems,
                 outboxEntries: outboxEntries,
                 isStreamingActive: stillStreaming,
-                isMachineOffline: existing.isMachineOffline
+                isMachineOffline: existing.isMachineOffline,
+                feed: existing.feed
             )
         )
     }
@@ -1349,7 +1354,8 @@ public final class ThreadDetailViewModel {
             autocompleteItems: detail.autocompleteItems,
             outboxEntries: detail.outboxEntries,
             isStreamingActive: detail.isStreamingActive,
-            isMachineOffline: detail.isMachineOffline
+            isMachineOffline: detail.isMachineOffline,
+            feed: detail.feed
         )
         loadState = .loaded(normalizedDetail)
         composerConfig = detail.composerConfig
@@ -1380,7 +1386,8 @@ public final class ThreadDetailViewModel {
             autocompleteItems: existing.autocompleteItems,
             outboxEntries: outboxEntries,
             isStreamingActive: existing.isStreamingActive,
-            isMachineOffline: existing.isMachineOffline
+            isMachineOffline: existing.isMachineOffline,
+            feed: existing.feed
         )
         loadState = .loaded(updated)
         if countAsUnread, !scrollState.isPinnedToBottom, detachedCountedMessageIDs.insert(message.id).inserted {
@@ -1410,7 +1417,8 @@ public final class ThreadDetailViewModel {
                 autocompleteItems: existing.autocompleteItems,
                 outboxEntries: outboxEntries,
                 isStreamingActive: existing.isStreamingActive,
-                isMachineOffline: existing.isMachineOffline
+                isMachineOffline: existing.isMachineOffline,
+                feed: existing.feed
             )
         )
     }
@@ -1431,7 +1439,8 @@ public final class ThreadDetailViewModel {
                 autocompleteItems: existing.autocompleteItems,
                 outboxEntries: outboxEntries,
                 isStreamingActive: existing.isStreamingActive,
-                isMachineOffline: existing.isMachineOffline
+                isMachineOffline: existing.isMachineOffline,
+                feed: existing.feed
             )
         )
     }
@@ -1469,7 +1478,8 @@ public final class ThreadDetailViewModel {
                 autocompleteItems: existing.autocompleteItems,
                 outboxEntries: outboxEntries,
                 isStreamingActive: existing.isStreamingActive,
-                isMachineOffline: existing.isMachineOffline
+                isMachineOffline: existing.isMachineOffline,
+                feed: existing.feed
             )
         )
     }
@@ -1507,7 +1517,8 @@ public final class ThreadDetailViewModel {
                 autocompleteItems: existing.autocompleteItems,
                 outboxEntries: outboxEntries,
                 isStreamingActive: existing.isStreamingActive,
-                isMachineOffline: existing.isMachineOffline
+                isMachineOffline: existing.isMachineOffline,
+                feed: existing.feed
             )
         )
     }

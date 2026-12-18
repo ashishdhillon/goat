@@ -350,6 +350,8 @@ public struct ThreadDetailSnapshot: Sendable, Equatable {
     public let outboxEntries: [OutboxMessageEntry]
     public let isStreamingActive: Bool
     public let isMachineOffline: Bool
+    /// Turn items in feed order with run state; nil when the core sends only `messages` (work-log feed lane s7).
+    public let feed: ThreadFeedSource?
 
     public init(
         summary: ThreadSummary,
@@ -360,7 +362,8 @@ public struct ThreadDetailSnapshot: Sendable, Equatable {
         autocompleteItems: [ComposerAutocompleteItem] = [],
         outboxEntries: [OutboxMessageEntry] = [],
         isStreamingActive: Bool = false,
-        isMachineOffline: Bool = false
+        isMachineOffline: Bool = false,
+        feed: ThreadFeedSource? = nil
     ) {
         self.summary = summary
         self.messages = messages
@@ -371,5 +374,6 @@ public struct ThreadDetailSnapshot: Sendable, Equatable {
         self.outboxEntries = outboxEntries
         self.isStreamingActive = isStreamingActive
         self.isMachineOffline = isMachineOffline
+        self.feed = feed
     }
 }
