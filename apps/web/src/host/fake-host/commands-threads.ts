@@ -15,6 +15,7 @@ import { TUI_HOLDS,type FakeThread,type RunFrame } from "./types.ts";
 import { fakeHostCounters,cascadeStamp,demoWorkspace,blankCard } from "./helpers.ts";
 import { runFakeBranchCommand } from "./branch.ts";
 import { FakeHostStartCommands,type StartCommandType } from "./commands-start.ts";
+import { classifyChatApproval } from "../../requests/chatApproval.ts";
 
 /** Demo preset phone-scan: how long the pairing QR shows before the demo phone scans it. */
 const PHONE_AUTO_SCAN_MS = 1_500;
@@ -28,7 +29,7 @@ export type ThreadCommandType =
   | "computer_use_permissions" | "computer_use_install_driver" | "live_view_take_control" | "live_view_release_control" | "live_view_navigate" | "live_view_close_tab" | "live_view_remote_guard" | "cancel_phone_invite"
   | "remove_phones" | "browse_directory" | "create_directory" | "workspace_create_directory" | "open_machine" | "set_machine_interest" | "set_machine_enabled"
   | "retry_machine" | "terminal_open_tui" | "terminal_list" | "terminal_close" | "terminal_clear" | "terminal_restart"
-  | "list_refs" | "search_threads" | "locate_thread" | "send_input" | "resolve_request" | "work_stall_stop"
+  | "list_refs" | "search_threads" | "locate_thread" | "send_input" | "send_chat_approval" | "resolve_request" | "work_stall_stop"
   | "work_stall_wait" | "stop_thread" | "stop_held_turn" | "goal_control" | "persistence_control" | "stop_agents" | "resume_queue"
   | "hold_queue" | "list_queued" | "create_side_chat" | "pre_compact_fork"
   | "edit_queued" | "cancel_queued" | "promote_to_steer" | "reorder_queued" | "change_thread" | "delete_thread"
@@ -379,6 +380,50 @@ export abstract class FakeHostThreadCommands extends FakeHostStartCommands {
           else this.touch(t, {});
         }
         return this.ok({ threadId: t.card.id, inputId });
+      }
+      case "send_chat_approval": {
+        const t = this.world.threads[frame.threadId];
+        if (!t) return this.fail("thread_not_found", "No such thread.");
+        const outcome = classifyChatApproval(frame.text);
+        if (!outcome) {
+          return {
+            type: "command_result",
+            ok: false,
+            error: {
+              code: "invalid_request",
+              reason: "invalid_params",
+              message: "Type an exact approval or denial word.",
+              retryable: false,
+            },
+          };
+        }
+        const open = this.openRequestIds(t);
+        const opened = t.lines.find(
+          (entry) =>
+            entry.type === "request.opened" &&
+            entry.requestId === frame.chatApprovalBinding.requestId &&
+            open.has(entry.requestId),
+        );
+        if (
+          open.size !== 1 ||
+          opened?.type !== "request.opened" ||
+          opened.kind !== "approval" ||
+          opened.computerUseApp !== undefined
+        ) {
+          return this.fail("not_allowed", "Approval card changed; tap the card to review.");
+        }
+        this.append(t, {
+          type: "request.resolved",
+          requestId: opened.requestId,
+          outcome,
+          text: frame.text,
+        });
+        const stillOpen = this.openRequestIds(t).size > 0;
+        this.touch(t, {
+          status: stillOpen ? "needs_you" : this.activeRun(t) ? "running" : "idle",
+          needsYou: stillOpen ? t.card.needsYou : null,
+        });
+        return this.ok({ threadId: t.card.id, requestId: opened.requestId });
       }
       case "resolve_request": {
         const t = this.world.threads[frame.threadId];

@@ -1,7 +1,11 @@
 // Human-only Connector Install Preview & Email Draft-to-Send Approval Card.
 // Follows DESIGN.md / FE-COLOR-RESTRAINT-01: neutral recessed surface, monochrome ink primary CTA,
 // explicit external-send / Bcc / Full-Access guard visibility, zero one-sided accent bars.
-import type { ApprovalOrigin, ConnectorApprovalPreview } from "@goat2/contracts-rs";
+import type {
+  ApprovalDecisionScope,
+  ApprovalOrigin,
+  ConnectorApprovalPreview,
+} from "@goat2/contracts-rs";
 import type { ReactNode } from "react";
 import { Badge } from "../../components/ui/badge.tsx";
 import { Button } from "../../components/ui/button.tsx";
@@ -11,7 +15,24 @@ import { ConnectorBrandChip } from "./ConnectorBrandChip.tsx";
 interface ConnectorApprovalCardProps {
   readonly preview: ConnectorApprovalPreview;
   readonly busy: boolean;
-  readonly onDecide: (approvalId: string, approvalHash: string, approve: boolean) => void;
+  readonly onDecide: (
+    approvalId: string,
+    approvalHash: string,
+    approve: boolean,
+    scope?: ApprovalDecisionScope,
+  ) => void;
+}
+
+function externalActionReason(reason: string): string {
+  if (reason === "needs_approval") return "This tool is set to ask for your approval every time.";
+  if (reason === "auto_review_escalated") {
+    return "Automatic review needs you to approve this action.";
+  }
+  if (reason === "external_send") return "This action sends something outside GOAT.";
+  if (reason === "high_risk_one_shot") {
+    return "This high-risk action can run only once with your approval.";
+  }
+  return `This action was held for approval (${reason}).`;
 }
 
 function OriginBadge({ origin }: { readonly origin: ApprovalOrigin }) {
@@ -39,6 +60,115 @@ export function ConnectorApprovalCard({
   onDecide,
 }: ConnectorApprovalCardProps): ReactNode {
   const t = useWebT();
+
+  if (preview.kind === "external_action") {
+    const canAlwaysAllowForBot = preview.allowedScopes.includes("always_for_this_bot_read_only");
+    const canAlwaysAllowForTarget =
+      preview.allowedScopes.includes("standing_grant_exact") && Boolean(preview.recipientOrTarget);
+    return (
+      <div
+        data-connector-approval-card="external_action"
+        data-approval-id={preview.approvalId}
+        className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4 text-card-foreground"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <ConnectorBrandChip connectorId={preview.connectorId} size="md" />
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+              <span className="min-w-0 break-words font-mono text-sm font-semibold">
+                {preview.toolName}
+              </span>
+              <Badge variant="outline" className="h-5 shrink-0 whitespace-nowrap">
+                {preview.actionClass.replaceAll("_", " ")}
+              </Badge>
+              {preview.origin ? <OriginBadge origin={preview.origin} /> : null}
+            </div>
+          </div>
+          <span className="max-w-48 shrink-0 truncate font-mono text-xs text-muted-foreground">
+            {preview.connectorId} · {preview.accountId}
+          </span>
+        </div>
+
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg border border-border/70 bg-muted/40 p-3 text-xs">
+          <dt className="font-medium text-muted-foreground">Tool</dt>
+          <dd className="min-w-0 break-words font-mono text-foreground">{preview.toolName}</dd>
+          <dt className="font-medium text-muted-foreground">Connector / account</dt>
+          <dd className="min-w-0 break-words text-foreground">
+            {preview.connectorId} / {preview.accountId}
+          </dd>
+          {preview.recipientOrTarget ? (
+            <>
+              <dt className="font-medium text-muted-foreground">Target</dt>
+              <dd className="min-w-0 break-words text-foreground [overflow-wrap:anywhere]">
+                {preview.recipientOrTarget}
+              </dd>
+            </>
+          ) : null}
+          <dt className="font-medium text-muted-foreground">Why this was held</dt>
+          <dd className="min-w-0 break-words text-foreground">
+            {externalActionReason(preview.reason)}
+          </dd>
+        </dl>
+
+        <details className="rounded-lg border border-border/60 bg-background p-3 text-xs">
+          <summary className="cursor-pointer font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            Arguments
+          </summary>
+          <pre className="mt-2 mb-0 max-w-full overflow-x-auto font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
+            {preview.argumentsPreview}
+          </pre>
+        </details>
+
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => onDecide(preview.approvalId, preview.approvalHash, false)}
+          >
+            {t("settings.connectors.approval.deny")}
+          </Button>
+          {canAlwaysAllowForTarget ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                onDecide(preview.approvalId, preview.approvalHash, true, "standing_grant_exact")
+              }
+            >
+              Always allow for {preview.recipientOrTarget}
+            </Button>
+          ) : null}
+          {canAlwaysAllowForBot ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                onDecide(
+                  preview.approvalId,
+                  preview.approvalHash,
+                  true,
+                  "always_for_this_bot_read_only",
+                )
+              }
+            >
+              Always allow for this bot
+            </Button>
+          ) : null}
+          <Button
+            size="sm"
+            disabled={busy}
+            data-connector-approve-btn={preview.approvalId}
+            onClick={() => onDecide(preview.approvalId, preview.approvalHash, true, "once")}
+          >
+            Allow once
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   if (preview.kind === "draft_to_send") {
     return (
