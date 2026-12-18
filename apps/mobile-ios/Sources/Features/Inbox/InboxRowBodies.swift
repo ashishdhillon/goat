@@ -215,7 +215,7 @@ struct InboxExpandedBody: View {
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(isSelected ? palette.primaryForeground.color : palette.foreground.color)
                         .frame(maxWidth: .infinity, minHeight: GoatTokens.Layout.minTouchTarget)
-                        .background(isSelected ? palette.primary.color : palette.groupedCard.color)
+                        .background(isSelected ? palette.primary.color : palette.screen.color)
                         .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -375,7 +375,7 @@ struct InboxExpandedBody: View {
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 48)
-            .background(selected ? palette.primary.color.opacity(0.1) : palette.groupedCard.color)
+            .background(selected ? palette.primary.color.opacity(0.1) : palette.screen.color)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -443,7 +443,7 @@ private struct FlowPills: View {
                         .foregroundStyle(primary ? palette.primaryForeground.color : palette.foreground.color)
                         .padding(.horizontal, 16)
                         .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-                        .background(primary ? palette.primary.color : palette.groupedCard.color)
+                        .background(primary ? palette.primary.color : palette.screen.color)
                         .clipShape(Capsule())
                         .overlay {
                             if !primary {

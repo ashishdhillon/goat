@@ -122,7 +122,7 @@ struct InboxCustomAnswerField: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .frame(minHeight: 48)
-            .background(palette.groupedCard.color)
+            .background(palette.screen.color)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -178,7 +178,7 @@ struct InboxSecretField: View {
         .foregroundStyle(palette.foreground.color)
         .padding(.horizontal, 14)
         .frame(minHeight: 48)
-        .background(palette.groupedCard.color)
+        .background(palette.screen.color)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 16, style: .continuous)

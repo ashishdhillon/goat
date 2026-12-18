@@ -62,12 +62,12 @@ struct InboxFocusView: View {
             }
             HStack(spacing: 8) {
                 if showsNext {
-                    Button("Next") { viewModel.advanceFocus(in: queue) }
-                        .buttonStyle(.bordered)
-                        .disabled(viewModel.inFlightItemIDs.contains(item.id))
+                    // RN secondary Buttons (InboxTabScreen.tsx:1208-1222).
+                    GoatCardActionButton("Next", isDisabled: viewModel.inFlightItemIDs.contains(item.id)) {
+                        viewModel.advanceFocus(in: queue)
+                    }
                 }
-                Button("Open thread", action: onOpenThread)
-                    .buttonStyle(.bordered)
+                GoatCardActionButton("Open thread", action: onOpenThread)
             }
             Text("To answer with attachments, open the thread.")
                 .font(.system(size: 12))
