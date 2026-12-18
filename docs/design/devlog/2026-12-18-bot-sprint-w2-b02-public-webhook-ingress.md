@@ -153,6 +153,18 @@ pinned SQL). Fixed in the round-1 fix commit:
 | P2 bundle validation differed from the gateway's | `stage_webhook_transfer` runs the gateway's own endpoint validator |
 | P2 the Unix listener removed a live socket | an existing socket is removed only when nothing answers on it (`AddrInUse` otherwise) |
 
+Round 2 on `0cc81b2d7c` (continued review): the round-1 fixes held (target order, ambiguous-epoch deferral, relay
+re-check, registration guards, redaction, canonical validation); four new P1 and two P2 on the source side:
+
+| Finding | Fix |
+|---|---|
+| P1 a row the consumer read in its batch before the fence could still be admitted after it, so both Hubs dispatch it | new durable `webhook_outbox.claimed` flag: the consumer (`goat2-host-scheduler` `runner/webhook.rs`) calls `claim_webhook` in one gateway transaction before admitting; under a fence an unstarted row can not be claimed; the export drains on `claimed_webhook_rows` |
+| P1 a retryable failure left a pending admission whose row the fence hid, so the export drained forever | rows already claimed stay visible to the consumer under the fence and keep retrying; only unstarted rows are held for the transfer |
+| P1 an ordinary re-registration under a fence kept the fence, so retirement deleted the replacement | `upsert_webhook_endpoint`, `update_webhook_held` and `delete_webhook_endpoint` refuse a fenced webhook (`TransferFenced`); `retire_exported_webhook` is idempotent and refuses an endpoint without its fence |
+| P1 no durable source recovery | source journal `webhook-export-<transfer_id>.json` (`Fenced` -> `Exported` -> `Retiring` -> `Retired` / `Aborted`), written before the fence; boot recovery retires (target live at old + 1), aborts (binding back at the old epoch, out of the hold) or keeps the fence; `Retiring` finishes across both databases |
+| P2 the disabled check ran only on the preliminary snapshot | the final snapshot is re-checked (abort + `TaskDisabled`) and the target refuses a disabled bundle |
+| P2 any connect error counted as a stale socket | only `ConnectionRefused` removes the socket; other errors propagate |
+
 ## Open Gaps
 
 1. Stage 2 (after P3-D): serve `webhook_ingress` from the relay listener, implement `HubUplink` over the Pen framing

@@ -373,3 +373,78 @@ fn staging_refuses_a_config_the_gateway_would_not_load() {
     );
     assert!(store.staged_webhook_transfer_ids().unwrap().is_empty());
 }
+
+/// A batch the consumer read before the fence can not start an unstarted row afterwards; a started row keeps its
+/// retries; the drain count sees it until it completes.
+#[test]
+fn claims_serialize_with_the_export_fence() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = Arc::new(AtomicU64::new(START_MS));
+    let store = Arc::new(GatewayStore::open(dir.path().join("g.sqlite")).unwrap());
+    let gw = WebhookIngressGateway::with_store(clock(&now), store.clone()).unwrap();
+    let secret = WebhookSecret::new(b"claim".to_vec()).unwrap();
+    gw.register_endpoint(WebhookEndpoint::github("wh-c", secret.clone()))
+        .unwrap();
+    for id in ["c-1", "c-2"] {
+        gw.verify_delivery(&github_request("wh-c", &secret, id))
+            .unwrap();
+    }
+    let batch = store.pending_webhooks(64).unwrap();
+    assert_eq!(batch.len(), 2);
+    assert!(store.claim_webhook(&batch[0].delivery_id).unwrap());
+    store.fence_webhook_for_export("wh-c", "t-c").unwrap();
+    assert!(!store.claim_webhook(&batch[1].delivery_id).unwrap());
+    assert!(store.claim_webhook(&batch[0].delivery_id).unwrap());
+    assert_eq!(store.claimed_webhook_rows("wh-c").unwrap(), 1);
+    let visible = store.pending_webhooks(64).unwrap();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].delivery_id, batch[0].delivery_id);
+    store.complete_webhook(&batch[0].delivery_id).unwrap();
+    assert_eq!(store.claimed_webhook_rows("wh-c").unwrap(), 0);
+    assert!(!store.claim_webhook("no-such-delivery").unwrap());
+}
+
+/// Under a transfer fence the endpoint generation is frozen: no re-registration, hold change or delete.
+/// Retirement is idempotent once the endpoint and fence are gone.
+#[test]
+fn fenced_endpoint_can_not_be_replaced_and_retirement_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = Arc::new(AtomicU64::new(START_MS));
+    let store = Arc::new(GatewayStore::open(dir.path().join("g.sqlite")).unwrap());
+    let gw = WebhookIngressGateway::with_store(clock(&now), store.clone()).unwrap();
+    let secret = WebhookSecret::new(b"gen-1".to_vec()).unwrap();
+    gw.register_endpoint(WebhookEndpoint::github("wh-f", secret.clone()))
+        .unwrap();
+    store.fence_webhook_for_export("wh-f", "t-f").unwrap();
+    let replacement =
+        WebhookEndpoint::github("wh-f", WebhookSecret::new(b"gen-2".to_vec()).unwrap());
+    assert_eq!(
+        store.upsert_webhook_endpoint(&replacement),
+        Err(GatewayStoreError::TransferFenced)
+    );
+    assert!(gw.register_endpoint(replacement).is_err());
+    assert_eq!(
+        store.update_webhook_held("wh-f", true),
+        Err(GatewayStoreError::TransferFenced)
+    );
+    assert_eq!(
+        store.delete_webhook_endpoint("wh-f"),
+        Err(GatewayStoreError::TransferFenced)
+    );
+    assert_eq!(
+        store
+            .load_webhook_endpoint("wh-f")
+            .unwrap()
+            .unwrap()
+            .secret
+            .as_bytes(),
+        b"gen-1"
+    );
+    store.retire_exported_webhook("wh-f", "t-f").unwrap();
+    store.retire_exported_webhook("wh-f", "t-f").unwrap();
+    // A new generation registered afterwards is never retired by the old transfer.
+    gw.register_endpoint(WebhookEndpoint::github("wh-f", secret))
+        .unwrap();
+    assert!(store.retire_exported_webhook("wh-f", "t-f").is_err());
+    assert!(store.load_webhook_endpoint("wh-f").unwrap().is_some());
+}

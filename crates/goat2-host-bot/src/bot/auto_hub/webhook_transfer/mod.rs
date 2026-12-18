@@ -6,6 +6,7 @@
 
 mod bundle;
 mod crypto;
+mod export_journal;
 mod journal;
 mod recovery;
 
@@ -18,8 +19,8 @@ use goat2_host_core::gateway::store::GatewayStore;
 use goat2_host_core::gateway::transfer::StagedWebhookImport;
 use goat2_host_core::gateway::webhooks::WebhookSecret;
 use goat2_host_ports::scheduled_tasks::webhook_transfer::{
-    activate_imported_webhook_task, import_webhook_task, pending_webhook_admissions,
-    retire_transferred_webhook_task, snapshot_webhook_task,
+    activate_imported_webhook_task, import_webhook_task, retire_transferred_webhook_task,
+    snapshot_webhook_task,
 };
 use goat2_pen_proto::identity::{self, PenIdentity};
 
@@ -27,6 +28,7 @@ pub use bundle::{
     ActivationProof, MAX_PORTABLE_WEBHOOK_BUNDLE_BYTES, PortableWebhookBundle,
     WebhookSchemeTransfer,
 };
+pub use export_journal::{ExportJournal, ExportJournalState};
 pub use journal::{TransferJournal, TransferJournalState, validate_transfer_id};
 pub use recovery::{RecoveryIssue, RecoveryReport};
 
@@ -170,20 +172,66 @@ pub fn export_portable_webhook(
     {
         return Err(TransferError::RelayState);
     }
-    // Fence first (idempotent for this transfer): from here the source stores nothing new for the webhook (a
-    // retryable 503) and its consumer skips the webhook's rows, so an exported row can not also run here.
-    gateway
-        .fence_webhook_for_export(&request.task_id, &request.transfer_id)
-        .map_err(|error| match error {
+    // Another transfer's fence refuses before any journal is written for this one.
+    if let Some((holder, _)) = gateway
+        .webhook_transfer_fence(&request.task_id)
+        .map_err(|_| TransferError::Gateway)?
+        && holder != request.transfer_id
+    {
+        return Err(TransferError::Fenced);
+    }
+    // The source journal comes first, so a crash anywhere after it is reconciled at boot (recovery.rs).
+    let mut journal = match ExportJournal::find(source_data_dir, &request.transfer_id)? {
+        Some(existing) => {
+            if existing.webhook_id != request.task_id
+                || existing.target_hub_node_id != request.target_hub_node_id
+                || existing.old_hub_epoch != request.old_hub_epoch
+                || !matches!(
+                    existing.state,
+                    ExportJournalState::Fenced | ExportJournalState::Exported
+                )
+            {
+                return Err(TransferError::InvalidState);
+            }
+            existing
+        }
+        None => {
+            let journal = ExportJournal {
+                version: 1,
+                transfer_id: request.transfer_id.clone(),
+                webhook_id: request.task_id.clone(),
+                target_hub_node_id: request.target_hub_node_id.clone(),
+                old_hub_epoch: request.old_hub_epoch,
+                task_created_at_ms: task.task.created_at_ms,
+                state: ExportJournalState::Fenced,
+            };
+            journal.save(source_data_dir)?;
+            journal
+        }
+    };
+    // Fence (idempotent for this transfer): from here the source stores nothing new for the webhook (a retryable
+    // 503) and its consumer can not start an unstarted row (`claim_webhook`), so an exported row never runs here.
+    if let Err(error) = gateway.fence_webhook_for_export(&request.task_id, &request.transfer_id) {
+        if journal.state == ExportJournalState::Fenced {
+            journal.state = ExportJournalState::Aborted;
+            journal.save(source_data_dir)?;
+        }
+        return Err(match error {
             goat2_host_core::gateway::store::GatewayStoreError::TransferFenced => {
                 TransferError::Fenced
             }
             _ => TransferError::Gateway,
-        })?;
-    relay.hold(&request.task_id, &binding)?;
-    // A delivery the consumer took before the fence must finish first; its admission then travels as decided.
-    if pending_webhook_admissions(source_data_dir, &request.task_id)
-        .map_err(|_| TransferError::ScheduledTasks)?
+        });
+    }
+    if let Err(error) = relay.hold(&request.task_id, &binding) {
+        abort_export(source_data_dir, gateway, &mut journal)?;
+        return Err(error);
+    }
+    // Deliveries the consumer started before the fence keep retrying here; export only once none is left, so
+    // every exported row is one the source never started.
+    if gateway
+        .claimed_webhook_rows(&request.task_id)
+        .map_err(|_| TransferError::Gateway)?
         > 0
     {
         return Err(TransferError::Draining);
@@ -193,6 +241,15 @@ pub fn export_portable_webhook(
     let task = snapshot_webhook_task(source_data_dir, &request.task_id)
         .map_err(|_| TransferError::ScheduledTasks)?
         .ok_or(TransferError::TaskNotFound)?;
+    // Re-check the final copy: a task disabled or gated meanwhile is not exported.
+    if task.task.gate_script.is_some() || !task.task.enabled {
+        abort_export(source_data_dir, gateway, &mut journal)?;
+        return Err(if task.task.enabled {
+            TransferError::GateScriptLocalOnly
+        } else {
+            TransferError::TaskDisabled
+        });
+    }
     let gateway_snapshot = gateway
         .snapshot_webhook(&request.task_id, request.now_ms)
         .map_err(|_| TransferError::Gateway)?
@@ -229,7 +286,21 @@ pub fn export_portable_webhook(
         }),
     };
     bundle.validate()?;
+    journal.state = ExportJournalState::Exported;
+    journal.save(source_data_dir)?;
     Ok(bundle)
+}
+
+fn abort_export(
+    source_data_dir: &Path,
+    gateway: &GatewayStore,
+    journal: &mut ExportJournal,
+) -> Result<(), TransferError> {
+    gateway
+        .release_webhook_export_fence(&journal.webhook_id, &journal.transfer_id)
+        .map_err(|_| TransferError::Gateway)?;
+    journal.state = ExportJournalState::Aborted;
+    journal.save(source_data_dir)
 }
 
 /// Validate and quarantine a target import. Task storage commits first, gateway staging second, with a journal
@@ -249,6 +320,9 @@ pub fn stage_portable_webhook(
     bundle.validate()?;
     if bundle.task.task.gate_script.is_some() {
         return Err(TransferError::GateScriptLocalOnly);
+    }
+    if !bundle.task.task.enabled {
+        return Err(TransferError::TaskDisabled);
     }
     if signer.node_id()? != bundle.target_hub_node_id
         || bundle.sealed_secret.recipient_node_id != bundle.target_hub_node_id
@@ -462,28 +536,75 @@ pub fn retire_source_after_activation(
     if target_journal.state != TransferJournalState::Activated {
         return Err(TransferError::InvalidState);
     }
+    let mut journal = ExportJournal::load(source_data_dir, &target_journal.transfer_id)?;
+    if journal.webhook_id != target_journal.webhook_id
+        || journal.target_hub_node_id != target_journal.target_hub_node_id
+        || journal.old_hub_epoch != target_journal.old_hub_epoch
+    {
+        return Err(TransferError::InvalidState);
+    }
+    retire_export(source_data_dir, source_gateway, &mut journal)
+}
+
+/// Idempotent retirement across both databases, journaled as `Retiring` first so a crash between the gateway
+/// and the task store is finished at boot.
+pub(super) fn retire_export(
+    source_data_dir: &Path,
+    source_gateway: &GatewayStore,
+    journal: &mut ExportJournal,
+) -> Result<(), TransferError> {
+    match journal.state {
+        ExportJournalState::Retired => return Ok(()),
+        ExportJournalState::Exported | ExportJournalState::Retiring => {}
+        ExportJournalState::Fenced | ExportJournalState::Aborted => {
+            return Err(TransferError::InvalidState);
+        }
+    }
+    if journal.state != ExportJournalState::Retiring {
+        journal.state = ExportJournalState::Retiring;
+        journal.save(source_data_dir)?;
+    }
     source_gateway
-        .retire_exported_webhook(&target_journal.webhook_id, &target_journal.transfer_id)
+        .retire_exported_webhook(&journal.webhook_id, &journal.transfer_id)
         .map_err(|_| TransferError::Gateway)?;
     retire_transferred_webhook_task(
         source_data_dir,
-        &target_journal.webhook_id,
-        target_journal.task_created_at_ms,
+        &journal.webhook_id,
+        journal.task_created_at_ms,
     )
-    .map_err(|_| TransferError::ScheduledTasks)
+    .map_err(|_| TransferError::ScheduledTasks)?;
+    journal.state = ExportJournalState::Retired;
+    journal.save(source_data_dir)
 }
 
 /// Source side abort before the target activated: drop this transfer's export fence so the webhook's rows are the
-/// source consumer's again. (Lifting the relay hold is the relay adapter's job, Stage 2.)
+/// source consumer's again, and journal `Aborted`. (Lifting the relay hold is the relay adapter's job, Stage 2.)
+/// Refused once the export is retiring or retired.
 pub fn abort_portable_export(
+    source_data_dir: &Path,
     source_gateway: &GatewayStore,
     webhook_id: &str,
     transfer_id: &str,
 ) -> Result<bool, TransferError> {
     validate_transfer_id(transfer_id)?;
-    source_gateway
+    let journal = ExportJournal::find(source_data_dir, transfer_id)?;
+    if let Some(j) = &journal
+        && (j.webhook_id != webhook_id
+            || matches!(
+                j.state,
+                ExportJournalState::Retiring | ExportJournalState::Retired
+            ))
+    {
+        return Err(TransferError::InvalidState);
+    }
+    let released = source_gateway
         .release_webhook_export_fence(webhook_id, transfer_id)
-        .map_err(|_| TransferError::Gateway)
+        .map_err(|_| TransferError::Gateway)?;
+    if let Some(mut j) = journal {
+        j.state = ExportJournalState::Aborted;
+        j.save(source_data_dir)?;
+    }
+    Ok(released)
 }
 
 fn verify_activation_proof(
@@ -574,11 +695,19 @@ pub fn recover_at_boot(data_dir: &Path, gateway: &GatewayStore) {
             for issue in &report.issues {
                 tracing::warn!(transfer_id = %issue.transfer_id, error = %issue.error, "webhook transfer recovery deferred");
             }
-            if report.activated + report.rolled_back + report.deferred > 0 {
+            if report.activated
+                + report.rolled_back
+                + report.deferred
+                + report.retired
+                + report.aborted
+                > 0
+            {
                 tracing::info!(
                     activated = report.activated,
                     rolled_back = report.rolled_back,
                     deferred = report.deferred,
+                    retired = report.retired,
+                    aborted = report.aborted,
                     "webhook transfer journals recovered"
                 );
             }

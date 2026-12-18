@@ -19,6 +19,10 @@ pub struct RecoveryReport {
     pub activated: usize,
     pub rolled_back: usize,
     pub deferred: usize,
+    /// Source exports whose copy was retired (the target is live at `old + 1`).
+    pub retired: usize,
+    /// Source exports aborted (the fence released: the binding is back at the old epoch, out of the hold).
+    pub aborted: usize,
     pub issues: Vec<RecoveryIssue>,
 }
 
@@ -48,7 +52,63 @@ pub(super) fn recover_with(
             }
         }
     }
+    for mut journal in super::ExportJournal::list(data_dir)? {
+        let id = journal.transfer_id.clone();
+        match recover_export(data_dir, gateway, relay, &mut journal) {
+            Ok(ExportOutcome::Retired) => report.retired += 1,
+            Ok(ExportOutcome::Aborted) => report.aborted += 1,
+            Ok(ExportOutcome::Terminal) => {}
+            Err(error) => {
+                report.deferred += 1;
+                report.issues.push(RecoveryIssue {
+                    transfer_id: id,
+                    error,
+                });
+            }
+        }
+    }
     Ok(report)
+}
+
+enum ExportOutcome {
+    Retired,
+    Aborted,
+    Terminal,
+}
+
+/// Source side: finish a retirement, or ask the relay what became of an open export. The target live at
+/// `old + 1` -> retire; the binding back at the old epoch and out of the hold -> abort; anything else (unreachable,
+/// still held, another epoch) -> keep the fence and report it.
+fn recover_export(
+    data_dir: &Path,
+    gateway: &GatewayStore,
+    relay: &dyn WebhookRelayControl,
+    journal: &mut super::ExportJournal,
+) -> Result<ExportOutcome, TransferError> {
+    use super::ExportJournalState as S;
+    match journal.state {
+        S::Retired | S::Aborted => return Ok(ExportOutcome::Terminal),
+        S::Retiring => {
+            super::retire_export(data_dir, gateway, journal)?;
+            return Ok(ExportOutcome::Retired);
+        }
+        S::Fenced | S::Exported => {}
+    }
+    let binding = relay.binding(&journal.webhook_id)?;
+    let target_live = binding.hub_epoch == journal.old_hub_epoch + 1
+        && binding.active_hub_node_id.as_deref() == Some(journal.target_hub_node_id.as_str())
+        && binding.state == goat2_contracts::public_webhook::PublicWebhookBindingState::Active;
+    if target_live && journal.state == S::Exported {
+        super::retire_export(data_dir, gateway, journal)?;
+        return Ok(ExportOutcome::Retired);
+    }
+    let back_here = binding.hub_epoch == journal.old_hub_epoch
+        && binding.state == goat2_contracts::public_webhook::PublicWebhookBindingState::Active;
+    if back_here {
+        super::abort_export(data_dir, gateway, journal)?;
+        return Ok(ExportOutcome::Aborted);
+    }
+    Err(TransferError::RelayState)
 }
 
 enum RecoveryOutcome {

@@ -309,6 +309,19 @@ impl World {
         )
     }
 
+    fn recover_source(&self) -> Result<RecoveryReport, TransferError> {
+        let signer = FakeSigner(&self.old);
+        let keys = FakeKeys::new(&self.old, &[&self.old, &self.target]);
+        recover_with(
+            &self.source_dir,
+            &self.source_gateway,
+            &self.relay,
+            &signer,
+            &keys,
+            self.now.load(Ordering::SeqCst),
+        )
+    }
+
     fn target_ingress(&self) -> WebhookIngressGateway {
         let now = Arc::clone(&self.now);
         WebhookIngressGateway::with_store(
@@ -857,7 +870,15 @@ fn default_refusal_gate_script_bad_signature_and_unavailable_relay_stage_nothing
         world.export("transfer-target-disabled", true).unwrap_err(),
         TransferError::Fenced
     );
-    assert!(abort_portable_export(&world.source_gateway, "hook", "transfer-bad-proof").unwrap());
+    assert!(
+        abort_portable_export(
+            &world.source_dir,
+            &world.source_gateway,
+            "hook",
+            "transfer-bad-proof"
+        )
+        .unwrap()
+    );
     let bundle = world.export("transfer-target-disabled", true).unwrap();
     assert!(matches!(
         world.stage(&bundle, false),
@@ -1042,7 +1063,15 @@ fn source_fence_blocks_source_consumer_and_ingress_until_abort_or_retire() {
     );
     assert!(world.export("transfer-fence", true).is_ok());
 
-    assert!(abort_portable_export(&world.source_gateway, "hook", "transfer-fence").unwrap());
+    assert!(
+        abort_portable_export(
+            &world.source_dir,
+            &world.source_gateway,
+            "hook",
+            "transfer-fence"
+        )
+        .unwrap()
+    );
     assert_eq!(world.source_gateway.pending_webhooks(64).unwrap().len(), 1);
     // Without its fence the source copy is never retired.
     let journal = TransferJournal {
@@ -1065,14 +1094,44 @@ fn source_fence_blocks_source_consumer_and_ingress_until_abort_or_retire() {
 #[test]
 fn export_waits_for_an_in_flight_source_delivery() {
     let world = World::new();
-    let mut tasks = ScheduleStore::open(&world.source_dir).unwrap();
-    let in_flight = scheduled_delivery("delivery-in-flight");
-    tasks.intake_webhook(&in_flight).unwrap();
+    world
+        .source_ingress
+        .verify_delivery(&world.request("github-delivery-started"))
+        .unwrap();
+    world
+        .source_ingress
+        .verify_delivery(&world.request("github-delivery-unstarted"))
+        .unwrap();
+    // The consumer read both rows in one batch and started the first one (a retryable failure left it unfinished).
+    let batch = world.source_gateway.pending_webhooks(64).unwrap();
+    assert_eq!(batch.len(), 2);
+    assert!(
+        world
+            .source_gateway
+            .claim_webhook(&batch[0].delivery_id)
+            .unwrap()
+    );
     assert_eq!(
         world.export("transfer-drain", true).unwrap_err(),
         TransferError::Draining
     );
-    // The fence stays while draining: nothing new is stored on the source.
+    // Under the fence the started row stays visible for its retry; the unstarted row of the same batch can no
+    // longer be started here (it belongs to the transfer), and new deliveries are a retryable 503.
+    let visible = world.source_gateway.pending_webhooks(64).unwrap();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].delivery_id, batch[0].delivery_id);
+    assert!(
+        !world
+            .source_gateway
+            .claim_webhook(&batch[1].delivery_id)
+            .unwrap()
+    );
+    assert!(
+        world
+            .source_gateway
+            .claim_webhook(&batch[0].delivery_id)
+            .unwrap()
+    );
     assert_eq!(
         edge_ack_for(
             &world
@@ -1081,10 +1140,136 @@ fn export_waits_for_an_in_flight_source_delivery() {
         ),
         WebhookEdgeAck::Rejected(503)
     );
-    tasks.finish_webhook(&in_flight.id, true, None).unwrap();
-    drop(tasks);
+    // The retry finishes on the source; then the export carries only the row the source never started.
+    world
+        .source_gateway
+        .complete_webhook(&batch[0].delivery_id)
+        .unwrap();
     let bundle = world.export("transfer-drain", true).unwrap();
-    assert_eq!(bundle.task.admissions.len(), 2);
+    assert_eq!(bundle.outbox.len(), 1);
+    assert_eq!(bundle.outbox[0].delivery_id, batch[1].delivery_id);
+    assert_eq!(
+        ExportJournal::load(&world.source_dir, "transfer-drain")
+            .unwrap()
+            .state,
+        ExportJournalState::Exported
+    );
+}
+
+/// Source boot recovery: a crash after the fence is reconciled against the relay (abort when the binding is
+/// back here, retire when the target is live at old + 1, keep the fence when unreachable), and a crash between
+/// the gateway and the task store during retirement is finished.
+#[test]
+fn source_exports_are_reconciled_at_boot() {
+    // Back at the old epoch, out of the hold: abort and hand the rows back.
+    let world = World::new();
+    world
+        .source_ingress
+        .verify_delivery(&world.request("github-delivery-1"))
+        .unwrap();
+    world.export("transfer-src-abort", true).unwrap();
+    assert!(
+        world
+            .source_gateway
+            .pending_webhooks(64)
+            .unwrap()
+            .is_empty()
+    );
+    world.relay.set_binding(
+        "hook",
+        RelayBinding {
+            hub_epoch: 7,
+            active_hub_node_id: Some(world.old.node_id()),
+            state: PublicWebhookBindingState::Active,
+            expired: false,
+        },
+    );
+    let report = world.recover_source().unwrap();
+    assert_eq!(report.aborted, 1);
+    assert_eq!(world.source_gateway.pending_webhooks(64).unwrap().len(), 1);
+    assert_eq!(
+        ExportJournal::load(&world.source_dir, "transfer-src-abort")
+            .unwrap()
+            .state,
+        ExportJournalState::Aborted
+    );
+
+    // Unreachable relay: the fence stays.
+    let world = World::new();
+    world.export("transfer-src-wait", true).unwrap();
+    world.relay.set_unreachable(true);
+    let report = world.recover_source().unwrap();
+    assert_eq!(report.deferred, 1);
+    assert!(
+        world
+            .source_gateway
+            .webhook_transfer_fence("hook")
+            .unwrap()
+            .is_some()
+    );
+
+    // Target live at old + 1: retire both databases; a crash after the gateway part is finished at boot.
+    let world = World::new();
+    world.export("transfer-src-retire", true).unwrap();
+    world.relay.set_binding(
+        "hook",
+        RelayBinding {
+            hub_epoch: 8,
+            active_hub_node_id: Some(world.target.node_id()),
+            state: PublicWebhookBindingState::Active,
+            expired: false,
+        },
+    );
+    let mut journal = ExportJournal::load(&world.source_dir, "transfer-src-retire").unwrap();
+    journal.state = ExportJournalState::Retiring;
+    journal.save(&world.source_dir).unwrap();
+    world
+        .source_gateway
+        .retire_exported_webhook("hook", "transfer-src-retire")
+        .unwrap();
+    assert!(
+        snapshot_webhook_task(&world.source_dir, "hook")
+            .unwrap()
+            .is_some()
+    );
+    let report = world.recover_source().unwrap();
+    assert_eq!(report.retired, 1);
+    assert!(
+        snapshot_webhook_task(&world.source_dir, "hook")
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        world
+            .source_gateway
+            .load_webhook_endpoint("hook")
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        ExportJournal::load(&world.source_dir, "transfer-src-retire")
+            .unwrap()
+            .state,
+        ExportJournalState::Retired
+    );
+}
+
+#[test]
+fn disabled_bundle_is_not_imported() {
+    let world = World::new();
+    let mut bundle = world.export("transfer-disabled-import", true).unwrap();
+    bundle.task.task.enabled = false;
+    assert_eq!(
+        world.stage(&bundle, true).unwrap_err(),
+        TransferError::TaskDisabled
+    );
+    assert!(
+        world
+            .target_gateway
+            .staged_webhook_transfer_ids()
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

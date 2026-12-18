@@ -205,12 +205,17 @@ fn bind_unix_listener(path: &Path) -> std::io::Result<tokio::net::UnixListener> 
     use std::os::unix::fs::FileTypeExt;
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_socket() => {
-            // Remove only a stale socket: one a live listener still answers on is refused.
-            if std::os::unix::net::UnixStream::connect(path).is_ok() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::AddrInUse,
-                    "webhook listen socket is in use",
-                ));
+            // Remove only a confirmed stale socket (nothing listening: connection refused). A live listener is
+            // AddrInUse; any other connect error is returned as is.
+            match std::os::unix::net::UnixStream::connect(path) {
+                Ok(_) => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::AddrInUse,
+                        "webhook listen socket is in use",
+                    ));
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::ConnectionRefused => {}
+                Err(err) => return Err(err),
             }
             std::fs::remove_file(path)?;
         }

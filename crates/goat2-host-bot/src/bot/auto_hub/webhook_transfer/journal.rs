@@ -63,39 +63,7 @@ impl TransferJournal {
     pub fn save(&self, data_dir: &Path) -> Result<(), TransferError> {
         self.validate()?;
         let path = Self::path(data_dir, &self.transfer_id)?;
-        let directory = path.parent().ok_or(TransferError::Journal)?;
-        std::fs::create_dir_all(directory).map_err(|_| TransferError::Io)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))
-                .map_err(|_| TransferError::Io)?;
-        }
-        let temp = directory.join(format!("{PREFIX}{}.json.tmp", self.transfer_id));
-        let mut options = OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&temp).map_err(|_| TransferError::Io)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            file.set_permissions(std::fs::Permissions::from_mode(0o600))
-                .map_err(|_| TransferError::Io)?;
-        }
-        serde_json::to_writer(&mut file, self).map_err(|_| TransferError::Journal)?;
-        file.write_all(b"\n").map_err(|_| TransferError::Io)?;
-        file.sync_all().map_err(|_| TransferError::Io)?;
-        drop(file);
-        rename(&temp, &path).map_err(|_| TransferError::Io)?;
-        #[cfg(unix)]
-        std::fs::File::open(directory)
-            .and_then(|dir| dir.sync_all())
-            .map_err(|_| TransferError::Io)?;
-        Ok(())
+        write_journal_file(&path, self)
     }
 
     pub fn load(data_dir: &Path, transfer_id: &str) -> Result<Self, TransferError> {
@@ -154,6 +122,95 @@ impl TransferJournal {
         }
         Ok(())
     }
+}
+
+/// Temp file + file fsync + atomic rename + directory fsync; the directory is 0o700 and both files 0o600.
+pub(super) fn write_journal_file<T: Serialize>(
+    path: &Path,
+    value: &T,
+) -> Result<(), TransferError> {
+    let directory = path.parent().ok_or(TransferError::Journal)?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or(TransferError::Journal)?;
+    std::fs::create_dir_all(directory).map_err(|_| TransferError::Io)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))
+            .map_err(|_| TransferError::Io)?;
+    }
+    let temp = directory.join(format!("{name}.tmp"));
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temp).map_err(|_| TransferError::Io)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(|_| TransferError::Io)?;
+    }
+    serde_json::to_writer(&mut file, value).map_err(|_| TransferError::Journal)?;
+    file.write_all(b"\n").map_err(|_| TransferError::Io)?;
+    file.sync_all().map_err(|_| TransferError::Io)?;
+    drop(file);
+    rename(&temp, path).map_err(|_| TransferError::Io)?;
+    #[cfg(unix)]
+    std::fs::File::open(directory)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|_| TransferError::Io)?;
+    Ok(())
+}
+
+/// Bounded read of one journal file.
+pub(super) fn read_journal_file<T: serde::de::DeserializeOwned>(
+    path: &Path,
+) -> Result<T, TransferError> {
+    let metadata = std::fs::metadata(path).map_err(|_| TransferError::Journal)?;
+    if metadata.len() > MAX_JOURNAL_BYTES || !metadata.is_file() {
+        return Err(TransferError::Journal);
+    }
+    let bytes = std::fs::read(path).map_err(|_| TransferError::Io)?;
+    serde_json::from_slice(&bytes).map_err(|_| TransferError::Journal)
+}
+
+/// Transfer ids of the journal files named `<prefix><id>.json` in `<dataDir>/auto_hub`.
+pub(super) fn list_journal_ids(
+    data_dir: &Path,
+    prefix: &str,
+) -> Result<Vec<String>, TransferError> {
+    let entries = match std::fs::read_dir(data_dir.join(DIRECTORY)) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err(TransferError::Io),
+    };
+    let mut ids = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|_| TransferError::Io)?;
+        let name = entry.file_name();
+        let name = name.to_str().ok_or(TransferError::Journal)?;
+        if let Some(id) = name
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(SUFFIX))
+        {
+            validate_transfer_id(id)?;
+            ids.push(id.to_owned());
+        }
+    }
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
+}
+
+/// The journal directory under a data dir.
+pub(super) fn journal_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join(DIRECTORY)
 }
 
 /// A safe single file name, bounded to 128 ASCII bytes. Path separators, dot names and control characters fail.

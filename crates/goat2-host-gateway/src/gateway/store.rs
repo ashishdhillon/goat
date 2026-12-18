@@ -124,6 +124,23 @@ impl GatewayStore {
                 .map_err(|_| GatewayStoreError::Sqlite)?;
             }
         }
+        // Auto-Hub transfer claim (B-02): 1 once the consumer has started a delivery (it then keeps retrying it even
+        // under a transfer fence); 0 for a delivery nobody has started, which a fence holds back for the transfer.
+        {
+            let has_claimed: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('webhook_outbox') WHERE name = 'claimed')",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(|_| GatewayStoreError::Sqlite)?;
+            if !has_claimed {
+                conn.execute_batch(
+                    "ALTER TABLE webhook_outbox ADD COLUMN claimed INTEGER NOT NULL DEFAULT 0",
+                )
+                .map_err(|_| GatewayStoreError::Sqlite)?;
+            }
+        }
         harden_sqlite_files(&path)?;
         Ok(Self {
             conn: Mutex::new(conn),
@@ -416,6 +433,12 @@ impl GatewayStore {
             .create(&secret_ref, endpoint.secret.as_bytes())
             .map_err(|_| GatewayStoreError::Io)?;
         let conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        // A webhook fenced by an Auto-Hub transfer keeps its endpoint generation until the transfer ends.
+        if fenced(&conn, &cfg.webhook_id)? {
+            drop(conn);
+            let _ = self.secrets.remove(&secret_ref);
+            return Err(GatewayStoreError::TransferFenced);
+        }
         let old_ref: Option<String> = conn
             .query_row(
                 "SELECT secret_ref FROM webhook_endpoints WHERE webhook_id = ?1",
@@ -478,6 +501,9 @@ impl GatewayStore {
         held: bool,
     ) -> Result<(), GatewayStoreError> {
         let conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        if fenced(&conn, webhook_id)? {
+            return Err(GatewayStoreError::TransferFenced);
+        }
         conn.execute(
             "UPDATE webhook_endpoints SET held = ?1 WHERE webhook_id = ?2",
             params![i64::from(held), webhook_id],
@@ -491,6 +517,9 @@ impl GatewayStore {
     /// Delete a webhook endpoint and its cascaded replay nonces.
     pub fn delete_webhook_endpoint(&self, webhook_id: &str) -> Result<(), GatewayStoreError> {
         let conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        if fenced(&conn, webhook_id)? {
+            return Err(GatewayStoreError::TransferFenced);
+        }
         let old_ref: Option<String> = conn
             .query_row(
                 "SELECT secret_ref FROM webhook_endpoints WHERE webhook_id = ?1",
@@ -604,6 +633,16 @@ impl GatewayStore {
         conn.pragma_query_value(None, pragma, |row| row.get(0))
             .expect("query pragma")
     }
+}
+
+/// Whether an Auto-Hub transfer fences `webhook_id` (see `transfer.rs`).
+pub(super) fn fenced(conn: &Connection, webhook_id: &str) -> Result<bool, GatewayStoreError> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM webhook_transfer_fences WHERE webhook_id = ?1)",
+        params![webhook_id],
+        |r| r.get(0),
+    )
+    .map_err(|_| GatewayStoreError::Sqlite)
 }
 
 fn upsert_guest_share_in_tx(

@@ -636,7 +636,8 @@ impl GatewayStore {
 
     /// Source side, after the target activated: under this transfer's export fence, remove the webhook's
     /// endpoint, nonces, pending outbox rows (the target now owns them), its secret and the fence, in one
-    /// transaction. Refuses without the matching fence, so a later generation of the webhook is never deleted.
+    /// transaction. Idempotent: with no fence and no endpoint left it was already retired. Refuses anything else
+    /// (another transfer's fence, or an endpoint without this fence), so a later generation is never deleted.
     pub fn retire_exported_webhook(
         &self,
         webhook_id: &str,
@@ -646,6 +647,17 @@ impl GatewayStore {
         let tx = sql(conn.transaction_with_behavior(TransactionBehavior::Immediate))?;
         match fence_of(&tx, webhook_id)? {
             Some((t, role)) if t == transfer_id && role == "source" => {}
+            None => {
+                let live: bool = sql(tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM webhook_endpoints WHERE webhook_id = ?1)",
+                    params![webhook_id],
+                    |r| r.get(0),
+                ))?;
+                if !live {
+                    return Ok(());
+                }
+                return Err(GatewayStoreError::CorruptData("no matching export fence"));
+            }
             _ => {
                 return Err(GatewayStoreError::CorruptData("no matching export fence"));
             }
