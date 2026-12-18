@@ -202,6 +202,7 @@ fn header_str(headers: &HeaderMap, name: header::HeaderName) -> Option<&str> {
 }
 
 /// Pre-auth limit and key check, shared by both routes.
+#[allow(clippy::result_large_err)] // reason: the error is the HTTP answer itself, built once per request
 fn authenticate(
     s: &BotApiHttp,
     ip: IpAddr,
@@ -258,6 +259,7 @@ fn record(s: &BotApiHttp, bot_id: &BotId, message: Option<&str>, answer: &Answer
 }
 
 /// An API thread of `bot` named by a caller, with its stamp.
+#[allow(clippy::result_large_err)] // reason: the error is the HTTP answer itself, built once per request
 fn api_thread(
     host: &Host,
     bot: &BotId,
@@ -308,6 +310,7 @@ fn pending_turns(host: &Host, bot: &BotId) -> usize {
 }
 
 /// Creates a new API thread for `bot` and stamps it (and fences it when confined).
+#[allow(clippy::result_large_err)] // reason: the error is the HTTP answer itself, built once per request
 fn new_api_thread(
     host: &Host,
     bot: &BotProfile,
