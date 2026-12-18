@@ -28,7 +28,13 @@ struct InboxMachineCard<Content: View>: View {
             }
             content()
         }
-        .rnInboxCardStyle(palette, radius: 20)
+        // RN group card is `bg-card` with a border (InboxTabScreen.tsx:1237); card-alt is for the kind cards.
+        .background(palette.card.color)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
+        }
     }
 }
 
@@ -64,6 +70,7 @@ struct InboxRowHeader: View {
     @Environment(\.goatPalette) private var palette
     let title: String
     let subtitle: String
+    let accessibilityLabel: String
     let isExpanded: Bool
     let action: () -> Void
 
@@ -96,8 +103,8 @@ struct InboxRowHeader: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(title), \(subtitle)")
-        .accessibilityAddTraits(isExpanded ? .isSelected : [])
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
     }
 }
 
@@ -121,6 +128,63 @@ struct InboxCustomAnswerField: View {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .stroke(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
             }
+    }
+}
+
+/// RN `SecretRequestCard` CARD_FIELDS, in order (`SecretRequestCard.tsx:33-39`).
+enum InboxCardField: String, CaseIterable, Identifiable, Sendable {
+    case number
+    case expiryMonth
+    case expiryYear
+    case cvc
+    case name
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .number: return "Card number"
+        case .expiryMonth: return "Expiry month"
+        case .expiryYear: return "Expiry year"
+        case .cvc: return "CVC"
+        case .name: return "Name on card"
+        }
+    }
+}
+
+/// Secret request input. Secret values use `SecureField` (RN `SecretTextInput` / `secureTextEntry`), with
+/// autocorrection, capitalization and autofill off like RN (`SecretRequestCard.tsx:170-183`).
+struct InboxSecretField: View {
+    @Environment(\.goatPalette) private var palette
+    let placeholder: String
+    let isSecure: Bool
+    @Binding var text: String
+
+    var body: some View {
+        Group {
+            if isSecure {
+                SecureField(placeholder, text: $text)
+            } else {
+                TextField(placeholder, text: $text)
+            }
+        }
+        .textFieldStyle(.plain)
+        .autocorrectionDisabled()
+        #if os(iOS)
+        .textInputAutocapitalization(.never)
+        .textContentType(nil)
+        #endif
+        .font(.system(size: 15))
+        .foregroundStyle(palette.foreground.color)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 48)
+        .background(palette.groupedCard.color)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
+        }
+        .accessibilityLabel(placeholder)
     }
 }
 

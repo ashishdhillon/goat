@@ -87,12 +87,22 @@ public struct InboxTabView: View {
                                 }
                         }
                         if filtered.isEmpty && !items.isEmpty {
+                            // RN no-match card (InboxTabScreen.tsx:1061-1070).
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("No matching requests")
-                                    .font(.system(size: 14, weight: .medium))
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(palette.foreground.color)
                                 Text("Clear the machine or type filter to see all pending requests.")
-                                    .font(.system(size: 12))
+                                    .font(.system(size: 14))
                                     .foregroundStyle(palette.foregroundMuted.color)
+                            }
+                            .padding(20)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(palette.card.color)
+                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                    .stroke(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
                             }
                         } else if viewModel.viewMode == .focus, let focus = viewModel.focusedItem(in: filtered, snapshot: workspace.snapshot) {
                             InboxFocusView(
@@ -175,28 +185,23 @@ public struct InboxTabView: View {
         machines: [MachineSummary],
         machineFilter: String?
     ) -> some View {
-        let online = machines.filter { $0.status == .online }.count
-        let machineName = machineFilter.flatMap { id in machines.first { $0.id == id }?.name } ?? "All machines"
+        let machineName = machineFilter.flatMap { id in machines.first { $0.id == id }?.name }
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                Button {
+                // RN compact MachinePill (InboxTabScreen.tsx:906-919): the shared native machine pill.
+                WorkspaceMachinePill(
+                    machine: nil,
+                    machines: machines,
+                    selectedMachineName: machineName,
+                    needsYouCount: items.count,
+                    isActive: machineFilter != nil
+                ) {
                     if machines.isEmpty {
                         routes.openAddEnvironment?()
                     } else {
                         routes.openMachines?()
                     }
-                } label: {
-                    Text("\(machineName) \(online)/\(machines.count) · \(items.count)")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(palette.foreground.color)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-                        .background(machineFilter == nil ? palette.groupedCard.color : palette.primary.color)
-                        .foregroundStyle(machineFilter == nil ? palette.foreground.color : palette.primaryForeground.color)
-                        .clipShape(Capsule())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Inbox machine filter")
 
                 ForEach(InboxKindFilter.allCases) { filter in
                     let count = filter == .all
@@ -209,10 +214,13 @@ public struct InboxTabView: View {
                         } label: {
                             HStack(spacing: 6) {
                                 Text(filter.rawValue)
-                                Text("\(count)").goatTabularDigits()
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(active ? palette.primaryForeground.color : palette.foreground.color)
+                                Text("\(count)")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(active ? palette.primaryForeground.color : palette.foregroundMuted.color)
+                                    .goatTabularDigits()
                             }
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(active ? palette.primaryForeground.color : palette.foreground.color)
                             .padding(.horizontal, 12)
                             .frame(minHeight: GoatTokens.Layout.minTouchTarget)
                             .background(active ? palette.primary.color : palette.groupedCard.color)
@@ -224,6 +232,7 @@ public struct InboxTabView: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(active ? .isSelected : [])
                     }
                 }
             }
@@ -236,6 +245,12 @@ public struct InboxTabView: View {
             ForEach(groups) { group in
                 InboxMachineCard(label: group.label, count: group.items.count) {
                     ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
+                        if index > 0 {
+                            // RN border-t border-border-subtle between rows (InboxTabScreen.tsx:1273,1320).
+                            Rectangle()
+                                .fill(RNWorkspaceSurfaces.borderSubtle(for: palette))
+                                .frame(height: GoatTokens.Layout.borderWidth)
+                        }
                         if let undo = viewModel.stagedUndoLabels[item.id] {
                             InboxUndoRow(title: inboxItemTitle(item), undoLabel: undo) {
                                 viewModel.undoStaged(itemID: item.id)
@@ -245,6 +260,7 @@ public struct InboxTabView: View {
                                 InboxRowHeader(
                                     title: inboxItemTitle(item),
                                     subtitle: "\(inboxKindLabel(for: item)) · \(item.threadTitle ?? "GOAT")",
+                                    accessibilityLabel: "\(inboxItemTitle(item)), \(inboxKindLabel(for: item))",
                                     isExpanded: viewModel.expandedItemID == item.id
                                 ) {
                                     viewModel.toggleRow(item.id)
@@ -269,9 +285,6 @@ public struct InboxTabView: View {
                                     )
                                 }
                             }
-                        }
-                        if index > 0 {
-                            EmptyView()
                         }
                     }
                 }

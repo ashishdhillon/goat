@@ -22,9 +22,8 @@ struct InboxFocusView: View {
                     .fill(palette.attention.color)
                     .frame(width: 8, height: 8)
                     .accessibilityHidden(true)
-                Image(systemName: "circle.hexagongrid")
-                    .font(.system(size: 18, weight: .regular))
-                    .foregroundStyle(palette.icon.color)
+                // RN WorkspaceBotGlyph shape="goat" size 18 (InboxTabScreen.tsx:1077).
+                GoatBotGlyphView(size: 18, inkColor: palette.icon.color, eyeColor: palette.screen.color)
                     .accessibilityHidden(true)
                 Text("\(item.threadTitle ?? "GOAT") · \(machineLabel)")
                     .font(.system(size: 12, weight: .medium))
@@ -36,20 +35,31 @@ struct InboxFocusView: View {
                     .foregroundStyle(palette.foregroundMuted.color)
                     .goatTabularDigits()
             }
-            if item.kind == .userInput {
-                Text("Answer to continue")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(palette.foreground.color)
+            .padding(.horizontal, 4)
+            if let parent = item.parentTitle, !parent.isEmpty {
+                Text("Asked by an agent in \(parent)")
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.foregroundMuted.color)
+                    .padding(.horizontal, 4)
             }
-            InboxExpandedBody(
-                viewModel: viewModel,
-                item: item,
-                queue: queue,
-                routes: routes,
-                client: client,
-                onRefresh: onRefresh,
-                onOpenThread: onOpenThread
-            )
+            if item.routedToParent {
+                Text("\(item.parentTitle ?? "Its parent agent") is handling this first. You can still answer.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(palette.foregroundMuted.color)
+                    .padding(.horizontal, 4)
+            }
+            if let escalation = item.escalation {
+                Text("Handed to you by \(escalation.by): \(escalation.reason)")
+                    .font(.system(size: 14))
+                    .foregroundStyle(palette.foregroundMuted.color)
+                    .padding(.horizontal, 4)
+            }
+            focusBody
+            if let error = viewModel.itemErrors[item.id] {
+                Text(error)
+                    .font(.system(size: 14))
+                    .foregroundStyle(palette.danger.color)
+            }
             HStack(spacing: 8) {
                 if showsNext {
                     Button("Next") { viewModel.advanceFocus(in: queue) }
@@ -62,6 +72,20 @@ struct InboxFocusView: View {
             Text("To answer with attachments, open the thread.")
                 .font(.system(size: 12))
                 .foregroundStyle(palette.foregroundMuted.color)
+                .padding(.horizontal, 4)
         }
+    }
+
+    private var focusBody: some View {
+        InboxExpandedBody(
+            viewModel: viewModel,
+            item: item,
+            queue: queue,
+            routes: routes,
+            client: client,
+            onRefresh: onRefresh,
+            onOpenThread: onOpenThread,
+            presentation: .focus
+        )
     }
 }

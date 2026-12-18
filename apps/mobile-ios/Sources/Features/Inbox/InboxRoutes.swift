@@ -19,6 +19,8 @@ public struct InboxSecretSubmission: Sendable, Equatable {
     public let username: String?
     public let password: String?
     public let authenticatorKey: String?
+    /// RN `SecretRequestCard` CARD_FIELDS values keyed by field id (number, expiryMonth, expiryYear, cvc, name).
+    public let card: [String: String]
     public let declined: Bool
 
     public init(
@@ -26,12 +28,14 @@ public struct InboxSecretSubmission: Sendable, Equatable {
         username: String? = nil,
         password: String? = nil,
         authenticatorKey: String? = nil,
+        card: [String: String] = [:],
         declined: Bool = false
     ) {
         self.value = value
         self.username = username
         self.password = password
         self.authenticatorKey = authenticatorKey
+        self.card = card
         self.declined = declined
     }
 }

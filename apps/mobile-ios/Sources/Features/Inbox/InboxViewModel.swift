@@ -20,6 +20,8 @@ public final class InboxViewModel {
     public var secretUsernames: [String: String] = [:]
     public var secretPasswords: [String: String] = [:]
     public var secretAuthenticators: [String: String] = [:]
+    /// Card field drafts keyed by item id, then RN CARD_FIELDS id.
+    public var secretCardFields: [String: [String: String]] = [:]
     public private(set) var inFlightItemIDs: Set<String> = []
     public private(set) var actionErrorMessage: String?
     public private(set) var itemErrors: [String: String] = [:]
@@ -139,6 +141,18 @@ public final class InboxViewModel {
         expandedItemID = staged.expandedID
     }
 
+    /// Focus view approvals answer at once (RN `PendingApprovalCard` respond, `InboxTabScreen.tsx:1143-1149`);
+    /// only the grouped accordion stages with undo.
+    public func respondApprovalNow(
+        item: InboxDecisionItem,
+        action: InboxDecisionAction,
+        client: any GoatCoreClientProtocol
+    ) async -> Bool {
+        await perform(itemID: item.id) {
+            try await client.resolveDecision(decisionID: item.id, action: action)
+        }
+    }
+
     public func flushStaged() async {
         await staged.flush()
     }
@@ -190,6 +204,7 @@ public final class InboxViewModel {
             username: secretUsernames[item.id],
             password: secretPasswords[item.id],
             authenticatorKey: secretAuthenticators[item.id],
+            card: secretCardFields[item.id] ?? [:],
             declined: declined
         )
         return await perform(itemID: item.id) {

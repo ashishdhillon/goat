@@ -310,7 +310,7 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         XCTAssertTrue(tabSource.contains(".background(palette.primary.color)"), "Inbox header count badge must use bg-primary capsule")
         XCTAssertTrue(tabSource.contains("InboxViewMode.allCases"), "Inbox must render RN Grouped | Focus view mode toggle")
         XCTAssertTrue(tabSource.contains("InboxKindFilter.allCases"), "Inbox must render RN request-kind filter control")
-        XCTAssertTrue(tabSource.contains("Inbox machine filter"), "Inbox must render RN machine filter control")
+        XCTAssertTrue(tabSource.contains("WorkspaceMachinePill("), "Inbox must render the RN machine pill (shared native pill)")
         XCTAssertFalse(tabSource.contains("Divider()"), "Inbox tab must NOT render a full-width header divider")
         XCTAssertTrue(compSource.contains(".rnInboxCardStyle(palette, radius: 20)"), "Inbox decision cards must use 20pt rounded cardAlt surface")
         XCTAssertTrue(compSource.contains(".textFieldStyle(.plain)"), "Inbox custom answer TextField must use plain style")

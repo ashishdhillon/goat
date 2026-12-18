@@ -1,5 +1,12 @@
 import SwiftUI
 
+/// Where a kind body renders: inside a grouped accordion row, or as the Focus view's standalone card
+/// (RN renders the same card components in both, `InboxTabScreen.tsx:1115-1200` and `:1375-1562`).
+enum InboxBodyPresentation: Sendable, Equatable {
+    case row
+    case focus
+}
+
 /// Expanded row bodies for the five RN kinds (`InboxTabScreen.tsx` accordion).
 struct InboxExpandedBody: View {
     @Environment(\.goatPalette) private var palette
@@ -10,20 +17,42 @@ struct InboxExpandedBody: View {
     let client: any GoatCoreClientProtocol
     let onRefresh: @MainActor () async -> Void
     let onOpenThread: () -> Void
+    var presentation: InboxBodyPresentation = .row
 
     var body: some View {
+        if presentation == .focus {
+            content
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .rnInboxCardStyle(palette, radius: 20)
+        } else {
+            content
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RNWorkspaceSurfaces.cardAlt(for: palette))
+                .overlay(alignment: .top) {
+                    Rectangle()
+                        .fill(RNWorkspaceSurfaces.borderSubtle(for: palette))
+                        .frame(height: GoatTokens.Layout.borderWidth)
+                }
+        }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let parent = item.parentTitle, !parent.isEmpty {
+            // Focus shows parent and escalation lines above the card (InboxFocusView); rows show them inside.
+            if presentation == .row, let parent = item.parentTitle, !parent.isEmpty {
                 Text("Asked by an agent in \(parent)")
                     .font(.system(size: 12))
                     .foregroundStyle(palette.foregroundMuted.color)
             }
-            if item.routedToParent {
+            if presentation == .row, item.routedToParent {
                 Text("\(item.parentTitle ?? "Its parent agent") is handling this first. You can still answer.")
                     .font(.system(size: 12))
                     .foregroundStyle(palette.foregroundMuted.color)
             }
-            if let escalation = item.escalation {
+            if presentation == .row, let escalation = item.escalation {
                 Text("Handed to you by \(escalation.by): \(escalation.reason)")
                     .font(.system(size: 12))
                     .foregroundStyle(palette.foregroundMuted.color)
@@ -32,6 +61,12 @@ struct InboxExpandedBody: View {
             case .approval:
                 approvalBody
             case .userInput:
+                if presentation == .focus {
+                    // RN Focus wraps the questions in an "Answer to continue" card (InboxTabScreen.tsx:1150-1154).
+                    Text("Answer to continue")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(palette.foreground.color)
+                }
                 questionBody
             case .decision:
                 decisionBody
@@ -40,26 +75,23 @@ struct InboxExpandedBody: View {
             case .handoff:
                 handoffBody
             }
-            if let error = viewModel.itemErrors[item.id] {
+            if presentation == .row, let error = viewModel.itemErrors[item.id] {
                 Text(error)
                     .font(.system(size: 12))
                     .foregroundStyle(palette.danger.color)
             }
-            Button(action: onOpenThread) {
-                Text("Open thread")
-                    .font(.system(size: 12, weight: .medium))
-                    .underline()
-                    .foregroundStyle(palette.foregroundMuted.color)
-                    .frame(minHeight: GoatTokens.Layout.minTouchTarget, alignment: .leading)
+            if presentation == .row {
+                // RN secondary text link (InboxTabScreen.tsx:1574-1584); Focus has its own Open thread button.
+                Button(action: onOpenThread) {
+                    Text("Open thread")
+                        .font(.system(size: 12, weight: .medium))
+                        .underline()
+                        .foregroundStyle(palette.foregroundMuted.color)
+                        .frame(minHeight: GoatTokens.Layout.minTouchTarget, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(.isLink)
             }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RNWorkspaceSurfaces.cardAlt(for: palette))
-        .overlay(alignment: .top) {
-            Rectangle().fill(palette.border.color.opacity(0.7)).frame(height: GoatTokens.Layout.borderWidth)
         }
     }
 
@@ -68,6 +100,21 @@ struct InboxExpandedBody: View {
         let options = request.options.isEmpty ? InboxApprovalRequest.defaultOptions : request.options
         let disabled = !request.isLive || viewModel.inFlightItemIDs.contains(item.id)
         return VStack(alignment: .leading, spacing: 12) {
+            if presentation == .focus {
+                // RN PendingApprovalCard header: badge + title (PendingApprovalCard.tsx:182-198, fallback branch :139-147).
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.shield")
+                        .font(.system(size: 13))
+                        .accessibilityHidden(true)
+                    Text("Approval needed")
+                        .font(.system(size: 12, weight: .medium))
+                        .accessibilityAddTraits(.isHeader)
+                }
+                .foregroundStyle(palette.warning.color)
+                Text(request.appName.flatMap { $0.isEmpty ? nil : $0 } ?? item.title)
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(palette.foreground.color)
+            }
             if request.detail != nil || request.reason != nil {
                 VStack(alignment: .leading, spacing: 6) {
                     if let detail = request.detail, !detail.isEmpty {
@@ -93,13 +140,26 @@ struct InboxExpandedBody: View {
                 case .acceptForSession: .approveForSession
                 case .decline: .deny
                 }
-                viewModel.stageApproval(
-                    item: item,
-                    action: action,
-                    queue: queue,
-                    client: client,
-                    onCommitted: onRefresh
-                )
+                if presentation == .focus {
+                    Task {
+                        if await viewModel.respondApprovalNow(item: item, action: action, client: client) {
+                            await onRefresh()
+                        }
+                    }
+                } else {
+                    viewModel.stageApproval(
+                        item: item,
+                        action: action,
+                        queue: queue,
+                        client: client,
+                        onCommitted: onRefresh
+                    )
+                }
+            }
+            if presentation == .focus, viewModel.inFlightItemIDs.contains(item.id) {
+                Text("Waiting for thread update…")
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.foregroundMuted.color)
             }
         }
     }
@@ -156,9 +216,10 @@ struct InboxExpandedBody: View {
                         .foregroundStyle(isSelected ? palette.primaryForeground.color : palette.foreground.color)
                         .frame(maxWidth: .infinity, minHeight: GoatTokens.Layout.minTouchTarget)
                         .background(isSelected ? palette.primary.color : palette.groupedCard.color)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
             if let selected, let consequence = decision?.options.first(where: { $0.id == selected })?.consequence {
                 Text(consequence)
@@ -193,25 +254,30 @@ struct InboxExpandedBody: View {
             InboxSubmitPill(title: "Save securely", isEnabled: !viewModel.inFlightItemIDs.contains(item.id)) {
                 Task { _ = await viewModel.submitSecret(item: item, routes: routes, declined: false) }
             }
-            if let note = secret?.privacyNote, !note.isEmpty {
+            // RN footer row: shield + privacy note, then the text Decline button (SecretRequestCard.tsx:321-344).
+            HStack(spacing: 8) {
                 HStack(spacing: 6) {
-                    Image(systemName: "lock")
-                        .font(.system(size: 12))
+                    Image(systemName: "checkmark.shield")
+                        .font(.system(size: 13))
                         .accessibilityHidden(true)
-                    Text(note)
-                        .font(.system(size: 12))
+                    if let note = secret?.privacyNote, !note.isEmpty {
+                        Text(note)
+                            .font(.system(size: 12))
+                    }
                 }
                 .foregroundStyle(palette.foregroundMuted.color)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    Task { _ = await viewModel.submitSecret(item: item, routes: routes, declined: true) }
+                } label: {
+                    Text("Decline")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(palette.foreground.color)
+                        .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.inFlightItemIDs.contains(item.id))
             }
-            Button {
-                Task { _ = await viewModel.submitSecret(item: item, routes: routes, declined: true) }
-            } label: {
-                Text("Decline")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(palette.foreground.color)
-                    .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-            }
-            .buttonStyle(.plain)
         }
     }
 
@@ -246,23 +312,14 @@ struct InboxExpandedBody: View {
             InboxSubmitPill(title: "Review request", isEnabled: !viewModel.inFlightItemIDs.contains(item.id)) {
                 Task { _ = await viewModel.respondHandoff(item: item, response: .review, routes: routes) }
             }
-            Button {
+            // RN renders Decline and Cancel request as primary buttons too (HumanHandoffCard.tsx:429-446).
+            InboxSubmitPill(title: "Decline", isEnabled: !viewModel.inFlightItemIDs.contains(item.id)) {
                 Task { _ = await viewModel.respondHandoff(item: item, response: .decline, routes: routes) }
-            } label: {
-                Text("Decline")
-                    .font(.system(size: 12, weight: .medium))
-                    .frame(minHeight: GoatTokens.Layout.minTouchTarget)
             }
-            .buttonStyle(.plain)
             if handoff?.canCancel == true {
-                Button {
+                InboxSubmitPill(title: "Cancel request", isEnabled: !viewModel.inFlightItemIDs.contains(item.id)) {
                     Task { _ = await viewModel.respondHandoff(item: item, response: .cancel, routes: routes) }
-                } label: {
-                    Text("Cancel request")
-                        .font(.system(size: 12, weight: .medium))
-                        .frame(minHeight: GoatTokens.Layout.minTouchTarget)
                 }
-                .buttonStyle(.plain)
             }
         }
     }
@@ -332,20 +389,32 @@ struct InboxExpandedBody: View {
     private func secretFields(_ secret: InboxSecretRequest?) -> some View {
         switch secret?.requestKind {
         case .login:
-            InboxCustomAnswerField(placeholder: "Username", text: secretBinding(\InboxViewModel.secretUsernames))
-            InboxCustomAnswerField(placeholder: "Password", text: secretBinding(\InboxViewModel.secretPasswords))
-            InboxCustomAnswerField(
+            InboxSecretField(placeholder: "Username", isSecure: false, text: secretBinding(\InboxViewModel.secretUsernames))
+            InboxSecretField(placeholder: "Password", isSecure: true, text: secretBinding(\InboxViewModel.secretPasswords))
+            InboxSecretField(
                 placeholder: "Authenticator setup key (optional)",
+                isSecure: true,
                 text: secretBinding(\InboxViewModel.secretAuthenticators)
             )
         case .card:
-            InboxCustomAnswerField(placeholder: secret?.placeholder ?? "Card number", text: secretBinding(\InboxViewModel.secretValues))
+            // RN CARD_FIELDS (SecretRequestCard.tsx:33-39); CVC is a secure field.
+            ForEach(InboxCardField.allCases) { field in
+                InboxSecretField(placeholder: field.label, isSecure: field == .cvc, text: cardBinding(field))
+            }
         default:
-            InboxCustomAnswerField(
+            InboxSecretField(
                 placeholder: secret?.placeholder ?? "Paste the secret",
+                isSecure: true,
                 text: secretBinding(\InboxViewModel.secretValues)
             )
         }
+    }
+
+    private func cardBinding(_ field: InboxCardField) -> Binding<String> {
+        Binding(
+            get: { viewModel.secretCardFields[item.id]?[field.rawValue] ?? "" },
+            set: { viewModel.secretCardFields[item.id, default: [:]][field.rawValue] = $0 }
+        )
     }
 
     private func secretBinding(_ keyPath: ReferenceWritableKeyPath<InboxViewModel, [String: String]>) -> Binding<String> {
