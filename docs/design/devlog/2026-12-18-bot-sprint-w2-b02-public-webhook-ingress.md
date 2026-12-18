@@ -165,6 +165,25 @@ re-check, registration guards, redaction, canonical validation); four new P1 and
 | P2 the disabled check ran only on the preliminary snapshot | the final snapshot is re-checked (abort + `TaskDisabled`) and the target refuses a disabled bundle |
 | P2 any connect error counted as a stale socket | only `ConnectionRefused` removes the socket; other errors propagate |
 
+Round 3 was requested on `c69679b65b` (the lane brief says to continue the review until 0 P0/P1) and the reviewer
+declined it: AGENTS.md "Review rules" and `docs/lanes/PART1.md` "Fast merge" item 4 allow at most two rounds ("No
+third round: if round 2 still finds a P0/P1, split off and merge what passed, and send the owner the open item").
+It confirmed `c69679b65b` is the round-2 fix, `git diff --check` is clean and no forbidden path is touched, and gave
+no verdict on it. The lane did not start a fresh reviewer to get around the rule; the open item went to the owner.
+
+Lead verification of the round-2 fixes on `c69679b65b` (observed): `goat2-host-gateway` 86 passed (incl.
+`claims_serialize_with_the_export_fence`, `fenced_endpoint_can_not_be_replaced_and_retirement_is_idempotent`);
+`goat2-host-bot --lib auto_hub` 78 passed (incl. `export_waits_for_an_in_flight_source_delivery`,
+`source_exports_are_reconciled_at_boot`, `disabled_bundle_is_not_imported` and the archive tests);
+`goat2-host-scheduler gateway_webhook` 2 passed (the real consumer through `claim_webhook`); clippy on gateway,
+scheduler and host-bot `--all-targets` clean; `cargo check -p goat2-host --all-targets` ok; fmt clean;
+`pnpm check:ratchets` exit 0; layers ok; discipline 0.
+
+Risk note for the owner decision: every round-2 finding is on the source side of the opt-in portable transfer. In
+Stage 1 production that path can not start: the relay adapter answers `relay_unavailable` before any fence or journal
+is written, and `portable_webhooks` defaults to false. The parts round 2 confirmed (edge, listener, contracts, relay
+edge, target ordering, redaction) do not depend on it.
+
 ## Open Gaps
 
 1. Stage 2 (after P3-D): serve `webhook_ingress` from the relay listener, implement `HubUplink` over the Pen framing
