@@ -2047,3 +2047,119 @@ async fn mcp_schedule_run_returns_coalesced_firing_id_even_when_last_run_is_newe
 
     env.shutdown().await;
 }
+
+/// W2-B09: rotating a webhook routine's token returns the new signing secret once. A repeat of the
+/// same clientRequestId (Case C), also after a restart, answers the scrubbed receipt, mints nothing,
+/// and no file under the data dir ever holds the plaintext.
+#[tokio::test]
+async fn ws_webhook_token_rotation_reveals_the_secret_once_and_replays_scrubbed() {
+    use goat2_host::scheduled_tasks::{
+        CreateTaskRequest, StoredNotificationPolicy, StoredSchedule, StoredWebhookSignature,
+        digest_webhook_secret,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let clock: ScheduleClock = Arc::new(|| 1_764_616_800_000);
+    let env = TestEnv::start(dir.path(), clock.clone(), true).await;
+    let task_id = env
+        .host
+        .scheduled_tasks()
+        .create_task(CreateTaskRequest {
+            project_id: "default".into(),
+            title: "Deploy hook".into(),
+            prompt: "Check the deploy".into(),
+            enabled: true,
+            schedule: StoredSchedule::Webhook {
+                signature: Some(StoredWebhookSignature {
+                    header: "x-hub-signature-256".into(),
+                    prefix: Some("sha256=".into()),
+                    encoding: Some("hex".into()),
+                    required: Some(true),
+                    secret_set: false,
+                    secret_ref: None,
+                }),
+                max_delivery_age_minutes: None,
+                dedupe: None,
+                filters: None,
+                allow_checks_without_pull_request: None,
+            },
+            notification_policy: StoredNotificationPolicy::AllRuns,
+            ..Default::default()
+        })
+        .unwrap()
+        .scheduled_task_id;
+    let rotate = |crid: &str| ClientFrame::RotateScheduledTaskWebhookToken {
+        req_id: format!("req-{crid}"),
+        client_request_id: crid.to_owned(),
+        scheduled_task_id: task_id.clone(),
+    };
+
+    let first = env.host.command(rotate("rot-1")).await.unwrap();
+    let first = first.scheduled_task_webhook_rotation.expect("rotation");
+    let secret = first.webhook_secret_once.clone().expect("live secret");
+    assert!(!first.secret_already_revealed);
+    let digest = env
+        .host
+        .scheduled_tasks()
+        .get_task(&task_id)
+        .unwrap()
+        .unwrap()
+        .webhook_secret_digest;
+    assert_eq!(digest, Some(digest_webhook_secret(&secret)));
+    assert!(
+        goat2_host::scheduled_tasks::pending_rotations::pending(dir.path())
+            .unwrap()
+            .is_empty(),
+        "the journal entry is cleared once the scrubbed receipt is stored"
+    );
+
+    // Case C: the same request again answers without the secret and rotates nothing.
+    let again = env.host.command(rotate("rot-1")).await.unwrap();
+    assert_eq!(again.deduped, Some(true));
+    let again = again.scheduled_task_webhook_rotation.expect("rotation");
+    assert_eq!(again.webhook_secret_once, None);
+    assert!(again.secret_already_revealed);
+    assert_eq!(
+        env.host
+            .scheduled_tasks()
+            .get_task(&task_id)
+            .unwrap()
+            .unwrap()
+            .webhook_secret_digest,
+        digest
+    );
+
+    // After a restart the durable receipt still answers scrubbed.
+    env.shutdown().await;
+    let env = TestEnv::start(dir.path(), clock, true).await;
+    let replay = env.host.command(rotate("rot-1")).await.unwrap();
+    let replay = replay.scheduled_task_webhook_rotation.expect("rotation");
+    assert_eq!(replay.webhook_secret_once, None);
+    assert!(replay.secret_already_revealed);
+
+    // A new request rotates again, with a different secret.
+    let second = env.host.command(rotate("rot-2")).await.unwrap();
+    let second = second
+        .scheduled_task_webhook_rotation
+        .and_then(|r| r.webhook_secret_once)
+        .expect("a new request mints a new secret");
+    assert_ne!(second, secret);
+    env.shutdown().await;
+
+    // No file the host wrote holds either plaintext secret.
+    let mut stack = vec![dir.path().to_path_buf()];
+    while let Some(path) = stack.pop() {
+        if path.is_dir() {
+            for entry in std::fs::read_dir(&path).unwrap().flatten() {
+                stack.push(entry.path());
+            }
+        } else if let Ok(bytes) = std::fs::read(&path) {
+            for needle in [&secret, &second] {
+                assert!(
+                    !bytes.windows(needle.len()).any(|w| w == needle.as_bytes()),
+                    "{} holds a plaintext webhook secret",
+                    path.display()
+                );
+            }
+        }
+    }
+}

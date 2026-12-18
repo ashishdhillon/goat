@@ -421,6 +421,7 @@ pub fn execute_part(frame: &Command) -> u8 {
         | Command::UpdateScheduledTask { .. }
         | Command::DeleteScheduledTask { .. }
         | Command::RunScheduledTask { .. }
+        | Command::RotateScheduledTaskWebhookToken { .. }
         | Command::ListBotWaits { .. }
         | Command::CancelBotWait { .. }
         | Command::ListTeamRoutines { .. } => 12,

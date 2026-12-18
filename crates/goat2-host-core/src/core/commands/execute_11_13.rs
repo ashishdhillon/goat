@@ -4,7 +4,8 @@ use super::*;
 use crate::mcp::remote_dispatch::resolve_outside_client_model_selection as outside_model;
 pub(super) use goat2_host_ports::scheduled_tasks::edit::{
     is_team_routine_prompt, prepare_ws_update_authority, resolve_ws_create_authority,
-    schedule_command_error, validate_ws_create_fields, validate_ws_update_fields,
+    rotate_ws_command, schedule_command_error, validate_ws_create_fields, validate_ws_task_id,
+    validate_ws_update_fields,
 };
 
 pub(super) async fn execute_12(host: &Host, frame: Command) -> Executed {
@@ -209,11 +210,7 @@ pub(super) async fn execute_12(host: &Host, frame: Command) -> Executed {
         Command::DeleteScheduledTask {
             scheduled_task_id, ..
         } => {
-            if let Err(msg) =
-                validate_nonblank_bounded("scheduledTaskId", &scheduled_task_id, MAX_ID_UTF16)
-            {
-                return Err(command_error(Reason::InvalidRequest, msg).into());
-            }
+            validate_ws_task_id(&scheduled_task_id).map_err(Refused::from)?;
             let wakes = svc
                 .delete_task_with_wakes(&scheduled_task_id, None)
                 .map_err(|e| Refused::from(schedule_command_error(e)))?;
@@ -234,11 +231,7 @@ pub(super) async fn execute_12(host: &Host, frame: Command) -> Executed {
         Command::RunScheduledTask {
             scheduled_task_id, ..
         } => {
-            if let Err(msg) =
-                validate_nonblank_bounded("scheduledTaskId", &scheduled_task_id, MAX_ID_UTF16)
-            {
-                return Err(command_error(Reason::InvalidRequest, msg).into());
-            }
+            validate_ws_task_id(&scheduled_task_id).map_err(Refused::from)?;
             let outcome = host
                 .run_scheduled_task_now(&scheduled_task_id, None)
                 .await
@@ -280,7 +273,7 @@ pub(super) async fn execute_12(host: &Host, frame: Command) -> Executed {
                 ..CommandValue::default()
             })
         }
-        _ => Err(command_error(Reason::InvalidRequest, "unexpected scheduled task command").into()),
+        other => rotate_ws_command(&host.inner.opts.data_dir, &svc, &other).map_err(Refused::from),
     }
 }
 

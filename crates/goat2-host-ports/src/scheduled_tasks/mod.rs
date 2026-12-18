@@ -10,6 +10,7 @@
 
 pub mod edit;
 pub mod guards;
+pub mod pending_rotations;
 pub mod quiet_endings;
 pub mod run_log;
 pub mod service;

@@ -419,6 +419,15 @@ pub fn updated_task_record(
 }
 
 /// Maps a [ScheduleError] to the WebSocket [crate::api::CommandError] envelope.
+pub use super::pending_rotations::rotate_ws_command;
+
+/// A WebSocket command's `scheduledTaskId`: nonblank and within the id bound.
+pub fn validate_ws_task_id(id: &str) -> Result<(), crate::api::CommandError> {
+    use crate::mcp::schedule::{MAX_ID_UTF16, validate_nonblank_bounded};
+    validate_nonblank_bounded("scheduledTaskId", id, MAX_ID_UTF16)
+        .map_err(|msg| crate::api::command_error(crate::api::Reason::InvalidRequest, msg))
+}
+
 pub fn schedule_command_error(error: ScheduleError) -> crate::api::CommandError {
     use crate::api::{Reason, command_error};
     match error {

@@ -344,3 +344,111 @@ fn nonlocal_scheduled_task_responses_strip_gate_script_and_timeout() {
     assert!(!serialized.contains(routine_canary));
     assert!(!serialized.contains(step_canary));
 }
+
+/// W2-B09: routine create, edit, delete and webhook rotation need an owner-lineage phone holding
+/// orchestration:operate and settings:write; pause/resume keeps operate alone; gate scripts stay
+/// local-UI only; a temporary web session never passes, whatever scopes it would hold.
+#[test]
+fn routine_writes_need_an_owner_phone_with_operate_and_settings_write() {
+    use goat2_contracts::PhoneTrustLevel::{Owner, TemporaryWeb};
+    let both = ["orchestration:operate", "settings:write"];
+    let operate_only = ["orchestration:operate"];
+    let id = || "sched_1".to_owned();
+    let create = |gate_script: Option<String>, gate_timeout_ms: Option<u32>| {
+        ClientFrame::CreateScheduledTask {
+            req_id: "r".into(),
+            client_request_id: "c".into(),
+            project_id: None,
+            title: None,
+            prompt: "p".into(),
+            schedule: goat2_contracts::ScheduledTaskSchedule::Interval { every_ms: 60_000 },
+            notification_policy: None,
+            enabled: None,
+            bound_thread_id: None,
+            fresh_session: None,
+            gate_script,
+            gate_timeout_ms,
+        }
+    };
+    let update = |title: Option<String>,
+                  enabled: Option<bool>,
+                  bound: Option<Option<String>>,
+                  gate_script: Option<Option<String>>| {
+        ClientFrame::UpdateScheduledTask {
+            req_id: "r".into(),
+            client_request_id: "c".into(),
+            scheduled_task_id: id(),
+            title,
+            prompt: None,
+            schedule: None,
+            notification_policy: None,
+            enabled,
+            bound_thread_id: bound,
+            fresh_session: None,
+            gate_script,
+            gate_timeout_ms: None,
+        }
+    };
+    let writes = [
+        create(None, None),
+        update(Some("t".into()), None, None, None),
+        update(None, None, Some(None), None),
+        ClientFrame::DeleteScheduledTask {
+            req_id: "r".into(),
+            client_request_id: "c".into(),
+            scheduled_task_id: id(),
+        },
+        ClientFrame::RotateScheduledTaskWebhookToken {
+            req_id: "r".into(),
+            client_request_id: "c".into(),
+            scheduled_task_id: id(),
+        },
+    ];
+    for frame in &writes {
+        assert_eq!(
+            phone_frame_policy(frame),
+            PhoneFramePolicy::OwnerScopes(ROUTINE_WRITE_SCOPES),
+            "{frame:?}"
+        );
+        assert!(
+            phone_frame_allowed_for_grant(frame, Owner, &both),
+            "{frame:?}"
+        );
+        assert!(
+            !phone_frame_allowed_for_grant(frame, Owner, &operate_only),
+            "{frame:?}"
+        );
+        assert!(
+            !phone_frame_allowed_for_grant(frame, TemporaryWeb, &both),
+            "{frame:?}"
+        );
+        assert!(!temporary_web_frame_allowed(frame), "{frame:?}");
+        assert!(
+            phone_frame_allowed(frame),
+            "standard owner scopes: {frame:?}"
+        );
+    }
+    let pause = update(None, Some(false), None, None);
+    assert_eq!(
+        phone_frame_policy(&pause),
+        PhoneFramePolicy::Scope("orchestration:operate")
+    );
+    assert!(phone_frame_allowed_for_grant(&pause, Owner, &operate_only));
+    for frame in [
+        create(Some("echo hi".into()), None),
+        create(None, Some(1_000)),
+        update(None, None, None, Some(Some("echo hi".into()))),
+        update(None, None, None, Some(None)),
+        update(None, Some(true), None, Some(None)),
+    ] {
+        assert_eq!(
+            phone_frame_policy(&frame),
+            PhoneFramePolicy::LocalUiOnly,
+            "{frame:?}"
+        );
+        assert!(
+            !phone_frame_allowed_for_grant(&frame, Owner, &both),
+            "{frame:?}"
+        );
+    }
+}

@@ -326,6 +326,40 @@ impl ScheduledTaskService {
         Ok(updated.to_view())
     }
 
+    /// Give a webhook task a new URL token and signing secret (`rotate_scheduled_task_webhook_token`).
+    ///
+    /// Stores `new_token` and `new_secret_digest` (the digest of the new secret; the plaintext never
+    /// reaches this store) in one row update, and marks the webhook signature as set. Refuses a task
+    /// that is not a webhook task. The signature's vault `secretRef`, if any, is left as it is.
+    pub fn rotate_webhook_secret(
+        &self,
+        id: &str,
+        new_token: String,
+        new_secret_digest: String,
+    ) -> Result<TaskView, ScheduleError> {
+        let now_ms = self.now_ms();
+        let updated = {
+            let mut store = self.store.lock().unwrap_or_else(|p| p.into_inner());
+            let mut task = store.get_task(id)?.ok_or_else(|| {
+                ScheduleError::NotFound(format!("scheduled task '{id}' not found"))
+            })?;
+            if !task.schedule.is_webhook() {
+                return Err(ScheduleError::InvalidRequest(format!(
+                    "scheduled task '{id}' is not a webhook task"
+                )));
+            }
+            task.webhook_token = Some(new_token);
+            task.webhook_secret_digest = Some(new_secret_digest);
+            if let Some(sig) = task.schedule.webhook_signature_mut() {
+                sig.secret_set = true;
+            }
+            task.updated_at_ms = now_ms;
+            store.update_task(&task)?;
+            task
+        };
+        Ok(updated.to_view())
+    }
+
     /// Set a task's top-of-hour stagger opt-out (`exactTiming`) and `activeHours` window, and
     /// recompute its next automatic firing under the new rules.
     pub fn set_task_timing(

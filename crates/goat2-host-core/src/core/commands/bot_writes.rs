@@ -61,6 +61,9 @@ pub(super) fn protected(host: &Host, frame: &Command) -> Result<bool, CommandErr
         }
         Command::DeleteScheduledTask {
             scheduled_task_id, ..
+        }
+        | Command::RotateScheduledTaskWebhookToken {
+            scheduled_task_id, ..
         } => existing(scheduled_task_id)?,
         Command::BotChannel { request, .. } => !matches!(
             request,

@@ -1,0 +1,356 @@
+//! Crash-recoverable, once-only webhook secret rotation (`rotate_scheduled_task_webhook_token`,
+//! W2-B09).
+//!
+//! A rotation mints a new URL token and signing secret for a webhook routine. The plaintext secret
+//! is returned once, in the live reply to the request that minted it, and is never stored: the
+//! routine keeps its SHA-256 digest ([digest_webhook_secret]) and the clientRequestId receipt keeps
+//! the result without it ([goat2_contracts::RotateWebhookTokenResult::scrubbed]).
+//!
+//! The steps, each durable before the next:
+//! 1. journal a [PendingRotation] (digests only) in `<dataDir>/secrets/pending-rotations.json`
+//!    (owner-only, written whole and renamed into place);
+//! 2. store the new token and secret digest on the routine in one row update;
+//! 3. the command admission records the scrubbed receipt;
+//! 4. the admission clears the journal entry ([finish]) and answers with the live secret.
+//!
+//! A retry of the same clientRequestId after a crash:
+//! - Case A, crashed before step 2: the routine still has the old digest, so the entry is an orphan;
+//!   it is dropped and the retry rotates once.
+//! - Case B, crashed after step 2: the routine has the journalled new digest, so the retry finishes
+//!   without minting a second secret and answers `webhookSecretOnce: None`,
+//!   `secretAlreadyRevealed: true`.
+//! - Case C, a repeat after step 3: the receipt answers (scrubbed) before this module runs.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use goat2_contracts::RotateWebhookTokenResult;
+use serde::{Deserialize, Serialize};
+
+use super::{ScheduleError, ScheduledTaskService, digest_webhook_secret};
+
+/// The journal's file name inside `<dataDir>/secrets`. The file secret store lists only `.bin`
+/// files there, so this file is never taken for a secret.
+pub const JOURNAL_FILE: &str = "pending-rotations.json";
+/// Entries kept at most; the oldest go first.
+const MAX_ENTRIES: usize = 256;
+/// Entries older than this are dropped when the journal is next written (a week).
+const MAX_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// One rotation between its start and its recorded receipt. Holds digests, never a secret.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PendingRotation {
+    pub client_request_id: String,
+    pub task_id: String,
+    pub new_secret_digest: String,
+    #[serde(default)]
+    pub old_secret_digest: Option<String>,
+    pub created_at_ms: i64,
+}
+
+impl std::fmt::Debug for PendingRotation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingRotation")
+            .field("client_request_id", &self.client_request_id)
+            .field("task_id", &self.task_id)
+            .field("created_at_ms", &self.created_at_ms)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a journal entry found for a retry means for the routine as it is now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recovery {
+    /// Case B: the routine already holds the journalled new secret; finish without a new one.
+    AlreadyRotated,
+    /// Case A: the routine never got the new secret; drop the entry and rotate once.
+    Orphan,
+}
+
+/// Classify a journal entry against the routine's current id and secret digest.
+pub fn classify(entry: &PendingRotation, task_id: &str, current_digest: Option<&str>) -> Recovery {
+    if entry.task_id == task_id && current_digest == Some(entry.new_secret_digest.as_str()) {
+        Recovery::AlreadyRotated
+    } else {
+        Recovery::Orphan
+    }
+}
+
+/// Why a rotation did not happen.
+#[derive(Debug)]
+pub enum RotateError {
+    Schedule(ScheduleError),
+    /// The journal could not be read or written; nothing was rotated.
+    Journal,
+}
+
+impl From<ScheduleError> for RotateError {
+    fn from(e: ScheduleError) -> Self {
+        Self::Schedule(e)
+    }
+}
+
+/// One journal writer per process: rotations and [finish] never interleave their read-modify-write.
+static JOURNAL_LOCK: Mutex<()> = Mutex::new(());
+
+/// `<dataDir>/secrets/pending-rotations.json`.
+pub fn journal_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("secrets").join(JOURNAL_FILE)
+}
+
+fn load(path: &Path) -> std::io::Result<Vec<PendingRotation>> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
+fn save(path: &Path, entries: &[PendingRotation]) -> std::io::Result<()> {
+    use std::io::Write;
+    let dir = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("journal path has no folder"))?;
+    goat2_engine_api::private_fs::create_private_dir_all(dir)?;
+    if entries.is_empty() {
+        return match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
+    let bytes = serde_json::to_vec(entries).map_err(std::io::Error::other)?;
+    let tmp = dir.join(format!(
+        "{JOURNAL_FILE}.{}.tmp",
+        goat2_host_kit::util::new_token()
+    ));
+    let written = (|| {
+        let mut file = goat2_engine_api::private_fs::create_private_file(&tmp)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        std::fs::rename(&tmp, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written?;
+    if let Ok(d) = std::fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+    Ok(())
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+/// Rotate the webhook routine `task_id` for request `client_request_id`, or finish an earlier
+/// attempt of the same request (module docs). The caller records the scrubbed receipt and then
+/// calls [finish].
+pub fn rotate_webhook_token(
+    data_dir: &Path,
+    svc: &ScheduledTaskService,
+    client_request_id: &str,
+    task_id: &str,
+) -> Result<RotateWebhookTokenResult, RotateError> {
+    let _guard = JOURNAL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let task = svc
+        .get_task(task_id)?
+        .ok_or_else(|| ScheduleError::NotFound(format!("scheduled task '{task_id}' not found")))?;
+    if !task.schedule.is_webhook() {
+        return Err(ScheduleError::InvalidRequest(format!(
+            "scheduled task '{task_id}' is not a webhook task"
+        ))
+        .into());
+    }
+    let path = journal_path(data_dir);
+    let mut entries = load(&path).map_err(|_| RotateError::Journal)?;
+    if let Some(entry) = entries
+        .iter()
+        .find(|e| e.client_request_id == client_request_id)
+        && classify(entry, task_id, task.webhook_secret_digest.as_deref())
+            == Recovery::AlreadyRotated
+    {
+        return Ok(RotateWebhookTokenResult {
+            task: task.to_view().into(),
+            webhook_secret_once: None,
+            secret_already_revealed: true,
+        });
+    }
+    let secret = goat2_host_kit::util::new_token();
+    let token = goat2_host_kit::util::new_token();
+    let digest = digest_webhook_secret(&secret);
+    let now = now_ms();
+    // A fresh rotation replaces every earlier entry of this request and of this routine: those
+    // never reached their receipt, and the routine is about to hold neither of their secrets.
+    entries.retain(|e| {
+        e.client_request_id != client_request_id
+            && e.task_id != task_id
+            && now.saturating_sub(e.created_at_ms) <= MAX_AGE_MS
+    });
+    entries.push(PendingRotation {
+        client_request_id: client_request_id.to_owned(),
+        task_id: task_id.to_owned(),
+        new_secret_digest: digest.clone(),
+        old_secret_digest: task.webhook_secret_digest.clone(),
+        created_at_ms: now,
+    });
+    if entries.len() > MAX_ENTRIES {
+        let excess = entries.len() - MAX_ENTRIES;
+        entries.drain(..excess);
+    }
+    save(&path, &entries).map_err(|_| RotateError::Journal)?;
+    match svc.rotate_webhook_secret(task_id, token, digest) {
+        Ok(view) => Ok(RotateWebhookTokenResult {
+            task: view.into(),
+            webhook_secret_once: Some(secret),
+            secret_already_revealed: false,
+        }),
+        Err(e) => {
+            entries.retain(|e| e.client_request_id != client_request_id);
+            let _ = save(&path, &entries);
+            Err(e.into())
+        }
+    }
+}
+
+/// Clear the journal entry of `client_request_id` once its scrubbed receipt is recorded.
+pub fn finish(data_dir: &Path, client_request_id: &str) -> std::io::Result<()> {
+    let _guard = JOURNAL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let path = journal_path(data_dir);
+    let mut entries = load(&path)?;
+    let before = entries.len();
+    entries.retain(|e| e.client_request_id != client_request_id);
+    if entries.len() == before {
+        return Ok(());
+    }
+    save(&path, &entries)
+}
+
+/// Read the journal (tests and diagnostics).
+pub fn pending(data_dir: &Path) -> std::io::Result<Vec<PendingRotation>> {
+    let _guard = JOURNAL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    load(&journal_path(data_dir))
+}
+
+/// The WebSocket `rotate_scheduled_task_webhook_token` command: rotate (or finish an earlier attempt of
+/// the same request) and answer as a command, refusing with the error a client sees.
+pub fn rotate_command(
+    data_dir: &Path,
+    svc: &ScheduledTaskService,
+    client_request_id: &str,
+    task_id: &str,
+) -> Result<goat2_contracts::CommandValue, crate::api::CommandError> {
+    use crate::api::{Reason, command_error};
+    super::edit::validate_ws_task_id(task_id)?;
+    let rotation =
+        rotate_webhook_token(data_dir, svc, client_request_id, task_id).map_err(|e| match e {
+            RotateError::Schedule(e) => super::edit::schedule_command_error(e),
+            RotateError::Journal => command_error(
+                Reason::NotAvailable,
+                "the webhook rotation journal is unavailable; nothing was rotated",
+            ),
+        })?;
+    Ok(goat2_contracts::CommandValue {
+        scheduled_task_webhook_rotation: Some(Box::new(rotation)),
+        ..goat2_contracts::CommandValue::default()
+    })
+}
+
+/// [rotate_command] for a `rotate_scheduled_task_webhook_token` frame. Any other frame is refused
+/// as `invalid_request` "unexpected scheduled task command", so the scheduled task command router
+/// (host-core execute_12) sends it every frame its own arms do not take.
+pub fn rotate_ws_command(
+    data_dir: &Path,
+    svc: &ScheduledTaskService,
+    command: &crate::api::Command,
+) -> Result<goat2_contracts::CommandValue, crate::api::CommandError> {
+    let crate::api::Command::RotateScheduledTaskWebhookToken {
+        client_request_id,
+        scheduled_task_id,
+        ..
+    } = command
+    else {
+        return Err(crate::api::command_error(
+            crate::api::Reason::InvalidRequest,
+            "unexpected scheduled task command",
+        ));
+    };
+    rotate_command(data_dir, svc, client_request_id, scheduled_task_id)
+}
+
+/// The command admission's side of a rotation: the one-time secret reaches the minting caller
+/// alone. [SecretOnce::split] gives the reply every receipt, cache and waiting repeat keeps
+/// (scrubbed) and the live reply; [SecretOnce::settle] clears the journal entry once the scrubbed
+/// receipt is stored and answers the caller. Any other command passes through untouched.
+#[derive(Debug, Default)]
+pub struct SecretOnce {
+    client_request_id: Option<String>,
+}
+
+impl SecretOnce {
+    /// For `command`: active only on `rotate_scheduled_task_webhook_token`.
+    pub fn of(command: &crate::api::Command) -> Self {
+        match command {
+            crate::api::Command::RotateScheduledTaskWebhookToken {
+                client_request_id, ..
+            } => Self {
+                client_request_id: Some(client_request_id.clone()),
+            },
+            _ => Self::default(),
+        }
+    }
+
+    /// The scrubbed reply to keep, and the live reply when it carries a secret.
+    pub fn split<E>(
+        &self,
+        executed: Result<goat2_contracts::CommandValue, E>,
+    ) -> (
+        Result<goat2_contracts::CommandValue, E>,
+        Option<goat2_contracts::CommandValue>,
+    ) {
+        match executed {
+            Ok(value)
+                if self.client_request_id.is_some()
+                    && value
+                        .scheduled_task_webhook_rotation
+                        .as_ref()
+                        .is_some_and(|r| r.webhook_secret_once.is_some()) =>
+            {
+                let mut scrubbed = value.clone();
+                if let Some(rotation) = scrubbed.scheduled_task_webhook_rotation.as_mut() {
+                    **rotation = rotation.scrubbed();
+                }
+                (Ok(scrubbed), Some(value))
+            }
+            other => (other, None),
+        }
+    }
+
+    /// After the scrubbed `reply` was recorded: clear the journal entry (a failed clear leaves an
+    /// entry a retry reads as already rotated, Case B) and answer the caller with the live reply.
+    pub async fn settle(
+        self,
+        data_dir: &Path,
+        reply: crate::api::CommandReply,
+        live: Option<goat2_contracts::CommandValue>,
+    ) -> crate::api::CommandReply {
+        let Some(client_request_id) = self.client_request_id else {
+            return reply;
+        };
+        if reply.is_err() {
+            return reply;
+        }
+        let data_dir = data_dir.to_path_buf();
+        let _ = tokio::task::spawn_blocking(move || finish(&data_dir, &client_request_id)).await;
+        Ok(live.unwrap_or_else(|| reply.expect("checked ok above")))
+    }
+}
+
+#[cfg(test)]
+#[path = "pending_rotations_tests.rs"]
+mod tests;
