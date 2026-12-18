@@ -356,14 +356,13 @@ impl SecretOnce {
         }
     }
 
-    /// A rotation refused because another routine's pending rotation owns this clientRequestId (or the
-    /// journal could not be read): the admission answers it without recording it, so that owner's own
-    /// retry still completes (Case B).
-    pub fn is_unrecorded_refusal(&self, error: &crate::api::CommandError) -> bool {
-        // Also an unreadable journal (not_available): nothing happened, and a retry must run again.
+    /// Whether a refusal of this command is answered without being recorded. Every refusal of a
+    /// rotation means nothing rotated (each one comes before the swap or rolls back), and recording
+    /// one under the clientRequestId would make that request's own retry replay it after the
+    /// condition passed (another routine owning the id, an unreadable journal, a bot-write freeze).
+    /// Freezes and other gates still refuse each attempt; only the replay goes.
+    pub fn is_unrecorded_refusal(&self, _error: &crate::api::CommandError) -> bool {
         self.client_request_id.is_some()
-            && (error.reason == crate::api::Reason::IdempotencyConflict.as_str()
-                || error.reason == crate::api::Reason::NotAvailable.as_str())
     }
 
     /// The scrubbed reply to keep, and the live reply when it carries a secret.
