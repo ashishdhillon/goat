@@ -66,18 +66,34 @@ untouched: `Unshipped::WebhookSchedule` (W1-A), `CheckpointFork`, `CheckpointMer
 ## Ratchets
 - `unwired-stub-placeholders`: 27 -> 16 (ceiling lowered to 16): 4 `FreshSession*`, `InboxReportDelivery` and
   `CrossThreadAttachment` variants and every use removed.
-- `host-core-src-lines`: 91495 -> 91595 (+100, ceiling raised with this devlog): the actor's fresh-session
-  admission, inbox routing at launch, completion and `origin.report`, and the skill scope at permit and turn.
-  Pure helpers moved out first (`SkillScope::from_bot_skills`, `SessionSkills::keep_to_scope` to
-  `goat2-engine-api`; inbox report posting to `goat2-host-ports` board runtime), from +159.
-- `rust-production-unwrap-expect` 1943 / 1943; `host-core-inner-fields` 50 / 50; `goat2-host-src-lines` 14334.
-- `rust-file-lines-over-1000` 135 / 134 is the same on the baseline (measured on an export of `a8a8b7db1a`: the
-  same 135 files); this branch adds none.
+- `host-core-src-lines`: 91442 against `origin/goat2` `cb515fa617` at 91460 (-18; ceiling 91495 unchanged). The
+  new host-core code (fresh-session admission, inbox routing, skill scope at permit and turn) is paid for by
+  moving state-free code down: the completion gate's rules to `goat2-host-ports` `mcp/completion_rules.rs`,
+  `reserve_report` and `preparation_failure_summary` to `mcp/remote_dispatch_framing.rs`,
+  `SkillScope::from_bot_skills` and `SessionSkills::keep_to_scope` to `goat2-engine-api`, inbox posting to the board
+  runtime, and turn skill filtering through the existing disabled-skill lists.
+- `rust-production-unwrap-expect` 1943 / 1943; `host-core-inner-fields` 50 / 50. `rust-file-lines-over-1000`: this
+  branch adds no file over 1000 lines.
 
 ## Active Branches/SHAs
 | Branch | Owner (lane/thread) | Scope | Tip or landed SHA (date) |
 |---|---|---|---|
 | `goat2_w3_b14_unshipped_unlocks` | W3-B14 | all four unlocks | see PR (2026-12-18) |
+
+## Review rounds
+- Astra 6.3 (high, default tier) round 1 on `03a7644a86`: FAIL, 6 P1 + 2 P2. Fixed in `511be50d45`: freshSession
+  counts as an execution change; skill limits follow the whole lineage (`resolve_owning_bot`); a bot with
+  narrowed skills cannot launch work on another machine; an inbox post checks the member's current board
+  partition; only a woken report settles a run (an inbox terminal report never hides a later failure); an
+  inbox report with files wakes with them; a remote inbox report is checked against the wake log first.
+  Left as fix forward (P2): the staged-send key namespace.
+
+## Scope note
+All four unlocks are general-thread features: `freshSession` on any scheduled task, `reportDelivery: "inbox"` on
+any `thread.launch` (local or remote), `thread.send_attachments` from any thread to any thread `thread.send` may
+reach. Skill limits are a property of a bot's profile (`BotProfile.tools.skills`); any thread a bot started (its
+workers, launches and side chats, at any depth) inherits them. Wire additions are optional: `host_status`
+`botSkillsDenylist` (omitted when false) and the `{"except": [...]}` shape of `BotToolAllowlist`.
 
 ## Verification Proofs
 Red on the baseline, green on the branch (`RUST_TEST_THREADS=4`):
@@ -97,7 +113,9 @@ Red on the baseline, green on the branch (`RUST_TEST_THREADS=4`):
   `e2e/bot-skills-except.spec.ts` light and dark pass, screenshots in the PR.
 - `cargo clippy --all-targets -- -D warnings` on the 18 touched crates: clean. `cargo fmt --all --check`: clean.
 - `python3 scripts/check-layers.py --manifests`: 74 crates, 0 violations.
-- Crate and integration suite results: see the PR body (run after this entry).
+- Round-1 fixes: `inbox_tests::an_inbox_terminal_report_does_not_hide_a_later_failure_of_the_same_run` red with
+  the old settle rule, green with the fix; `mcp_schedule` escalation loop now includes `freshSession: true`.
+- Crate and integration suite results: see the PR body.
 - NOT RUN: `cargo test --workspace` (release-cut gate), Windows, opt-in CI (labels attached by Fleet Hub).
 
 ## Open Gaps
