@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactPublishReviewChallenge, PublishedAppSummary } from "@goat2/contracts-rs";
 import type { HostClient } from "../../host/client.ts";
+import * as shell from "../../surfaces.shell.ts";
 import { PublishReviewDialog } from "./PublishReviewDialog.tsx";
 import * as api from "./publishApi.ts";
 
@@ -19,6 +20,7 @@ vi.mock("./publishApi.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./publishApi.ts")>();
   return { ...actual, scanArtifactForPublish: vi.fn(), publishArtifactSnapshot: vi.fn(), unpublishArtifactSnapshot: vi.fn(), openPublishedApp: vi.fn() };
 });
+vi.mock("../../surfaces.shell.ts", () => ({ openExternalUrl: vi.fn(() => Promise.resolve()) }));
 
 const client = { command: vi.fn() } as unknown as HostClient;
 const summary: PublishedAppSummary = {
@@ -79,6 +81,41 @@ describe("PublishReviewDialog", () => {
     expect(button("Publish")?.disabled).toBe(false);
     await click(button("Publish"));
     expect(vi.mocked(api.publishArtifactSnapshot).mock.calls[0]?.[1]).toMatchObject({ approveLocalPaths: true });
+  });
+
+  it("requires local path approval from findings even when the preview is empty", async () => {
+    vi.mocked(api.scanArtifactForPublish).mockResolvedValue({ ok: true, value: {
+      ...challenge([{ line: 4, kind: "local_path", field: "body" }]),
+      localPathPreview: [],
+    } });
+    await render();
+    expect(document.querySelector("[data-approve-local-paths]")).not.toBeNull();
+    expect(button("Publish")?.disabled).toBe(true);
+  });
+
+  it("mints a fresh owner link for every private Open without storing, displaying or copying it", async () => {
+    vi.mocked(api.publishArtifactSnapshot).mockResolvedValue({ ok: true, value: {
+      ...summary,
+      visibility: "private_owner_only",
+      url: null,
+    } });
+    vi.mocked(api.openPublishedApp)
+      .mockResolvedValueOnce({ ok: true, value: { url: "https://apps.example.test/o/snap_1?t=1", expiresAtMs: 2000 } })
+      .mockResolvedValueOnce({ ok: true, value: { url: "https://apps.example.test/o/snap_1?t=2", expiresAtMs: 3000 } });
+    await render();
+    await click(button("Publish"));
+    expect(document.querySelector("[data-published-url]")).toBeNull();
+    expect(button("Copy link")).toBeNull();
+    await click(button("Open"));
+    expect(document.querySelector("[data-published-url]")).toBeNull();
+    expect(button("Copy link")).toBeNull();
+    await click(button("Open"));
+    expect(vi.mocked(api.openPublishedApp)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(shell.openExternalUrl).mock.calls).toEqual([
+      ["https://apps.example.test/o/snap_1?t=1"],
+      ["https://apps.example.test/o/snap_1?t=2"],
+    ]);
+    expect(document.body.textContent).not.toContain("/o/snap_1");
   });
 
   it("hard-blocks secrets and requires a second confirmation for a redacted copy", async () => {

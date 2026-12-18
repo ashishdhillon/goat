@@ -57,7 +57,6 @@ export function PublishReviewDialog(props: PublishReviewDialogProps) {
   const [redactedConfirm, setRedactedConfirm] = useState(false);
   const [passcode, setPasscode] = useState("");
   const [published, setPublished] = useState<PublishedAppSummary | null>(null);
-  const [openedUrl, setOpenedUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const requestId = useRef<string | null>(null);
   const scanStore = publishScanStore(props.client, props.artifactId, props.version, visibility, days);
@@ -79,7 +78,7 @@ export function PublishReviewDialog(props: PublishReviewDialogProps) {
   };
 
   const passcodeValid = visibility !== "passcode_protected" || (passcode.length >= 8 && passcode.length <= 128);
-  const needsPathApproval = (challenge?.localPathPreview.length ?? 0) > 0;
+  const needsPathApproval = challenge?.findings.some((finding) => finding.kind === "local_path") ?? false;
   const canPublish = challenge !== null && !loading && !busy && passcodeValid && !challenge.secretFindingsPresent && (!needsPathApproval || approveLocalPaths);
 
   const submit = async (redacted: boolean) => {
@@ -98,7 +97,7 @@ export function PublishReviewDialog(props: PublishReviewDialogProps) {
     }, requestId.current);
     setBusy(false);
     if (answer.ok) {
-      setPublished(answer.value); setOpenedUrl(answer.value.url); setRedactedConfirm(false); props.onChanged?.();
+      setPublished(answer.value); setRedactedConfirm(false); props.onChanged?.();
       return;
     }
     setError(answer);
@@ -115,21 +114,21 @@ export function PublishReviewDialog(props: PublishReviewDialogProps) {
     setBusy(true); setError(null);
     const answer = await unpublishArtifactSnapshot(props.client, published.snapshotId);
     setBusy(false);
-    if (answer.ok) { setPublished(answer.value); setOpenedUrl(null); setCopied(false); props.onChanged?.(); } else setError(answer);
+    if (answer.ok) { setPublished(answer.value); setCopied(false); props.onChanged?.(); } else setError(answer);
   };
 
   const open = async () => {
     if (!published || published.state !== "active") return;
-    if (openedUrl) { openExternal(openedUrl); return; }
+    if (published.visibility !== "private_owner_only" && published.url) { openExternal(published.url); return; }
     setBusy(true);
     const answer = await openPublishedApp(props.client, published.snapshotId);
     setBusy(false);
-    if (answer.ok) { setOpenedUrl(answer.value.url); openExternal(answer.value.url); } else setError(answer);
+    if (answer.ok) openExternal(answer.value.url); else setError(answer);
   };
 
   const copy = async () => {
-    if (!openedUrl) return;
-    try { await navigator.clipboard.writeText(openedUrl); setCopied(true); }
+    if (!published || published.visibility === "private_owner_only" || !published.url) return;
+    try { await navigator.clipboard.writeText(published.url); setCopied(true); }
     catch { setError({ ok: false, code: "unavailable", reason: "copy_failed", message: "copy failed", retryable: false }); }
   };
 
@@ -148,7 +147,7 @@ export function PublishReviewDialog(props: PublishReviewDialogProps) {
           {published ? (
             <div className="publish-success" data-publish-success={published.state}>
               <strong>{published.title}</strong>
-              {openedUrl ? <div className="publish-url-row"><input data-published-url="" readOnly value={openedUrl} aria-label={t("artifacts.publish.urlLabel")} /><Button type="button" variant="outline" onClick={() => void copy()}>{t(copied ? "artifacts.actions.copied" : "artifacts.publish.copyLink")}</Button></div> : null}
+              {published.visibility !== "private_owner_only" && published.url ? <div className="publish-url-row"><input data-published-url="" readOnly value={published.url} aria-label={t("artifacts.publish.urlLabel")} /><Button type="button" variant="outline" onClick={() => void copy()}>{t(copied ? "artifacts.actions.copied" : "artifacts.publish.copyLink")}</Button></div> : null}
               {published.state === "active" ? <Button type="button" variant="outline" onClick={() => void open()} disabled={busy}>{t("artifacts.publish.open")}</Button> : <p role="status">{t("artifacts.publish.revoked")}</p>}
             </div>
           ) : (

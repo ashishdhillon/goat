@@ -70,6 +70,26 @@ export const DEMO_ARTIFACT_IDS = {
   studyGuide: "art_" + "9e7a".repeat(8),
 } as const;
 
+function validHomeWidgetId(id: string): boolean {
+  return id.length > 0 && id.length <= 64 && /^[A-Za-z0-9_-]+$/.test(id);
+}
+
+function validHomeWidgetRoute(route: string): boolean {
+  if (route === "") return true;
+  return ["bots/", "threads/"].some((prefix) => route.startsWith(prefix) && validHomeWidgetId(route.slice(prefix.length)));
+}
+
+function validHomeWidgetSpec(spec: HomeWidgetSpec): boolean {
+  return validHomeWidgetId(spec.id)
+    && spec.title.trim().length > 0
+    && [...spec.title].length <= 80
+    && validHomeWidgetRoute(spec.deepLinkRoute)
+    && spec.hostCollectIntervalSecs >= 900
+    && spec.hostCollectIntervalSecs <= 86_400
+    && (spec.dataSource.type !== "routine_last_output"
+      || (spec.dataSource.taskIds.length >= 1 && spec.dataSource.taskIds.length <= 6 && spec.dataSource.taskIds.every((id) => id.length > 0)));
+}
+
 export class FakeArtifacts {
   private readonly scopes = new Map<string, Scope>();
   private seq = 0;
@@ -88,7 +108,7 @@ export class FakeArtifacts {
   constructor(emit: (frame: HostFrame) => void, now: () => number) {
     this.emit = emit;
     this.now = now;
-    const builtIn: HomeWidgetSpec = { id: "host-overview", title: "Machine overview", template: "metric_grid", dataSource: { type: "host_metrics" }, deepLinkRoute: "home", hostCollectIntervalSecs: 900, updatedAtMs: now(), staleAfterMs: 1_800_000, builtIn: true, enabled: true };
+    const builtIn: HomeWidgetSpec = { id: "host-overview", title: "Machine overview", template: "metric_grid", dataSource: { type: "host_metrics" }, deepLinkRoute: "", hostCollectIntervalSecs: 900, updatedAtMs: now(), staleAfterMs: 1_800_000, builtIn: true, enabled: true };
     this.widgetSpecs.set(builtIn.id, builtIn);
     this.widgetSnapshots.set(builtIn.id, this.collectWidget(builtIn));
   }
@@ -210,7 +230,7 @@ export class FakeArtifacts {
       case "open_published_app": {
         const app = typeof frame.snapshotId === "string" ? this.published.get(frame.snapshotId) : undefined;
         if (!app || app.state !== "active") return { ok: false, code: "not_found", reason: "not_found", message: "No active published app." };
-        return { ok: true, value: { publishedAppOpen: { url: app.url ?? "https://apps.example.test/o/" + app.snapshotId + "?t=" + demoHash(String(frame.clientRequestId)), expiresAtMs: this.now() + 60_000 } } };
+        return { ok: true, value: { publishedAppOpen: { url: "https://apps.example.test/o/" + app.snapshotId + "?t=" + demoHash(this.nextId("open")), expiresAtMs: this.now() + 60_000 } } };
       }
       case "list_home_widgets":
         if (!this.widgetsAvailable) return { ok: false, code: "unavailable", reason: "widgets_unavailable", message: "Home screen widgets are not available." };
@@ -218,7 +238,7 @@ export class FakeArtifacts {
       case "upsert_home_widget_spec": {
         if (!this.widgetsAvailable) return { ok: false, code: "unavailable", reason: "widgets_unavailable", message: "Home screen widgets are not available." };
         const spec = frame.spec as HomeWidgetSpec | undefined;
-        if (!spec || !spec.id || !spec.title.trim() || spec.hostCollectIntervalSecs < 900 || spec.hostCollectIntervalSecs > 86_400 || (spec.dataSource.type === "local_check_script" && !spec.dataSource.scriptPath.trim())) return { ok: false, code: "invalid_request", reason: "invalid_widget", message: "Invalid home widget specification." };
+        if (!spec || !validHomeWidgetSpec(spec)) return { ok: false, code: "invalid_request", reason: "invalid_widget", message: "Invalid home widget specification." };
         const previous = this.widgetSpecs.get(spec.id);
         const stored = { ...spec, builtIn: previous?.builtIn ?? false, updatedAtMs: this.now() };
         this.widgetSpecs.set(stored.id, stored);
@@ -401,7 +421,7 @@ export class FakeArtifacts {
     if (!challenge || challenge.expiresAtMs < this.now()) return { ok: false, code: "conflict", reason: "challenge_expired", message: "The review expired; scan again." };
     if (frame.challengeSha256 !== challenge.review.challengeSha256) return { ok: false, code: "conflict", reason: "challenge_mismatch", message: "The review does not match." };
     if (challenge.review.secretFindingsPresent && frame.publishRedactedCopy !== true) return { ok: false, code: "conflict", reason: "secret_findings_present", message: "Secret findings require a redacted copy." };
-    if (challenge.review.localPathPreview.length > 0 && frame.approveLocalPaths !== true) return { ok: false, code: "conflict", reason: "local_path_approval_required", message: "Local paths need explicit approval." };
+    if (challenge.review.findings.some((finding) => finding.kind === "local_path") && frame.approveLocalPaths !== true) return { ok: false, code: "conflict", reason: "local_path_approval_required", message: "Local paths need explicit approval." };
     const passcode = typeof frame.passcode === "string" ? frame.passcode : null;
     if (challenge.review.visibility === "passcode_protected" && (passcode === null || passcode.length < 8 || passcode.length > 128)) return { ok: false, code: "invalid_request", reason: "invalid_passcode", message: "Passcode must contain 8 to 128 characters." };
     const snapshotId = this.nextId("snap");

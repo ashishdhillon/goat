@@ -89,7 +89,7 @@ export function HomeWidgetsCard(props: {
     const spec: HomeWidgetSpec = {
       id, title: cleanTitle, template,
       dataSource: localScript ? { type: "local_check_script", scriptPath: cleanPath } : { type: "host_metrics" },
-      deepLinkRoute: "home", hostCollectIntervalSecs: interval, updatedAtMs: Date.now(),
+      deepLinkRoute: "", hostCollectIntervalSecs: interval, updatedAtMs: Date.now(),
       staleAfterMs: interval * 2000, builtIn: false, enabled,
     };
     setBusy(id); showError(null);

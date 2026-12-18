@@ -73,6 +73,7 @@ function projectSnapshot(
   snapshot: HomeWidgetSnapshot,
   nowMs: number,
   stripped: boolean,
+  sensitiveSource: boolean,
 ): BotDashboardEntryProps {
   const staleAtMs = snapshot.collectedAtMs + Math.max(0, snapshot.staleAfterMs);
   return {
@@ -82,7 +83,7 @@ function projectSnapshot(
     title: stripped ? "GOAT" : snapshot.title,
     template: snapshot.template,
     items: snapshot.items.map((item) =>
-      item.sensitive && stripped
+      (item.sensitive || sensitiveSource) && stripped
         ? {
             label: "Status",
             value: "Hidden",
@@ -120,13 +121,15 @@ export function buildBotDashboardSnapshot(input: {
   const accessoryWidgets: BotDashboardEntryProps[] = [];
   for (const source of input.sources) {
     if (!source.result.available) continue;
-    const enabled = new Set(
-      source.result.specs.filter((spec) => spec.enabled).map((spec) => spec.id),
+    const enabled = new Map(
+      source.result.specs.filter((spec) => spec.enabled).map((spec) => [spec.id, spec]),
     );
     for (const snapshot of source.result.snapshots) {
-      if (!enabled.has(snapshot.specId)) continue;
-      widgets.push(projectSnapshot(source, snapshot, input.nowMs, preview === "safe_generic"));
-      accessoryWidgets.push(projectSnapshot(source, snapshot, input.nowMs, true));
+      const spec = enabled.get(snapshot.specId);
+      if (!spec) continue;
+      const sensitiveSource = spec.dataSource.type === "routine_last_output" || spec.dataSource.type === "local_check_script";
+      widgets.push(projectSnapshot(source, snapshot, input.nowMs, preview === "safe_generic", sensitiveSource));
+      accessoryWidgets.push(projectSnapshot(source, snapshot, input.nowMs, true, sensitiveSource));
     }
   }
   if (widgets.length === 0) return emptyBotDashboardSnapshot(input.theme);

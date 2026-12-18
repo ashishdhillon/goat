@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HostClient } from "../host/client.ts";
+import type { ConnectionState } from "../host/transport.ts";
 import type { HomeWidgetSnapshot, HomeWidgetSpec } from "@goat2/contracts-rs";
 import { HomeWidgetsCard } from "./HomeWidgetsCard.tsx";
 import * as api from "../artifacts/publish/publishApi.ts";
@@ -13,12 +14,18 @@ vi.mock("../artifacts/publish/publishApi.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../artifacts/publish/publishApi.ts")>();
   return { ...actual, listHomeWidgets: vi.fn(), subscribeHomeWidgets: vi.fn(), upsertHomeWidgetSpec: vi.fn(), deleteHomeWidgetSpec: vi.fn(), runHomeWidgetNow: vi.fn() };
 });
-const spec: HomeWidgetSpec = { id: "host-overview", title: "Machine overview", template: "metric_grid", dataSource: { type: "host_metrics" }, deepLinkRoute: "home", hostCollectIntervalSecs: 900, updatedAtMs: 1, staleAfterMs: 1000, builtIn: true, enabled: true };
-const snapshot: HomeWidgetSnapshot = { specId: spec.id, title: spec.title, template: spec.template, items: [{ label: "Running", value: "2", status: null, progressPermille: null, sensitive: false }], deepLinkRoute: "home", collectedAtMs: 1, staleAfterMs: 1000, error: null };
+const spec: HomeWidgetSpec = { id: "host-overview", title: "Machine overview", template: "metric_grid", dataSource: { type: "host_metrics" }, deepLinkRoute: "", hostCollectIntervalSecs: 900, updatedAtMs: 1, staleAfterMs: 1000, builtIn: true, enabled: true };
+const snapshot: HomeWidgetSnapshot = { specId: spec.id, title: spec.title, template: spec.template, items: [{ label: "Running", value: "2", status: null, progressPermille: null, sensitive: false }], deepLinkRoute: "", collectedAtMs: 1, staleAfterMs: 1000, error: null };
+let connection: ConnectionState = "open";
+const connectionListeners = new Set<() => void>();
+const client = {
+  getSnapshot: () => ({ connection }),
+  subscribe: (listener: () => void) => { connectionListeners.add(listener); return () => connectionListeners.delete(listener); },
+} as unknown as HostClient;
 let root: ReturnType<typeof createRoot> | null = null;
 async function flush() { for (let i = 0; i < 8; i += 1) await act(async () => { await Promise.resolve(); }); }
-async function render() { const host = document.createElement("div"); document.body.append(host); root = createRoot(host); act(() => root!.render(createElement(HomeWidgetsCard, { client: {} as HostClient }))); await flush(); return host; }
-afterEach(() => { act(() => root?.unmount()); document.body.innerHTML = ""; vi.clearAllMocks(); });
+async function render() { const host = document.createElement("div"); document.body.append(host); root = createRoot(host); act(() => root!.render(createElement(HomeWidgetsCard, { client }))); await flush(); return host; }
+afterEach(() => { act(() => root?.unmount()); document.body.innerHTML = ""; connection = "open"; connectionListeners.clear(); vi.clearAllMocks(); });
 
 describe("HomeWidgetsCard", () => {
   it("shows one-line specs, details, live previews, Run now, and built-in disable instead of delete", async () => {
@@ -51,7 +58,27 @@ describe("HomeWidgetsCard", () => {
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(path, "~/check.sh"); path.dispatchEvent(new Event("input", { bubbles: true })); }); await flush();
     expect(save.disabled).toBe(false);
     await act(async () => save.click()); await flush();
-    expect(vi.mocked(api.upsertHomeWidgetSpec).mock.calls[0]?.[1]).toMatchObject({ dataSource: { type: "local_check_script", scriptPath: "~/check.sh" } });
+    expect(vi.mocked(api.upsertHomeWidgetSpec).mock.calls[0]?.[1]).toMatchObject({ dataSource: { type: "local_check_script", scriptPath: "~/check.sh" }, deepLinkRoute: "" });
+  });
+  it("re-lists and resubscribes after widgets_resync and reconnect", async () => {
+    const subscriptions: Parameters<typeof api.subscribeHomeWidgets>[2][] = [];
+    const stops: ReturnType<typeof vi.fn>[] = [];
+    vi.mocked(api.listHomeWidgets).mockResolvedValue({ ok: true, value: { specs: [spec], snapshots: [snapshot], available: true } });
+    vi.mocked(api.subscribeHomeWidgets).mockImplementation((_c, _t, callbacks) => {
+      subscriptions.push(callbacks);
+      const stop = vi.fn(); stops.push(stop); return stop;
+    });
+    await render();
+    expect(vi.mocked(api.listHomeWidgets)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.subscribeHomeWidgets)).toHaveBeenCalledTimes(1);
+    await act(async () => subscriptions[0]!.onError?.("widgets_resync", "lag")); await flush();
+    expect(vi.mocked(api.listHomeWidgets)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(api.subscribeHomeWidgets)).toHaveBeenCalledTimes(2);
+    expect(stops[0]).toHaveBeenCalledTimes(1);
+    await act(async () => { connection = "closed"; for (const listener of connectionListeners) listener(); });
+    await act(async () => { connection = "open"; for (const listener of connectionListeners) listener(); }); await flush();
+    expect(vi.mocked(api.listHomeWidgets)).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(api.subscribeHomeWidgets)).toHaveBeenCalledTimes(3);
   });
   it("explains widgets_unavailable without raw host details", async () => {
     vi.mocked(api.listHomeWidgets).mockResolvedValue({ ok: false, code: "unavailable", reason: "widgets_unavailable", message: "internal", retryable: true });

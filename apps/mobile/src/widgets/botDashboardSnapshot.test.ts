@@ -109,6 +109,54 @@ describe("bot dashboard snapshots", () => {
     });
   });
 
+  it("hides routine and local script collector output even when item flags are not sensitive", () => {
+    const result = dashboardResult();
+    result.snapshots[1]!.title = "Nightly customer audit";
+    result.snapshots[1]!.items = [{
+      label: "Routine stdout",
+      value: "Customer C-1042: launch approved by Maya at maya@example.test",
+      status: "ok",
+      progressPermille: 750,
+      sensitive: false,
+    }];
+    result.specs.push({
+      id: "local-check",
+      title: "Finance check private title",
+      template: "status_list",
+      dataSource: { type: "local_check_script", scriptPath: "~/checks/finance.sh" },
+      deepLinkRoute: "",
+      hostCollectIntervalSecs: 900,
+      updatedAtMs: 1,
+      staleAfterMs: 5_000,
+      builtIn: false,
+      enabled: true,
+    });
+    result.snapshots.push({
+      specId: "local-check",
+      title: "Finance check private title",
+      template: "status_list",
+      items: [{ label: "Check output", value: "Invoice INV-8841 is overdue", status: "warn", progressPermille: null, sensitive: false }],
+      deepLinkRoute: "",
+      collectedAtMs: NOW - 1_000,
+      staleAfterMs: 5_000,
+      error: null,
+    });
+    const safe = buildBotDashboardSnapshot({ ...input(), sources: [{ environmentId: "env-a", result }] });
+    const accessory = buildBotDashboardSnapshot({ ...input("full"), sources: [{ environmentId: "env-a", result }] });
+    for (const projection of [safe.widgets.slice(1), accessory.accessoryWidgets.slice(1)]) {
+      for (const widget of projection) {
+        expect(widget).toMatchObject({
+          title: "GOAT",
+          items: [{ label: "Status", value: "Hidden", progressPermille: null, sensitive: true }],
+        });
+        expect(JSON.stringify(widget)).not.toContain("Customer C-1042");
+        expect(JSON.stringify(widget)).not.toContain("Invoice INV-8841");
+        expect(JSON.stringify(widget)).not.toContain("private title");
+        expect(JSON.stringify(widget)).not.toContain("Nightly customer audit");
+      }
+    }
+  });
+
   it("fails closed for unknown preference values and invalid deep links", () => {
     const result = dashboardResult();
     result.snapshots[1]!.deepLinkRoute = "javascript:alert(1)";

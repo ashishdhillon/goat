@@ -75,14 +75,14 @@ export function PublishedAppsTab(props: {
     setBusy(null);
   };
   const open = async (app: PublishedAppSummary) => {
-    if (app.url) { external(app.url); return; }
+    if (app.visibility !== "private_owner_only" && app.url) { external(app.url); return; }
     setBusy(app.snapshotId);
     const answer = await openPublishedApp(props.client, app.snapshotId);
     setBusy(null);
     if (answer.ok) external(answer.value.url); else showError(answer.message);
   };
   const copy = async (app: PublishedAppSummary) => {
-    if (!app.url) return;
+    if (app.visibility === "private_owner_only" || !app.url) return;
     try { await navigator.clipboard.writeText(app.url); setCopied(app.snapshotId); } catch { showError(t("artifacts.publish.copyFailed")); }
   };
 
@@ -95,7 +95,7 @@ export function PublishedAppsTab(props: {
     {apps.length === 0 ? <div className="published-apps-state"><strong>{t("artifacts.publish.apps.emptyTitle")}</strong><p>{t("artifacts.publish.apps.emptyDescription")}</p></div> : <div className="published-apps-list">{apps.map((app) => <article key={app.snapshotId} data-published-app={app.snapshotId} className="published-app-row">
       <div className="published-app-copy"><strong>{app.title}</strong><span>{t(`artifacts.publish.state.${app.state}`)} · {t(`artifacts.publish.visibilityShort.${app.visibility}`)} · {formatBytes(app.publishedBytes)}</span><small>{t("artifacts.publish.apps.expires", { date: new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(app.expiresAtMs) })}</small></div>
       {app.state === "active" ? <div className="published-app-actions">
-        {app.url ? <Button type="button" size="xs" variant="ghost" onClick={() => void copy(app)}>{t(copied === app.snapshotId ? "artifacts.actions.copied" : "artifacts.publish.copyLink")}</Button> : null}
+        {app.visibility !== "private_owner_only" && app.url ? <Button type="button" size="xs" variant="ghost" onClick={() => void copy(app)}>{t(copied === app.snapshotId ? "artifacts.actions.copied" : "artifacts.publish.copyLink")}</Button> : null}
         <Button type="button" size="xs" variant="ghost" disabled={busy === app.snapshotId} onClick={() => void open(app)}>{t("artifacts.publish.open")}</Button>
         <VisibilityControl key={app.snapshotId + ":" + app.visibility} app={app} disabled={busy !== null} onChange={(visibility, passcode) => void changeVisibility(app, visibility, passcode)} />
         <Button type="button" size="xs" variant="ghost-destructive" disabled={busy !== null} onClick={() => void revoke(app)}>{t("artifacts.publish.revoke")}</Button>

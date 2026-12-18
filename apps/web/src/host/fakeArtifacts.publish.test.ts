@@ -41,7 +41,15 @@ describe("fake publish and home widget handlers", () => {
     const challenge = (review.value as never as { publishReview: { approvalId: string; challengeSha256: string } }).publishReview;
     const published = await store.command({ type: "publish_artifact_snapshot", clientRequestId: "private", approvalId: challenge.approvalId, challengeSha256: challenge.challengeSha256, approveLocalPaths: false, publishRedactedCopy: false }, "");
     const snapshotId = ((published as unknown as { value: { publishedApp: { snapshotId: string } } }).value.publishedApp.snapshotId);
-    expect(await store.command({ type: "open_published_app", clientRequestId: "open", snapshotId }, "")).toMatchObject({ ok: true, value: { publishedAppOpen: { url: expect.stringContaining("/o/") } } });
+    expect(published).toMatchObject({ ok: true, value: { publishedApp: { visibility: "private_owner_only", url: null } } });
+    expect(await store.command({ type: "list_published_apps", clientRequestId: "list-private" }, "")).toMatchObject({ ok: true, value: { publishedApps: { apps: [{ snapshotId, url: null }] } } });
+    const firstOpen = await store.command({ type: "open_published_app", clientRequestId: "open", snapshotId }, "");
+    const secondOpen = await store.command({ type: "open_published_app", clientRequestId: "open", snapshotId }, "");
+    expect(firstOpen).toMatchObject({ ok: true, value: { publishedAppOpen: { url: expect.stringContaining("/o/") } } });
+    expect(secondOpen).toMatchObject({ ok: true, value: { publishedAppOpen: { url: expect.stringContaining("/o/") } } });
+    const firstUrl = (firstOpen as unknown as { value: { publishedAppOpen: { url: string } } }).value.publishedAppOpen.url;
+    const secondUrl = (secondOpen as unknown as { value: { publishedAppOpen: { url: string } } }).value.publishedAppOpen.url;
+    expect(secondUrl).not.toBe(firstUrl);
     tick();
     expect(await store.command({ ...({ type: "publish_artifact_snapshot", clientRequestId: "late", approvalId: challenge.approvalId, challengeSha256: challenge.challengeSha256, approveLocalPaths: false, publishRedactedCopy: false }) }, "")).toMatchObject({ ok: true });
   });
@@ -73,5 +81,17 @@ describe("fake publish and home widget handlers", () => {
     expect(await store.command({ type: "delete_home_widget_spec", clientRequestId: "delete", specId: "host-overview" }, "")).toMatchObject({ ok: false, reason: "built_in_widget" });
     store.setWidgetsAvailable(false);
     expect(await store.command({ type: "list_home_widgets", clientRequestId: "off" }, "")).toMatchObject({ ok: false, reason: "widgets_unavailable" });
+  });
+
+  it("validates widget routes with the host contract rules", async () => {
+    const { store } = setup();
+    const spec = { id: "custom-1", title: "Custom", template: "metric_grid", dataSource: { type: "host_metrics" }, deepLinkRoute: "home", hostCollectIntervalSecs: 900, updatedAtMs: 1, staleAfterMs: 1000, builtIn: false, enabled: true };
+    expect(await store.command({ type: "upsert_home_widget_spec", clientRequestId: "invalid-route", spec }, "")).toMatchObject({ ok: false, reason: "invalid_widget" });
+    for (const deepLinkRoute of ["", "bots/scout", "threads/thread_1"]) {
+      expect(await store.command({ type: "upsert_home_widget_spec", clientRequestId: "valid-" + deepLinkRoute, spec: { ...spec, deepLinkRoute } }, "")).toMatchObject({ ok: true });
+    }
+    for (const deepLinkRoute of ["home", "bots/", "bots/a/b", "other/scout", "bots/bad.id"]) {
+      expect(await store.command({ type: "upsert_home_widget_spec", clientRequestId: "invalid-" + deepLinkRoute, spec: { ...spec, deepLinkRoute } }, "")).toMatchObject({ ok: false, reason: "invalid_widget" });
+    }
   });
 });

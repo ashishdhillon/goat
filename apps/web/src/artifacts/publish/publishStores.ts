@@ -220,27 +220,58 @@ export function homeWidgetsStore(
 ): PublishStore<HomeWidgetsSnapshot> {
   return cachedStore(homeWidgetsStores, client, String(objectId(transport ?? client)), () => createStore(INITIAL_HOME_WIDGETS, (_emit, update) => {
     let sequence = 0;
+    let subscription = 0;
+    let stopped = false;
+    let stopSubscription: (() => void) | null = null;
+    let connection = client.getSnapshot().connection;
     const load = () => {
       const own = ++sequence;
       void listHomeWidgets(client).then((answer) => {
         if (own === sequence) update(() => loadedHomeWidgets(answer));
       });
     };
-    const stop = subscribeHomeWidgets(client, transport, {
-      onSnapshot: (widget) => update((current) => ({
-        ...current,
-        snapshots: new Map(current.snapshots).set(widget.specId, widget),
-      })),
-      onError: (code) => {
-        if (code === "widgets_unavailable") update(unavailableHomeWidgets);
-      },
+    const subscribe = () => {
+      if (stopped) return;
+      subscription += 1;
+      stopSubscription?.();
+      stopSubscription = null;
+      const own = subscription;
+      const nextStop = subscribeHomeWidgets(client, transport, {
+        onSnapshot: (widget) => update((current) => ({
+          ...current,
+          snapshots: new Map(current.snapshots).set(widget.specId, widget),
+        })),
+        onError: (code) => {
+          if (code === "widgets_unavailable") update(unavailableHomeWidgets);
+          if (code === "widgets_resync" && own === subscription) {
+            load();
+            subscribe();
+          }
+        },
+      });
+      if (!stopped && own === subscription) stopSubscription = nextStop;
+      else nextStop();
+    };
+    const unsubscribeConnection = client.subscribe(() => {
+      const next = client.getSnapshot().connection;
+      if (next === connection) return;
+      connection = next;
+      if (next === "open") {
+        load();
+        subscribe();
+      }
     });
+    subscribe();
     load();
     return {
       refresh: load,
       stop: () => {
+        stopped = true;
         sequence += 1;
-        stop?.();
+        subscription += 1;
+        stopSubscription?.();
+        stopSubscription = null;
+        unsubscribeConnection();
       },
     };
   }));
