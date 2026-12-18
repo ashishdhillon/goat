@@ -898,6 +898,9 @@ impl Actor {
             )
             .await;
         let card_for_delegation = self.host.inner.store.card(&self.id);
+        let skill_scope = (card_for_delegation.as_ref())
+            .map(|card| crate::bot::tools::skill_scope(&self.host, card))
+            .unwrap_or_default();
         let pairs: Vec<_> = batch
             .iter()
             .zip(inputs.iter())
@@ -944,15 +947,26 @@ impl Actor {
                         })
                         .map(|(_, name)| name.to_owned())
                         .collect();
+                    // B-14: a skill the bot may not load is never read into the turn either.
+                    let blocked: Vec<String> = (crate::skills::mentioned_skill_names(&q.text))
+                        .into_iter()
+                        .filter(|name| !skill_scope.allows(name))
+                        .collect();
+                    let excluded: Vec<String> = eligible.iter().chain(&blocked).cloned().collect();
                     let skill_text = if allow && personal_skills {
                         skills.turn_skill_prefix_excluding(
                             &q.text,
                             &ctx,
                             crate::mcp::listed,
-                            &eligible,
+                            &excluded,
                         )
                     } else if allow {
-                        skills.turn_builtin_skill_prefix(&q.text, &ctx, crate::mcp::listed)
+                        skills.turn_builtin_skill_prefix_excluding(
+                            &q.text,
+                            &ctx,
+                            crate::mcp::listed,
+                            &blocked,
+                        )
                     } else {
                         String::new()
                     };

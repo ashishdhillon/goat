@@ -449,7 +449,22 @@ impl GlobalSkills {
         ctx: &TurnSkillContext<'_>,
         listed: impl Fn(&str) -> bool,
     ) -> String {
-        let names = mentioned_skill_names(text);
+        self.turn_builtin_skill_prefix_excluding(text, ctx, listed, &[])
+    }
+
+    /// [Self::turn_builtin_skill_prefix] without the names in `excluded` (skills a bot may not
+    /// load, B-14).
+    pub fn turn_builtin_skill_prefix_excluding(
+        &self,
+        text: &str,
+        ctx: &TurnSkillContext<'_>,
+        listed: impl Fn(&str) -> bool,
+        excluded: &[String],
+    ) -> String {
+        let names: Vec<_> = mentioned_skill_names(text)
+            .into_iter()
+            .filter(|name| !excluded.contains(name))
+            .collect();
         self.read_for_turn_with_policy(&names, ctx, listed, false)
     }
 }

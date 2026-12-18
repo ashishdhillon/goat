@@ -464,6 +464,7 @@ pub(super) async fn host_status(
                         account_join_approvals: account_join_approvals.clone(),
                         // lane goat2_p7_host_events S1: update_bot.tools is kept.
                         bot_tools: host.serves_bot_tools(),
+                        bot_skills_denylist: host.serves_bot_tools(),
                         pool_owner: value.pool_owner.clone(),
                         pool_main: value.pool_main.clone(),
                         // W2-Pool Step 3: who answers for the Pool's main bot, the primary computer, failover.

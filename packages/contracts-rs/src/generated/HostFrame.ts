@@ -610,6 +610,12 @@ accountJoinApprovals?: Array<AccountJoinApprovalRequest>,
  */
 botTools?: boolean,
 /**
+ * True when this host keeps a bot's `tools.skills` as `{"except": [...]}` (every skill
+ * but the named ones, B-14). An older host refuses that shape, so the bot Tools
+ * editor offers it only then. Omitted when false.
+ */
+botSkillsDenylist?: boolean,
+/**
  * Applied auto Hub and its roster on the owner and secondaries. Clients must
  * check phase and bind actions to this generation and roster revision.
  */

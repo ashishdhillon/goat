@@ -655,6 +655,12 @@ macro_rules! host_frame_status {
                 #[serde(default, skip_serializing_if = "std::ops::Not::not")]
                 #[ts(as = "Option<bool>", optional)]
                 bot_tools: bool,
+                /// True when this host keeps a bot's `tools.skills` as `{"except": [...]}` (every skill
+                /// but the named ones, B-14). An older host refuses that shape, so the bot Tools
+                /// editor offers it only then. Omitted when false.
+                #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+                #[ts(as = "Option<bool>", optional)]
+                bot_skills_denylist: bool,
                 /// Applied auto Hub and its roster on the owner and secondaries. Clients must
                 /// check phase and bind actions to this generation and roster revision.
                 #[serde(

@@ -148,6 +148,7 @@ export type * from "./BotProposalStatus.ts";
 export type * from "./BotRole.ts";
 export type * from "./BotSessionCapabilities.ts";
 export type * from "./BotToolAllowlist.ts";
+export type * from "./BotToolDenyList.ts";
 export type * from "./BotTools.ts";
 export type * from "./BotToolsAll.ts";
 export type * from "./BotTrustOrigin.ts";

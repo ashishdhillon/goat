@@ -294,6 +294,10 @@ impl EngineFactory for FakeEngine {
         true
     }
 
+    fn enforces_skill_scope(&self) -> bool {
+        self.shared.lock().expect("fake").enforces_skill_scope
+    }
+
     /// Like a real driver: the gate is passed right before the session's instructions are
     /// "written" (recorded), after the start holds; a refusal records nothing.
     async fn start_gated(

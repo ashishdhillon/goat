@@ -305,6 +305,42 @@ pub struct SessionSkills {
     /// Safe allowlisted runtime env vars (`GOAT_SCREEN_CODE_SKILL`, `GOAT_BROWSER_TOOLS`,
     /// `GOAT_CUA_*`, `GOAT_CODE_MODE_*`). Always read through [SessionSkills::safe_env].
     pub runtime_env: BTreeMap<String, String>,
+    /// Which skills, by name, the session may load: the owning bot's `tools.skills` (B-14).
+    /// Only a driver whose factory says [crate::EngineFactory::enforces_skill_scope] is started
+    /// with a narrowed scope; it refuses to start when it cannot apply it.
+    pub skill_scope: SkillScope,
+}
+
+/// The skills a session may load, by name (B-14). Neutral of the bot contract so drivers see it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum SkillScope {
+    /// Every skill.
+    #[default]
+    All,
+    /// Only the named skills.
+    Only(std::collections::BTreeSet<String>),
+    /// Every skill but the named ones.
+    Except(std::collections::BTreeSet<String>),
+}
+
+impl SkillScope {
+    /// Whether the skill `name` may be loaded.
+    pub fn allows(&self, name: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(names) => names.contains(name),
+            Self::Except(names) => !names.contains(name),
+        }
+    }
+
+    /// Whether every skill may be loaded.
+    pub fn is_all(&self) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(_) => false,
+            Self::Except(names) => names.is_empty(),
+        }
+    }
 }
 
 impl SessionSkills {
@@ -348,6 +384,7 @@ impl std::fmt::Debug for SessionSkills {
             .field("code_mode_skill_path", &self.code_mode_skill_path)
             .field("artifacts_skill_path", &self.artifacts_skill_path)
             .field("runtime_env", &env)
+            .field("skill_scope", &self.skill_scope)
             .finish()
     }
 }
