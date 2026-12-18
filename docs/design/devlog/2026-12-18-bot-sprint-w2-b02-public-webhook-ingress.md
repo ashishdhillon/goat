@@ -1,0 +1,148 @@
+# Bot sprint W2-B02: public webhook ingress, Stage 1
+
+## Goal
+
+Backlog `B-02`, Stage 1: webhooks from the public internet reach a GOAT Hub through an isolated edge with honest
+answers. A sender gets `200` only once the Hub has durably committed the delivery to `gateway.sqlite` (never after
+bot work), `409` for a replay (including the 72h signature-only window), `503` + `Retry-After: 5` when the Hub is
+offline, pinned and offline, moving between Hubs or its outbox is full, and `504 hub_store_timeout` (retryable) when
+the Hub's uplink is live but the commit does not arrive within the store deadline. Custom domains are per tenant.
+Webhook tasks stay machine-local by default; an owner can opt in to portable webhooks that follow an Auto-Hub
+failover through a quarantined, journaled transfer that cannot double-deliver or lose an accepted delivery.
+
+Stage 2 (after GOAT2GOAT lane P3-D): the relay core serves `webhook_ingress` on its listener and attaches the Pen
+uplink to the Hub, and the production relay adapter of the Auto-Hub transfer becomes live.
+
+Process: `$cxc-loop` is not installed on the lane VM, so the lane ran Plan, Audit, Build, Check, Done by hand.
+
+## Baseline & Audit Evidence
+
+Baseline: `origin/goat2` at `7bb5251463` (includes P3-0 #6333, `crates/goat2-pen-relay` scaffold), 2026-12-18.
+
+- Observed (read): the host's public ingress is `POST /v1/hooks/{webhook_id}` on the main router in
+  `crates/goat2-host-core/src/gateway/mod.rs` (with `/api/gateway/*` and `/s/{token}` beside it). Header hygiene
+  at `gateway/mod.rs:118-135` refuses `x-goat-internal-*`, non-ASCII values and repeated names with `400`. Any
+  verify error other than an unknown endpoint became a bare `503`.
+- Observed (read): a full webhook outbox surfaced as `GatewayStoreError::CorruptData("webhook outbox capacity
+  reached")` (`crates/goat2-host-gateway/src/gateway/outbox.rs` at `7bb5251463`), the same kind as real
+  corruption.
+- Observed (read): `WebhookIngressGateway` loads endpoints only when it is constructed, so a second gateway over
+  the same `gateway.sqlite` never saw a later registration.
+- Observed (read): `crates/goat2-host-bot/src/bot/auto_hub/archive/routines.rs` already keeps webhook and
+  gate-script routines machine-local (#6215), i.e. `portable_webhooks = false` is today's behaviour.
+- Observed (read): `webhook_admissions` / `webhook_deliveries` live in `scheduled-tasks.sqlite`
+  (`crates/goat2-host-ports/src/scheduled_tasks/store.rs:1100-1200`), the outbox and replay nonces in
+  `gateway.sqlite`: a webhook's state spans two WAL databases.
+- Observed (read): the client fallback path in `packages/client-runtime/src/goat2/scheduledTasksMethods.ts` was
+  `/webhooks/{id}`, a route the host does not serve.
+
+## Decisions
+
+- Contracts are peer wire only (`crates/goat2-contracts/src/public_webhook.rs`, no TypeScript binding, like
+  `pool_replica`). `goat2-pen-relay` (layer 3) takes no new dependency: it keeps serde mirrors in
+  `webhook_ingress/wire.rs`, and both crates parse the one fixture `crates/goat2-contracts/src/public_webhook_v1.json`
+  so the shapes cannot drift. The fixture sits beside the source because `tests/fixtures/` feeds the TypeScript
+  fixture generator.
+- `WebhookEdgeAck` = `Stored | Duplicate | Rejected(u16) | HubOffline | HubStoreTimeout`. `Duplicate` answers
+  `409`, matching the gateway's existing replay status. The bodies and `Retry-After` are the same on the Hub
+  (`gateway::edge::edge_response`) and at the relay edge (`webhook_ingress::ack_response`).
+- The relay forwards the delivery path as `/v1/hooks/{webhook_id}`: neither the opaque token nor a URL secret is
+  persisted in the Hub's outbox. Caller `X-Forwarded-For`/`Forwarded`/`X-Real-IP` and hop-by-hop headers are
+  dropped and the verified TCP peer is sent instead. `Authorization` is dropped unless the registration sets
+  `hosted_relay_bearer_opt_in`.
+- URL secret segment: the edge routes and validates `/v1/hooks/{token}/{url_secret}` and forwards the secret in
+  its own field, but no gateway endpoint declares a URL secret yet, so the Hub refuses such a delivery with `404`
+  instead of accepting it without the check (`gateway::edge::handle_edge_delivery`).
+- Registrations are keyed by token, one token per webhook; a token rotation is a new registration at a higher
+  epoch and the old token stops resolving. An Auto-Hub move is `Active -> Migrating -> Active(epoch + 1)`; the hold
+  needs the old Hub's signed lease-revoked proof or the relay's expired-epoch fence; the bind update is signed by
+  the new node, must be exactly `held + 1`, and a pinned (non-portable) webhook never moves to another node.
+- Quarantine is three staging tables in `gateway.sqlite` (`webhook_transfer_staging` with the secret still sealed,
+  `webhook_replay_nonces_staging`, `webhook_outbox_staging`). Activation writes the endpoint and its nonces in one
+  transaction (an endpoint is never live without its replay history); promotion moves the outbox and clears
+  quarantine in one transaction and is not refused by the outbox caps (those deliveries were already answered
+  `200` on the old Hub).
+- `verify_delivery` loads an endpoint it does not know from the shared store before answering `404`, and
+  `sync_endpoint_from_store` re-reads one endpoint. That lets the isolated listener and a transfer activation be
+  served without a restart and without changing `gateway/mod.rs` beyond the one module line.
+- The isolated local listener lives in `crates/goat2-host-gateway/src/gateway/isolated_webhook_listener.rs`, not in
+  `goat2-host-core/src/gateway/` as the lane brief named it: the first version there put
+  `host-core-src-lines` at 91810 / 91495 (+315) and that ratchet only shrinks (PART_HOT W4). The brief also requires
+  zero weakened ratchets, so the code moved down a layer; it needs no `Host` (the caller passes the store and the
+  approval values and tracks the task), and host-core's `pub use goat2_host_gateway::gateway::*` still exposes it as
+  `goat2_host_core::gateway::isolated_webhook_listener`. `gateway/mod.rs` ends with no change at all.
+- One boot entry, `goat2_host_bot::bot::auto_hub::webhook_transfer::start_webhook_ingress`, runs after host
+  recovery: transfer journal recovery, then the isolated listener, then `start_scheduler_webhook_consumer`. That keeps
+  the "journals before the consumer" order in one place and `goat2-host-src-lines` at 14337 / 14339.
+- The listener serves `POST /v1/hooks/{webhook_id}` and `GET /healthz` only; `/v1/bots/{id}/messages` (B-08) is not
+  routed until B-08 lands. `GOAT2_WEBHOOK_LISTEN_ADDR` (an IP literal `ip:port` or `unix:/abs/path`) joined
+  `HOST_RUNTIME_ENV_KEYS` so child agents and test hosts never inherit it.
+- Portable transfer (Kimi 3.1 slice): the imported task stays inert (`enabled = false`, `next_run_at_ms = NULL`)
+  until activation; the secret is sealed with an ephemeral X25519 key, HKDF-SHA256 and ChaCha20-Poly1305 with the
+  recipient node id and transfer id as associated data (never a room key). The Stage 1 production relay adapter
+  answers `relay_unavailable`, so a portable transfer cannot start and boot recovery keeps any quarantine.
+- The display-only `publicWebhookBaseUrl` is an optional fourth argument of `webhookAddress` with the validator
+  `parsePublicWebhookBaseUrl` (precedence `endpoint.url` -> valid base + `/v1/hooks/{id}` -> local `httpBaseUrl` ->
+  bare path). Persisting it as a `person_only` owner setting was not done: `PERSON_ONLY_KEYS`, `ALL_KNOWN_KEYS` and
+  `ALL_SETTING_DESCRIPTORS` are tied to `HostSettings` fields, so it needs contracts, validation and Settings UI
+  changes (Stage 2).
+
+## Active Branches/SHAs
+
+| Branch | Owner (lane/thread) | Scope | Tip or landed SHA (date) |
+|---|---|---|---|
+| `feat/bot-sprint-w2-b02-public-webhook-ingress` | W2-B02 | B-02 Stage 1 | base `7bb5251463`; code tip `cbb766f580` (2026-12-18) |
+
+Commits: `d9f1a73776` contracts + gateway edge/transfer; `da2bc19977` pen-relay `webhook_ingress`; `3960ed856b` Auto-Hub
+portable transfer; `aa35f16998` listener, boot hook, client paths; a clippy-reason and fmt follow-up; `cbb766f580`
+listener moved to `goat2-host-gateway` with the single boot entry.
+
+## Verification Proofs
+
+Observed on the lane VM (Linux, 4 cores, `CARGO_INCREMENTAL=0`, no kache) on `cbb766f580` unless noted.
+
+| Command | Result |
+|---|---|
+| `cargo test --locked -p goat2-contracts --lib public_webhook` | 8 passed |
+| `cargo test --locked -p goat2-host-gateway` | 82 passed (incl. 9 transfer/edge, 8 listener) |
+| `cargo test --locked -p goat2-pen-relay` | 31 passed (14 `webhook_ingress`) |
+| `cargo test --locked -p goat2-host-ports --lib scheduled_tasks::webhook_transfer` | 3 passed |
+| `cargo test --locked -p goat2-host-bot --lib auto_hub::webhook_transfer` | 10 passed |
+| `cargo test --locked -p goat2-host-bot --lib auto_hub::archive` | 27 passed (reported by the Kimi slice, `3960ed856b` tree) |
+| `cargo test --locked -p goat2-engine-api --lib host_runtime_env_keys` | 1 passed (`aa35f16998`) |
+| `cargo clippy --locked` on contracts, host-gateway, pen-relay, engine-api, host-core, host-ports, host-bot `--all-targets` | no warnings |
+| `cargo check --locked -p goat2-host --all-targets` | ok |
+| `cargo fmt --all -- --check` | clean |
+| vitest `runtime/webhookAddress.test.ts` (@goat2/client) | 8 passed |
+| `vp test run src/goat2/scheduledTasksMethods.test.ts` (client-runtime, Node 26.12.1) | 7 passed |
+| `pnpm --filter @goat2/client typecheck`, `pnpm --filter @goat2/client-runtime typecheck` | ok |
+| oxlint on the four changed TS files | exit 0 |
+| `pnpm check:ratchets` | exit 0 (`goat2-host-src-lines` 14337 / 14339, `host-core-src-lines` 91486 / 91495) |
+| `python3 scripts/check-layers.py --manifests` | ok, 74 crates, 0 violations |
+| `node scripts/check-discipline.ts origin/goat2` | 0 findings |
+
+Red -> green (the fix removed on purpose, the test run, the fix restored and the test re-run):
+
+- Full outbox mapped back to `CorruptData`: `gateway::transfer::tests::full_outbox_is_its_own_retryable_error` FAILED; green after restore.
+- Lazy endpoint load disabled in `verify.rs`: `second_gateway_follows_the_shared_store` and
+  `staged_transfer_is_quarantined_until_activation_and_keeps_72h_replay` FAILED; gateway 74/74 after restore.
+- Bearer drop disabled in the relay edge: `stored_forwards_verified_peer_and_never_the_token` FAILED; green after restore.
+- Client fallback back to `/webhooks/`: `uses the host ingress path when a webhook routine has no public URL` FAILED
+  (`expected '/webhooks/task-hook' to be '/v1/hooks/task-hook'`); green after restore.
+- Reported by the Grok slice: the listener tests first failed 7/8 (a blocking client stalled the runtime; the Unix
+  socket mode was 0755) and the validator accepted `https:///missing-host`; both fixed before commit.
+
+NOT RUN: `cargo test --workspace`, `cargo test -p goat2-host` integration tests, macOS and Windows runs, the
+Playwright/e2e suites, a live relay or Pen uplink (Stage 2), `scripts/disk-preflight.sh` (exits 1 on this VM: kache
+and the OpenSSL development package are missing; 237 GB free), CI on a pushed branch (lane hands over a bundle).
+
+## Open Gaps
+
+1. Stage 2 (after P3-D): serve `webhook_ingress` from the relay listener, implement `HubUplink` over the Pen framing
+   and the Hub-side handler calling `gateway::edge::handle_edge_delivery`, wire the relay entitlement and node-key
+   lookups, and replace the Auto-Hub `Stage2RelayUnavailable` adapter and the peer-key lookup with live ones.
+2. `publicWebhookBaseUrl` as a persisted `person_only` owner setting (contracts, settings registry, Settings UI).
+3. URL secret segment: endpoints cannot declare a URL secret yet, so the Hub refuses deliveries carrying one.
+4. P2/P3 notes for fix-forward: the Unix listener socket gets mode 0o600 right after bind (not before); the
+   isolated listener keeps its own per-endpoint rate window, separate from the main router's; the sealed-secret
+   code does not zero the X25519 shared secret after use.
