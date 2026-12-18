@@ -420,4 +420,93 @@ describe("createHostRoutinesStore webhook extensions (W1-A/W1-D compatibility)",
       },
     });
   });
+
+  it("rejects cross-task rotate_webhook_secret responses and fails closed on rejected or unconfirmed replay_webhook_delivery replies", async () => {
+    // Top-level mismatched scheduledTaskId on rotate must be rejected.
+    const { client: topMismatchRotateClient } = makeClient(async () => ({
+      ok: true,
+      value: {
+        scheduledTaskId: "r2",
+        webhookSecretRotation: {
+          secret: "whsec_wrong_task_1111",
+          webhook_url: "https://hooks.example.test/r2",
+        },
+      },
+    }));
+    expect(await createHostRoutinesStore(topMismatchRotateClient).rotateWebhookSecret?.("r1")).toMatchObject({
+      ok: false,
+      code: "error",
+    });
+
+    // Nested mismatched scheduledTaskId inside webhookSecretRotation must also be rejected.
+    const { client: nestedMismatchRotateClient } = makeClient(async () => ({
+      ok: true,
+      value: {
+        webhookSecretRotation: {
+          scheduledTaskId: "r2",
+          secret: "whsec_wrong_nested_2222",
+          webhook_url: "https://hooks.example.test/r2",
+        },
+      },
+    }));
+    expect(await createHostRoutinesStore(nestedMismatchRotateClient).rotateWebhookSecret?.("r1")).toMatchObject({
+      ok: false,
+      code: "error",
+    });
+
+    // Matching scheduledTaskId on rotate succeeds cleanly.
+    const { client: matchingRotateClient } = makeClient(async () => ({
+      ok: true,
+      value: {
+        scheduledTaskId: "r1",
+        webhookSecretRotation: {
+          scheduledTaskId: "r1",
+          secret: "whsec_right_task_3333",
+          webhook_url: "https://hooks.example.test/r1",
+        },
+      },
+    }));
+    expect(await createHostRoutinesStore(matchingRotateClient).rotateWebhookSecret?.("r1")).toMatchObject({
+      ok: true,
+      routine: { secret: "whsec_right_task_3333", secretPreview: "••••••••3333" },
+    });
+
+    // Replay transport ok:true with rejected_signature + signatureVerified:false must fail closed.
+    const { client: rejectedReplayClient } = makeClient(async () => ({
+      ok: true,
+      value: {
+        delivery: {
+          deliveryId: "d2",
+          receivedAt: "2026-12-18T10:00:00Z",
+          outcome: "rejected_signature",
+          signatureVerified: false,
+          reason: "Invalid HMAC signature",
+        },
+      },
+    }));
+    expect(await createHostRoutinesStore(rejectedReplayClient).replayWebhookDelivery?.("r1", "d2")).toMatchObject({
+      ok: false,
+      code: "error",
+      message: "Invalid HMAC signature",
+    });
+
+    // Replay transport ok:true with empty unconfirmed payload must fail closed.
+    const { client: emptyReplayClient } = makeClient(async () => ({
+      ok: true,
+      value: {},
+    }));
+    expect(await createHostRoutinesStore(emptyReplayClient).replayWebhookDelivery?.("r1", "d2")).toMatchObject({
+      ok: false,
+      code: "error",
+    });
+
+    // Replay transport ok:true with explicit queued:true confirmation (no failure flags) succeeds.
+    const { client: queuedReplayClient } = makeClient(async () => ({
+      ok: true,
+      value: { ok: true, queued: true },
+    }));
+    expect(await createHostRoutinesStore(queuedReplayClient).replayWebhookDelivery?.("r1", "d2")).toMatchObject({
+      ok: true,
+    });
+  });
 });

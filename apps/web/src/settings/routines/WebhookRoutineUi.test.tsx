@@ -633,4 +633,176 @@ describe("Webhook presets, filter builder, controls, capture mode, and deliverie
     expect(activeDrawer?.textContent).toContain("Fresh test delivery");
     expect(activeDrawer?.textContent).not.toContain("Stale delivery");
   });
+
+  it("keeps confirmed Capture OFF when an overlapping bot owner change resolves later with a stale captureMode:true snapshot, and refuses failed replay deliveries", async () => {
+    const initialRoutine: RoutineEntry = {
+      id: "rt-overlap",
+      title: "Overlap Guard Hook",
+      prompt: "Triage {{body}}",
+      enabled: true,
+      schedule: {
+        type: "webhook",
+        preset: "github",
+        scheme: "HmacSha256",
+        signatureSet: true,
+        signatureHeader: "X-Hub-Signature-256",
+        webhookUrl: "https://hooks.goat.dev/v1/wh_overlap_1234",
+        secretPreview: "••••••••1234",
+        captureMode: true,
+      },
+      nextRunAt: null,
+      lastRunAt: null,
+      lastRunStatus: "never",
+      lastRunError: null,
+      lastRunThreadId: null,
+      notificationPolicy: "all_runs",
+      projectTitle: "Core",
+      createdBy: "user",
+      createdByThreadId: null,
+      createdByThreadTitle: null,
+      createdAt: "2026-12-18T10:00:00.000Z",
+      boundThreadId: "bot-a",
+    };
+    let resolveCaptureOff: ((result: RoutinesMutationResult<RoutineEntry>) => void) | null = null;
+    let resolveOwnerUpdate: ((result: RoutinesMutationResult<RoutineEntry>) => void) | null = null;
+
+    const store: RoutinesStorePort = {
+      listRoutines: vi.fn(async () => ({ ok: true as const, routines: [initialRoutine] })),
+      createRoutine: vi.fn(async () => ({ ok: false as const, message: "unused" })),
+      updateRoutine: vi.fn(
+        () =>
+          new Promise<RoutinesMutationResult<RoutineEntry>>((resolve) => {
+            resolveOwnerUpdate = resolve;
+          }),
+      ),
+      setRoutineEnabled: vi.fn(async () => ({ ok: true as const })),
+      runRoutineNow: vi.fn(async () => ({ ok: true as const })),
+      deleteRoutine: vi.fn(async () => ({ ok: true as const })),
+      setWebhookCaptureMode: vi.fn(
+        () =>
+          new Promise<RoutinesMutationResult<RoutineEntry>>((resolve) => {
+            resolveCaptureOff = resolve;
+          }),
+      ),
+      listWebhookDeliveries: vi.fn(async () => ({
+        ok: true as const,
+        deliveries: [
+          {
+            deliveryId: "d2",
+            receivedAt: "2026-12-18T10:00:00.000Z",
+            status: "failed" as const,
+            ok: false,
+            reason: "Signature rejected",
+            payloadPreview: '{"ok":false}',
+            eventType: null,
+            replayedFromDeliveryId: null,
+            runThreadId: null,
+          },
+        ],
+      })),
+      // Even if a custom store returns ok:true with a failed delivery record, UI must fail closed.
+      replayWebhookDelivery: vi.fn(async () => ({
+        ok: true as const,
+        routine: {
+          deliveryId: "d2-replay",
+          receivedAt: "2026-12-18T10:01:00.000Z",
+          status: "failed" as const,
+          ok: false,
+          reason: "Signature mismatch on replay",
+          payloadPreview: '{"ok":false}',
+          eventType: null,
+          replayedFromDeliveryId: "d2",
+          runThreadId: null,
+        },
+      })),
+    };
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+    await act(async () => {
+      root.render(
+        <RoutinesSettingsMain
+          store={store}
+          bots={[
+            { botId: "b-a", name: "Alpha Bot", threadId: "bot-a" },
+            { botId: "b-b", name: "Beta Bot", threadId: "bot-b" },
+          ]}
+        />,
+      );
+    });
+    await flush();
+
+    // 1. Start Capture OFF (switch begins ON -> pending OFF).
+    const captureSwitch = container.querySelector<HTMLButtonElement>(
+      '[data-webhook-capture-section="rt-overlap"] button[role="switch"]',
+    );
+    expect(captureSwitch?.getAttribute("aria-checked")).toBe("true");
+    await act(async () => {
+      captureSwitch?.click();
+    });
+
+    // 2. While Capture OFF is pending, change the bot owner (owner select remains enabled).
+    const ownerSelect = container.querySelector<HTMLSelectElement>("[data-routine-bot-select]");
+    expect(ownerSelect?.value).toBe("bot-a");
+    await act(async () => {
+      if (ownerSelect) {
+        setNativeValue(ownerSelect, "bot-b");
+      }
+    });
+
+    // 3. Resolve Capture OFF first -> switch turns OFF.
+    await act(async () => {
+      resolveCaptureOff?.({
+        ok: true,
+        routine: {
+          ...initialRoutine,
+          schedule: { ...initialRoutine.schedule, type: "webhook", captureMode: false },
+        },
+      });
+    });
+    await flush();
+    expect(
+      container
+        .querySelector<HTMLButtonElement>('[data-webhook-capture-section="rt-overlap"] button[role="switch"]')
+        ?.getAttribute("aria-checked"),
+    ).toBe("false");
+
+    // 4. Resolve older owner update carrying stale captureMode:true -> switch MUST stay OFF while owner becomes bot-b.
+    await act(async () => {
+      resolveOwnerUpdate?.({
+        ok: true,
+        routine: {
+          ...initialRoutine,
+          boundThreadId: "bot-b",
+          schedule: { ...initialRoutine.schedule, type: "webhook", captureMode: true },
+        },
+      });
+    });
+    await flush();
+    expect(
+      container
+        .querySelector<HTMLButtonElement>('[data-webhook-capture-section="rt-overlap"] button[role="switch"]')
+        ?.getAttribute("aria-checked"),
+    ).toBe("false");
+    expect(container.querySelector<HTMLSelectElement>("[data-routine-bot-select]")?.value).toBe("bot-b");
+
+    // 5. Open deliveries drawer and click Replay on d2 -> failed replayed delivery must render error, never queued success.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-webhook-deliveries-toggle]")?.click();
+    });
+    await flush();
+    await act(async () => {
+      const d2Row = container.querySelector<HTMLElement>('[data-webhook-delivery-id="d2"]');
+      if (d2Row) findButton(d2Row, "Replay")?.click();
+    });
+    await flush();
+    const drawerText = container.querySelector("[data-webhook-deliveries-drawer]")?.textContent ?? "";
+    expect(drawerText).toContain("Signature mismatch on replay");
+    expect(drawerText).not.toContain("Delivery queued for replay.");
+  });
 });

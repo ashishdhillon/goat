@@ -158,6 +158,11 @@ export function useRoutinesController({
   // Tasks currently undergoing a secret rotation; while present, periodic polls strip prior
   // copyable credentials and URLs so obsolete secrets/path-tokens cannot re-enable mid-rotation.
   const rotatingTaskIdsRef = useRef<Set<string>>(new Set());
+  // Per-task monotonic mutation generation and in-flight counter across ALL task mutations
+  // (bot owner, enabled toggle, run now, capture mode, rotate, test event) so an older overlapping
+  // task snapshot can never overwrite a newer confirmed field on the same routine.
+  const taskMutationGenRef = useRef<Map<string, number>>(new Map());
+  const taskInFlightCountRef = useRef<Map<string, number>>(new Map());
   const isSameSession = (
     epoch: number,
     capturedStore: RoutinesStorePort | undefined,
@@ -166,6 +171,29 @@ export function useRoutinesController({
     epoch === storeEpochRef.current &&
     latestStoreRef.current === capturedStore &&
     latestHostClientRef.current === capturedHostClient;
+  const beginTaskMutation = (id: string) => {
+    const prevCount = taskInFlightCountRef.current.get(id) ?? 0;
+    taskInFlightCountRef.current.set(id, prevCount + 1);
+    const startGen = (taskMutationGenRef.current.get(id) ?? 0) + 1;
+    taskMutationGenRef.current.set(id, startGen);
+    return { hadOtherInFlight: prevCount > 0, startGen };
+  };
+  const endTaskMutation = (
+    id: string,
+    token: { readonly hadOtherInFlight: boolean; readonly startGen: number },
+    epoch: number,
+    capturedStore: RoutinesStorePort | undefined,
+    capturedHostClient: ReturnType<typeof useOptionalHostClient>,
+  ): boolean => {
+    if (!isSameSession(epoch, capturedStore, capturedHostClient)) return true;
+    const nextCount = Math.max(0, (taskInFlightCountRef.current.get(id) ?? 1) - 1);
+    if (nextCount === 0) taskInFlightCountRef.current.delete(id);
+    else taskInFlightCountRef.current.set(id, nextCount);
+    const currentGen = taskMutationGenRef.current.get(id) ?? token.startGen;
+    const overlapped = token.hadOtherInFlight || currentGen !== token.startGen;
+    taskMutationGenRef.current.set(id, currentGen + 1);
+    return overlapped;
+  };
   // Moves at the start and the end of every create, update, toggle, run and delete: a refresh that was out across
   // either point answers with routines older than that mutation's, so it is dropped (#5704).
   const mutationGeneration = useRef(0);
@@ -382,6 +410,8 @@ export function useRoutinesController({
       inFlightWebhookRef.current.clear();
       rotationGenerationRef.current.clear();
       rotatingTaskIdsRef.current.clear();
+      taskMutationGenRef.current.clear();
+      taskInFlightCountRef.current.clear();
     };
   }, [store, hostClient, reloadNonce]);
 
@@ -428,15 +458,25 @@ export function useRoutinesController({
     const epoch = storeEpochRef.current;
     const startRotateGen = rotationGenerationRef.current.get(id) ?? 0;
     const startedDuringRotation = rotatingTaskIdsRef.current.has(id);
+    const taskMutation = beginTaskMutation(id);
     const capturedStore = store;
     const capturedHostClient = hostClient;
-    const result = await mutate(() => activeStore.updateRoutine(id, input));
+    let result: RoutinesMutationResult<RoutineEntry>;
+    try {
+      result = await mutate(() => activeStore.updateRoutine(id, input));
+    } catch (error) {
+      endTaskMutation(id, taskMutation, epoch, capturedStore, capturedHostClient);
+      throw error;
+    }
+    const overlapped = endTaskMutation(id, taskMutation, epoch, capturedStore, capturedHostClient);
     if (!isSameSession(epoch, capturedStore, capturedHostClient)) return result;
     if (result.ok) {
       const rotationAdvanced =
         startedDuringRotation || (rotationGenerationRef.current.get(id) ?? 0) !== startRotateGen;
       const reconciled =
-        !rotationAdvanced && result.routine ? reconcileRoutineCredentials(result.routine) : null;
+        !overlapped && !rotationAdvanced && result.routine
+          ? reconcileRoutineCredentials(result.routine)
+          : null;
       setLoadState((prev) => {
         if (prev.kind !== "ready") return prev;
         return {
@@ -468,15 +508,25 @@ export function useRoutinesController({
     const epoch = storeEpochRef.current;
     const startRotateGen = rotationGenerationRef.current.get(id) ?? 0;
     const startedDuringRotation = rotatingTaskIdsRef.current.has(id);
+    const taskMutation = beginTaskMutation(id);
     const capturedStore = store;
     const capturedHostClient = hostClient;
-    const result = await mutate(() => activeStore.setRoutineEnabled(id, enabled));
+    let result: RoutinesMutationResult<RoutineEntry>;
+    try {
+      result = await mutate(() => activeStore.setRoutineEnabled(id, enabled));
+    } catch (error) {
+      endTaskMutation(id, taskMutation, epoch, capturedStore, capturedHostClient);
+      throw error;
+    }
+    const overlapped = endTaskMutation(id, taskMutation, epoch, capturedStore, capturedHostClient);
     if (!isSameSession(epoch, capturedStore, capturedHostClient)) return result;
     if (result.ok) {
       const rotationAdvanced =
         startedDuringRotation || (rotationGenerationRef.current.get(id) ?? 0) !== startRotateGen;
       const reconciled =
-        !rotationAdvanced && result.routine ? reconcileRoutineCredentials(result.routine) : null;
+        !overlapped && !rotationAdvanced && result.routine
+          ? reconcileRoutineCredentials(result.routine)
+          : null;
       setLoadState((prev) => {
         if (prev.kind !== "ready") return prev;
         return {
@@ -495,16 +545,26 @@ export function useRoutinesController({
     const epoch = storeEpochRef.current;
     const startRotateGen = rotationGenerationRef.current.get(id) ?? 0;
     const startedDuringRotation = rotatingTaskIdsRef.current.has(id);
+    const taskMutation = beginTaskMutation(id);
     const capturedStore = store;
     const capturedHostClient = hostClient;
     const existing = loadState.kind === "ready" ? loadState.routines.find((item) => item.id === id) : undefined;
-    const result = await mutate(() => activeStore.runRoutineNow(id));
+    let result: RoutinesMutationResult<RoutineEntry>;
+    try {
+      result = await mutate(() => activeStore.runRoutineNow(id));
+    } catch (error) {
+      endTaskMutation(id, taskMutation, epoch, capturedStore, capturedHostClient);
+      throw error;
+    }
+    const overlapped = endTaskMutation(id, taskMutation, epoch, capturedStore, capturedHostClient);
     if (!isSameSession(epoch, capturedStore, capturedHostClient)) return result;
     if (result.ok) {
       const rotationAdvanced =
         startedDuringRotation || (rotationGenerationRef.current.get(id) ?? 0) !== startRotateGen;
       const reconciled =
-        !rotationAdvanced && result.routine ? reconcileRoutineCredentials(result.routine) : null;
+        !overlapped && !rotationAdvanced && result.routine
+          ? reconcileRoutineCredentials(result.routine)
+          : null;
       const startedTitle = reconciled?.title ?? result.routine?.title ?? existing?.title ?? id;
       setLoadState((prev) => {
         if (prev.kind !== "ready") return prev;
@@ -541,6 +601,8 @@ export function useRoutinesController({
       transientCredentialsRef.current.delete(id);
       rotationGenerationRef.current.delete(id);
       rotatingTaskIdsRef.current.delete(id);
+      taskMutationGenRef.current.delete(id);
+      taskInFlightCountRef.current.delete(id);
       const deletedTitle = existing?.title ?? id;
       setLoadState((prev) => {
         if (prev.kind !== "ready") return prev;
@@ -570,6 +632,7 @@ export function useRoutinesController({
       const rotateGen = (rotationGenerationRef.current.get(id) ?? 0) + 1;
       rotationGenerationRef.current.set(id, rotateGen);
       rotatingTaskIdsRef.current.add(id);
+      const taskMutation = beginTaskMutation(id);
       const beforeItem = latestRoutinesRef.current.find((item) => item.id === id);
       const previousUrl =
         beforeItem?.schedule.type === "webhook" ? (beforeItem.schedule.webhookUrl ?? null) : null;
@@ -621,6 +684,7 @@ export function useRoutinesController({
       try {
         result = await rotate(id);
       } catch (error) {
+        endTaskMutation(id, taskMutation, epoch, capturedStore, capturedHostClient);
         if (
           isSameSession(epoch, capturedStore, capturedHostClient) &&
           rotationGenerationRef.current.get(id) === rotateGen
@@ -631,6 +695,7 @@ export function useRoutinesController({
         }
         throw error;
       }
+      endTaskMutation(id, taskMutation, epoch, capturedStore, capturedHostClient);
       if (
         !isSameSession(epoch, capturedStore, capturedHostClient) ||
         rotationGenerationRef.current.get(id) !== rotateGen
@@ -696,7 +761,15 @@ export function useRoutinesController({
     return runDedupedWebhookMutation(`capture:${id}`, async (epoch) => {
       const startRotateGen = rotationGenerationRef.current.get(id) ?? 0;
       const startedDuringRotation = rotatingTaskIdsRef.current.has(id);
-      const result = await setCapture(id, captureMode, existingSchedule);
+      const taskMutation = beginTaskMutation(id);
+      let result: RoutinesMutationResult<RoutineEntry>;
+      try {
+        result = await setCapture(id, captureMode, existingSchedule);
+      } catch (error) {
+        endTaskMutation(id, taskMutation, epoch, capturedStore, capturedHostClient);
+        throw error;
+      }
+      const overlapped = endTaskMutation(id, taskMutation, epoch, capturedStore, capturedHostClient);
       if (!isSameSession(epoch, capturedStore, capturedHostClient)) return result;
       if (result.ok) {
         const rotationAdvanced =
@@ -706,7 +779,9 @@ export function useRoutinesController({
             ? (result.routine.schedule.captureMode ?? captureMode)
             : captureMode;
         const reconciled =
-          !rotationAdvanced && result.routine ? reconcileRoutineCredentials(result.routine) : null;
+          !overlapped && !rotationAdvanced && result.routine
+            ? reconcileRoutineCredentials(result.routine)
+            : null;
         setLoadState((prev) => {
           if (prev.kind !== "ready") return prev;
           return {
@@ -740,7 +815,15 @@ export function useRoutinesController({
     const capturedStore = store;
     const capturedHostClient = hostClient;
     return runDedupedWebhookMutation(`test:${id}`, async (epoch) => {
-      const result = await sendTest(id);
+      const taskMutation = beginTaskMutation(id);
+      let result: RoutinesMutationResult<WebhookTestEventResult>;
+      try {
+        result = await sendTest(id);
+      } catch (error) {
+        endTaskMutation(id, taskMutation, epoch, capturedStore, capturedHostClient);
+        throw error;
+      }
+      endTaskMutation(id, taskMutation, epoch, capturedStore, capturedHostClient);
       if (!isSameSession(epoch, capturedStore, capturedHostClient)) return result;
       if (result.ok && result.routine) {
         const capturedSample = result.routine.capturedSample;

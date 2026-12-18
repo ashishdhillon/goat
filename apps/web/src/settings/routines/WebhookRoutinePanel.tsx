@@ -320,6 +320,9 @@ export function WebhookRoutinePanel({
           replayed,
           ...prev.filter((item) => item.deliveryId !== replayed.deliveryId),
         ]);
+        if (!replayed.ok || replayed.status === "failed" || replayed.status === "filtered") {
+          return { ok: false, message: replayed.reason || copy.webhook.deliveryReplayError };
+        }
       }
       return { ok: true, message: copy.webhook.deliveryReplaySuccess };
     }

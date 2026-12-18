@@ -21,10 +21,12 @@ import {
   type WebhookDeliveriesListResult,
 } from "./types.ts";
 import {
+  hasExplicitFailureSignal,
+  hasMismatchedWebhookTaskId,
   inferWebhookPreset,
   parseWebhookCapturedSample,
   parseWebhookDeliveriesPayload,
-  parseWebhookDeliveryRecord,
+  parseWebhookReplayPayload,
   parseWebhookSecretRotatePayload,
   parseWebhookTestEventPayload,
   type WebhookDeliveryRecord,
@@ -654,6 +656,16 @@ export function createHostRoutinesStore(client: HostClient | null): RoutinesStor
           code: mutationErrorCode(result),
         };
       }
+      if (
+        hasMismatchedWebhookTaskId(result.value, id) ||
+        hasExplicitFailureSignal(result.value)
+      ) {
+        return {
+          ok: false,
+          message: webT("settings.routines.webhook.rotateError"),
+          code: "error",
+        };
+      }
       const parsed = parseWebhookSecretRotatePayload(result.value);
       const confirmed =
         parsed.secret !== null ||
@@ -820,8 +832,22 @@ export function createHostRoutinesStore(client: HostClient | null): RoutinesStor
           code: mutationErrorCode(result),
         };
       }
-      const parsed = parseWebhookDeliveryRecord(result.value);
-      return parsed ? { ok: true, routine: parsed } : { ok: true };
+      if (hasMismatchedWebhookTaskId(result.value, id)) {
+        return {
+          ok: false,
+          message: webT("settings.routines.webhook.deliveryReplayError"),
+          code: "error",
+        };
+      }
+      const parsed = parseWebhookReplayPayload(result.value);
+      if (!parsed.ok) {
+        return {
+          ok: false,
+          message: parsed.message ?? webT("settings.routines.webhook.deliveryReplayError"),
+          code: "error",
+        };
+      }
+      return parsed.delivery ? { ok: true, routine: parsed.delivery } : { ok: true };
     },
   };
 }

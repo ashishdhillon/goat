@@ -538,6 +538,37 @@ describe("webhook wire parsers", () => {
         status: "failed",
       }),
     ).toMatchObject({ ok: false });
+    // Conflicting boolean verification flags must honor ANY explicit negative flag fail-closed.
+    expect(
+      parseWebhookTestEventPayload({
+        ok: true,
+        verified: true,
+        signatureVerified: false,
+      }),
+    ).toMatchObject({ ok: false });
+    expect(
+      parseWebhookTestEventPayload({
+        ok: true,
+        success: false,
+        verified: true,
+      }),
+    ).toMatchObject({ ok: false });
+    expect(
+      parseWebhookDeliveryRecord({
+        deliveryId: "d-conflict",
+        receivedAt: "2026-12-18T10:00:00Z",
+        verified: true,
+        signatureVerified: false,
+      }),
+    ).toMatchObject({ deliveryId: "d-conflict", status: "failed", ok: false });
+    expect(
+      parseWebhookCapturedSample({
+        receivedAt: "2026-12-18T10:00:00Z",
+        payload: "{}",
+        verified: true,
+        signatureVerified: false,
+      }),
+    ).toMatchObject({ verified: false });
     expect(parseWebhookTestEventPayload({
       captured_sample: { received_at: "2026-12-18T00:00:00Z", verified: true, payload: "{}" },
     }).ok).toBe(true);

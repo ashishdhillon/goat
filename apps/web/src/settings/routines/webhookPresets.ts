@@ -474,6 +474,22 @@ function readBoolean(record: Record<string, unknown>, keys: readonly string[]): 
   return typeof value === "boolean" ? value : null;
 }
 
+/**
+ * Reads a boolean across alias keys with fail-closed precedence: if ANY listed key is explicitly
+ * `false`, returns `false` even when another alias is `true`. Returns `true` only if at least one
+ * alias is `true` and none is `false`; otherwise returns `null`.
+ */
+function readStrictBoolean(record: Record<string, unknown>, keys: readonly string[]): boolean | null {
+  let sawTrue = false;
+  for (const key of keys) {
+    if (!hasOwnKey(record, key)) continue;
+    const value = record[key];
+    if (value === false) return false;
+    if (value === true) sawTrue = true;
+  }
+  return sawTrue ? true : null;
+}
+
 function readTimestamp(record: Record<string, unknown>, keys: readonly string[]): string | null {
   const value = readField(record, keys);
   if (typeof value === "string" && value.trim().length > 0) return value.trim();
@@ -523,7 +539,7 @@ export function parseWebhookCapturedSample(raw: unknown): WebhookCapturedSample 
   }
   const receivedAt = readTimestamp(record, ["receivedAt", "received_at", "received_at_ms"]);
   const payload = readJsonishString(readField(record, ["payload", "body"]));
-  const verified = readBoolean(record, ["verified", "signatureVerified", "signature_verified"]);
+  const verified = readStrictBoolean(record, ["verified", "signatureVerified", "signature_verified"]);
   if (!receivedAt || payload === null || verified === null) return null;
   const headersValue = readField(record, ["headers"]);
   return {
@@ -567,7 +583,7 @@ function statusFromLabel(value: string): WebhookDeliveryStatus | null {
 }
 
 function readDeliveryStatus(record: Record<string, unknown>): WebhookDeliveryStatus | null {
-  const signatureVerified = readBoolean(record, ["signatureVerified", "signature_verified", "verified"]);
+  const signatureVerified = readStrictBoolean(record, ["signatureVerified", "signature_verified", "verified"]);
   if (signatureVerified === false) return "failed";
   const explicit = readNonEmptyString(record, ["status"]);
   if (explicit) {
@@ -585,9 +601,9 @@ function readDeliveryStatus(record: Record<string, unknown>): WebhookDeliverySta
 }
 
 function readDeliveryOk(record: Record<string, unknown>, status: WebhookDeliveryStatus): boolean {
-  const signatureVerified = readBoolean(record, ["signatureVerified", "signature_verified", "verified"]);
+  const signatureVerified = readStrictBoolean(record, ["signatureVerified", "signature_verified", "verified"]);
   if (signatureVerified === false || status === "failed" || status === "filtered") return false;
-  const explicit = readBoolean(record, ["ok", "success"]);
+  const explicit = readStrictBoolean(record, ["ok", "success"]);
   if (explicit !== null) return explicit;
   return true;
 }
@@ -754,13 +770,13 @@ function readTestMessage(record: Record<string, unknown>): string | null {
 }
 
 /**
- * Checks raw nested delivery/sample objects for explicit failure or verification-rejection signals
- * even when display metadata (`id`, `receivedAt`, `payload`) is omitted.
+ * Checks raw top-level or nested delivery/sample objects for explicit failure or verification-rejection
+ * signals even when display metadata (`id`, `receivedAt`, `payload`) is omitted or another alias is `true`.
  */
-function hasExplicitFailureSignal(raw: unknown): boolean {
+export function hasExplicitFailureSignal(raw: unknown): boolean {
   if (!isRecord(raw)) return false;
-  if (readBoolean(raw, ["ok", "success"]) === false) return true;
-  if (readBoolean(raw, ["verified", "signatureVerified", "signature_verified"]) === false) return true;
+  if (readStrictBoolean(raw, ["ok", "success"]) === false) return true;
+  if (readStrictBoolean(raw, ["verified", "signatureVerified", "signature_verified"]) === false) return true;
   const statusLabel = readNonEmptyString(raw, ["status"]);
   if (statusLabel) {
     const mapped = statusFromLabel(statusLabel);
@@ -772,6 +788,100 @@ function hasExplicitFailureSignal(raw: unknown): boolean {
     if (mapped === "failed" || mapped === "filtered") return true;
   }
   return false;
+}
+
+const TASK_ID_WRAPPER_KEYS: readonly string[] = [
+  "webhookSecretRotation",
+  "webhook_secret_rotation",
+  "webhookRotation",
+  "webhook_rotation",
+  "result",
+  "data",
+  "rotation",
+  "webhook",
+  "delivery",
+  "delivery_record",
+  "deliveryRecord",
+  "task",
+  "scheduledTask",
+  "scheduled_task",
+];
+
+const TASK_OBJECT_KEYS: readonly string[] = ["task", "scheduledTask", "scheduled_task"];
+const EXPLICIT_TASK_ID_KEYS: readonly string[] = [
+  "scheduledTaskId",
+  "scheduled_task_id",
+  "taskId",
+  "task_id",
+];
+
+function collectTaskIdsFromRecord(
+  record: Record<string, unknown>,
+  includeGenericId: boolean,
+  out: string[],
+): void {
+  const keys = includeGenericId ? [...EXPLICIT_TASK_ID_KEYS, "id"] : EXPLICIT_TASK_ID_KEYS;
+  for (const key of keys) {
+    if (!hasOwnKey(record, key)) continue;
+    const value = record[key];
+    if (typeof value === "string") {
+      out.push(value.trim());
+    }
+  }
+}
+
+/**
+ * Returns true if any top-level or nested task identifier in a webhook extension response
+ * explicitly disagrees with the requested `expectedTaskId`.
+ */
+export function hasMismatchedWebhookTaskId(raw: unknown, expectedTaskId: string): boolean {
+  if (!isRecord(raw)) return false;
+  const found: string[] = [];
+  collectTaskIdsFromRecord(raw, false, found);
+  for (const wrapperKey of TASK_ID_WRAPPER_KEYS) {
+    const nested = raw[wrapperKey];
+    if (!isRecord(nested)) continue;
+    const isTaskObj = TASK_OBJECT_KEYS.includes(wrapperKey);
+    collectTaskIdsFromRecord(nested, isTaskObj, found);
+    for (const innerTaskKey of TASK_OBJECT_KEYS) {
+      const innerTask = nested[innerTaskKey];
+      if (isRecord(innerTask)) {
+        collectTaskIdsFromRecord(innerTask, true, found);
+      }
+    }
+  }
+  return found.some((taskId) => taskId !== expectedTaskId);
+}
+
+export interface WebhookReplayResult {
+  readonly ok: boolean;
+  readonly delivery: WebhookDeliveryRecord | null;
+  readonly message: string | null;
+}
+
+export function parseWebhookReplayPayload(raw: unknown): WebhookReplayResult {
+  if (!isRecord(raw)) {
+    return { ok: false, delivery: null, message: null };
+  }
+  const rawDelivery = readField(raw, ["delivery", "delivery_record", "deliveryRecord"]);
+  const delivery = parseWebhookDeliveryRecord(raw);
+  const topLevelFailed = hasExplicitFailureSignal(raw);
+  const deliveryFailed =
+    (delivery !== null && !delivery.ok) || hasExplicitFailureSignal(rawDelivery);
+  const explicitConfirmed = readStrictBoolean(raw, ["ok", "success", "queued", "accepted", "replayed"]);
+  const ok =
+    !topLevelFailed &&
+    !deliveryFailed &&
+    (delivery !== null ? delivery.ok : explicitConfirmed === true);
+  const message =
+    readTestMessage(raw) ??
+    (!ok
+      ? (delivery?.reason ??
+        readNestedFailureReason(rawDelivery) ??
+        readNestedFailureReason(raw) ??
+        null)
+      : null);
+  return { ok, delivery, message };
 }
 
 function readNestedFailureReason(raw: unknown): string | null {
@@ -787,7 +897,7 @@ export function parseWebhookTestEventPayload(raw: unknown): WebhookTestEventResu
   const rawSample = readField(raw, ["capturedSample", "captured_sample", "sample"]);
   const delivery = parseWebhookDeliveryRecord(rawDelivery);
   const capturedSample = parseWebhookCapturedSample(rawSample ?? raw);
-  const explicitOk = readBoolean(raw, ["ok", "success"]);
+  const explicitOk = readStrictBoolean(raw, ["ok", "success"]);
   const topLevelFailed = hasExplicitFailureSignal(raw);
   const deliveryFailed =
     (delivery !== null && !delivery.ok) || hasExplicitFailureSignal(rawDelivery);
