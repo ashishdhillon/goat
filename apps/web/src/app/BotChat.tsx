@@ -15,7 +15,8 @@ import { botCanSend, botSendTarget, outboxBelongsToBot, poolDraftKey, poolMainRe
 import { remoteBotModelLock } from "../bot-home/remoteBotModel.ts";
 import { useHostCapability } from "../host/hostCapabilityHook.ts";
 import { botChatCardsEqual } from "../bot-home/botChatCards.ts";
-import { INITIAL_COMPUTER_USE_STATE, couldBeBotNoReplyPlaceholderPrefix, isBotNoReplyPlaceholder, usageLimitRecovery } from "@goat2/client";
+import { INITIAL_COMPUTER_USE_STATE, usageLimitRecovery } from "@goat2/client";
+import { couldBeSuppressedBotAssistantReplyPrefix, isSuppressedBotAssistantReply, sanitizeBotAssistantText } from "../bot-home/botReplySanitizer.ts";
 import { useRemoteThreadCommands, useRemoteThreadCommandsFlag } from "../host/remoteThreadCommands.ts";
 import { commandKeepingUncertainKey } from "../host/uncertainWrites.ts";
 import { useDesktopAgentCursor } from "../host/useDesktopAgentCursor.ts";
@@ -567,10 +568,10 @@ export function BotChat({ bot, rightPanelOpen = false, onOpenTask, onOpenWork, o
   const fallbackTranscript = () => {
     const items: ReactNode[] = [];
     for (const e of thread.entries) {
-      if (e.kind === "user" && e.source === "system") items.push(<P.RoutineLine key={e.key} text={`${e.text} · ${clock(e.at)}`} />);
+      if (e.kind === "user" && e.source === "system") continue;
       else if (e.kind === "user") items.push(<UserBubble key={e.key} text={e.text} />);
       // The thread and its folder let a file link open in the bot thread's panel, as the timeline's do.
-      else if (e.kind === "bot" && !(e.streaming ? couldBeBotNoReplyPlaceholderPrefix(e.text) : isBotNoReplyPlaceholder(e.text))) items.push(<P.BotMessage key={e.key} text={<V1BotMarkdown text={e.text} streaming={e.streaming} streamingId={e.key.replace(/^stream-/, "")} threadId={chatKey} cwd={effectiveThreadCwd(bot.card)} />} />);
+      else if (e.kind === "bot" && !(e.streaming ? couldBeSuppressedBotAssistantReplyPrefix(e.text) : isSuppressedBotAssistantReply(e.text))) items.push(<P.BotMessage key={e.key} text={<V1BotMarkdown text={sanitizeBotAssistantText(e.text)} streaming={e.streaming} streamingId={e.key.replace(/^stream-/, "")} threadId={chatKey} cwd={effectiveThreadCwd(bot.card)} />} />);
       // Worker threads (child entries) are tasks: the right panel lists them, the chat never shows task cards (D3/D4).
       else if (e.kind === "ask") {
         items.push(<P.AskedLine key={e.key} text={webTForLocale("botChat.askedPrefix", { summary: e.summary }, locale)} state={"· " + (e.answer ?? webTForLocale("botChat.waitingState", undefined, locale))} />);
@@ -979,7 +980,7 @@ export function BotChat({ bot, rightPanelOpen = false, onOpenTask, onOpenWork, o
           editorRef={canDropThreadContext ? inputRef : undefined} folderDropRemote={bot.card?.machine !== undefined} workspaceCwd={providerCwd}
           onDropThreadContext={canDropThreadContext ? handleDropThreadContext : null}
           attachments={editing === null && dock.active !== "question" ? uploads : null}
-          picker={<div style={{ display: "flex", alignItems: "center", gap: 2, minWidth: 0, flexShrink: 1 }}><ContextUsageRing usage={contextUsage} fallbackMaxTokens={contextFallbackMaxTokens} modelName={contextModelName} onCompact={compaction.onCompact} compactDisabled={compaction.compactDisabled} compactBusy={compaction.compacting} compactDisabledReason={compaction.compactDisabledReason} compactError={compaction.compactError} /><BotModelPicker welcome={welcome} bot={bot} running={running || (!fenced && bot.card?.status === "running")} openRequestNonce={modelPickerNonce} /></div>}
+          picker={<div data-composer-model-phrase="" style={{ display: "flex", alignItems: "center", gap: 0, minWidth: 0, flexShrink: 1 }}><BotModelPicker welcome={welcome} bot={bot} running={running || (!fenced && bot.card?.status === "running")} openRequestNonce={modelPickerNonce} /><ContextUsageRing usage={contextUsage} fallbackMaxTokens={contextFallbackMaxTokens} modelName={contextModelName} onCompact={compaction.onCompact} compactDisabled={compaction.compactDisabled} compactBusy={compaction.compacting} compactDisabledReason={compaction.compactDisabledReason} compactError={compaction.compactError} /></div>}
           voice={{ scopeKey: bot.threadId ?? `bot:${bot.botId}`, disabled: dock.inputDisabled || editing !== null, onTranscript: (text) => inputRef.current?.insertTextAtCursor(text) }}
           send={dock.primary ?? stopAndSend}
         />

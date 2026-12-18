@@ -7,7 +7,7 @@ import type { ScheduledTaskSchedule } from "./ScheduledTaskSchedule.ts";
 /**
  * Public wire representation of a scheduled task.
  */
-export type ScheduledTaskView = { routineMode: string | null, scheduledTaskId: string, title: string, prompt: string, enabled: boolean, projectId: string, boundThreadId: string | null, freshSession: boolean, schedule: ScheduledTaskSchedule, notificationPolicy: ScheduledTaskNotificationPolicy, nextRunAt: string | null, lastRunStatus: ScheduledTaskLastRunStatus, lastRun: ScheduledTaskLastRun | null, recentRuns: Array<ScheduledTaskLastRun>, recentRunsIncomplete: boolean, lastRunError: string | null, runCount: number, lastRunAt: string | null, webhookUrl: string | null, webhookUrlUnavailableReason: string | null, webhookSignature: string | null, webhookSignatureSecretRef: string | null,
+export type ScheduledTaskView = { routineMode: string | null, scheduledTaskId: string, title: string, prompt: string, enabled: boolean, projectId: string, boundThreadId: string | null, freshSession: boolean, schedule: ScheduledTaskSchedule, notificationPolicy: ScheduledTaskNotificationPolicy, nextRunAt: string | null, lastRunStatus: ScheduledTaskLastRunStatus, lastRun: ScheduledTaskLastRun | null, recentRuns: Array<ScheduledTaskLastRun>, recentRunsIncomplete: boolean, lastRunError: string | null, runCount: number, lastRunAt: string | null, webhookUrl: string | null, webhookUrlUnavailableReason: string | null, webhookSignature: string | null, webhookSignatureSecretRef: string | null, gateScript?: string, gateTimeoutMs?: number,
 /**
  * Webhook routines: `url_token` (no signature: the URL token in the path, a Bearer token or
  * `X-Webhook-Secret`), `hmac`, `github`, `slack` or `standard_webhooks`.

@@ -525,6 +525,8 @@ mod tests {
                 enabled: Some(true),
                 bound_thread_id: None,
                 fresh_session: None,
+                gate_script: None,
+                gate_timeout_ms: None,
             })
             .await
             .unwrap()
@@ -634,6 +636,8 @@ mod tests {
                     enabled: None,
                     bound_thread_id: None,
                     fresh_session: None,
+                    gate_script: None,
+                    gate_timeout_ms: None,
                 }
             };
         rig.host.command(update("ws-keep", None)).await.unwrap();

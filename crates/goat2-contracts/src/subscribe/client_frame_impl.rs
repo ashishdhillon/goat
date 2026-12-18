@@ -753,6 +753,15 @@ impl ClientFrame {
             | Self::RotateWebhookToken {
                 client_request_id, ..
             }
+            | Self::ListBotWaits {
+                client_request_id, ..
+            }
+            | Self::CancelBotWait {
+                client_request_id, ..
+            }
+            | Self::ListTeamRoutines {
+                client_request_id, ..
+            }
             | Self::SshHostPrepare {
                 client_request_id, ..
             }
