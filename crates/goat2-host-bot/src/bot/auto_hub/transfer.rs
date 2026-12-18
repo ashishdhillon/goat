@@ -301,7 +301,8 @@ async fn reserve_write(host: &Host, g: &Gates, ordinary: bool) -> Outcome<()> {
     } else {
         false
     };
-    let local = ordinary && (local_owner(&v) || (sealed && sole_owner(&v)));
+    let local =
+        ordinary && !unprotected_alone(&v) && (local_owner(&v) || (sealed && sole_owner(&v)));
     require(!sealed || local, "Hub copy awaiting acknowledgment")?;
     if v.me == v.leader {
         if local {

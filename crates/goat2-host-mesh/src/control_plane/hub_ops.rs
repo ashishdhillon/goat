@@ -56,7 +56,7 @@ pub struct HubOpError {
 }
 
 impl HubOpError {
-    fn new(kind: HubOpErrorKind, reason: &'static str, message: impl Into<String>) -> Self {
+    pub fn new(kind: HubOpErrorKind, reason: &'static str, message: impl Into<String>) -> Self {
         Self {
             kind,
             reason,
@@ -141,7 +141,7 @@ pub fn is_machine_online(snapshot: &FleetSnapshot, node_id: &str) -> bool {
         .is_some_and(|m| m.status.enabled != Some(false) && m.status.state == MachineState::Online)
 }
 
-fn map_active_node_err(err: ControlPlaneError) -> HubOpError {
+pub(super) fn map_active_node_err(err: ControlPlaneError) -> HubOpError {
     match err {
         ControlPlaneError::Inactive("disabled") => HubOpError::new(
             HubOpErrorKind::FailedPrecondition,
@@ -192,7 +192,7 @@ fn check_set_home_response(resp: Response) -> Result<(), HubOpError> {
     }
 }
 
-fn map_writes_paused(reason: PauseReason) -> HubOpError {
+pub(super) fn map_writes_paused(reason: PauseReason) -> HubOpError {
     match reason {
         PauseReason::Superseded => HubOpError::new(
             HubOpErrorKind::FailedPrecondition,
@@ -212,7 +212,7 @@ fn map_writes_paused(reason: PauseReason) -> HubOpError {
     }
 }
 
-fn map_propose_err(err: ProposeError) -> HubOpError {
+pub(super) fn map_propose_err(err: ProposeError) -> HubOpError {
     match err {
         ProposeError::Superseded(_) => HubOpError::new(
             HubOpErrorKind::FailedPrecondition,

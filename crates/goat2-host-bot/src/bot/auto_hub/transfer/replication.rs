@@ -115,7 +115,7 @@ pub(super) fn unprotected_alone(v: &View) -> bool {
 }
 
 pub(super) fn sole_owner(v: &View) -> bool {
-    v.me == v.hub.owner && v.voters.len() == 1 && v.voters.contains(&v.me) && v.member_count == 2
+    v.me == v.hub.owner && v.voters.len() == 1 && v.voters.contains(&v.me) && v.member_count >= 2
 }
 
 pub(super) async fn reachable(
