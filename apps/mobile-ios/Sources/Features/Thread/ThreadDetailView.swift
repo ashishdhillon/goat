@@ -55,7 +55,7 @@ public struct ThreadDetailView: View {
                 viewModel.markJumpedToBottom()
             }
         }
-        .background(palette.screen.color.ignoresSafeArea())
+        .background(ThreadRNFeedStyle.threadCanvas(for: palette).color.ignoresSafeArea())
         .navigationTitle(navigationTitle)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
