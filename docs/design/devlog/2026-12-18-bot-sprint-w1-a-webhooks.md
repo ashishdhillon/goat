@@ -29,11 +29,12 @@ Red first (observed). `token_mode_routine_is_live_at_its_url_without_manual_regi
 commit 996b70a6d0 failed on the baseline behaviour with `left: 404, right: 200`. It passes on
 be0a88fae7.
 
-Plan audit by Grok 4.7 in 2 rounds. Round 1 returned FAIL with one P0 (the path token would be
-copied into the stored path and `{{request}}`) and four P1s (bot pause, resume and delete bypassed
-the write hook; removing the refusal also dropped the remote refusal; an unknown scheme string makes
-`production()` and so host start fail after a downgrade, and `webhook_deliveries` needs its own
-column migration; new fields inside `deny_unknown_fields` structs break older decoders). Round 2
+Plan audit by Grok 4.7 in 2 rounds. Round 1 returned FAIL with one P0 and four P1s. The P0 was that the path token would be copied
+into the stored path and `{{request}}`. The P1s were that bot pause, resume and delete bypassed the
+write hook, that removing the refusal also dropped the remote refusal, that an unknown scheme
+string makes `production()` and so host start fail after a downgrade (and `webhook_deliveries`
+needs its own column migration), and that new fields inside `deny_unknown_fields` structs break
+older decoders. Round 2
 resolved those, and its remaining precision items (404 wording, NULL `auth_mode`, legacy-valid
 rows) were folded into the plan.
 
