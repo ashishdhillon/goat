@@ -17,6 +17,7 @@
 # * Contributor fork PRs and Dependabot PRs NEVER run on self-hosted `lidge` runners (`ubuntu-latest` only); `warm-hosted-rust-cache`
 #   refreshes the hosted `shared-key: fast-check` cache on manual lane=warm-hosted-cache (run it on goat2 after
 #   Rust manifests/lockfile change) so fork PRs restore warm dependencies instead of compiling 48 crates cold.
+#   The same rule holds for the self-hosted `mac-studio` (MAC_STUDIO_RUNNERS) and `goat-win` (WIN_RUNNERS) runners.
 # * PRs batch-squash into goat2; the full suite (Rust lint and 7 test shards, Cross-platform: Windows cross-lint,
 #   Windows unit tests, Windows Pen tests and macOS lint & tests; Pen, Web & Desktop, Web browser, Mobile) runs only on manual
 #   workflow_dispatch with lane=full (or one narrower lane / lane=rust-crates + crates=<csv>).
@@ -306,10 +307,17 @@ jobs:
   # goat2-engine-sdk (29 lib tests use Unix programs such as /bin/cat), goat2-host-core (7), goat2-host-engines (8),
   # goat2-host-speech (4), goat2-host-device (3), goat2-host-worktree (1), goat2-host-assets (8), goat2-host-cli (1),
   # goat2-host-ws (two tests hang), goat2-host-forge (its deadline test waits 600 s on Windows).
+  # Windows unit tests and Windows Pen tests run on the self-hosted `goat-win` runner (goat-win-7ita50e, a person's
+  # Windows desktop running as that user, unelevated) for pushes, manual runs and same-repository pull requests while
+  # the repository variable WIN_RUNNERS is on; a fork or Dependabot pull request, or WIN_RUNNERS off, runs on
+  # windows-2025. On that runner the Defender exclusion step (needs admin and pwsh) and the toolchain cleanup (it
+  # would uninstall the owner's other rustup toolchains) are hosted-only, and rust-cache keeps a separate "goat-win"
+  # key. The runner's .env puts Git for Windows bin and usr/bin first on PATH, as windows-2025 does, so `shell: bash`
+  # is Git Bash. goat2-windows-release.yml stays on GitHub-hosted runners for SignPath provenance.
   windows-tests:
     name: Windows unit tests
     if: ${{ github.event_name == 'workflow_dispatch' && (inputs.lane == 'full' || inputs.lane == 'rust' || inputs.lane == 'windows') }}
-    runs-on: windows-2025
+    runs-on: ${{ vars.WIN_RUNNERS == 'on' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && fromJSON('["self-hosted","Windows","X64","goat-win"]') || 'windows-2025' }}
     timeout-minutes: 60
     defaults:
       run:
@@ -326,6 +334,7 @@ jobs:
     steps:
       # Defender scanning every build file roughly doubles a cold Windows build.
       - name: Exclude build paths from Windows Defender
+        if: ${{ runner.environment == 'github-hosted' }}
         shell: pwsh
         run: |
           $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup") | Where-Object { $_ }
@@ -346,11 +355,12 @@ jobs:
           toolchain: "1.95"
 
       - name: Remove toolchains other than the pinned 1.95
+        if: ${{ runner.environment == 'github-hosted' }}
         run: rustup toolchain list | awk '{print $1}' | grep -v '^1\.95' | xargs -r -n1 rustup toolchain uninstall
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: windows-tests
+          key: windows-tests${{ runner.environment == 'self-hosted' && '-goat-win' || '' }}
           cache-on-failure: true
 
       - name: Run Windows unit tests
@@ -375,7 +385,8 @@ jobs:
   windows-pen-tests:
     name: Windows Pen tests
     if: ${{ github.event_name == 'workflow_dispatch' && (inputs.lane == 'full' || inputs.lane == 'rust' || inputs.lane == 'windows') }}
-    runs-on: windows-2025
+    # Self-hosted `goat-win` while WIN_RUNNERS is on, with the same fork rule and hosted-only steps as windows-tests.
+    runs-on: ${{ vars.WIN_RUNNERS == 'on' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && fromJSON('["self-hosted","Windows","X64","goat-win"]') || 'windows-2025' }}
     timeout-minutes: 60
     defaults:
       run:
@@ -395,6 +406,7 @@ jobs:
     steps:
       # Defender scanning every build file roughly doubles a cold Windows build (as in windows-tests).
       - name: Exclude build paths from Windows Defender
+        if: ${{ runner.environment == 'github-hosted' }}
         shell: pwsh
         run: |
           $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go") | Where-Object { $_ }
@@ -415,11 +427,12 @@ jobs:
           toolchain: "1.95"
 
       - name: Remove toolchains other than the pinned 1.95
+        if: ${{ runner.environment == 'github-hosted' }}
         run: rustup toolchain list | awk '{print $1}' | grep -v '^1\.95' | xargs -r -n1 rustup toolchain uninstall
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: windows-pen-tests
+          key: windows-pen-tests${{ runner.environment == 'self-hosted' && '-goat-win' || '' }}
           cache-on-failure: true
 
       # The image's own Go may differ from pen/go.mod; the oracle and interop tests must build what the release ships.
