@@ -48,6 +48,13 @@ impl McpOAuthScope for HostOAuthScope {
         }
     }
 
+    fn bot_id(&self, thread_id: &str) -> Option<String> {
+        match self.resolve(thread_id)?.2 {
+            OwningBotResolution::Found(bot) => Some(bot.bot_id.as_str().to_owned()),
+            _ => None,
+        }
+    }
+
     fn approval_origin(&self, thread_id: &str) -> Option<ApprovalOrigin> {
         let (_, c, own) = self.resolve(thread_id)?;
         let bot = match own {
@@ -63,7 +70,17 @@ pub(super) fn install(host: &Host) {
     if let Some(broker) = host.inner.mcp.oauth() {
         broker.set_scope(Arc::new(HostOAuthScope(Arc::downgrade(&host.inner))));
         match host.inner.mcp.connectors() {
-            Some(svc) => broker.set_connectors_service(svc.clone()),
+            Some(svc) => {
+                // Lane W2-B12: connector auto review runs on the host's background model.
+                svc.set_auto_review_classifier(Arc::new(
+                    crate::connector_auto_review::HostAutoReviewClassifier::new(
+                        host.inner.providers.clone(),
+                        host.inner.settings.clone(),
+                        &host.inner.opts.data_dir,
+                    ),
+                ));
+                broker.set_connectors_service(svc.clone())
+            }
             None => broker.set_connectors_init_failed(true),
         }
     }

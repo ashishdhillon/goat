@@ -414,7 +414,9 @@ fn decode(root: &str, value: Value) -> Result<Value, String> {
             roundtrip::<ConnectorApprovalDecisionRequest>(value)
         }
         "connector_tool_tier_update_request" => roundtrip::<ConnectorToolTierUpdateRequest>(value),
-        "connector_default_write_tier_request" => roundtrip::<ConnectorDefaultWriteTierRequest>(value),
+        "connector_default_write_tier_request" => {
+            roundtrip::<ConnectorDefaultWriteTierRequest>(value)
+        }
         "bot_read_only_allow_record" => roundtrip::<BotReadOnlyAllowRecord>(value),
         "approval_origin" => roundtrip::<ApprovalOrigin>(value),
         "board_event" => roundtrip::<BoardEvent>(value),

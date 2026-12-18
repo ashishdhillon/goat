@@ -1,0 +1,278 @@
+//! Lane W2-B12: a typed "yes"/"no" answers the one approval card through the real command path.
+//! The owner's local app and an owner phone answer it once; any other caller (MCP, another
+//! machine, tests through `Host::command`) is refused; a swapped card or a non-word changes nothing.
+
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use goat2_contracts::{
+    ChatApprovalTargetBinding, ClientFrame, LogEvent, ModelSelection, RequestId, RequestKind,
+    RequestOpened, RequestOutcome, RuntimeMode, ThreadId, ThreadKind,
+};
+use goat2_host_ports::api::WsHost;
+
+use crate::core::actor::chat_approval::{CARD_CHANGED, binding_for};
+use crate::core::commands::{NewThread, create_thread};
+use crate::core::{Host, HostOptions};
+use crate::engine::fake::{FakeEngine, FakeScript};
+use crate::stall::StallRecorder;
+use crate::store::{LaneAStore, ThreadStore};
+
+fn host() -> (tempfile::TempDir, Host, ThreadId) {
+    let dir = tempfile::tempdir().unwrap();
+    let store: Arc<dyn ThreadStore> = Arc::new(LaneAStore::open(dir.path()).unwrap().0);
+    let opts = HostOptions::new(
+        dir.path().to_path_buf(),
+        1,
+        "ui-token".into(),
+        dir.path().display().to_string(),
+    );
+    let fake = Arc::new(FakeEngine::new(FakeScript::default()));
+    let stall = StallRecorder::open(dir.path()).unwrap();
+    let host = Host::open(opts, store, fake, stall).unwrap();
+    let card = create_thread(
+        &host,
+        None,
+        NewThread {
+            project_id: None,
+            kind: ThreadKind::User,
+            side_chat_of: None,
+            title: "Chat approval".into(),
+            bot_id: None,
+            parent: None,
+            launched_by: None,
+            engine: goat2_contracts::EngineConfig {
+                provider_instance_id: "codex".into(),
+                model_selection: ModelSelection {
+                    instance_id: "codex".into(),
+                    model: "gpt-5.3-codex".into(),
+                    options: None,
+                },
+                runtime_mode: RuntimeMode::FullAccess,
+                cwd: dir.path().display().to_string(),
+                interaction_mode: None,
+            },
+            bot_work_kind: None,
+        },
+    )
+    .unwrap();
+    (dir, host, card.id)
+}
+
+fn open_approval(host: &Host, thread: &ThreadId, id: &str, summary: &str) -> RequestOpened {
+    host.append(
+        thread,
+        vec![LogEvent::RequestOpened(RequestOpened {
+            response_mode: None,
+            restart_questions: None,
+            resumed_after_restart: None,
+            opened_at: None,
+            computer_use_app: None,
+            request_id: RequestId::new(id.to_owned()),
+            run_id: None,
+            item_id: None,
+            kind: RequestKind::Approval,
+            summary: summary.to_owned(),
+            context: None,
+            options: None,
+            recommended: None,
+            item: None,
+            origin: None,
+            expires_at: None,
+            secret: None,
+            handoff: None,
+            code_cell_approval: None,
+        })],
+    )
+    .unwrap();
+    open_requests(host, thread)
+        .into_iter()
+        .find(|r| r.request_id.as_str() == id)
+        .expect("the fold lists the opened request")
+}
+
+fn open_requests(host: &Host, thread: &ThreadId) -> Vec<RequestOpened> {
+    host.inner
+        .store
+        .fold(thread)
+        .map(|f| f.open_requests)
+        .unwrap_or_default()
+}
+
+fn log(host: &Host, thread: &ThreadId) -> Vec<LogEvent> {
+    host.inner
+        .store
+        .read_after(thread, 0)
+        .unwrap()
+        .into_iter()
+        .map(|l| l.event)
+        .collect()
+}
+
+fn resolutions(host: &Host, thread: &ThreadId) -> Vec<(String, RequestOutcome)> {
+    log(host, thread)
+        .into_iter()
+        .filter_map(|e| match e {
+            LogEvent::RequestResolved(r) => Some((r.request_id.as_str().to_owned(), r.outcome)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn inputs(host: &Host, thread: &ThreadId) -> usize {
+    log(host, thread)
+        .iter()
+        .filter(|e| matches!(e, LogEvent::InputAccepted(_)))
+        .count()
+}
+
+fn frame(
+    thread: &ThreadId,
+    key: &str,
+    text: &str,
+    binding: ChatApprovalTargetBinding,
+) -> ClientFrame {
+    ClientFrame::SendChatApproval {
+        req_id: "r".into(),
+        client_request_id: key.into(),
+        thread_id: thread.clone(),
+        text: text.into(),
+        chat_approval_binding: binding,
+    }
+}
+
+fn alive() -> Arc<AtomicBool> {
+    Arc::new(AtomicBool::new(true))
+}
+
+#[tokio::test]
+async fn owner_app_yes_answers_the_card_once_without_a_turn() {
+    let (_dir, host, thread) = host();
+    let shown = open_approval(&host, &thread, "req_yes", "Run cargo test in the workspace");
+    let binding = binding_for(&shown).expect("binding");
+
+    // Not from a UI connection (MCP, another machine, Host::command): refused, nothing answered.
+    let err = host
+        .command(frame(&thread, "k0", "yes", binding.clone()))
+        .await
+        .unwrap_err();
+    assert_eq!(err.reason, "not_allowed", "{err:?}");
+    assert_eq!(open_requests(&host, &thread).len(), 1);
+
+    // A non-word from the owner app: a normal message is the client's job; nothing answered.
+    let err = host
+        .command_from_connection(
+            7,
+            alive(),
+            frame(&thread, "k1", "yes please", binding.clone()),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.reason, "invalid_params", "{err:?}");
+    assert_eq!(open_requests(&host, &thread).len(), 1);
+
+    // The owner's local app: accepted once.
+    let value = host
+        .command_from_connection(7, alive(), frame(&thread, "k2", " Yes! ", binding.clone()))
+        .await
+        .expect("accepted");
+    assert_eq!(value.request_id.as_ref(), Some(&shown.request_id));
+    assert!(open_requests(&host, &thread).is_empty());
+    assert_eq!(
+        resolutions(&host, &thread),
+        vec![("req_yes".to_owned(), RequestOutcome::Accept)]
+    );
+    // No input admitted, so no turn.
+    assert_eq!(inputs(&host, &thread), 0);
+
+    // A second "yes" with the same binding (new key) answers nothing more.
+    let err = host
+        .command_from_connection(7, alive(), frame(&thread, "k3", "yes", binding))
+        .await
+        .unwrap_err();
+    assert_eq!(err.reason, "invalid_request", "{err:?}");
+    assert_eq!(err.message, CARD_CHANGED);
+    assert_eq!(resolutions(&host, &thread).len(), 1);
+}
+
+#[tokio::test]
+async fn swapped_card_is_never_answered() {
+    let (_dir, host, thread) = host();
+    let shown = open_approval(&host, &thread, "req_a", "Run the formatter");
+    let binding = binding_for(&shown).expect("binding");
+    // The shown card closes and a new one with the same text opens before the send arrives.
+    host.command(ClientFrame::ResolveRequest {
+        machine: None,
+        req_id: "r".into(),
+        client_request_id: "cancel-a".into(),
+        thread_id: thread.clone(),
+        request_id: shown.request_id.clone(),
+        outcome: RequestOutcome::Cancel,
+        text: None,
+        answers: None,
+        option_id: None,
+    })
+    .await
+    .unwrap();
+    open_approval(&host, &thread, "req_b", "Run the formatter");
+    let err = host
+        .command_from_connection(3, alive(), frame(&thread, "swap", "승인", binding))
+        .await
+        .unwrap_err();
+    assert_eq!(err.reason, "invalid_request", "{err:?}");
+    assert_eq!(err.message, CARD_CHANGED);
+    let open = open_requests(&host, &thread);
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].request_id.as_str(), "req_b");
+    assert_eq!(
+        resolutions(&host, &thread),
+        vec![("req_a".to_owned(), RequestOutcome::Cancel)]
+    );
+}
+
+#[tokio::test]
+async fn two_open_cards_and_ineligible_cards_need_a_tap() {
+    let (_dir, host, thread) = host();
+    let first = open_approval(&host, &thread, "req_1", "Run the linter");
+    let binding = binding_for(&first).expect("binding");
+    open_approval(&host, &thread, "req_2", "Run the tests");
+    let err = host
+        .command_from_connection(3, alive(), frame(&thread, "two", "yes", binding))
+        .await
+        .unwrap_err();
+    assert_eq!(err.reason, "invalid_request", "{err:?}");
+    assert_eq!(open_requests(&host, &thread).len(), 2);
+
+    let (_dir2, host2, thread2) = self::host();
+    let person_only = open_approval(
+        &host2,
+        &thread2,
+        "req_po",
+        "Change setting enableComputerScreenCapture to true",
+    );
+    let err = host2
+        .command_from_connection(
+            3,
+            alive(),
+            frame(&thread2, "po", "yes", binding_for(&person_only).unwrap()),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.reason, "invalid_request", "{err:?}");
+    assert_eq!(open_requests(&host2, &thread2).len(), 1);
+}
+
+#[tokio::test]
+async fn owner_phone_no_declines_once() {
+    let (_dir, host, thread) = host();
+    let shown = open_approval(&host, &thread, "req_no", "Push the branch");
+    let binding = binding_for(&shown).expect("binding");
+    host.command_from_phone_connection(9, alive(), frame(&thread, "p1", "거절", binding))
+        .await
+        .expect("declined");
+    assert_eq!(
+        resolutions(&host, &thread),
+        vec![("req_no".to_owned(), RequestOutcome::Decline)]
+    );
+    assert_eq!(inputs(&host, &thread), 0);
+}

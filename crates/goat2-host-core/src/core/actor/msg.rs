@@ -161,6 +161,12 @@ pub enum Msg {
     /// Host-only settlement after a person has decided a pending escalation.
     ResolveEscalation(Resolution, Reply<()>),
     TracedInput(NewInput, Reply<InputAck>, crate::send_trace::SendTrace),
+    /// A person's typed "yes"/"no" to the one approval card they see (lane W2-B12): checked and
+    /// answered inside the actor, never admitted as an input and never starting a turn.
+    ChatApproval(
+        Box<super::chat_approval::ChatApprovalCommand>,
+        Reply<goat2_contracts::RequestOutcome>,
+    ),
     UiInput(
         NewInput,
         Reply<InputAck>,
@@ -452,6 +458,7 @@ impl std::fmt::Debug for Msg {
             | Msg::ApprovedInput(..)
             | Msg::UiInput(..)
             | Msg::TracedInput(..) => "input",
+            Msg::ChatApproval(..) => "chat_approval",
             Msg::BotReceipt(_, _, inner) | Msg::Fenced(_, inner) => {
                 return std::fmt::Debug::fmt(inner.as_ref(), f);
             }

@@ -1,0 +1,310 @@
+//! Lane W2-B12: per-tool approval tiers through the live gateway. Each case fails on the code before
+//! this lane: no tier is enforced, no card is registered, and receipts are not request-bound.
+
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+use goat2_contracts::{ApprovalDecisionScope, ConnectorApprovalPreview, ToolApprovalTier};
+use goat2_host_ports::connectors::ConnectorService;
+use goat2_host_ports::connectors::auto_review::{AutoReviewClassifier, AutoReviewRequest};
+use goat2_host_ports::connectors::provenance::ApprovalActor;
+use goat2_host_ports::connectors::registry::ToolSurfaceDescriptor;
+
+use super::*;
+
+struct CountingClassifier {
+    calls: AtomicUsize,
+    answer: Value,
+}
+
+impl AutoReviewClassifier for CountingClassifier {
+    fn classify(
+        &self,
+        _req: AutoReviewRequest,
+    ) -> futures_util::future::BoxFuture<'static, Result<Value, String>> {
+        self.calls.fetch_add(1, AtomicOrdering::SeqCst);
+        let answer = self.answer.clone();
+        Box::pin(async move { Ok(answer) })
+    }
+}
+
+struct Rig {
+    e: Env,
+    svc: std::sync::Arc<ConnectorService>,
+    url: String,
+    token: String,
+    client: reqwest::Client,
+}
+
+fn tool(name: &str, read_only: bool) -> ToolSurfaceDescriptor {
+    ToolSurfaceDescriptor {
+        name: name.into(),
+        read_only_hint: Some(read_only),
+        destructive_hint: Some(false),
+        schema_digest: format!("d-{name}"),
+    }
+}
+
+async fn rig(classifier: Option<std::sync::Arc<CountingClassifier>>) -> Rig {
+    let e = env().await;
+    let svc = ConnectorService::open(e.dir.path()).unwrap();
+    let mut rec = svc
+        .install_from_catalog_human("notion", goat2_contracts::ConnectorPlacement::RemoteUrl)
+        .unwrap();
+    rec.id = "fake".to_owned();
+    rec.catalog_preset_id = None;
+    svc.registry.upsert(rec).unwrap();
+    if let Some(c) = classifier {
+        svc.set_auto_review_classifier(c);
+    }
+    e.broker.set_connectors_service(svc.clone());
+    signed_in(&e).await;
+    let tools = [
+        tool("list_messages", true),
+        tool("create_page", false),
+        tool("post_message", false),
+        tool("create_payment", false),
+    ];
+    let obs = svc
+        .record_observed_tools("fake", &tools, &["127.0.0.1".into()])
+        .unwrap();
+    svc.registry
+        .record_human_reconsent("fake", &obs.surface_hash)
+        .unwrap();
+    svc.mark_cached_tools_consented("fake", &obs.surface_hash);
+    let token = e.broker.mint_gateway_token(
+        "thr-1",
+        "fake",
+        &format!("{}/mcp", base(&e.fake)),
+        &Default::default(),
+    );
+    let addr = serve(gateway_router(e.broker.clone())).await;
+    Rig {
+        e,
+        svc,
+        url: format!("http://{addr}/mcp/gateway/fake"),
+        token,
+        client: reqwest::Client::new(),
+    }
+}
+
+fn call(id: u64, tool: &str, args: Value) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":tool,"arguments":args}})
+}
+
+async fn post(r: &Rig, body: &Value) -> (u16, Value) {
+    let resp = r
+        .client
+        .post(&r.url)
+        .header(header::AUTHORIZATION, format!("Bearer {}", r.token))
+        .json(body)
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status().as_u16();
+    let text = resp.text().await.unwrap();
+    (
+        status,
+        serde_json::from_str(&text).unwrap_or(Value::String(text)),
+    )
+}
+
+fn upstream_calls(r: &Rig) -> usize {
+    r.e.fake.upstream_auth_seen.lock().unwrap().len()
+}
+
+fn approve(r: &Rig, answer: &Value, scope: ApprovalDecisionScope) {
+    let id = answer["approvalId"].as_str().expect("approvalId");
+    let hash = answer["approvalHash"].as_str().expect("approvalHash");
+    r.svc
+        .decide_approval_with_scope(
+            ApprovalActor::AuthenticatedHuman,
+            id,
+            hash,
+            true,
+            ConnectorService::now_ms(),
+            scope,
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn blocked_tools_are_refused_and_hidden_from_the_list() {
+    let r = rig(None).await;
+    r.svc
+        .set_tool_tier("fake", "list_messages", Some(ToolApprovalTier::Blocked))
+        .unwrap();
+    let before = upstream_calls(&r);
+    let (status, body) = post(&r, &call(1, "list_messages", json!({}))).await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["error"], "tool_blocked_by_policy");
+    assert_eq!(
+        upstream_calls(&r),
+        before,
+        "a blocked call never leaves the host"
+    );
+    let (status, body) = post(
+        &r,
+        &json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let names: Vec<&str> = body["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert!(!names.contains(&"list_messages"), "{names:?}");
+    assert!(names.contains(&"send_message"), "{names:?}");
+}
+
+#[tokio::test]
+async fn needs_approval_holds_then_one_approval_sends_exactly_once() {
+    let r = rig(None).await;
+    r.svc
+        .set_tool_tier("fake", "create_page", Some(ToolApprovalTier::NeedsApproval))
+        .unwrap();
+    let page = call(3, "create_page", json!({"title": "Plan"}));
+    let before = upstream_calls(&r);
+    let (status, held) = post(&r, &page).await;
+    assert_eq!(status, 403, "{held}");
+    assert_eq!(held["error"], "tool_approval_required");
+    assert!(
+        held["requestId"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("creq_"))
+    );
+    assert_eq!(
+        upstream_calls(&r),
+        before,
+        "held call never reaches upstream"
+    );
+    let pending = r.svc.approvals.list_pending(ConnectorService::now_ms());
+    assert!(pending.iter().any(|p| matches!(
+        p,
+        ConnectorApprovalPreview::ExternalAction { tool_name, allowed_scopes, .. }
+            if tool_name == "create_page" && allowed_scopes == &vec![ApprovalDecisionScope::Once]
+    )));
+    // A write never accepts an "always" scope.
+    let id = held["approvalId"].as_str().unwrap();
+    let hash = held["approvalHash"].as_str().unwrap();
+    assert!(
+        r.svc
+            .decide_approval_with_scope(
+                ApprovalActor::AuthenticatedHuman,
+                id,
+                hash,
+                true,
+                ConnectorService::now_ms(),
+                ApprovalDecisionScope::AlwaysForThisBotReadOnly,
+            )
+            .is_err()
+    );
+    approve(&r, &held, ApprovalDecisionScope::Once);
+    // Different arguments are a different call: still held.
+    let (status, _) = post(&r, &call(3, "create_page", json!({"title": "Other"}))).await;
+    assert_eq!(status, 403);
+    // The approved call goes through once.
+    let (status, body) = post(&r, &page).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(upstream_calls(&r), before + 1);
+    // Single use: the identical retry is held again.
+    let (status, again) = post(&r, &page).await;
+    assert_eq!(status, 403, "{again}");
+    assert_eq!(again["error"], "tool_approval_required");
+    assert_eq!(upstream_calls(&r), before + 1);
+}
+
+#[tokio::test]
+async fn a_batch_with_one_unapproved_item_spends_no_receipt() {
+    let r = rig(None).await;
+    r.svc
+        .set_tool_tier("fake", "create_page", Some(ToolApprovalTier::NeedsApproval))
+        .unwrap();
+    let approved = call(4, "create_page", json!({"title": "A"}));
+    let (_, held) = post(&r, &approved).await;
+    approve(&r, &held, ApprovalDecisionScope::Once);
+    let batch = json!([
+        approved.clone(),
+        call(5, "create_page", json!({"title": "B"}))
+    ]);
+    let before = upstream_calls(&r);
+    let (status, body) = post(&r, &batch).await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(upstream_calls(&r), before);
+    // The approved receipt survived the refused batch.
+    let (status, body) = post(&r, &approved).await;
+    assert_eq!(status, 200, "{body}");
+}
+
+#[tokio::test]
+async fn auto_review_escalates_untrusted_runs_without_asking_the_classifier() {
+    let classifier = std::sync::Arc::new(CountingClassifier {
+        calls: AtomicUsize::new(0),
+        answer: json!({"verdict":"allow","confidence":0.99,"reason":"fine"}),
+    });
+    let r = rig(Some(classifier.clone())).await;
+    r.svc
+        .set_tool_tier("fake", "create_page", Some(ToolApprovalTier::AutoReview))
+        .unwrap();
+    // No tracked run: unknown provenance is untrusted.
+    let (status, body) = post(&r, &call(6, "create_page", json!({"title": "X"}))).await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["approvals"][0]["reason"], "auto_review_escalated");
+    assert_eq!(classifier.calls.load(AtomicOrdering::SeqCst), 0);
+    // A run the person started, then tainted by web content: still escalates, still no call.
+    r.svc
+        .provenance
+        .record_run_start("thr-1", "run-1", true, false, false, false, false, false);
+    r.svc.provenance.record_source(
+        "thr-1",
+        "run-1",
+        goat2_host_ports::connectors::provenance::TurnProvenanceSource::WebContent,
+    );
+    let (status, _) = post(&r, &call(7, "create_page", json!({"title": "Y"}))).await;
+    assert_eq!(status, 403);
+    assert_eq!(classifier.calls.load(AtomicOrdering::SeqCst), 0);
+    r.svc.provenance.clear_run("thr-1", "run-1");
+    // Only the person's own input: the classifier decides and its allow sends the call.
+    r.svc
+        .provenance
+        .record_run_start("thr-1", "run-2", true, false, false, false, false, false);
+    let (status, body) = post(&r, &call(8, "create_page", json!({"title": "Z"}))).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(classifier.calls.load(AtomicOrdering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn auto_review_block_is_final_and_high_risk_still_needs_a_receipt() {
+    let classifier = std::sync::Arc::new(CountingClassifier {
+        calls: AtomicUsize::new(0),
+        answer: json!({"verdict":"block","confidence":0.2,"reason":"exfiltration"}),
+    });
+    let r = rig(Some(classifier.clone())).await;
+    r.svc
+        .provenance
+        .record_run_start("thr-1", "run-1", true, false, false, false, false, false);
+    r.svc
+        .set_tool_tier("fake", "create_page", Some(ToolApprovalTier::AutoReview))
+        .unwrap();
+    let (status, body) = post(&r, &call(9, "create_page", json!({"title": "X"}))).await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["error"], "auto_review_blocked");
+    assert!(
+        body.get("approvalId").is_none(),
+        "a block offers no card to override it"
+    );
+    // A high-risk one-shot action cannot be relaxed by any tier.
+    assert!(
+        r.svc
+            .set_tool_tier(
+                "fake",
+                "create_payment",
+                Some(ToolApprovalTier::AlwaysAllow)
+            )
+            .is_err()
+    );
+    let (status, body) = post(&r, &call(10, "create_payment", json!({"amount": 5}))).await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["error"], "high_risk_one_time_receipt_required");
+}

@@ -882,6 +882,9 @@ async fn handle_gateway(
         .connectors_service()
         .and_then(|svc| svc.registry.get(&server))
         .and_then(|r| r.catalog_preset_id);
+    // Lane W2-B12: receipts reserved by the policy checks below, consumed all-or-nothing only
+    // right before the request is sent upstream.
+    let mut dispatch_receipts: Vec<super::gateway_tiers::DispatchReceipt> = Vec::new();
 
     if let Some(ref payload) = parsed_json {
         let items: Vec<&Value> = match payload {
@@ -967,8 +970,39 @@ async fn handle_gateway(
             .and_then(|v| v.to_str().ok())
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        for item in &items {
+        // Lane W2-B12: per-tool approval tiers on top of the non-consuming D5 peek.
+        let mut tier_satisfied = std::collections::HashSet::new();
+        if let Some(svc) = broker.connectors_service() {
+            let bot_id = broker.bot_id_for(&grant.thread_id);
+            match super::gateway_tiers::check(
+                &svc,
+                &server,
+                &grant.upstream_url,
+                catalog_preset_id.as_deref(),
+                &items,
+                active_account.as_deref().unwrap_or("default"),
+                bot_id.as_deref(),
+                &grant.thread_id,
+                broker.approval_origin_for(&grant.thread_id),
+                policy_version,
+                caller_receipt_id,
+                goat2_host_ports::connectors::ConnectorService::now_ms(),
+            )
+            .await
+            {
+                Ok(check) => {
+                    tier_satisfied = check.satisfied;
+                    dispatch_receipts = check.dispatch_receipts;
+                }
+                Err(resp) => return resp,
+            }
+        }
+        for (idx, item) in items.iter().enumerate() {
             if item.get("method").and_then(Value::as_str) != Some("tools/call") {
+                continue;
+            }
+            // A person approved exactly this call on its card; its receipt is spent at dispatch.
+            if tier_satisfied.contains(&idx) {
                 continue;
             }
             let Some(tool_name) = item
@@ -1012,42 +1046,68 @@ async fn handle_gateway(
                     .or_else(|| args.get("fileId"))
                     .or_else(|| args.get("calendarId"))
                     .and_then(Value::as_str);
-                let payload_bytes = serde_json::to_vec(item).unwrap_or_default();
-                let payload_digest: String = Sha256::digest(&payload_bytes)
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect();
-                let decision = svc.standing_grants.evaluate_d5_call(
+                let payload_hash = super::gateway_tiers::item_payload_hash(item);
+                // Lane W2-B12: a non-consuming peek here; the caller's receipt is only reserved
+                // and is consumed with every other receipt right before the upstream send.
+                use goat2_host_ports::connectors::policy::D5Peek;
+                let peek = svc.standing_grants.peek_d5_policy(
                     &server,
+                    Some(&grant.upstream_url),
+                    catalog_preset_id.as_deref(),
                     acct_str,
                     tool_name,
                     target,
-                    &format!("sha256:{payload_digest}"),
-                    false,
-                    false,
+                    &payload_hash,
                     caller_receipt_id,
                     policy_version,
                     now,
                 );
-                match decision {
-                    goat2_host_ports::connectors::policy::D5PolicyDecision::Allow => {}
-                    goat2_host_ports::connectors::policy::D5PolicyDecision::HardBlock {
-                        code,
-                        message,
-                    }
-                    | goat2_host_ports::connectors::policy::D5PolicyDecision::RequireConsent {
-                        code,
-                        message,
-                    } => {
+                let reserve_header_receipt = match peek {
+                    D5Peek::HardBlock { code, message } => {
                         return refusal(StatusCode::FORBIDDEN, code, message);
                     }
-                    goat2_host_ports::connectors::policy::D5PolicyDecision::RequireDraftToSendApproval {
-                        code,
-                        message,
+                    D5Peek::ConsentRequired {
+                        standing_grant_matches: true,
                         ..
-                    } => {
-                        return refusal(StatusCode::FORBIDDEN, code, message);
+                    } => false,
+                    D5Peek::ConsentRequired {
+                        has_valid_receipt: true,
+                        ..
                     }
+                    | D5Peek::HumanReceiptRequired {
+                        has_valid_receipt: true,
+                        ..
+                    } => true,
+                    D5Peek::ConsentRequired { .. } => {
+                        return refusal(
+                            StatusCode::FORBIDDEN,
+                            "external_send_consent_required",
+                            format!(
+                                "External send '{tool_name}' on '{server}' requires per-call approval or a 4-tuple standing grant."
+                            ),
+                        );
+                    }
+                    D5Peek::HumanReceiptRequired { .. } => {
+                        return refusal(
+                            StatusCode::FORBIDDEN,
+                            "high_risk_one_time_receipt_required",
+                            format!(
+                                "High-risk action '{tool_name}' requires a one-time value-bound human approval receipt."
+                            ),
+                        );
+                    }
+                    D5Peek::DraftToSend | D5Peek::Unconstrained => false,
+                };
+                if reserve_header_receipt && let Some(rid) = caller_receipt_id {
+                    dispatch_receipts.push(super::gateway_tiers::DispatchReceipt {
+                        receipt_id: rid.to_owned(),
+                        account_id: acct_str.to_owned(),
+                        connector_id: server.clone(),
+                        action: tool_name.to_owned(),
+                        effective_payload_hash: payload_hash,
+                        policy_version,
+                        request_id: None,
+                    });
                 }
             }
         }
@@ -1296,6 +1356,25 @@ async fn handle_gateway(
             goat2_host_ports::connectors::provenance::TurnProvenanceSource::ExternalToolOutput,
         );
     }
+    // Lane W2-B12: the one place approval receipts are consumed, all-or-nothing, right before
+    // the request leaves for the upstream server.
+    if !dispatch_receipts.is_empty() {
+        let Some(svc) = broker.connectors_service() else {
+            return refusal(
+                StatusCode::FORBIDDEN,
+                "connectors_unavailable",
+                "Connector policy service unavailable; refusing unverified external send fail-closed."
+                    .to_owned(),
+            );
+        };
+        if let Err(resp) = super::gateway_tiers::consume_at_dispatch(
+            &svc,
+            &dispatch_receipts,
+            goat2_host_ports::connectors::ConnectorService::now_ms(),
+        ) {
+            return resp;
+        }
+    }
     let up = Upstream {
         broker: &broker,
         grant: &grant,
@@ -1365,7 +1444,56 @@ async fn handle_gateway(
     } else {
         first
     };
+    // Lane W2-B12: a tools/list answer never shows tools the person set to Blocked.
+    let blocked = broker
+        .connectors_service()
+        .map(|svc| svc.tool_tiers.blocked_tool_names(&server))
+        .unwrap_or_default();
+    let lists_tools = parsed_json.as_ref().is_some_and(|p| match p {
+        Value::Object(o) => o.get("method").and_then(Value::as_str) == Some("tools/list"),
+        Value::Array(arr) => arr
+            .iter()
+            .any(|i| i.get("method").and_then(Value::as_str) == Some("tools/list")),
+        _ => false,
+    });
+    if lists_tools && !blocked.is_empty() {
+        return strip_blocked_back(resp, &blocked).await;
+    }
     stream_back(resp)
+}
+
+/// [stream_back] for a `tools/list` answer with Blocked tools removed (buffered, same cap).
+async fn strip_blocked_back(resp: reqwest::Response, blocked: &[String]) -> Response {
+    let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let status = if status.is_redirection() {
+        StatusCode::BAD_GATEWAY
+    } else {
+        status
+    };
+    let mut headers = HeaderMap::new();
+    for name in FORWARD_RESPONSE_HEADERS {
+        if let Some(value) = resp.headers().get(name) {
+            headers.insert(HeaderName::from_static(name), value.clone());
+        }
+    }
+    headers.remove(header::CONTENT_LENGTH);
+    let Ok(bytes) = read_bounded_bytes(resp, MAX_GATEWAY_RESPONSE_BYTES).await else {
+        return refusal(
+            StatusCode::BAD_GATEWAY,
+            "mcp_gateway_upstream_unreachable",
+            "The MCP server's tool list could not be read.".to_owned(),
+        );
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let filtered =
+        goat2_host_ports::connectors::scope::strip_blocked_tools_from_body(&text, blocked);
+    let mut redactor = goat2_secret_redaction::StreamingRedactor::new(64);
+    let mut body = redactor.push(&filtered);
+    body.push_str(&redactor.finish());
+    let mut out = Response::new(Body::from(body));
+    *out.status_mut() = status;
+    *out.headers_mut() = headers;
+    out
 }
 
 /// Host-side live resolution of a Gmail draft referenced by `draftId` so the human approval card

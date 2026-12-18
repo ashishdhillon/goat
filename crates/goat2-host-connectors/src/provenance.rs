@@ -207,6 +207,23 @@ impl RunProvenanceTracker {
             .unwrap_or_default()
     }
 
+    /// Every source accumulated across all tracked runs of `thread_id`. Empty when the host tracks
+    /// no run for it, which [TurnProvenance::has_untrusted_or_unknown] treats as untrusted.
+    pub fn thread_provenance(&self, thread_id: &str) -> TurnProvenance {
+        let guard = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+        let mut out = TurnProvenance::default();
+        for ((tid, _), entry) in guard.iter() {
+            if tid == thread_id {
+                for source in &entry.sources {
+                    if !out.sources.contains(source) {
+                        out.sources.push(*source);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     pub fn clear_run(&self, thread_id: &str, run_id: &str) {
         let mut guard = self.runs.lock().unwrap_or_else(|e| e.into_inner());
         guard.remove(&(thread_id.to_owned(), run_id.to_owned()));
@@ -295,6 +312,8 @@ pub enum ProvenanceApprovalError {
     ApprovalHashMismatch,
     #[error("approval_persistence_failed: {0}")]
     PersistenceFailed(String),
+    #[error("approval_scope_not_offered: this card does not offer that approval scope")]
+    ScopeNotOffered,
 }
 
 #[derive(Debug, Clone)]
@@ -370,6 +389,13 @@ impl HumanConnectorApprovalStore {
                 *expires_at_ms,
             ),
             ConnectorApprovalPreview::DraftToSend {
+                approval_id,
+                connector_id,
+                approval_hash,
+                expires_at_ms,
+                ..
+            }
+            | ConnectorApprovalPreview::ExternalAction {
                 approval_id,
                 connector_id,
                 approval_hash,

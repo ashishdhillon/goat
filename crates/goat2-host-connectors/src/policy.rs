@@ -232,6 +232,36 @@ pub enum D5PolicyDecision {
     },
 }
 
+/// Non-consuming view of what evaluate_d5_call would decide. Receipts stay in the store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum D5Peek {
+    HardBlock {
+        code: &'static str,
+        message: String,
+    },
+    DraftToSend,
+    HumanReceiptRequired {
+        class: ExternalSendClassification,
+        has_valid_receipt: bool,
+    },
+    ConsentRequired {
+        standing_grant_matches: bool,
+        has_valid_receipt: bool,
+    },
+    Unconstrained,
+}
+
+/// One item in a request-bound batch consume. request_id must equal the stored value.
+pub struct RequestBoundConsume<'a> {
+    pub receipt_id: &'a str,
+    pub account_id: &'a str,
+    pub connector_id: &'a str,
+    pub action: &'a str,
+    pub effective_payload_hash: &'a str,
+    pub policy_version: u64,
+    pub request_id: Option<&'a goat2_contracts::RequestId>,
+}
+
 /// Persisted single-use value-bound receipt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -244,6 +274,9 @@ pub struct ValueBoundReceipt {
     pub effective_payload_hash: String,
     pub policy_version: u64,
     pub expires_at_ms: i64,
+    /// Set for receipts issued from an external-action card. Old files load as None.
+    #[serde(default)]
+    pub request_id: Option<goat2_contracts::RequestId>,
 }
 
 /// Errors returned by `StandingGrantStore`.
@@ -406,6 +439,7 @@ impl StandingGrantStore {
             effective_payload_hash: effective_payload_hash.to_owned(),
             policy_version,
             expires_at_ms: now_ms.saturating_add(ONE_TIME_RECEIPT_TTL_MS),
+            request_id: None,
         };
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         guard
@@ -413,6 +447,75 @@ impl StandingGrantStore {
             .insert(receipt.receipt_id.clone(), receipt.clone());
         self.persist_locked(&guard)?;
         Ok(receipt)
+    }
+
+    /// Finds one unconsumed receipt for the exact tuple.
+    /// When expected_request_id is Some, the stored request id must equal it.
+    /// When None, any stored request id matches.
+    #[allow(clippy::too_many_arguments)]
+    pub fn find_request_bound_receipt(
+        &self,
+        account_id: &str,
+        connector_id: &str,
+        action: &str,
+        effective_payload_hash: &str,
+        expected_policy_version: u64,
+        expected_request_id: Option<&goat2_contracts::RequestId>,
+        now_ms: i64,
+    ) -> Option<ValueBoundReceipt> {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .receipts
+            .values()
+            .find(|r| {
+                receipt_tuple_ok(
+                    r,
+                    account_id,
+                    connector_id,
+                    action,
+                    effective_payload_hash,
+                    expected_policy_version,
+                    now_ms,
+                ) && match expected_request_id {
+                    Some(expected) => r.request_id.as_ref() == Some(expected),
+                    None => true,
+                }
+            })
+            .cloned()
+    }
+
+    /// Every valid, unconsumed receipt issued from an external-action card (request id set) for
+    /// exactly this call, oldest expiry first.
+    #[allow(clippy::too_many_arguments)] // -- 4-tuple binding + payload hash + policy version + clock
+    pub fn find_request_bound_receipts(
+        &self,
+        account_id: &str,
+        connector_id: &str,
+        action: &str,
+        effective_payload_hash: &str,
+        expected_policy_version: u64,
+        now_ms: i64,
+    ) -> Vec<ValueBoundReceipt> {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut found: Vec<ValueBoundReceipt> = guard
+            .receipts
+            .values()
+            .filter(|r| {
+                r.request_id.is_some()
+                    && receipt_tuple_ok(
+                        r,
+                        account_id,
+                        connector_id,
+                        action,
+                        effective_payload_hash,
+                        expected_policy_version,
+                        now_ms,
+                    )
+            })
+            .cloned()
+            .collect();
+        found.sort_by_key(|r| r.expires_at_ms);
+        found
     }
 
     /// Atomically verifies and consumes a single-use receipt (preventing replay and batch reuse).
@@ -431,7 +534,8 @@ impl StandingGrantStore {
     ) -> bool {
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         guard.receipts.get(receipt_id).is_some_and(|r| {
-            r.expires_at_ms >= now_ms
+            r.request_id.is_none()
+                && r.expires_at_ms >= now_ms
                 && r.account_id == account_id
                 && r.connector_id == connector_id
                 && r.action == action
@@ -453,7 +557,8 @@ impl StandingGrantStore {
     ) -> bool {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let valid = guard.receipts.get(receipt_id).is_some_and(|r| {
-            r.expires_at_ms >= now_ms
+            r.request_id.is_none()
+                && r.expires_at_ms >= now_ms
                 && r.account_id == account_id
                 && r.connector_id == connector_id
                 && r.action == action
@@ -488,7 +593,8 @@ impl StandingGrantStore {
                 return false;
             }
             let ok = guard.receipts.get(receipt_id).is_some_and(|r| {
-                r.expires_at_ms >= now_ms
+                r.request_id.is_none()
+                    && r.expires_at_ms >= now_ms
                     && r.account_id == acct
                     && r.connector_id == conn
                     && r.action == action
@@ -512,6 +618,177 @@ impl StandingGrantStore {
             return false;
         }
         true
+    }
+
+    /// Issues a single-use receipt bound to a card request id (1-hour TTL), written in one persist
+    /// so a receipt never exists on disk without its request id.
+    #[allow(clippy::too_many_arguments)] // -- request id + 4-tuple + payload hash + policy version + clock
+    pub fn issue_request_bound_receipt(
+        &self,
+        request_id: goat2_contracts::RequestId,
+        account_id: &str,
+        connector_id: &str,
+        action: &str,
+        recipient_or_target: &str,
+        effective_payload_hash: &str,
+        policy_version: u64,
+        now_ms: i64,
+    ) -> Result<ValueBoundReceipt, PolicyStoreError> {
+        let receipt = ValueBoundReceipt {
+            receipt_id: format!("rcpt_{}", uuid::Uuid::new_v4().simple()),
+            account_id: account_id.to_owned(),
+            connector_id: connector_id.to_owned(),
+            action: action.to_owned(),
+            recipient_or_target: recipient_or_target.trim().to_ascii_lowercase(),
+            effective_payload_hash: effective_payload_hash.to_owned(),
+            policy_version,
+            expires_at_ms: now_ms.saturating_add(ONE_TIME_RECEIPT_TTL_MS),
+            request_id: Some(request_id),
+        };
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .receipts
+            .insert(receipt.receipt_id.clone(), receipt.clone());
+        if let Err(e) = self.persist_locked(&guard) {
+            guard.receipts.remove(&receipt.receipt_id);
+            return Err(e);
+        }
+        Ok(receipt)
+    }
+
+    /// Consumes one receipt only when its request id equals expected_request_id.
+    /// A mismatch leaves the receipt in the store.
+    #[allow(clippy::too_many_arguments)]
+    pub fn consume_request_bound_receipt_atomic(
+        &self,
+        receipt_id: &str,
+        account_id: &str,
+        connector_id: &str,
+        action: &str,
+        effective_payload_hash: &str,
+        expected_policy_version: u64,
+        expected_request_id: Option<&goat2_contracts::RequestId>,
+        now_ms: i64,
+    ) -> bool {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let valid = guard.receipts.get(receipt_id).is_some_and(|r| {
+            receipt_tuple_ok(
+                r,
+                account_id,
+                connector_id,
+                action,
+                effective_payload_hash,
+                expected_policy_version,
+                now_ms,
+            ) && request_id_eq(r, expected_request_id)
+        });
+        if !valid {
+            return false;
+        }
+        let removed = guard.receipts.remove(receipt_id);
+        if self.persist_locked(&guard).is_err() {
+            if let Some(prev) = removed {
+                guard.receipts.insert(receipt_id.to_owned(), prev);
+            }
+            return false;
+        }
+        true
+    }
+
+    /// All-or-nothing batch consume that also checks each receipt request id.
+    pub fn consume_batch_request_bound_receipts_atomic(
+        &self,
+        items: &[RequestBoundConsume<'_>],
+        now_ms: i64,
+    ) -> bool {
+        let mut seen = HashSet::with_capacity(items.len());
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        for item in items {
+            if !seen.insert(item.receipt_id) {
+                return false;
+            }
+            let ok = guard.receipts.get(item.receipt_id).is_some_and(|r| {
+                receipt_tuple_ok(
+                    r,
+                    item.account_id,
+                    item.connector_id,
+                    item.action,
+                    item.effective_payload_hash,
+                    item.policy_version,
+                    now_ms,
+                ) && request_id_eq(r, item.request_id)
+            });
+            if !ok {
+                return false;
+            }
+        }
+        let mut removed = Vec::with_capacity(items.len());
+        for item in items {
+            if let Some(prev) = guard.receipts.remove(item.receipt_id) {
+                removed.push((item.receipt_id.to_owned(), prev));
+            }
+        }
+        if self.persist_locked(&guard).is_err() {
+            for (rid, prev) in removed {
+                guard.receipts.insert(rid, prev);
+            }
+            return false;
+        }
+        true
+    }
+
+    /// What evaluate_d5_call would decide, without consuming or rewriting receipts.
+    /// Classification uses the upstream URL and catalog preset, not the connector id alone.
+    #[allow(clippy::too_many_arguments)]
+    pub fn peek_d5_policy(
+        &self,
+        connector_id: &str,
+        upstream_url: Option<&str>,
+        catalog_preset_id: Option<&str>,
+        account_id: &str,
+        tool_name: &str,
+        recipient_or_target: Option<&str>,
+        effective_payload_hash: &str,
+        receipt_id: Option<&str>,
+        policy_version: u64,
+        now_ms: i64,
+    ) -> D5Peek {
+        let has_receipt = receipt_id.is_some_and(|rid| {
+            self.has_valid_unconsumed_receipt(
+                rid,
+                account_id,
+                connector_id,
+                tool_name,
+                effective_payload_hash,
+                policy_version,
+                now_ms,
+            )
+        });
+        match ExternalSendLabeler::classify_with_context(
+            connector_id,
+            upstream_url,
+            catalog_preset_id,
+            tool_name,
+        ) {
+            ExternalSendClassification::PermanentEmailDeletion => D5Peek::HardBlock {
+                code: "permanent_email_deletion_forbidden",
+                message: format!(
+                    "Permanent email deletion ({tool_name}) is forbidden; use trash or archive instead."
+                ),
+            },
+            ExternalSendClassification::GmailDraftToSend => D5Peek::DraftToSend,
+            ExternalSendClassification::HighRiskOneShot => D5Peek::HumanReceiptRequired {
+                class: ExternalSendClassification::HighRiskOneShot,
+                has_valid_receipt: has_receipt,
+            },
+            ExternalSendClassification::ExternalMessageOrInvite => D5Peek::ConsentRequired {
+                standing_grant_matches: recipient_or_target.is_some_and(|target| {
+                    self.matches_standing_grant(account_id, connector_id, tool_name, target)
+                }),
+                has_valid_receipt: has_receipt,
+            },
+            ExternalSendClassification::None => D5Peek::Unconstrained,
+        }
     }
 
     /// Evaluates D5 policy precedence for one tool call (irrespective of `FullAccess`!).
@@ -653,6 +930,39 @@ pub fn canonical_args_hash(args: &Value, policy_version: u64) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+pub(crate) fn arguments_preview(args: &Value) -> String {
+    let rendered =
+        serde_json::to_string(&canonicalize_json(args)).unwrap_or_else(|_| "null".to_owned());
+    rendered.chars().take(2000).collect()
+}
+
+fn receipt_tuple_ok(
+    receipt: &ValueBoundReceipt,
+    account_id: &str,
+    connector_id: &str,
+    action: &str,
+    effective_payload_hash: &str,
+    expected_policy_version: u64,
+    now_ms: i64,
+) -> bool {
+    receipt.expires_at_ms >= now_ms
+        && receipt.account_id == account_id
+        && receipt.connector_id == connector_id
+        && receipt.action == action
+        && receipt.effective_payload_hash == effective_payload_hash
+        && receipt.policy_version == expected_policy_version
+}
+
+fn request_id_eq(
+    receipt: &ValueBoundReceipt,
+    expected: Option<&goat2_contracts::RequestId>,
+) -> bool {
+    match expected {
+        Some(expected) => receipt.request_id.as_ref() == Some(expected),
+        None => receipt.request_id.is_none(),
+    }
+}
+
 fn canonicalize_json(v: &Value) -> Value {
     match v {
         Value::Object(map) => {
@@ -668,5 +978,292 @@ fn canonicalize_json(v: &Value) -> Value {
         }
         Value::Array(arr) => Value::Array(arr.iter().map(canonicalize_json).collect()),
         other => other.clone(),
+    }
+}
+
+#[cfg(test)]
+mod peek_tests {
+    use super::*;
+    use std::fs;
+
+    fn store() -> (tempfile::TempDir, StandingGrantStore) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = StandingGrantStore::open(dir.path()).unwrap();
+        (dir, store)
+    }
+
+    #[test]
+    fn peek_does_not_consume_receipt_or_rewrite_the_file() {
+        let (dir, store) = store();
+        let receipt = store
+            .issue_receipt(
+                "work",
+                "slack",
+                "charge_payment",
+                "vendor",
+                "sha256:aa",
+                1,
+                1_000,
+            )
+            .unwrap();
+        let path = dir.path().join("connector-standing-grants.json");
+        let before = fs::read(&path).unwrap();
+        let peek = store.peek_d5_policy(
+            "slack",
+            Some("https://slack.example/mcp"),
+            Some("slack"),
+            "work",
+            "charge_payment",
+            Some("vendor"),
+            "sha256:aa",
+            Some(&receipt.receipt_id),
+            1,
+            1_000,
+        );
+        assert!(matches!(
+            peek,
+            D5Peek::HumanReceiptRequired {
+                has_valid_receipt: true,
+                ..
+            }
+        ));
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(store.consume_receipt_atomic(
+            &receipt.receipt_id,
+            "work",
+            "slack",
+            "charge_payment",
+            "sha256:aa",
+            1,
+            1_000,
+        ));
+    }
+
+    #[test]
+    fn request_id_mismatch_does_not_consume_and_batch_rolls_back() {
+        let (_dir, store) = store();
+        let good_id = goat2_contracts::RequestId::from("creq_good");
+        let other_id = goat2_contracts::RequestId::from("creq_other");
+        let bad_id = goat2_contracts::RequestId::from("creq_bad");
+        let good = store
+            .issue_request_bound_receipt(
+                good_id.clone(),
+                "work",
+                "slack",
+                "create_page",
+                "",
+                "sha256:one",
+                0,
+                1_000,
+            )
+            .unwrap();
+        let other = store
+            .issue_request_bound_receipt(
+                other_id.clone(),
+                "work",
+                "slack",
+                "update_item",
+                "",
+                "sha256:two",
+                0,
+                1_000,
+            )
+            .unwrap();
+        assert!(!store.consume_request_bound_receipt_atomic(
+            &good.receipt_id,
+            "work",
+            "slack",
+            "create_page",
+            "sha256:one",
+            0,
+            Some(&bad_id),
+            1_000,
+        ));
+        assert!(
+            store
+                .find_request_bound_receipt(
+                    "work",
+                    "slack",
+                    "create_page",
+                    "sha256:one",
+                    0,
+                    Some(&good_id),
+                    1_000,
+                )
+                .is_some()
+        );
+        let items = [
+            RequestBoundConsume {
+                receipt_id: &good.receipt_id,
+                account_id: "work",
+                connector_id: "slack",
+                action: "create_page",
+                effective_payload_hash: "sha256:one",
+                policy_version: 0,
+                request_id: Some(&bad_id),
+            },
+            RequestBoundConsume {
+                receipt_id: &other.receipt_id,
+                account_id: "work",
+                connector_id: "slack",
+                action: "update_item",
+                effective_payload_hash: "sha256:two",
+                policy_version: 0,
+                request_id: Some(&other_id),
+            },
+        ];
+        assert!(!store.consume_batch_request_bound_receipts_atomic(&items, 1_000));
+        assert!(
+            store
+                .find_request_bound_receipt(
+                    "work",
+                    "slack",
+                    "update_item",
+                    "sha256:two",
+                    0,
+                    Some(&other_id),
+                    1_000
+                )
+                .is_some()
+        );
+        let ok = [
+            RequestBoundConsume {
+                receipt_id: &good.receipt_id,
+                account_id: "work",
+                connector_id: "slack",
+                action: "create_page",
+                effective_payload_hash: "sha256:one",
+                policy_version: 0,
+                request_id: Some(&good_id),
+            },
+            RequestBoundConsume {
+                receipt_id: &other.receipt_id,
+                account_id: "work",
+                connector_id: "slack",
+                action: "update_item",
+                effective_payload_hash: "sha256:two",
+                policy_version: 0,
+                request_id: Some(&other_id),
+            },
+        ];
+        assert!(store.consume_batch_request_bound_receipts_atomic(&ok, 1_000));
+        assert!(
+            store
+                .find_request_bound_receipt(
+                    "work",
+                    "slack",
+                    "create_page",
+                    "sha256:one",
+                    0,
+                    None,
+                    1_000
+                )
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn request_bound_receipts_are_invisible_to_legacy_receipt_paths() {
+        let (_dir, store) = store();
+        let rid = goat2_contracts::RequestId::from("creq_bound");
+        let bound = store
+            .issue_request_bound_receipt(
+                rid.clone(),
+                "work",
+                "slack",
+                "post_message",
+                "#eng",
+                "sha256:p",
+                1,
+                1_000,
+            )
+            .unwrap();
+        assert!(!store.has_valid_unconsumed_receipt(
+            &bound.receipt_id,
+            "work",
+            "slack",
+            "post_message",
+            "sha256:p",
+            1,
+            1_000
+        ));
+        assert!(!store.consume_receipt_atomic(
+            &bound.receipt_id,
+            "work",
+            "slack",
+            "post_message",
+            "sha256:p",
+            1,
+            1_000
+        ));
+        assert!(!store.consume_batch_receipts_atomic(
+            &[(
+                bound.receipt_id.as_str(),
+                "work",
+                "slack",
+                "post_message",
+                "sha256:p",
+                1
+            )],
+            1_000
+        ));
+        // The header path of evaluate_d5_call cannot spend it either.
+        assert!(matches!(
+            store.evaluate_d5_call(
+                "slack",
+                "work",
+                "post_message",
+                Some("#eng"),
+                "sha256:p",
+                false,
+                false,
+                Some(&bound.receipt_id),
+                1,
+                1_000
+            ),
+            D5PolicyDecision::RequireConsent { .. }
+        ));
+        // Only its own request can.
+        assert!(store.consume_request_bound_receipt_atomic(
+            &bound.receipt_id,
+            "work",
+            "slack",
+            "post_message",
+            "sha256:p",
+            1,
+            Some(&rid),
+            1_000
+        ));
+    }
+
+    #[test]
+    fn old_receipt_file_loads_with_no_request_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connector-standing-grants.json");
+        fs::write(
+            &path,
+            r#"{
+              "grants": [],
+              "receipts": {
+                "rcpt_old": {
+                  "receiptId": "rcpt_old",
+                  "accountId": "work",
+                  "connectorId": "slack",
+                  "action": "charge_payment",
+                  "recipientOrTarget": "vendor",
+                  "effectivePayloadHash": "sha256:abc",
+                  "policyVersion": 1,
+                  "expiresAtMs": 9999999999999
+                }
+              }
+            }"#,
+        )
+        .unwrap();
+        let store = StandingGrantStore::open(dir.path()).unwrap();
+        let found = store
+            .find_request_bound_receipt("work", "slack", "charge_payment", "sha256:abc", 1, None, 0)
+            .unwrap();
+        assert!(found.request_id.is_none());
+        assert_eq!(found.receipt_id, "rcpt_old");
     }
 }

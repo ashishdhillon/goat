@@ -26,7 +26,7 @@ impl EngineGitTextGenerator {
     }
 }
 
-fn valid_generated_value(schema: &Value, answer: &Value) -> bool {
+pub(crate) fn valid_generated_value(schema: &Value, answer: &Value) -> bool {
     jsonschema::validator_for(schema).is_ok_and(|validator| validator.is_valid(answer))
 }
 

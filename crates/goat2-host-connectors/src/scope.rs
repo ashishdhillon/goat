@@ -606,3 +606,106 @@ impl BotScopeEvaluator {
         })
     }
 }
+
+/// Lane W2-B12: removes tools whose tier is [goat2_contracts::ToolApprovalTier::Blocked] from a
+/// `tools/list` answer, so the agent never sees them. Handles a JSON-RPC object, a batch array,
+/// and a server-sent-event stream whose `data:` lines carry those. Text it cannot parse is left
+/// unchanged (a call to a blocked tool is still refused at call time).
+pub fn strip_blocked_tools_from_body(body: &str, blocked: &[String]) -> String {
+    if blocked.is_empty() {
+        return body.to_owned();
+    }
+    fn filter(value: &mut Value, blocked: &[String]) -> bool {
+        let mut changed = false;
+        match value {
+            Value::Array(items) => {
+                for item in items {
+                    changed |= filter(item, blocked);
+                }
+            }
+            Value::Object(obj) => {
+                if let Some(tools) = obj
+                    .get_mut("result")
+                    .and_then(|r| r.get_mut("tools"))
+                    .and_then(Value::as_array_mut)
+                {
+                    let before = tools.len();
+                    tools.retain(|t| {
+                        !t.get("name")
+                            .and_then(Value::as_str)
+                            .is_some_and(|n| blocked.iter().any(|b| b == n))
+                    });
+                    changed = tools.len() != before;
+                }
+            }
+            _ => {}
+        }
+        changed
+    }
+    if let Ok(mut value) = serde_json::from_str::<Value>(body) {
+        return if filter(&mut value, blocked) {
+            value.to_string()
+        } else {
+            body.to_owned()
+        };
+    }
+    let mut out = String::with_capacity(body.len());
+    for line in body.split_inclusive('\n') {
+        let (content, ending) = match line.strip_suffix("\r\n") {
+            Some(c) => (c, "\r\n"),
+            None => match line.strip_suffix('\n') {
+                Some(c) => (c, "\n"),
+                None => (line, ""),
+            },
+        };
+        if let Some(data) = content.strip_prefix("data:")
+            && let Ok(mut value) = serde_json::from_str::<Value>(data.trim_start())
+            && filter(&mut value, blocked)
+        {
+            out.push_str("data: ");
+            out.push_str(&value.to_string());
+            out.push_str(ending);
+            continue;
+        }
+        out.push_str(line);
+    }
+    out
+}
+
+#[cfg(test)]
+mod blocked_list_tests {
+    use super::strip_blocked_tools_from_body;
+    use serde_json::{Value, json};
+
+    fn names(v: &Value) -> Vec<String> {
+        v["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn blocked_tools_leave_json_batch_and_sse_lists() {
+        let blocked = vec!["create_page".to_owned()];
+        let one = json!({"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"list_pages"},{"name":"create_page"}]}});
+        let out: Value =
+            serde_json::from_str(&strip_blocked_tools_from_body(&one.to_string(), &blocked))
+                .unwrap();
+        assert_eq!(names(&out), vec!["list_pages"]);
+        let batch = json!([one.clone(), {"jsonrpc":"2.0","id":2,"result":{}}]);
+        let out: Value =
+            serde_json::from_str(&strip_blocked_tools_from_body(&batch.to_string(), &blocked))
+                .unwrap();
+        assert_eq!(names(&out[0]), vec!["list_pages"]);
+        let sse = format!("event: message\r\ndata: {one}\r\n\r\n");
+        let out = strip_blocked_tools_from_body(&sse, &blocked);
+        assert!(out.starts_with("event: message\r\ndata: "));
+        assert!(!out.contains("create_page"));
+        assert!(out.contains("list_pages"));
+        assert!(out.ends_with("\r\n\r\n"));
+        // Nothing blocked: byte-for-byte unchanged.
+        assert_eq!(strip_blocked_tools_from_body(&sse, &[]), sse);
+    }
+}

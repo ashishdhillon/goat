@@ -888,6 +888,7 @@ pub use turn_prep::*;
 mod accept;
 mod begin_run;
 pub(crate) mod board_wake;
+pub mod chat_approval;
 mod clear_session;
 mod engine_events;
 mod finish;
@@ -923,6 +924,12 @@ mod first_report_tests;
 
 #[cfg(test)]
 mod authored_input_tests;
+
+#[cfg(test)]
+mod chat_approval_tests;
+
+#[cfg(test)]
+mod chat_approval_host_tests;
 
 #[cfg(test)]
 mod preparation_fence_tests;
