@@ -2072,6 +2072,7 @@ async fn wait_turns_settled(env: &TestEnv, thread: &ThreadId, prompt: &str, turn
             start.elapsed() < Duration::from_secs(15),
             "{thread} saw {seen} of {turns} turns (idle: {idle})"
         );
+        // discipline-allow: test-fixed-sleep bounded poll of a host state (no fake child, no deadline under test)
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
@@ -2217,6 +2218,7 @@ async fn fresh_session_run_into_a_busy_thread_is_refused_and_never_interrupts_it
             start.elapsed() < Duration::from_secs(10),
             "first run never started"
         );
+        // discipline-allow: test-fixed-sleep bounded poll of a host state (no fake child, no deadline under test)
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
 

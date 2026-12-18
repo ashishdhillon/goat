@@ -142,6 +142,7 @@ async fn board_holds(host: &Host, owner: &ThreadId, text: &str) {
             {
                 return;
             }
+            // discipline-allow: test-fixed-sleep bounded poll of a host state (no fake child, no deadline under test)
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     });
