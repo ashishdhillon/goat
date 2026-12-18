@@ -331,6 +331,31 @@ final class M3IntWiringAndParityTests: XCTestCase {
         XCTAssertEqual(vm.activeM4ARoute, .terminal)
         XCTAssertNil(vm.activeM4BRoute)
     }
+
+    @MainActor
+    func testDiagnosticsViewModelPreservesFfiTelemetrySnapshotOnLoad() async {
+        let provider = StubFfiMetricsProvider(
+            metrics: FfiBoundaryMetricsSnapshot(
+                rustInternalEventsTotal: 999,
+                ffiCallsTotal: 11,
+                ffiBytesOutTotal: 8_192,
+                wakeSignalsTotal: 6,
+                coalescedBatchesTotal: 5,
+                offscreenSuppressedEventsTotal: 420
+            )
+        )
+        let service = PreviewDiagnosticsService(ffiMetricsProvider: provider)
+        let vm = DiagnosticsViewModel(service: service, identity: .preview)
+        await vm.load()
+        XCTAssertEqual(vm.snapshot?.ffiMetrics?.rustInternalEventsTotal, 999)
+        XCTAssertEqual(vm.snapshot?.ffiMetrics?.ffiCallsTotal, 11)
+        XCTAssertEqual(vm.snapshot?.ffiMetrics?.offscreenSuppressedEventsTotal, 420)
+    }
+}
+
+private struct StubFfiMetricsProvider: FfiMetricsProvider, Sendable {
+    let metrics: FfiBoundaryMetricsSnapshot
+    func currentFfiMetrics() -> FfiBoundaryMetricsSnapshot { metrics }
 }
 
 private struct StubEmptyCatalogProvider: LocalCatalogMetadataProvider {

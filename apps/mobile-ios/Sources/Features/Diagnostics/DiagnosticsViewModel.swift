@@ -69,7 +69,8 @@ public final class DiagnosticsViewModel {
                 storage: loaded.storage,
                 recentLogs: loaded.recentLogs,
                 generatedAtLabel: loaded.generatedAtLabel,
-                isOffline: loaded.isOffline
+                isOffline: loaded.isOffline,
+                ffiMetrics: loaded.ffiMetrics
             )
             loadState = .loaded(sanitized)
         } catch {
