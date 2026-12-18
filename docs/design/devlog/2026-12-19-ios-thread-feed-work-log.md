@@ -40,8 +40,11 @@ Paths are under `apps/mobile/src/` unless they start with `packages/`.
 - A run never folds while it is the unsettled latest run, while a runless turn is live, when it was interrupted (it has
   a `run_interrupt_result` item), when it failed (latest run failed, or a top-level failed error item), or while any of
   its messages still streams (`:880-889`, `:672-692`).
-- Inside a folded run everything hides except the run's last assistant message, a message kept by a retained answer,
-  the assistant message just before an answered question (`:763-791`), html renders, sent messages, MCP apps, the
+- Inside a folded run everything hides except the run's last assistant message, every reply the provider marked
+  `final_answer` and every finished substantive reply with no phase (`lib/threadActivity.toolCallVisibility.ts:76-94`;
+  substantive means at least 260 characters, or a heading, fence, table row or list line,
+  `packages/shared/src/assistantReplyText.ts`), the assistant message just before an answered question
+  (`:763-791`), html renders, sent messages, MCP apps, the
   latest compaction divider, and any group holding a prominent item, an answered question, a notification, a handoff
   or a still-working subagent (`:896-922`).
 - A fold appears only when it hides real work, compaction dividers aside (`:926-932`). It sits where its first hidden

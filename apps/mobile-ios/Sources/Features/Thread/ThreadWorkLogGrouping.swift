@@ -252,11 +252,13 @@ enum ThreadFeedRunFolds {
                 continue
             }
             let terminalID = terminalAssistantByRun[runID]
+            let retainedIDs = retainedAnswerIDs(group.entries)
             let questionContext = answeredQuestionContextIDs(group.entries, steerStarts: group.steerSegments.map(\.startIndex))
             let visibleCompactionID = group.entries.last { $0.group?.isCompaction == true }?.id
             var hidden = Set<String>()
             for entry in group.entries {
-                if entry.id == terminalID || questionContext.contains(entry.id) || entry.id == visibleCompactionID {
+                if entry.id == terminalID || retainedIDs.contains(entry.id) || questionContext.contains(entry.id)
+                    || entry.id == visibleCompactionID {
                     continue
                 }
                 if let activityGroup = entry.group, activityGroup.activities.contains(where: { activity in
@@ -340,6 +342,37 @@ enum ThreadFeedRunFolds {
     }
 
     /// RN `answeredQuestionContextIds` (`lib/threadActivity.ts:763-791`).
+    /// RN `retainedAnswerIds` (`lib/threadActivity.toolCallVisibility.ts:76-94`): replies marked final, and finished
+    /// substantive replies with no phase, stay shown when their turn folds.
+    static func retainedAnswerIDs(_ entries: [ThreadFeedGroupedEntry]) -> Set<String> {
+        var ids = Set<String>()
+        for entry in entries {
+            guard let message = entry.assistantMessage else { continue }
+            if message.phase == .finalAnswer
+                || (message.phase == nil && !message.item.isStreaming && isSubstantiveReply(message.item.body)) {
+                ids.insert(message.id)
+            }
+        }
+        return ids
+    }
+
+    /// RN `isSubstantiveAssistantReplyText` (`packages/shared/src/assistantReplyText.ts`): at least 260 characters once
+    /// trimmed, or a line that starts a heading, fenced code, a table row, a list item or a numbered item.
+    static func isSubstantiveReply(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}\u{85}")))
+        if trimmed.unicodeScalars.count >= 260 { return true }
+        for rawLine in trimmed.components(separatedBy: CharacterSet(charactersIn: "\r\n")) {
+            let line = rawLine.drop { $0.isWhitespace || $0 == "\u{FEFF}" }
+            if line.hasPrefix("#") || line.hasPrefix("\u{60}\u{60}\u{60}") || line.hasPrefix("|")
+                || line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("+ ") {
+                return true
+            }
+            let digits = line.prefix { $0.isASCII && $0.isNumber }
+            if !digits.isEmpty, line.dropFirst(digits.count).hasPrefix(". ") { return true }
+        }
+        return false
+    }
+
     static func answeredQuestionContextIDs(_ entries: [ThreadFeedGroupedEntry], steerStarts: [Int]) -> Set<String> {
         var kept = Set<String>()
         for (index, entry) in entries.enumerated() where entry.group?.asksAnsweredQuestion == true {
