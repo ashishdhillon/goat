@@ -91,11 +91,12 @@ Baseline: `origin/goat2` at `7bb5251463` (includes P3-0 #6333, `crates/goat2-pen
 
 | Branch | Owner (lane/thread) | Scope | Tip or landed SHA (date) |
 |---|---|---|---|
-| `feat/bot-sprint-w2-b02-public-webhook-ingress` | W2-B02 | B-02 Stage 1 | base `7bb5251463`; code tip `cbb766f580` (2026-12-18) |
+| `feat/bot-sprint-w2-b02-public-webhook-ingress` | W2-B02 | B-02 Stage 1 | base `7bb5251463`; code tip `c69679b65b` (2026-12-18) |
 
 Commits: `d9f1a73776` contracts + gateway edge/transfer; `da2bc19977` pen-relay `webhook_ingress`; `3960ed856b` Auto-Hub
 portable transfer; `aa35f16998` listener, boot hook, client paths; a clippy-reason and fmt follow-up; `cbb766f580`
-listener moved to `goat2-host-gateway` with the single boot entry.
+listener moved to `goat2-host-gateway` with the single boot entry; `0cc81b2d7c` review round-1 fixes; `c69679b65b`
+review round-2 fixes; devlog commits on top.
 
 ## Verification Proofs
 
