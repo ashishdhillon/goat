@@ -245,6 +245,8 @@
   "settings.routines.team.runs.title": "Exécutions · {name}",
   "settings.routines.team.scheduleButton": "Activer le planning",
   "settings.routines.team.scheduleCreateFailedDefinitionSaved": "La définition de la routine a été enregistrée, mais son planning n’est pas encore confirmé. Réessayez le planning pour terminer sans enregistrer de nouveau la définition.",
+  "settings.routines.team.earlierScheduleCreated": "Un planning d’une version précédente de cette routine a été créé. Supprimez ce planning avant de planifier cette version.",
+  "settings.routines.team.earlierScheduleUnconfirmed": "Une demande de planning précédente pour cette routine n’est pas encore confirmée. Réessayez dans un instant ou vérifiez les plannings.",
   "settings.routines.team.schedulingButton": "Activation...",
   "settings.routines.team.sourceFile": "Fichier : {file}",
   "settings.routines.team.sourceInline": "Planifiée en ligne",

@@ -14,7 +14,7 @@ import {
   type RoutinesMutationResult,
 } from "../types.ts";
 import type { TeamRoutineV2CommandPort } from "./teamRoutinesV2Client.ts";
-import { createScheduleActivations, isDefinitiveScheduleFailure, type ScheduleActivations } from "./scheduleActivations.ts";
+import { createScheduleActivations, type ScheduleActivations } from "./scheduleActivations.ts";
 
 export function toRoutineSchedule(schedule: ScheduledTaskSchedule): RoutineSchedule {
   if (schedule.type === "interval") return { type: "interval", everyMs: schedule.everyMs };
@@ -68,12 +68,11 @@ async function createWithRetry(
   { activations = createScheduleActivations(), onCreateScheduledRoutine }: SaveTeamRoutineFlowInput,
   definitionSaved: boolean,
 ): Promise<SaveTeamRoutineFlowResult> {
-  const createSchedule = () => activations.activate(routineKey, () => input, onCreateScheduledRoutine);
-  const scheduled = await createSchedule();
+  const { retry, ...scheduled } = await activations.activate(routineKey, () => input, onCreateScheduledRoutine);
   if (scheduled.ok) return scheduled;
-  // A definite refusal leaves the draft editable: the corrected save sends a new request.
-  if (isDefinitiveScheduleFailure(scheduled)) return { ...scheduled, definitionSaved };
-  return { ...scheduled, retryScheduling: createSchedule, definitionSaved };
+  // Only a sent request with an unknown outcome is retried, always as that exact request. A definite
+  // refusal or a request no host received leaves the draft editable, and the next save is a new request.
+  return retry ? { ...scheduled, retryScheduling: retry, definitionSaved } : { ...scheduled, definitionSaved };
 }
 
 /** Bot-only routines retain the inline v1 scheduler format. Approval routines are durable v2 definitions. */

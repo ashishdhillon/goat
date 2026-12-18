@@ -245,6 +245,8 @@
   "settings.routines.team.runs.title": "실행 · {name}",
   "settings.routines.team.scheduleButton": "스케줄 활성화",
   "settings.routines.team.scheduleCreateFailedDefinitionSaved": "루틴 정의는 저장되었지만 일정이 아직 확인되지 않았습니다. 정의를 다시 저장하지 않고 완료하려면 일정 생성을 다시 시도하세요.",
+  "settings.routines.team.earlierScheduleCreated": "이 루틴의 이전 버전 일정이 생성되었습니다. 이 버전을 예약하기 전에 해당 일정을 제거하세요.",
+  "settings.routines.team.earlierScheduleUnconfirmed": "이 루틴의 이전 일정 요청이 아직 확인되지 않았습니다. 잠시 후 다시 시도하거나 일정을 확인하세요.",
   "settings.routines.team.schedulingButton": "활성화 중...",
   "settings.routines.team.sourceFile": "파일: {file}",
   "settings.routines.team.sourceInline": "인라인 예약됨",

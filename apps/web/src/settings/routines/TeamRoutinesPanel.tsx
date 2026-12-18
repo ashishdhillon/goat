@@ -14,7 +14,7 @@ import {
 } from "../projects/styles.tsx";
 import { TeamRoutineBuilder } from "./dag/TeamRoutineBuilder.tsx";
 import { TeamRoutineCard, type TeamRoutineDisplay } from "./dag/TeamRoutineCard.tsx";
-import { createScheduleActivations } from "./dag/scheduleActivations.ts";
+import { createScheduleActivations, scheduleActivationsFor } from "./dag/scheduleActivations.ts";
 import { createTeamRoutinesV2Client, type TeamRoutineV2CommandPort } from "./dag/teamRoutinesV2Client.ts";
 import {
   createHostTeamRoutinesCatalog,
@@ -79,7 +79,9 @@ export function TeamRoutinesPanel({
   const observedV2 = useHostCapability(hostClient, "teamRoutinesV2");
   const v2Enabled = teamRoutinesV2Enabled ?? observedV2 === true;
   const v2 = teamRoutinesV2Client !== undefined ? teamRoutinesV2Client : createTeamRoutinesV2Client(hostClient);
-  const [activations] = useState(createScheduleActivations);
+  // Per host connection, so an unconfirmed schedule request outlives switching tabs.
+  const [ownActivations] = useState(createScheduleActivations);
+  const activations = hostClient ? scheduleActivationsFor(hostClient) : ownActivations;
   const [bound, setBound] = useState(() => {
     const resolved = catalog ?? createHostTeamRoutinesCatalog(hostClient);
     return { catalog, hostClient, resource: createTeamRoutinesResource(resolved) };

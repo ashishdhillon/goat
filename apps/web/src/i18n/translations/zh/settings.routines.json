@@ -245,6 +245,8 @@
   "settings.routines.team.runs.title": "运行 · {name}",
   "settings.routines.team.scheduleButton": "启用计划",
   "settings.routines.team.scheduleCreateFailedDefinitionSaved": "例程定义已保存，但计划尚未确认。请重试计划创建以完成操作，无需再次保存定义。",
+  "settings.routines.team.earlierScheduleCreated": "此例程的早期版本已创建计划。请先删除该计划，再为此版本创建计划。",
+  "settings.routines.team.earlierScheduleUnconfirmed": "此例程之前的计划请求尚未确认。请稍后重试，或检查计划列表。",
   "settings.routines.team.schedulingButton": "启用中...",
   "settings.routines.team.sourceFile": "文件：{file}",
   "settings.routines.team.sourceInline": "内联计划",

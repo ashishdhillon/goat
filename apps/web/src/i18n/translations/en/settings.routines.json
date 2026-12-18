@@ -245,6 +245,8 @@
   "settings.routines.team.runs.title": "Runs · {name}",
   "settings.routines.team.scheduleButton": "Activate schedule",
   "settings.routines.team.scheduleCreateFailedDefinitionSaved": "The routine definition was saved, but its schedule is not confirmed yet. Retry scheduling to finish without saving the definition again.",
+  "settings.routines.team.earlierScheduleCreated": "An earlier version of this routine's schedule was created. Remove that schedule before scheduling this version.",
+  "settings.routines.team.earlierScheduleUnconfirmed": "An earlier schedule request for this routine is not confirmed yet. Try again in a moment, or check the schedules.",
   "settings.routines.team.schedulingButton": "Activating...",
   "settings.routines.team.sourceFile": "File: {file}",
   "settings.routines.team.sourceInline": "Scheduled inline",

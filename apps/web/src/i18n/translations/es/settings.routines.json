@@ -245,6 +245,8 @@
   "settings.routines.team.runs.title": "Ejecuciones · {name}",
   "settings.routines.team.scheduleButton": "Activar programación",
   "settings.routines.team.scheduleCreateFailedDefinitionSaved": "La definición de la rutina se guardó, pero su programación aún no está confirmada. Reintenta la programación para terminar sin guardar la definición otra vez.",
+  "settings.routines.team.earlierScheduleCreated": "Se creó una programación de una versión anterior de esta rutina. Elimina esa programación antes de programar esta versión.",
+  "settings.routines.team.earlierScheduleUnconfirmed": "Una solicitud de programación anterior para esta rutina aún no está confirmada. Inténtalo de nuevo en un momento o revisa las programaciones.",
   "settings.routines.team.schedulingButton": "Activando...",
   "settings.routines.team.sourceFile": "Archivo: {file}",
   "settings.routines.team.sourceInline": "Programada en línea",

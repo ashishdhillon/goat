@@ -10,6 +10,7 @@ use super::{
 };
 
 /// A team routine approval (`wfapr_*`) is answered only with `decide_team_routine_approval` (B-17).
+#[allow(clippy::result_large_err)] // reason: the shared CommandError every command refusal returns
 pub fn deny_workflow_answer(request_id: &str) -> Result<(), crate::api::CommandError> {
     if !goat2_contracts::is_workflow_approval_id(request_id) {
         return Ok(());

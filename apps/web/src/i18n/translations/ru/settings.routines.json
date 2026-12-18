@@ -245,6 +245,8 @@
   "settings.routines.team.runs.title": "Запуски · {name}",
   "settings.routines.team.scheduleButton": "Активировать расписание",
   "settings.routines.team.scheduleCreateFailedDefinitionSaved": "Определение процедуры сохранено, но расписание ещё не подтверждено. Повторите создание расписания, чтобы завершить настройку без повторного сохранения определения.",
+  "settings.routines.team.earlierScheduleCreated": "Расписание предыдущей версии этой процедуры уже создано. Удалите его, прежде чем планировать эту версию.",
+  "settings.routines.team.earlierScheduleUnconfirmed": "Предыдущий запрос расписания для этой процедуры ещё не подтверждён. Повторите попытку чуть позже или проверьте расписания.",
   "settings.routines.team.schedulingButton": "Активация...",
   "settings.routines.team.sourceFile": "Файл: {file}",
   "settings.routines.team.sourceInline": "Встроенное расписание",

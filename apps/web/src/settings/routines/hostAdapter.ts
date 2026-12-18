@@ -308,7 +308,7 @@ export function createHostRoutinesStore(client: HostClient | null): RoutinesStor
 
     async createRoutine(input: CreateRoutineInput): Promise<RoutinesMutationResult<RoutineEntry>> {
       if (!client || client.getSnapshot().connection !== "open") {
-        return { ok: false, message: webT("settings.routines.error.notConnected"), code: "unavailable" };
+        return { ok: false, message: webT("settings.routines.error.notConnected"), code: "unavailable", notSent: true };
       }
       const boundThreadId = asString(input.boundThreadId)?.trim() ?? null;
       const gateScript = asString(input.gateScript)?.trim() ?? null;

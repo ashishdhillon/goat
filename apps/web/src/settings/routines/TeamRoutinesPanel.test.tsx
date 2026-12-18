@@ -600,6 +600,26 @@ describe("TeamRoutinesPanel", () => {
     expect(container.querySelector("[data-team-routine-builder]")).toBeNull();
   });
 
+  it("never sends an offline draft's content in place of the current instructions", async () => {
+    const onCreate = vi.fn(async (_input: CreateRoutineInput): Promise<RoutinesMutationResult<RoutineEntry>> => ({ ok: true }));
+    onCreate.mockResolvedValueOnce({ ok: false, message: "Not connected", code: "unavailable", notSent: true });
+    renderPanel({ onCreateScheduledRoutine: onCreate });
+    await settle();
+    await click(button("New team routine"));
+    change(field("Routine name"), "Daily");
+    change(field<HTMLTextAreaElement>("Step instructions"), "Discarded instructions");
+    await submitBuilder();
+    expect(field("Routine name").disabled).toBe(false);
+    await click(button("Close"));
+    await click(button("New team routine"));
+    change(field("Routine name"), "Daily");
+    change(field<HTMLTextAreaElement>("Step instructions"), "Current instructions");
+    await submitBuilder();
+    expect(onCreate).toHaveBeenCalledTimes(2);
+    expect(onCreate.mock.calls[1]?.[0].prompt).toContain("Current instructions");
+    expect(onCreate.mock.calls[1]?.[0].prompt).not.toContain("Discarded instructions");
+  });
+
   it("retries a bot-only routine's failed schedule with the same request without claiming a saved definition", async () => {
     const catalog = catalogWith();
     const onCreate = vi.fn(async (_input: CreateRoutineInput): Promise<RoutinesMutationResult<RoutineEntry>> => ({ ok: true }));

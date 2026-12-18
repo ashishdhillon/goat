@@ -118,6 +118,8 @@ export type RoutinesMutationResult<T = void> =
       readonly message: string;
       readonly code?: "invalid_request" | "not_found" | "unavailable" | "error";
       readonly reason?: string;
+      /** No host received the request (not connected), so it cannot have been applied. */
+      readonly notSent?: boolean;
     };
 
 export interface RoutinesStorePort {

@@ -198,6 +198,16 @@ Astra 6.3 (high, default tier), one conversation continued across rounds:
   base). The lane's own addition is about 7 production lines after moving the dispatch ceiling merge,
   the `wfapr_` refusal and the receipt classification into `goat2-host-ports`. No production Rust file
   of the lane crosses 1,000 lines.
+- Round 6: FAIL with 2 P1, both about that shared request. It sent an earlier draft's content when the
+  routine was saved again with other content (including a draft that never left an offline client), and
+  it lived in the panel, so switching tabs dropped it. Fixed in `dag/scheduleActivations.ts`: a request
+  is kept only when it reached a host and its outcome is unknown (`notSent` marks a create the adapter
+  never sent). The same content resends that exact request. Other content first resends the earlier request
+  so its receipt settles it: if it had applied, nothing new is sent and the person is told to remove the
+  earlier schedule; if it is still unknown, nothing new is sent; if it was refused, the new content goes
+  out with a new key. Each Retry schedule button is bound to its own request. The requests are kept per host
+  connection (`scheduleActivationsFor(hostClient)`), so they survive switching tabs. A full page reload
+  still drops them; the reloaded schedule list then shows a schedule that was created.
 - The lane ran plan, build, check and review by hand. The cxc loop could not bind to this worktree
   because the session started outside it.
 
