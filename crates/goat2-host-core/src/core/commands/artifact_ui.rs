@@ -163,6 +163,21 @@ pub async fn ui_command(host: &Host, frame: crate::api::Command) -> crate::api::
         caller_scope: "ui".into(),
         client_request_id: id,
     };
+    let share = |artifact: &mut goat2_contracts::ArtifactRecord| -> Result<(), CommandError> {
+        artifact.capabilities.share =
+            match goat2_host_assets::artifact_snapshot::publish::registry::get(
+                &host.options().data_dir,
+            ) {
+                Ok(service) => service.is_shared(&artifact.artifact_id).map_err(|_| {
+                    crate::api::command_error(
+                        crate::api::Reason::NotAvailable,
+                        "publish status unavailable",
+                    )
+                })?,
+                Err(_) => false,
+            };
+        Ok(())
+    };
     let value = match frame {
         Command::ArtifactList {
             project_id,
@@ -180,15 +195,21 @@ pub async fn ui_command(host: &Host, frame: crate::api::Command) -> crate::api::
                 cursor,
             };
             let page = blocking(move || store.list(&query).map_err(store_refusal));
+            let mut page = page.await.map_err(convert)?;
+            for artifact in &mut page.artifacts {
+                share(artifact)?;
+            }
             CommandValue {
-                artifact_list: Some(page.await.map_err(convert)?.into()),
+                artifact_list: Some(page.into()),
                 ..Default::default()
             }
         }
         Command::ArtifactGet { artifact_id, .. } => {
             let detail = blocking(move || store.detail(&artifact_id).map_err(store_refusal));
+            let mut detail = detail.await.map_err(convert)?;
+            share(&mut detail.artifact)?;
             CommandValue {
-                artifact_detail: Some(detail.await.map_err(convert)?),
+                artifact_detail: Some(detail),
                 ..Default::default()
             }
         }

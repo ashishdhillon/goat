@@ -197,6 +197,7 @@ pub fn artifacts_section(listed: impl Fn(&str) -> bool, guide: Option<&str>) -> 
         "artifact.update",
         "artifact.read",
         "artifact.list",
+        "artifact.publish_status",
         "artifact.delete",
         "artifact.rename",
         "artifact.promote",

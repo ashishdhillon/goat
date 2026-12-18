@@ -17,6 +17,7 @@ struct FrameCx<'a> {
     find_slots: &'a Arc<tokio::sync::Semaphore>,
     find_cancels: &'a mut HashMap<ThreadId, Arc<AtomicBool>>,
     relay_seq: Option<u64>,
+    principal: ConnPrincipal,
     providers_subs: &'a ProvidersFlush,
     dismiss_forwarder: &'a mut Option<Sub>,
     conn_alive: &'a Arc<AtomicBool>,
@@ -28,6 +29,7 @@ pub(super) async fn connection(
     socket: WebSocket,
     app: App,
     mut phone: Option<phone::PhoneSession>,
+    principal: ConnPrincipal,
 ) {
     let conn_id = NEXT_UI_CONN_ID.fetch_add(1, Ordering::Relaxed);
     let conn_alive = Arc::new(AtomicBool::new(true));
@@ -609,6 +611,12 @@ pub(super) async fn connection(
                             Ok(taken) => { let (tx, host) = (tx.clone(), app.host.clone()); tokio::spawn(async move { send(&tx, crate::forge::ws::serve_read(&*host, taken).await) }); continue; }
                             Err(frame) => frame,
                         };
+                        if matches!(&frame, ClientFrame::ListHomeWidgets { .. } | ClientFrame::UpsertHomeWidgetSpec { .. } | ClientFrame::DeleteHomeWidgetSpec { .. } | ClientFrame::RunHomeWidgetNow { .. }) {
+                            let allow = (principal == ConnPrincipal::LocalUi && relay_seq.is_none()) || (principal == ConnPrincipal::Phone && matches!(&frame, ClientFrame::ListHomeWidgets { .. }));
+                            let (host, tx) = (app.host.clone(), tx.clone());
+                            tokio::spawn(async move { widgets::command(host, tx, frame, allow).await });
+                            continue;
+                        }
                         if is_command(&frame) && !matches!(frame, ClientFrame::CloneProject { .. } | ClientFrame::CancelProjectClone { .. }) {
                             // A machine the UI shows keeps a warm thread stream (warm_thread.rs); the command itself
                             // still sets the Pen link interest below.
@@ -681,7 +689,7 @@ pub(super) async fn connection(
                             });
                             continue;
                         }
-                        dispatch::dispatch(frame, FrameCx { app: &app, tx: &tx, subs: &mut subs, push_policy: &push_policy, preview_sub_counts: &preview_sub_counts, live_view_queue: &live_view_queue, vcs_slots: &vcs_slots, find_slots: &find_slots, find_cancels: &mut find_cancels, relay_seq, providers_subs: &providers_subs, dismiss_forwarder: &mut dismiss_forwarder, conn_alive: &conn_alive, conn_id, phone: &phone }).await;
+                        dispatch::dispatch(frame, FrameCx { app: &app, tx: &tx, subs: &mut subs, push_policy: &push_policy, preview_sub_counts: &preview_sub_counts, live_view_queue: &live_view_queue, vcs_slots: &vcs_slots, find_slots: &find_slots, find_cancels: &mut find_cancels, relay_seq, principal, providers_subs: &providers_subs, dismiss_forwarder: &mut dismiss_forwarder, conn_alive: &conn_alive, conn_id, phone: &phone }).await;
                     }
                     Message::Close(_) => break,
                     _ => {}

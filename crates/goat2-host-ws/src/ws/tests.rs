@@ -3349,6 +3349,28 @@ async fn bearer_header_authorizes_upgrade() {
     assert_eq!(read(&mut ws).await["type"], "card_changed");
 }
 
+#[tokio::test]
+async fn widget_frames_report_missing_store_over_websocket() {
+    let (_dir, _host, url) = setup().await;
+    let mut ws = connect(&url).await;
+    write(
+        &mut ws,
+        json!({"type":"list_home_widgets","reqId":"r","clientRequestId":"k"}),
+    )
+    .await;
+    let reply = read(&mut ws).await;
+    assert_eq!(reply["reqId"], "r");
+    assert_eq!(reply["error"]["reason"], "widgets_unavailable");
+    write(
+        &mut ws,
+        json!({"type":"subscribe_home_widgets","subId":"s"}),
+    )
+    .await;
+    let reply = read(&mut ws).await;
+    assert_eq!(reply["subId"], "s");
+    assert_eq!(reply["code"], "widgets_unavailable");
+}
+
 /// The next frame matching `want` (pings and other frames in between are skipped).
 /// The workspace tests wait on the OS watcher and on blocking-pool work, which a loaded
 /// `cargo test --workspace` can slow past read's 2 s per frame: one 15 s deadline for the whole wait.

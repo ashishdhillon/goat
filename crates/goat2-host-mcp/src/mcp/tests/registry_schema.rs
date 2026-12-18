@@ -558,6 +558,7 @@ fn registry_schema_fields_match_structs() {
             "artifact.update" => fields::<artifacts::ArtifactUpdateArgs>(e),
             "artifact.read" => fields::<artifacts::ArtifactReadArgs>(e),
             "artifact.list" => fields::<artifacts::ArtifactListArgs>(e),
+            "artifact.publish_status" => fields::<artifacts::ArtifactPublishStatusArgs>(e),
             "artifact.delete" => fields::<artifacts::ArtifactDeleteArgs>(e),
             "artifact.rename" => fields::<artifacts::ArtifactRenameArgs>(e),
             "artifact.promote" => fields::<artifacts::ArtifactPromoteArgs>(e),

@@ -826,6 +826,7 @@ impl_fake_host! {
             "artifact.update" => "artifact.update",
             "artifact.read" => "artifact.read",
             "artifact.list" => "artifact.list",
+            "artifact.publish_status" => "artifact.publish_status",
             "artifact.delete" => "artifact.delete",
             "artifact.rename" => "artifact.rename",
             "artifact.promote" => "artifact.promote",

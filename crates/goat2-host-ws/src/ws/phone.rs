@@ -1152,6 +1152,7 @@ async fn phone_connection(
         socket,
         phone_app(app.host, app.options, app.inbox_wires),
         Some(session),
+        super::ConnPrincipal::Phone,
     ))
     .await;
 }

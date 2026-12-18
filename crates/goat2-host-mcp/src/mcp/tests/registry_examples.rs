@@ -468,6 +468,9 @@ fn registry_examples_decode() {
                 "artifact.list" => {
                     serde_json::from_value::<artifacts::ArtifactListArgs>(a).map(|_| ())
                 }
+                "artifact.publish_status" => {
+                    serde_json::from_value::<artifacts::ArtifactPublishStatusArgs>(a).map(|_| ())
+                }
                 "artifact.delete" => {
                     serde_json::from_value::<artifacts::ArtifactDeleteArgs>(a).map(|_| ())
                 }

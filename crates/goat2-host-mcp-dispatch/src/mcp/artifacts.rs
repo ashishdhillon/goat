@@ -89,12 +89,42 @@ pub(crate) async fn handle_host(
         "artifact.update" => update(host, &store, caller, args).await,
         "artifact.read" => read(&store, args).await,
         "artifact.list" => list(&store, args).await,
+        "artifact.publish_status" => publish_status(host, args),
         "artifact.delete" => delete(host, &store, caller, args).await,
         "artifact.rename" => rename(host, &store, args).await,
         "artifact.promote" => promote(host, &store, caller, args).await,
         _ => return None,
     };
     Some(answer.unwrap_or_else(|refused| refused))
+}
+
+fn publish_status(host: &Host, args: Value) -> Result<SurfaceResult, SurfaceResult> {
+    let args: ArtifactPublishStatusArgs = decode(args)?;
+    let id = artifact_id(&args.artifact_id)?;
+    let service =
+        goat2_host_assets::artifact_snapshot::publish::registry::get(&host.options().data_dir)
+            .map_err(|_| {
+                refusal(
+                    ErrorCode::Unavailable,
+                    "publish_unavailable",
+                    "Publish status is unavailable.",
+                    true,
+                )
+            })?;
+    let apps = service.status_for_artifact(&id).map_err(|_| {
+        refusal(
+            ErrorCode::Unavailable,
+            "publish_unavailable",
+            "Publish status is unavailable.",
+            true,
+        )
+    })?;
+    let published = apps
+        .iter()
+        .any(|app| app.state == goat2_contracts::PublishedSnapshotState::Active);
+    Ok(SurfaceResult::ok(
+        json!({ "published": published, "apps": apps }),
+    ))
 }
 
 /// `artifact.rename`: the same title rules and `artifact_updated` as the UI's `artifact_rename`.

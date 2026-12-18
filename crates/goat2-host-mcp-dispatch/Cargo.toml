@@ -27,6 +27,7 @@ goat2-thread-store.workspace = true
 goat2-host-kit.workspace = true
 goat2-host-channels.workspace = true
 goat2-host-store.workspace = true
+goat2-host-assets.workspace = true
 goat2-host-secrets.workspace = true
 goat2-host-terminal.workspace = true
 goat2-host-worktree.workspace = true

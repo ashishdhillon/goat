@@ -9,7 +9,7 @@ use super::*;
     reason = "the arms keep the text they had in the connection loop, where tx and the other locals were owned"
 )]
 pub(super) async fn dispatch_rest(frame: ClientFrame, cx: FrameCx<'_>) {
-    let FrameCx { app, tx, subs, push_policy, phone, .. } = cx;
+    let FrameCx { app, tx, subs, push_policy, phone, principal, relay_seq, .. } = cx;
     match frame {
         ClientFrame::QueryUsage { req_id, refresh, machine, fleet } => {
             let host = app.host.clone();
@@ -212,8 +212,23 @@ pub(super) async fn dispatch_rest(frame: ClientFrame, cx: FrameCx<'_>) {
             let host=app.host.clone(); let tx=tx.tagged(); let live=tx.live.clone(); let id=sub_id.clone();
             let policy=push_policy.clone(); let scope = super::super::feeds_status::StatusScope { push: app.options.push, local: phone.is_none(), thread_groups: app.options.orchestration.is_some() }; let handle=tokio::spawn(async move { host_status(host,rx,tx,id,scope,policy).await }); subs.insert(sub_id,Sub::new(handle,None,live));
         }
-        // wired in wp3 (B-16)
-        ClientFrame::SubscribeHomeWidgets { sub_id } => error(&tx, Some(sub_id), None, "widgets_unavailable", "widgets are unavailable"),
+        ClientFrame::SubscribeHomeWidgets { sub_id } => {
+            if principal == ConnPrincipal::OtherTicket || relay_seq.is_some() {
+                error(&tx, Some(sub_id), None, "person_only", "person-only subscription");
+                return;
+            }
+            subs.remove(&sub_id);
+            let store = app.host.storage_measure_dir().and_then(|dir| goat2_host_store::home_widgets::HomeWidgetStore::shared(&dir));
+            if let Some(store) = store {
+                let rx = store.subscribe();
+                let tx = tx.for_subscription(); let live = tx.live.clone(); let id = sub_id.clone();
+                let allowed = phone.as_ref().map(|phone| Box::new(phone.scope_check("orchestration:read")) as Box<dyn Fn() -> bool + Send + Sync>);
+                let handle = tokio::spawn(async move { widgets::feed(rx, tx, id, allowed).await });
+                subs.insert(sub_id, Sub::new(handle, None, live));
+            } else {
+                error(&tx, Some(sub_id), None, "widgets_unavailable", "widgets are unavailable");
+            }
+        }
         ClientFrame::SubscribeArtifacts { sub_id, machine } => {
             subs.remove(&sub_id);
             if let Some(machine) = remote_thread::remote_machine(app.host.as_ref(), machine) {

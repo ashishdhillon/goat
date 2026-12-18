@@ -41,7 +41,10 @@ mod tests {
     fn plan_mode_lets_only_artifact_reads_through() {
         for path in super::ARTIFACT_PATHS {
             let entry = crate::mcp::entry(path).expect("registered");
-            let read = matches!(*path, "artifact.read" | "artifact.list");
+            let read = matches!(
+                *path,
+                "artifact.read" | "artifact.list" | "artifact.publish_status"
+            );
             assert_eq!(entry["effect"] == "read", read, "{path}");
             assert_eq!(
                 crate::mcp::plan_mode_allows_path(path, entry),
@@ -87,6 +90,10 @@ mod tests {
                 json!({"path":"/x","clientRequestId":"x".repeat(129)}),
             ),
             ("artifact.list", json!({"bogus":1})),
+            (
+                "artifact.publish_status",
+                json!({"artifactId":"a", "bogus":1}),
+            ),
         ] {
             assert!(
                 matches!(super::validate(path, &args), Some(Err(_))),
@@ -107,6 +114,7 @@ mod tests {
                 json!({"artifactId":"a","startLine":2,"endLine":2,"maxBytes":32768}),
             ),
             ("artifact.list", json!({})),
+            ("artifact.publish_status", json!({"artifactId":"a"})),
         ] {
             assert_eq!(super::validate(path, &args), Some(Ok(())), "{path} {args}");
         }

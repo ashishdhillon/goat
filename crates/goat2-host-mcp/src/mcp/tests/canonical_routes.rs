@@ -270,6 +270,7 @@ async fn every_canonical_example_reaches_a_handler() {
                 | "artifact.update"
                 | "artifact.read"
                 | "artifact.list"
+                | "artifact.publish_status"
                 | "artifact.delete"
                 | "artifact.rename"
                 | "artifact.promote"

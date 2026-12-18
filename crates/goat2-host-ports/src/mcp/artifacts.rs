@@ -10,6 +10,7 @@ pub const ARTIFACT_PATHS: &[&str] = &[
     "artifact.update",
     "artifact.read",
     "artifact.list",
+    "artifact.publish_status",
     "artifact.delete",
     "artifact.rename",
     "artifact.promote",
@@ -71,6 +72,13 @@ pub struct ArtifactReadArgs {
     pub end_line: Option<u32>,
     #[serde(default)]
     pub max_bytes: Option<u32>,
+}
+
+/// `artifact.publish_status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ArtifactPublishStatusArgs {
+    pub artifact_id: String,
 }
 
 /// `artifact.list`.
@@ -167,6 +175,7 @@ pub fn validate(path: &str, args: &serde_json::Value) -> Option<Result<(), Strin
             Ok(())
         }),
         "artifact.list" => decode::<ArtifactListArgs>(args).map(|_| ()),
+        "artifact.publish_status" => decode::<ArtifactPublishStatusArgs>(args).map(|_| ()),
         "artifact.delete" => decode::<ArtifactDeleteArgs>(args).and_then(|a| {
             if !key_ok(&a.client_request_id) {
                 return Err(KEY.into());

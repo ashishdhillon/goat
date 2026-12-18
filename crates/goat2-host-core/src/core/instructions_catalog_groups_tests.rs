@@ -312,6 +312,7 @@ pub(in super::super) const MCP_CATALOG_GROUPS: &[CatalogGroup] = &[
             "artifact.update",
             "artifact.read",
             "artifact.list",
+            "artifact.publish_status",
             "artifact.delete",
             "artifact.rename",
             "artifact.promote",

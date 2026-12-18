@@ -55,6 +55,7 @@ pub mod test_ping;
 mod thread_feed;
 mod thread_groups;
 mod warm_thread;
+mod widgets;
 use self::cards_answer::*;
 use self::cards_client::*;
 use self::cards_feed::*;
@@ -611,7 +612,7 @@ async fn upgrade(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
-    if let Some(raw_ticket) = auth.ticket.as_deref() {
+    let principal = if let Some(raw_ticket) = auth.ticket.as_deref() {
         let Some(store) = &app.ws_tickets else {
             return StatusCode::UNAUTHORIZED.into_response();
         };
@@ -624,6 +625,7 @@ async fn upgrade(
         if principal.scope != "ws" {
             return StatusCode::UNAUTHORIZED.into_response();
         }
+        ConnPrincipal::from_ticket(&principal)
     } else {
         let header = headers
             .get(axum::http::header::AUTHORIZATION)
@@ -638,10 +640,50 @@ async fn upgrade(
         {
             return StatusCode::UNAUTHORIZED.into_response();
         }
-    }
+        ConnPrincipal::LocalUi
+    };
     ws.max_message_size(goat2_contracts::limits::WS_MAX_CLIENT_MESSAGE_BYTES)
         .max_frame_size(goat2_contracts::limits::WS_MAX_CLIENT_MESSAGE_BYTES)
-        .on_upgrade(move |socket| Box::pin(connection(socket, app, None)))
+        .on_upgrade(move |socket| Box::pin(connection(socket, app, None, principal)))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConnPrincipal {
+    LocalUi,
+    OtherTicket,
+    Phone,
+}
+
+impl ConnPrincipal {
+    fn from_ticket(ticket: &crate::auth::ws_ticket::WsTicketPrincipal) -> Self {
+        if ticket.subject == "ui" && ticket.scope == "ws" {
+            Self::LocalUi
+        } else {
+            Self::OtherTicket
+        }
+    }
+}
+
+#[cfg(test)]
+mod publish_principal_tests {
+    use super::*;
+    use crate::auth::ws_ticket::WsTicketPrincipal;
+
+    #[test]
+    fn only_ui_ws_ticket_is_a_local_person() {
+        assert_eq!(
+            ConnPrincipal::from_ticket(&WsTicketPrincipal::ui()),
+            ConnPrincipal::LocalUi
+        );
+        assert_eq!(
+            ConnPrincipal::from_ticket(&WsTicketPrincipal::new("agent", "ws")),
+            ConnPrincipal::OtherTicket
+        );
+        assert_eq!(
+            ConnPrincipal::from_ticket(&WsTicketPrincipal::new("ui", "other")),
+            ConnPrincipal::OtherTicket
+        );
+    }
 }
 /// One frame on a connection's outgoing queue, with the subscription that queued it.
 // `Tagged` lives in goat2-host-ports (PART_HOT Wave 2 W2-ports): the terminal and forge WebSocket handlers
