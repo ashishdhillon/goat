@@ -47,6 +47,7 @@ mod tests {
                     dedupe: None,
                     filters: Some(vec![crate::scheduled_tasks::StoredWebhookFilter { path: "body.action".into(), op: crate::scheduled_tasks::StoredWebhookFilterOp::Equals, value: Some(serde_json::json!("opened")) }]),
                     allow_checks_without_pull_request: None,
+                    capture_mode: None,
                 },
                 notification_policy: StoredNotificationPolicy::AllRuns,
                 webhook_secret: None,
@@ -312,6 +313,7 @@ mod tests {
                     dedupe: None,
                     filters: None,
                     allow_checks_without_pull_request: None,
+                    capture_mode: None,
                 },
                 notification_policy: StoredNotificationPolicy::AllRuns,
                 webhook_secret: None,
@@ -324,7 +326,7 @@ mod tests {
             .unwrap();
         let second_id = "whdel-recovery";
         let second_target = format!("thr-{second_id}");
-        db.execute("INSERT INTO webhook_deliveries VALUES (?1, ?2, 1, 'POST', NULL, 0, 'pending', 1, 1, 0, '[]', NULL)", rusqlite::params![second_id, second.scheduled_task_id]).unwrap();
+        db.execute("INSERT INTO webhook_deliveries (id, task_id, received_at_ms, method, content_type, body_bytes, outcome, signature_verified, pending_window, firing_accepted, missing_fields_json, error) VALUES (?1, ?2, 1, 'POST', NULL, 0, 'pending', 1, 1, 0, '[]', NULL)", rusqlite::params![second_id, second.scheduled_task_id]).unwrap();
         db.execute(
             "INSERT INTO webhook_admissions VALUES (?1, ?2, 'pending', ?3, NULL)",
             rusqlite::params![second_id, second.scheduled_task_id, second_target],
@@ -606,6 +608,7 @@ mod tests {
                     dedupe: None,
                     filters: None,
                     allow_checks_without_pull_request: None,
+                    capture_mode: None,
                 },
                 notification_policy: StoredNotificationPolicy::AllRuns,
                 ..Default::default()
@@ -619,7 +622,8 @@ mod tests {
             .webhook_token
             .expect("a webhook routine has a URL token");
         let (router, gateway) = crate::gateway::production(&host, "test-token".into()).unwrap();
-        host.scheduled_tasks().start_webhook_consumer(&host, gateway);
+        host.scheduled_tasks()
+            .start_webhook_consumer(&host, gateway);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -641,31 +645,37 @@ mod tests {
                 .send()
         };
         assert_eq!(
-            post(format!("{base}/v1/hooks/{id}/not-the-token"), r#"{"action":"x"}"#)
-                .await
-                .unwrap()
-                .status(),
+            post(
+                format!("{base}/v1/hooks/{id}/not-the-token"),
+                r#"{"action":"x"}"#
+            )
+            .await
+            .unwrap()
+            .status(),
             404,
             "a wrong URL token answers like an unknown hook"
         );
         assert_eq!(
-            post(format!("{base}/v1/hooks/{id}/{token}"), r#"{"action":"opened"}"#)
-                .await
-                .unwrap()
-                .status(),
+            post(
+                format!("{base}/v1/hooks/{id}/{token}"),
+                r#"{"action":"opened"}"#
+            )
+            .await
+            .unwrap()
+            .status(),
             200,
             "the routine's own URL is live without manual gateway registration"
         );
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            let rows = host
-                .scheduled_tasks()
-                .list_deliveries(id, None)
-                .unwrap();
+            let rows = host.scheduled_tasks().list_deliveries(id, None).unwrap();
             if rows.iter().any(|r| r.firing_accepted == Some(true)) {
                 break;
             }
-            assert!(Instant::now() < deadline, "token-mode delivery not admitted"); // discipline-allow: test-wall-clock bounded poll on a real consumer loop, same as the signed-hook test above
+            assert!(
+                Instant::now() < deadline,
+                "token-mode delivery not admitted"
+            ); // discipline-allow: test-wall-clock bounded poll on a real consumer loop, same as the signed-hook test above
             tokio::time::sleep(Duration::from_millis(25)).await; // discipline-allow: test-fixed-sleep bounded poll interval, same as the signed-hook test above
         }
         server.abort();

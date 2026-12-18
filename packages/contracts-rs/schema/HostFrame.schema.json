@@ -7270,6 +7270,23 @@
           "$ref": "#/$defs/UsageLedgerScopeReport",
           "description": "Result of `query_usage` with `machine` or `fleet`: the machines `usageLedger` covers, each with\nits own totals or why it did not answer. Absent-only; null is invalid."
         },
+        "webhookDeliveries": {
+          "description": "Result of `list_webhook_deliveries`.",
+          "items": {
+            "$ref": "#/$defs/ScheduledTaskWebhookDelivery"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "webhookDeliveryId": {
+          "description": "Result of `test_webhook_task` and `replay_webhook_delivery`: the id of the queued request.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "workspaceDirectoryCreated": {
           "$ref": "#/$defs/WorkspaceDirectoryCreated",
           "description": "`workspace_create_directory`: the folder was made."
@@ -26737,6 +26754,14 @@
                 "null"
               ]
             },
+            "captureMode": {
+              "description": "Write-only: `true` stores the next request as a sample without running (0 LLM),\nthen turns itself off. The view reports it as `captureMode`.",
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "writeOnly": true
+            },
             "dedupe": {
               "anyOf": [
                 {
@@ -26794,6 +26819,13 @@
         "boundThreadId": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "captureMode": {
+          "description": "Webhook routines: the next request is stored as a sample without a run.",
+          "type": [
+            "boolean",
             "null"
           ]
         },
@@ -26873,6 +26905,20 @@
         "title": {
           "type": "string"
         },
+        "webhookAuth": {
+          "description": "Webhook routines: `url_token` (no signature: the URL token in the path, a Bearer token or\n`X-Webhook-Secret`), `hmac`, `github`, `slack` or `standard_webhooks`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "webhookPath": {
+          "description": "Webhook routines: the path on this host that receives requests, `/v1/hooks/<id>/<token>`\n(prepend this host's address). Carries the URL token, so only the owner's clients get it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "webhookSignature": {
           "type": [
             "string",
@@ -26946,6 +26992,110 @@
       },
       "type": "object"
     },
+    "ScheduledTaskWebhookDelivery": {
+      "description": "A recorded webhook request of a routine. The request fields (`query`, `headers`, `body`,\n`bodyTruncated`, `renderedPrompt`) come only when one delivery is asked for; credential\nheaders and query values are redacted and the body is cut at 64 KiB.",
+      "properties": {
+        "body": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bodyBytes": {
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "bodyTruncated": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "contentType": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "firingAccepted": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "missingFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "outcome": {
+          "description": "`pending`, `accepted`, `dispatch_failed`, `filtered`, `captured`, ... (open set).",
+          "type": "string"
+        },
+        "pendingWindow": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "query": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "receivedAt": {
+          "type": "string"
+        },
+        "renderedPrompt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "signatureVerified": {
+          "type": "boolean"
+        },
+        "taskId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "taskId",
+        "receivedAt",
+        "method",
+        "bodyBytes",
+        "outcome",
+        "signatureVerified",
+        "missingFields"
+      ],
+      "type": "object"
+    },
     "ScheduledTaskWebhookFilter": {
       "additionalProperties": false,
       "description": "Single JSON-path filter predicate for webhook triggers.",
@@ -26977,9 +27127,34 @@
       ],
       "type": "string"
     },
+    "ScheduledTaskWebhookScheme": {
+      "description": "How a signed webhook proves its sender: the HMAC flavour a routine verifies.",
+      "oneOf": [
+        {
+          "const": "hmac",
+          "description": "HMAC-SHA256 over the raw body in `header` (with `prefix` and `encoding`), no timestamp.",
+          "type": "string"
+        },
+        {
+          "const": "github",
+          "description": "GitHub `X-Hub-Signature-256: sha256=<hex>`.",
+          "type": "string"
+        },
+        {
+          "const": "slack",
+          "description": "Slack `X-Slack-Signature` + `X-Slack-Request-Timestamp`.",
+          "type": "string"
+        },
+        {
+          "const": "standard_webhooks",
+          "description": "Standard Webhooks / Svix: `webhook-id`, `webhook-timestamp`, `webhook-signature`\n(or the `svix-*` names) and a `whsec_` base64 secret.",
+          "type": "string"
+        }
+      ]
+    },
     "ScheduledTaskWebhookSignature": {
       "additionalProperties": false,
-      "description": "Non-secret webhook signature verification metadata.",
+      "description": "Webhook signature verification metadata. `scheme` and `secret` are write-only: a host reads\nthem on create and update and never sends them back (the view carries `webhookAuth`).",
       "properties": {
         "encoding": {
           "type": [
@@ -27004,6 +27179,28 @@
             "boolean",
             "null"
           ]
+        },
+        "scheme": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScheduledTaskWebhookScheme"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Write-only. Omitted: `hmac`.",
+          "writeOnly": true
+        },
+        "secret": {
+          "description": "Write-only signing secret (`whsec_...` for `standard_webhooks`). Omitted: keep the stored one.",
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ],
+          "writeOnly": true
         },
         "secretRef": {
           "maxLength": 256,

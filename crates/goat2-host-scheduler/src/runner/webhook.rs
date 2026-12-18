@@ -71,6 +71,7 @@ impl Runner {
             firing_accepted: Some(false),
             missing_fields: Vec::new(),
             error: None,
+            request: None,
         };
         let (state, target) = self
             .store()
@@ -99,6 +100,33 @@ impl Runner {
             goat2_host_ports::scheduled_tasks::webhook_template::failed_filter(filters, delivery)
                 .is_some();
         let nonce = uuid::Uuid::new_v4().simple().to_string();
+        if task.schedule.capture_armed() {
+            // Capture mode: keep this request as a sample for inspection, never run it (0 LLM),
+            // then switch capture off so the next request runs.
+            let (rendered, missing) = goat2_host_ports::scheduled_tasks::webhook_template::render(
+                &task.prompt,
+                delivery,
+                &nonce,
+            );
+            let log = goat2_host_ports::scheduled_tasks::WebhookRequestLog::from_pending(
+                delivery,
+                Some(&rendered),
+            );
+            {
+                let mut store = self.store().lock().unwrap_or_else(|p| p.into_inner());
+                store.record_webhook_request(&delivery.delivery_id, &log)?;
+                store.prepare_webhook(
+                    &delivery.delivery_id,
+                    &missing,
+                    false,
+                    delivery.headers.get("content-type").map(String::as_str),
+                )?;
+                store.finish_webhook_captured(&delivery.delivery_id)?;
+                store.prune_deliveries(&task.id)?;
+            }
+            self.disarm_webhook_capture(&task.id)?;
+            return Ok(());
+        }
         let (prompt, missing) = if crate::email_trigger::is_email_webhook_delivery(delivery) {
             match crate::email_trigger::adapt_email_webhook_delivery(
                 &host.options().data_dir,
@@ -124,15 +152,21 @@ impl Runner {
                 &nonce,
             )
         };
-        self.store()
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .prepare_webhook(
+        {
+            let log = goat2_host_ports::scheduled_tasks::WebhookRequestLog::from_pending(
+                delivery,
+                (!filtered).then_some(prompt.as_str()),
+            );
+            let mut store = self.store().lock().unwrap_or_else(|p| p.into_inner());
+            store.record_webhook_request(&delivery.delivery_id, &log)?;
+            store.prepare_webhook(
                 &delivery.delivery_id,
                 &missing,
                 filtered,
                 delivery.headers.get("content-type").map(String::as_str),
             )?;
+            store.prune_deliveries(&task.id)?;
+        }
         if filtered {
             return Ok(());
         }

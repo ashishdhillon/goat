@@ -53,7 +53,9 @@ pub(super) fn validate_ws_schedule(
             }
             Ok(())
         }
-        ScheduledTaskSchedule::Webhook { .. } => Ok(()),
+        ScheduledTaskSchedule::Webhook { signature, .. } => {
+            crate::scheduled_tasks::ws_webhooks::validate_signature(signature.as_ref())
+        }
     }
 }
 
@@ -120,14 +122,8 @@ pub(super) async fn execute_12(host: &Host, frame: Command) -> Executed {
             if let Err(msg) = validate_ws_schedule(&schedule) {
                 return Err(command_error(Reason::InvalidRequest, msg).into());
             }
+            let webhook_secret = crate::scheduled_tasks::ws_webhooks::secret(&schedule);
             let stored_schedule: crate::scheduled_tasks::StoredSchedule = schedule.into();
-            if stored_schedule.is_webhook() {
-                return Err(command_error(
-                    Reason::NotAvailable,
-                    Unshipped::WebhookSchedule.message(),
-                )
-                .into());
-            }
             let explicit_project_id = project_id
                 .as_deref()
                 .map(str::trim)
@@ -199,6 +195,7 @@ pub(super) async fn execute_12(host: &Host, frame: Command) -> Executed {
                 creator_model_selection,
                 creator_runtime_mode,
                 creator_cwd,
+                webhook_secret,
                 ..Default::default()
             };
             let view = svc
@@ -247,17 +244,10 @@ pub(super) async fn execute_12(host: &Host, frame: Command) -> Executed {
             {
                 return Err(command_error(Reason::InvalidRequest, msg).into());
             }
-            let stored_schedule = schedule.map(crate::scheduled_tasks::StoredSchedule::from);
-            if stored_schedule
+            let webhook_secret = schedule
                 .as_ref()
-                .is_some_and(crate::scheduled_tasks::StoredSchedule::is_webhook)
-            {
-                return Err(command_error(
-                    Reason::NotAvailable,
-                    Unshipped::WebhookSchedule.message(),
-                )
-                .into());
-            }
+                .and_then(crate::scheduled_tasks::ws_webhooks::secret);
+            let stored_schedule = schedule.map(crate::scheduled_tasks::StoredSchedule::from);
             if let Some(tid) = bound_thread_id.as_ref().and_then(|o| o.as_deref()) {
                 if let Err(msg) = validate_nonblank_bounded("boundThreadId", tid, MAX_ID_UTF16) {
                     return Err(command_error(Reason::InvalidRequest, msg).into());
@@ -299,6 +289,7 @@ pub(super) async fn execute_12(host: &Host, frame: Command) -> Executed {
                 fresh_session,
                 schedule: stored_schedule,
                 notification_policy: notification_policy.map(Into::into),
+                webhook_secret: webhook_secret.map(Some),
                 ..Default::default()
             };
             let view = svc
@@ -350,6 +341,13 @@ pub(super) async fn execute_12(host: &Host, frame: Command) -> Executed {
                 scheduled_task_run: Some(Box::new(outcome.into())),
                 ..CommandValue::default()
             })
+        }
+        frame @ (Command::ListWebhookDeliveries { .. }
+        | Command::TestWebhookTask { .. }
+        | Command::ReplayWebhookDelivery { .. }
+        | Command::RotateWebhookToken { .. }) => {
+            crate::scheduled_tasks::ws_webhooks::execute(svc, frame)
+                .map_err(|e| Refused::from(schedule_command_error(e)))
         }
         _ => Err(command_error(Reason::InvalidRequest, "unexpected scheduled task command").into()),
     }

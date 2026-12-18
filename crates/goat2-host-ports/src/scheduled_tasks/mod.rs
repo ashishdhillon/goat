@@ -9,6 +9,7 @@
 //! (PART_HOT Wave 2 W2-ports), which re-exports everything here at `crate::scheduled_tasks`.
 
 pub mod edit;
+pub mod gateway_sync;
 pub mod guards;
 pub mod quiet_endings;
 pub mod run_log;
@@ -17,6 +18,7 @@ pub mod store;
 pub mod time;
 pub mod timing;
 pub mod webhook_template;
+pub mod ws_webhooks;
 
 use std::sync::Arc;
 
@@ -174,6 +176,23 @@ pub struct StoredWebhookSignature {
     pub secret_set: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_ref: Option<String>,
+    /// HMAC flavour: `hmac` (default when unset), `github`, `slack` or `standard_webhooks`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<String>,
+}
+
+/// The signature schemes a webhook routine accepts ([StoredWebhookSignature::scheme]).
+pub const WEBHOOK_SIGNATURE_SCHEMES: [&str; 4] = ["hmac", "github", "slack", "standard_webhooks"];
+
+/// `webhookAuth` of a routine without a signature: the URL token in the path, a Bearer token or
+/// `X-Webhook-Secret`.
+pub const WEBHOOK_AUTH_URL_TOKEN: &str = "url_token";
+
+impl StoredWebhookSignature {
+    /// The scheme in effect (`hmac` when unset).
+    pub fn effective_scheme(&self) -> &str {
+        self.scheme.as_deref().unwrap_or("hmac")
+    }
 }
 
 /// Deduplication / coalescing rules for webhook triggers (GOAT 1 parity).
@@ -236,10 +255,36 @@ pub enum StoredSchedule {
         filters: Option<Vec<StoredWebhookFilter>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         allow_checks_without_pull_request: Option<bool>,
+        /// `true`: store the next request as a sample without a run (0 LLM), then switch off.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        capture_mode: Option<bool>,
     },
 }
 
 impl StoredSchedule {
+    /// `webhookAuth` of a webhook schedule: [WEBHOOK_AUTH_URL_TOKEN] without a signature, else
+    /// the signature scheme. `None` for other schedules.
+    pub fn webhook_auth(&self) -> Option<&str> {
+        match self {
+            Self::Webhook { signature, .. } => Some(signature.as_ref().map_or(
+                WEBHOOK_AUTH_URL_TOKEN,
+                StoredWebhookSignature::effective_scheme,
+            )),
+            _ => None,
+        }
+    }
+
+    /// Whether the next request of this webhook schedule is captured instead of run.
+    pub fn capture_armed(&self) -> bool {
+        matches!(
+            self,
+            Self::Webhook {
+                capture_mode: Some(true),
+                ..
+            }
+        )
+    }
+
     pub fn is_webhook(&self) -> bool {
         matches!(self, Self::Webhook { .. })
     }
@@ -302,12 +347,21 @@ impl StoredSchedule {
                 dedupe,
                 filters,
                 allow_checks_without_pull_request,
+                capture_mode,
             } => {
                 if let Some(sig) = &signature
                     && sig.header.trim().is_empty()
                 {
                     return Err(ScheduleError::InvalidRequest(
                         "webhook signature header must be non-empty".to_owned(),
+                    ));
+                }
+                if let Some(scheme) = signature.as_ref().and_then(|sig| sig.scheme.as_deref())
+                    && !WEBHOOK_SIGNATURE_SCHEMES.contains(&scheme)
+                {
+                    return Err(ScheduleError::InvalidRequest(
+                        "webhook signature scheme must be hmac, github, slack or standard_webhooks"
+                            .to_owned(),
                     ));
                 }
                 if let Some(age) = max_delivery_age_minutes
@@ -327,6 +381,7 @@ impl StoredSchedule {
                     dedupe,
                     filters: normalized_filters,
                     allow_checks_without_pull_request,
+                    capture_mode,
                 })
             }
         }
@@ -471,6 +526,15 @@ impl TaskRecord {
             webhook_url_unavailable_reason,
             webhook_signature,
             webhook_signature_secret_ref: secret_ref,
+            webhook_auth: self.schedule.webhook_auth().map(str::to_owned),
+            capture_mode: is_webhook.then(|| self.schedule.capture_armed()),
+            webhook_path: if is_webhook {
+                self.webhook_token
+                    .as_deref()
+                    .map(|token| WebhookPath(format!("/v1/hooks/{}/{token}", self.id)))
+            } else {
+                None
+            },
             gate_script: self.gate_script.clone(),
             gate_timeout_ms: self.gate_timeout_ms,
             timing: (self.timing != StoredTiming::default()).then(|| self.timing.clone()),
@@ -505,6 +569,16 @@ pub struct TaskView {
     /// `"none"` | `"set"` for webhook tasks; `None` for non-webhook tasks (GOAT 1 parity).
     pub webhook_signature: Option<String>,
     pub webhook_signature_secret_ref: Option<String>,
+    /// Webhook routines: [WEBHOOK_AUTH_URL_TOKEN] or the signature scheme.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub webhook_auth: Option<String>,
+    /// Webhook routines: whether the next request is captured instead of run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture_mode: Option<bool>,
+    /// Webhook routines: `/v1/hooks/<id>/<token>`. Never serialized here (MCP and agent JSON):
+    /// only the owner's WebSocket view ([goat2_contracts::ScheduledTaskView]) carries it.
+    #[serde(skip)]
+    pub webhook_path: Option<WebhookPath>,
     /// Optional 0-token pre-check command; omitted when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_script: Option<String>,
@@ -513,6 +587,37 @@ pub struct TaskView {
     /// Stagger opt-out and `activeHours`, present only when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<StoredTiming>,
+}
+
+/// A routine's ingress path. It carries the URL token, so `Debug` never shows it.
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct WebhookPath(pub String);
+
+impl std::fmt::Debug for WebhookPath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WebhookPath(<redacted>)")
+    }
+}
+
+/// Keeps the ingress gateway in step with webhook routines. Installed by the host
+/// ([ScheduledTaskService::install_webhook_sync]); the service calls it after every write that can
+/// change a routine's endpoint, and the owner test and replay actions enqueue through it.
+pub trait WebhookEndpointSync: Send + Sync {
+    /// Register, update, hold or remove the endpoint of `task_id`. `task` is `None` when the
+    /// task is gone; a task that is no longer a webhook is removed too. `new_secret` is a raw
+    /// signing secret given by this save (never stored by the scheduler).
+    fn sync(
+        &self,
+        task_id: &str,
+        task: Option<&TaskRecord>,
+        new_secret: Option<&str>,
+    ) -> Result<(), String>;
+
+    /// Queue an owner-made request (test or replay) for the scheduler's webhook intake.
+    fn enqueue(
+        &self,
+        delivery: &goat2_host_gateway::gateway::store::PendingWebhook,
+    ) -> Result<(), String>;
 }
 
 /// Immediate outcome returned by `ScheduledTaskService::run_now`.
@@ -560,6 +665,81 @@ pub struct WebhookDeliveryRecord {
     pub firing_accepted: Option<bool>,
     pub missing_fields: Vec<String>,
     pub error: Option<String>,
+    /// The stored request, read only for a single delivery.
+    pub request: Option<WebhookRequestLog>,
+}
+
+/// The request a delivery stored: redacted query and headers, a body cut at
+/// [WEBHOOK_DELIVERY_LOG_BODY_LIMIT] (GOAT 1 parity) and the rendered prompt.
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct WebhookRequestLog {
+    pub query: String,
+    pub headers: std::collections::BTreeMap<String, String>,
+    pub body: String,
+    /// The stored body is not the exact request (cut at the limit, or not UTF-8): no replay.
+    pub body_truncated: bool,
+    pub rendered_prompt: Option<String>,
+}
+
+impl std::fmt::Debug for WebhookRequestLog {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WebhookRequestLog")
+            .field("body_len", &self.body.len())
+            .field("body_truncated", &self.body_truncated)
+            .finish_non_exhaustive()
+    }
+}
+
+/// An owner-made test request for webhook routine `task_id` (`body` defaults to `{}`), marked
+/// `x-goat-test: 1`. The WebSocket `test_webhook_task` and CLI `schedule run` queue it in the
+/// gateway outbox, so it goes through the same intake as a real request.
+pub fn owner_test_webhook(
+    task_id: &str,
+    body: Option<String>,
+    now_ms: i64,
+) -> goat2_host_gateway::gateway::store::PendingWebhook {
+    let mut headers = std::collections::BTreeMap::new();
+    headers.insert("content-type".to_owned(), "application/json".to_owned());
+    headers.insert("x-goat-test".to_owned(), "1".to_owned());
+    goat2_host_gateway::gateway::store::PendingWebhook {
+        delivery_id: format!("whtest-{}", uuid::Uuid::new_v4().simple()),
+        webhook_id: task_id.to_owned(),
+        body: body.unwrap_or_else(|| "{}".to_owned()).into_bytes(),
+        headers,
+        path: format!("/v1/hooks/{task_id}"),
+        query: String::new(),
+        received_at_ms: u64::try_from(now_ms).unwrap_or(0),
+    }
+}
+
+/// Bytes of a delivery's body kept for inspection and replay (GOAT 1 parity, 64 KiB).
+pub const WEBHOOK_DELIVERY_LOG_BODY_LIMIT: usize = 64 * 1024;
+/// Characters of a delivery's rendered prompt kept for inspection (GOAT 1 parity).
+pub const WEBHOOK_DELIVERY_LOG_PROMPT_LIMIT: usize = 64 * 1024;
+
+impl WebhookRequestLog {
+    /// Log `pending`: its body is cut at [WEBHOOK_DELIVERY_LOG_BODY_LIMIT] on a UTF-8 boundary.
+    pub fn from_pending(
+        pending: &goat2_host_gateway::gateway::store::PendingWebhook,
+        rendered_prompt: Option<&str>,
+    ) -> Self {
+        let cut = pending.body.len().min(WEBHOOK_DELIVERY_LOG_BODY_LIMIT);
+        let (body, exact) = match std::str::from_utf8(&pending.body[..cut]) {
+            Ok(text) => (text.to_owned(), cut == pending.body.len()),
+            Err(err) => {
+                let valid = &pending.body[..err.valid_up_to()];
+                (String::from_utf8_lossy(valid).into_owned(), false)
+            }
+        };
+        Self {
+            query: pending.query.clone(),
+            headers: pending.headers.clone(),
+            body,
+            body_truncated: !exact,
+            rendered_prompt: rendered_prompt
+                .map(|p| p.chars().take(WEBHOOK_DELIVERY_LOG_PROMPT_LIMIT).collect()),
+        }
+    }
 }
 
 impl WebhookDeliveryRecord {
@@ -577,6 +757,14 @@ impl WebhookDeliveryRecord {
             firing_accepted: self.firing_accepted,
             missing_fields: self.missing_fields.clone(),
             error: self.error.clone(),
+            query: self.request.as_ref().map(|r| r.query.clone()),
+            headers: self.request.as_ref().map(|r| r.headers.clone()),
+            body: self.request.as_ref().map(|r| r.body.clone()),
+            body_truncated: self.request.as_ref().map(|r| r.body_truncated),
+            rendered_prompt: self
+                .request
+                .as_ref()
+                .and_then(|r| r.rendered_prompt.clone()),
         }
     }
 }
@@ -597,6 +785,40 @@ pub struct WebhookDeliveryView {
     pub firing_accepted: Option<bool>,
     pub missing_fields: Vec<String>,
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headers: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_truncated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rendered_prompt: Option<String>,
+}
+
+impl From<WebhookDeliveryView> for goat2_contracts::ScheduledTaskWebhookDelivery {
+    fn from(v: WebhookDeliveryView) -> Self {
+        Self {
+            id: v.id,
+            task_id: v.task_id,
+            received_at: v.received_at,
+            method: v.method,
+            content_type: v.content_type,
+            body_bytes: v.body_bytes,
+            outcome: v.outcome,
+            signature_verified: v.signature_verified,
+            pending_window: v.pending_window,
+            firing_accepted: v.firing_accepted,
+            missing_fields: v.missing_fields,
+            error: v.error,
+            query: v.query,
+            headers: v.headers,
+            body: v.body,
+            body_truncated: v.body_truncated,
+            rendered_prompt: v.rendered_prompt,
+        }
+    }
 }
 
 /// Input for recording a webhook delivery.
@@ -815,14 +1037,26 @@ impl From<goat2_contracts::ScheduledTaskSchedule> for StoredSchedule {
                 dedupe,
                 filters,
                 allow_checks_without_pull_request,
+                capture_mode,
             } => Self::Webhook {
                 signature: signature.map(|s| StoredWebhookSignature {
                     header: s.header,
                     prefix: s.prefix,
                     encoding: s.encoding,
                     required: s.required,
-                    secret_set: s.secret_set,
+                    secret_set: s.secret_set || s.secret.as_deref().is_some_and(|v| !v.is_empty()),
                     secret_ref: s.secret_ref,
+                    scheme: s.scheme.map(|scheme| {
+                        match scheme {
+                            goat2_contracts::ScheduledTaskWebhookScheme::Hmac => "hmac",
+                            goat2_contracts::ScheduledTaskWebhookScheme::Github => "github",
+                            goat2_contracts::ScheduledTaskWebhookScheme::Slack => "slack",
+                            goat2_contracts::ScheduledTaskWebhookScheme::StandardWebhooks => {
+                                "standard_webhooks"
+                            }
+                        }
+                        .to_owned()
+                    }),
                 }),
                 max_delivery_age_minutes,
                 dedupe: dedupe.map(|d| StoredWebhookDedupe {
@@ -856,6 +1090,7 @@ impl From<goat2_contracts::ScheduledTaskSchedule> for StoredSchedule {
                         .collect()
                 }),
                 allow_checks_without_pull_request,
+                capture_mode,
             },
         }
     }
@@ -878,7 +1113,10 @@ impl From<StoredSchedule> for goat2_contracts::ScheduledTaskSchedule {
                 dedupe,
                 filters,
                 allow_checks_without_pull_request,
+                capture_mode: _,
             } => Self::Webhook {
+                // `scheme`, `secret` and `captureMode` are write-only on the wire (older decoders
+                // deny unknown fields); the view carries `webhookAuth` and `captureMode`.
                 signature: signature.map(|s| goat2_contracts::ScheduledTaskWebhookSignature {
                     header: s.header,
                     prefix: s.prefix,
@@ -886,6 +1124,8 @@ impl From<StoredSchedule> for goat2_contracts::ScheduledTaskSchedule {
                     required: s.required,
                     secret_set: s.secret_set,
                     secret_ref: s.secret_ref,
+                    scheme: None,
+                    secret: None,
                 }),
                 max_delivery_age_minutes,
                 dedupe: dedupe.map(|d| goat2_contracts::ScheduledTaskWebhookDedupe {
@@ -919,6 +1159,7 @@ impl From<StoredSchedule> for goat2_contracts::ScheduledTaskSchedule {
                         .collect()
                 }),
                 allow_checks_without_pull_request,
+                capture_mode: None,
             },
         }
     }
@@ -966,6 +1207,9 @@ impl From<TaskView> for goat2_contracts::ScheduledTaskView {
             webhook_url_unavailable_reason: value.webhook_url_unavailable_reason,
             webhook_signature: value.webhook_signature,
             webhook_signature_secret_ref: value.webhook_signature_secret_ref,
+            webhook_auth: value.webhook_auth,
+            webhook_path: value.webhook_path.map(|p| p.0),
+            capture_mode: value.capture_mode,
         }
     }
 }
