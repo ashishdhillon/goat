@@ -217,6 +217,26 @@ catalog listed every gateway endpoint as a GitHub connection, token-only endpoin
   `-D warnings` on both crates, `cargo fmt --check`, `check-layers --manifests` (74 crates,
   0 violations), `pnpm check:ratchets` (exit 0), `git diff --check`.
 
+### C-gate round 7 follow-up: GitHub endpoint registration
+
+Astra 6.3 round 7 found that admin registration (POST /api/gateway/webhooks) always built a
+Standard endpoint, so after the catalog change no production endpoint could feed a GitHub routine.
+
+- Registration accepts an optional "scheme": "github". The endpoint then takes the gateway's
+  GitHub signature header, prefix and encoding and keeps the caller's id, hold flag and limits.
+  Omitting the field keeps the Standard endpoint. The helper lives in goat2-host-gateway
+  (webhooks/registration.rs) so goat2-host-core grows by 6 lines.
+- Red first: a_github_endpoint_registered_over_http_runs_a_github_routine_from_a_signed_delivery
+  got HTTP 400 for the registration without the change. With it, the endpoint is listed as a GitHub
+  connection, a bad signature gets 401, and a signed delivery is admitted and runs once.
+- The test event assertion now checks that the test event adds a third attempt.
+- Fresh: cargo test for goat2-host-ports, goat2-host-scheduler, goat2-host-core and
+  goat2-host-gateway (exit 0), clippy -D warnings on the four crates, cargo fmt --check,
+  check-layers (0 violations), pnpm check:ratchets (exit 0, host-core 91,471 / 91,495).
+- Open (P2 from the review): batches queued before an endpoint changes carry no copy of their
+  delivery proof for recovery. Admission already checked the proof, so this is not an unsigned
+  admission path.
+
 ## Open Gaps
 
 1. Mobile shows no app event routines (lane directive kept `apps/mobile` out).

@@ -564,7 +564,13 @@ async fn a_live_github_delivery_without_signature_proof_is_rejected_and_never_qu
     })
     .await
     .unwrap();
-    assert_eq!(attempts(&host, &id)[0], (O::Started, None));
+    let after = attempts(&host, &id);
+    assert_eq!(
+        after.len(),
+        3,
+        "the test event adds its own attempt: {after:?}"
+    );
+    assert_eq!(after[0], (O::Started, None));
     host.shutdown().await;
 }
 
@@ -614,5 +620,103 @@ async fn only_github_signed_endpoints_are_listed_as_github_connections() {
         ids(AppEventProvider::Email),
         ["gh-signed", "standard-hmac", "token-only"]
     );
+    host.shutdown().await;
+}
+
+/// Red first: admin registration always built a Standard endpoint, so after the catalog lists only
+/// GitHub-signed endpoints no production endpoint could feed a GitHub routine.
+#[tokio::test]
+async fn a_github_endpoint_registered_over_http_runs_a_github_routine_from_a_signed_delivery() {
+    use crate::gateway::webhooks::{WebhookEndpoint, WebhookSecret, compute_webhook_signature};
+    let dir = tempfile::tempdir().unwrap();
+    let host = host_in(dir.path()).await;
+    let svc = host.scheduled_tasks();
+    let catalog = Arc::new(crate::app_events::HostAppEventCatalog::new(&host));
+    svc.install_app_event_catalog(catalog.clone());
+    let (router, gateway) = crate::gateway::production(&host, "test-token".into()).unwrap();
+    catalog.attach_gateway(gateway.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let client = reqwest::Client::new();
+    let secret = WebhookSecret::new(b"github-app-secret".to_vec()).unwrap();
+    // The caller's config is a Standard one; the scheme picks GitHub's header and prefix.
+    let mut cfg = WebhookEndpoint::new(
+        WebhookEndpoint::github("gh-http", secret.clone()).config,
+        secret.clone(),
+    )
+    .config;
+    cfg.signature_header = "X-Webhook-Signature".into();
+    cfg.signature_prefix = None;
+    let registered = client
+        .post(format!("{base}/api/gateway/webhooks"))
+        .bearer_auth("test-token")
+        .json(&serde_json::json!({
+            "config": cfg, "secret": "github-app-secret", "scheme": "github"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(registered.status(), 204);
+    assert!(
+        svc.app_event_catalog()
+            .iter()
+            .any(|i| i.provider == AppEventProvider::Github && i.connection_id == "gh-http"),
+        "the GitHub endpoint is offered to GitHub routines"
+    );
+    let id = create(
+        &host,
+        AppEventProvider::Github,
+        "gh-http",
+        AppEventSourceConfig::default(),
+    )
+    .await;
+    let body = serde_json::json!({
+        "ref": "refs/heads/main", "repository": {"full_name": "acme/api"},
+        "sender": {"login": "octo"}, "head_commit": {"message": "Fix login"}
+    })
+    .to_string();
+    let signature = compute_webhook_signature(
+        &secret,
+        None,
+        body.as_bytes(),
+        goat2_contracts::WebhookSignatureEncoding::Hex,
+        Some("sha256="),
+    );
+    let deliver = |delivery: &'static str, signature: String| {
+        client
+            .post(format!("{base}/v1/hooks/gh-http"))
+            .header("X-Hub-Signature-256", signature)
+            .header("X-GitHub-Event", "push")
+            .header("X-GitHub-Delivery", delivery)
+            .header("content-type", "application/json")
+            .body(body.clone())
+            .send()
+    };
+    assert_eq!(
+        deliver("bad-1", "sha256=00".into()).await.unwrap().status(),
+        401
+    );
+    assert_eq!(deliver("ok-1", signature).await.unwrap().status(), 200);
+    let runner = svc.runner();
+    for delivery in gateway.pending_webhooks(64).unwrap() {
+        runner.accept_webhook(&host, &delivery).await.unwrap();
+        gateway.complete_webhook(&delivery.delivery_id).unwrap();
+    }
+    assert_eq!(attempts(&host, &id), [(O::Started, None)]);
+    runner.drain_once(&host, "epoch-1").await;
+    assert_eq!(
+        firings(&host, &id).len(),
+        1,
+        "one run for one signed delivery"
+    );
+    server.abort();
     host.shutdown().await;
 }
