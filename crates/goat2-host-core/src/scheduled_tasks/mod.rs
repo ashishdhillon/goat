@@ -45,13 +45,8 @@ pub trait SchedulerPort: Send + Sync + 'static {
         wakes: guards::ScheduleWakes,
     );
 
-    /// Lists declarative team routines stored under `<dataDir>/team-routines/` plus non-fatal parse issues.
-    fn list_team_routines(
-        &self,
-        host: &Host,
-    ) -> Result<goat2_contracts::TeamRoutinesListResult, ScheduleError>;
-
-    /// Serves the `goat-team-routine/v2` frames (B-17): save, runs, approval answers, trash.
+    /// Serves the team routine frames: the catalog, and the `goat-team-routine/v2` save, runs,
+    /// approval answers and trash (B-17).
     async fn team_routine_command(
         &self,
         service: &Arc<ScheduledTaskService>,
@@ -114,17 +109,7 @@ impl Host {
         }
     }
 
-    /// List declarative team routines stored under `<dataDir>/team-routines/`.
-    pub fn list_team_routines(
-        &self,
-    ) -> Result<goat2_contracts::TeamRoutinesListResult, ScheduleError> {
-        let Some(runner) = &self.inner.opts.scheduler_runner else {
-            return Err(ScheduleError::Internal(NO_SCHEDULER_RUNNER.to_owned()));
-        };
-        runner.list_team_routines(self)
-    }
-
-    /// One `goat-team-routine/v2` frame through the installed runner.
+    /// One team routine frame through the installed runner.
     pub async fn team_routine_command(
         &self,
         command: crate::api::Command,

@@ -253,6 +253,31 @@ impl HostBoardRuntime {
     }
 
     /// Applies remote evidence and roster facts before any membership mutation.
+    /// The remote side of a `board_call` (G2-10) under one host-wide membership lock: the
+    /// operation's admission, or no change when there is none. Answers the held lock (kept while the
+    /// call runs), the decision and the owner's partition.
+    pub async fn prepare_remote_call(
+        &self,
+        (owner, child): (ThreadId, ThreadId),
+        parts: (BoardTrustPartition, BoardTrustPartition),
+        evidence: RemoteBoardPolicyEvidence,
+        operation: Option<RemoteBoardMembershipOperation>,
+    ) -> (
+        MembershipGuard,
+        BoardServiceResult<BoardJoinDecision>,
+        BoardTrustPartition,
+    ) {
+        let membership = super::lock_membership().await;
+        let result = match operation {
+            Some(op) => {
+                self.prepare_remote_membership(&membership, owner, child, parts, evidence, op)
+                    .await
+            }
+            None => Ok(BoardJoinDecision::AlreadyMember),
+        };
+        (membership, result, parts.1)
+    }
+
     pub async fn prepare_remote_membership(
         &self,
         membership: &MembershipGuard,

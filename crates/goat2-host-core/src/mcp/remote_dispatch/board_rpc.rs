@@ -6,10 +6,8 @@ use super::*;
 use crate::bot::capabilities::board_partition;
 use goat2_host_peer::board_wake::receive_push_wake;
 use goat2_host_peer::rpc::remote_partition;
-use goat2_host_peer::rpc::{BoardPeerCall, board_dispatch, launched_by, not_a_board_frame};
-use goat2_host_ports::board::{
-    RemoteBoardMembershipOperation, RemoteBoardPolicyEvidence, lock_membership,
-};
+use goat2_host_peer::rpc::{board_dispatch, launched_by, not_a_board_frame};
+use goat2_host_ports::board::{RemoteBoardMembershipOperation, RemoteBoardPolicyEvidence};
 
 pub(super) async fn receive(
     host: &Host,
@@ -39,32 +37,13 @@ pub(super) async fn receive(
                 owner_card.as_ref().map(|card| &card.id),
                 owner_card.as_ref().map(|card| &card.engine.runtime_mode),
             );
-            let operation = match call {
-                _ if !dispatch || !launched => None,
-                BoardPeerCall::Join(_) => Some(RemoteBoardMembershipOperation::Join),
-                BoardPeerCall::Leave(_) => Some(RemoteBoardMembershipOperation::Leave),
-                _ => Some(RemoteBoardMembershipOperation::Enrol),
-            };
+            let operation = RemoteBoardMembershipOperation::for_call(&call, dispatch && launched);
             let owner = owner_card.as_ref().map(|card| card.id.clone()).or(owner);
             let child = t.clone();
-            let prepare = owner.map(|owner| async move {
-                let membership = lock_membership().await;
+            let prepare = owner.map(|owner| {
                 let parts = (remote_partition(full), board_partition(host, &owner));
-                let result = if let Some(operation) = operation {
-                    host.board()
-                        .prepare_remote_membership(
-                            &membership,
-                            owner,
-                            child,
-                            parts,
-                            evidence,
-                            operation,
-                        )
-                        .await
-                } else {
-                    Ok(goat2_host_ports::board::BoardJoinDecision::AlreadyMember)
-                };
-                (membership, result, parts.1)
+                host.board()
+                    .prepare_remote_call((owner, child), parts, evidence, operation)
             });
             let bot = call
                 .board_id()
@@ -94,17 +73,16 @@ pub(super) async fn receive(
             receive_push_wake(&host.inner.opts.data_dir, wake, bound, now, deliver).await
         }
         PeerRpcBody::RebindOrigin { notice } => {
-            let mut state = ledger();
-            let bindings = &state.persisted.origin_bindings;
-            let (answer, next) =
-                goat2_host_peer::rebind::receive(bindings, node, dispatch, &notice);
-            let Some(next) = next else { return answer };
-            let old = std::mem::replace(&mut state.persisted.origin_bindings, next);
-            let saved = svc.persist_checked(&state.persisted);
-            saved.map(|()| answer).unwrap_or_else(|e| {
-                state.persisted.origin_bindings = old;
-                goat2_host_peer::rebind::not_saved(&e)
-            })
+            let state = &mut ledger().persisted;
+            let persist = |s: &PersistedState| svc.persist_checked(s);
+            let peer = (node.as_str(), dispatch);
+            goat2_host_peer::rebind::serve(
+                state,
+                |s| &mut s.origin_bindings,
+                persist,
+                peer,
+                &notice,
+            )
         }
         _ => not_a_board_frame(),
     }

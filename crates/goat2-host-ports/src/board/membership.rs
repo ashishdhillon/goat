@@ -58,6 +58,20 @@ pub enum RemoteBoardMembershipOperation {
     Leave,
 }
 
+impl RemoteBoardMembershipOperation {
+    /// What a remote `board_call` asks of the membership: nothing unless the asker may dispatch
+    /// here and this host launched the caller on it (`admitted`).
+    pub fn for_call(call: &goat2_host_peer::rpc::BoardPeerCall, admitted: bool) -> Option<Self> {
+        use goat2_host_peer::rpc::BoardPeerCall;
+        match call {
+            _ if !admitted => None,
+            BoardPeerCall::Join(_) => Some(Self::Join),
+            BoardPeerCall::Leave(_) => Some(Self::Leave),
+            _ => Some(Self::Enrol),
+        }
+    }
+}
+
 /// Facts the caller resolved before asking for a membership decision.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BoardJoinPolicyInput {

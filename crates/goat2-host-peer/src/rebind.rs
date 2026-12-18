@@ -242,6 +242,30 @@ pub fn receive(
     (answer, changed.then_some(next))
 }
 
+/// The receiving side over the caller's ledger `state` (held locked by the caller): applies the
+/// notice to a copy of its bindings, persists the state with the copy in place and answers; when
+/// the save fails the old bindings are put back and the answer is retryable.
+pub fn serve<S>(
+    state: &mut S,
+    bindings: fn(&mut S) -> &mut HashMap<String, RemoteOriginBinding>,
+    persist: impl FnOnce(&S) -> std::io::Result<()>,
+    (sender, may_dispatch): (&str, bool),
+    notice: &RebindOriginNotice,
+) -> SurfaceResult {
+    let (answer, next) = receive(bindings(state), sender, may_dispatch, notice);
+    let Some(next) = next else {
+        return answer;
+    };
+    let old = std::mem::replace(bindings(state), next);
+    match persist(state) {
+        Ok(()) => answer,
+        Err(error) => {
+            *bindings(state) = old;
+            not_saved(&error)
+        }
+    }
+}
+
 /// The answer when the rebound ledger could not be saved: retryable, nothing changed.
 pub fn not_saved(error: &std::io::Error) -> SurfaceResult {
     let _ = error; // The answer names no path; the caller logs where it can.

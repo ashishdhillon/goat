@@ -66,6 +66,17 @@ pub fn strictest_runtime_mode(binding: RuntimeMode, caller: Option<RuntimeMode>)
     }
 }
 
+/// A dispatch recorded again keeps the stricter of its two runtime ceilings (G2-10); an unknown one
+/// stays unknown, so the remote board admission fails closed.
+pub fn merge_dispatch_ceiling(
+    (existing, current): (Option<RuntimeMode>, Option<RuntimeMode>),
+) -> Option<RuntimeMode> {
+    match (existing, current) {
+        (Some(existing), Some(current)) => Some(strictest_runtime_mode(existing, Some(current))),
+        _ => None,
+    }
+}
+
 #[allow(clippy::too_many_arguments)] // reason: one pure verdict over both cards, both capability sets and both tool profiles
 pub fn evaluate_message_escalation(
     sender: &ThreadCard,

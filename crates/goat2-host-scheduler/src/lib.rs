@@ -81,17 +81,6 @@ impl SchedulerPort for SchedulerDispatch {
         team_routines_v2::cancel_runs_of_schedule(&host.options().data_dir, task_id);
     }
 
-    fn list_team_routines(
-        &self,
-        host: &Host,
-    ) -> Result<goat2_contracts::TeamRoutinesListResult, ScheduleError> {
-        let data_dir = &host.options().data_dir;
-        let mut catalog =
-            team_routines::list_team_routines_for_ui(&data_dir.join("team-routines"))?;
-        team_routines_v2::append_v2_catalog(data_dir, &mut catalog);
-        Ok(catalog)
-    }
-
     async fn team_routine_command(
         &self,
         service: &Arc<ScheduledTaskService>,

@@ -273,7 +273,8 @@ pub(super) async fn execute_12(host: &Host, frame: Command) -> Executed {
                 ..CommandValue::default()
             })
         }
-        command @ (Command::SaveTeamRoutine { .. }
+        command @ (Command::ListTeamRoutines { .. }
+        | Command::SaveTeamRoutine { .. }
         | Command::ListTeamRoutineRuns { .. }
         | Command::DecideTeamRoutineApproval { .. }
         | Command::DeleteTeamRoutine { .. }
@@ -281,15 +282,6 @@ pub(super) async fn execute_12(host: &Host, frame: Command) -> Executed {
             .team_routine_command(command)
             .await
             .map_err(|e| Refused::from(schedule_command_error(e)))?),
-        Command::ListTeamRoutines { .. } => {
-            let result = host
-                .list_team_routines()
-                .map_err(|e| Refused::from(schedule_command_error(e)))?;
-            Ok(CommandValue {
-                team_routines: Some(Box::new(result)),
-                ..CommandValue::default()
-            })
-        }
         _ => Err(command_error(Reason::InvalidRequest, "unexpected scheduled task command").into()),
     }
 }

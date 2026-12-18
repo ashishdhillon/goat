@@ -18,6 +18,15 @@ pub async fn serve(
 ) -> Result<CommandValue, ScheduleError> {
     let data_dir = host.options().data_dir.clone();
     match command {
+        Command::ListTeamRoutines { .. } => {
+            let mut catalog =
+                crate::team_routines::list_team_routines_for_ui(&data_dir.join("team-routines"))?;
+            super::append_v2_catalog(&data_dir, &mut catalog);
+            Ok(CommandValue {
+                team_routines: Some(Box::new(catalog)),
+                ..CommandValue::default()
+            })
+        }
         Command::SaveTeamRoutine {
             definition,
             replace,
