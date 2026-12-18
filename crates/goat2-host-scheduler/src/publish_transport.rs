@@ -53,6 +53,7 @@ pub struct NetGuardPublishTransport {
     endpoint: Option<Url>,
     token: Option<String>,
     sender: Arc<dyn HttpSender>,
+    _live_secret: Option<goat2_secret_redaction::LiveSecretGroup>,
 }
 
 impl std::fmt::Debug for NetGuardPublishTransport {
@@ -65,6 +66,17 @@ impl std::fmt::Debug for NetGuardPublishTransport {
 }
 
 impl NetGuardPublishTransport {
+    fn new(endpoint: Option<Url>, token: Option<String>, sender: Arc<dyn HttpSender>) -> Self {
+        let live_secret = token
+            .as_deref()
+            .and_then(goat2_secret_redaction::register_live_secret_variants);
+        Self {
+            endpoint,
+            token,
+            sender,
+            _live_secret: live_secret,
+        }
+    }
     pub fn from_env() -> Self {
         let endpoint = PublishGate::from_env()
             .ok()
@@ -72,23 +84,13 @@ impl NetGuardPublishTransport {
         let token = std::env::var("GOAT2_ARTIFACTS_PUBLISH_TOKEN")
             .ok()
             .filter(|t| !t.trim().is_empty());
-        Self {
-            endpoint,
-            token,
-            sender: Arc::new(GuardedSender(NetGuard::system())),
-        }
+        Self::new(endpoint, token, Arc::new(GuardedSender(NetGuard::system())))
+    }
+    pub(crate) fn token(&self) -> Option<&str> {
+        self.token.as_deref()
     }
     pub fn configured(&self) -> bool {
-        self.endpoint.is_some() && self.token.is_some()
-    }
-    pub fn account_id(&self) -> Option<String> {
-        self.token
-            .as_ref()
-            .filter(|_| self.configured())
-            .map(|token| {
-                let hash = goat2_host_assets::artifact_snapshot::sha256_hex(token.as_bytes());
-                format!("acct_{}", &hash[..16])
-            })
+        self.endpoint.is_some() && self.token.is_some() && self._live_secret.is_some()
     }
     pub fn destination(&self) -> String {
         self.endpoint
@@ -177,6 +179,28 @@ fn response_result(
 
 #[async_trait]
 impl PublishTransport for NetGuardPublishTransport {
+    async fn account_id(&self) -> Result<String, String> {
+        let mut url = self.endpoint.clone().ok_or("publish_unavailable")?;
+        if url.scheme() != "https" {
+            return Err("publish_unavailable".into());
+        }
+        url.set_path("/v1/account");
+        url.set_query(None);
+        url.set_fragment(None);
+        let token = self.token.as_deref().ok_or("publish_unavailable")?;
+        let (status, value) = self
+            .sender
+            .send(Method::GET, url, token, None)
+            .await
+            .map_err(|_| "publish_unavailable")?;
+        let value = response_result(status, value, false)?;
+        value
+            .get("accountId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| "publish_unavailable".into())
+    }
     async fn put(&self, request: UploadRequest) -> Result<UploadReceipt, String> {
         let id = request.manifest.snapshot_id.as_str().to_owned();
         let mut body = json!({"manifest": request.manifest, "contentBase64": STANDARD.encode(&request.body), "publishedSha256": request.manifest.published_sha256, "visibility": request.manifest.visibility, "expiresAtMs": request.manifest.expires_at_ms});
@@ -228,6 +252,20 @@ mod tests {
     type RecordedCall = (Method, Url, String, Option<Value>);
     #[derive(Default)]
     struct RecordingSender(Mutex<Vec<RecordedCall>>);
+    #[test]
+    fn configured_token_is_detected_in_publish_scan() {
+        let token = "canary-publish-credential-unique-value";
+        let _transport = NetGuardPublishTransport::new(
+            Some(Url::parse("https://example.com").unwrap()),
+            Some(token.into()),
+            Arc::new(RecordingSender::default()),
+        );
+        let result = goat2_host_assets::artifact_snapshot::published::scan(token);
+        assert!(result.findings.iter().any(
+            |f| f.kind == goat2_host_assets::artifact_snapshot::published::FindingKind::Secret
+        ));
+        assert!(!result.published_text.contains(token));
+    }
     #[async_trait]
     impl HttpSender for RecordingSender {
         async fn send(
@@ -237,40 +275,128 @@ mod tests {
             token: &str,
             body: Option<Value>,
         ) -> Result<(reqwest::StatusCode, Value), ()> {
+            let account = url.path() == "/v1/account";
             self.0
                 .lock()
                 .unwrap()
                 .push((method, url, token.to_owned(), body));
             Ok((
                 reqwest::StatusCode::OK,
-                json!({"url":"https://example.com/o/one", "expiresAtMs":60000}),
+                if account {
+                    json!({"accountId":"account"})
+                } else {
+                    json!({"url":"https://example.com/o/one", "expiresAtMs":60000})
+                },
             ))
         }
     }
-    #[test]
-    fn account_id_is_derived_from_configured_token() {
-        let mut transport = NetGuardPublishTransport {
-            endpoint: Some(Url::parse("https://example.com").unwrap()),
-            token: Some("token".into()),
-            sender: Arc::new(RecordingSender::default()),
-        };
-        assert_eq!(
-            transport.account_id().as_deref(),
-            Some("acct_3c469e9d6c5875d3")
+    #[tokio::test]
+    async fn account_id_is_verified_by_worker_and_survives_token_rotation() {
+        let mut transport = NetGuardPublishTransport::new(
+            Some(Url::parse("https://example.com").unwrap()),
+            Some("first-test-token".into()),
+            Arc::new(RecordingSender::default()),
         );
+        assert_eq!(transport.account_id().await.as_deref(), Ok("account"));
+        transport.token = Some("rotated-token".into());
+        assert_eq!(transport.account_id().await.as_deref(), Ok("account"));
         transport.token = None;
-        assert_eq!(transport.account_id(), None);
+        assert!(transport.account_id().await.is_err());
+    }
+    #[tokio::test]
+    async fn recovery_uses_same_worker_account_after_token_rotation() {
+        use goat2_contracts::{
+            ArtifactId, ArtifactVersionId, PublishedAppSummary, PublishedSnapshotId,
+            PublishedSnapshotState,
+        };
+        use goat2_host_assets::artifact_snapshot::publish::{
+            index::PublishIndex,
+            service::{HoldStore, PublishService},
+        };
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        #[derive(Default)]
+        struct Holds(AtomicUsize);
+        impl HoldStore for Holds {
+            fn increment(
+                &self,
+                _: &ArtifactId,
+                _: &ArtifactVersionId,
+                _: &str,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+            fn release(
+                &self,
+                _: &ArtifactId,
+                _: &ArtifactVersionId,
+                _: &str,
+                _: &str,
+            ) -> Result<(), String> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }
+        }
+        let sender = Arc::new(RecordingSender::default());
+        let old = NetGuardPublishTransport::new(
+            Some(Url::parse("https://example.com").unwrap()),
+            Some("old-account-token".into()),
+            sender.clone(),
+        );
+        let account = old.account_id().await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let index = Arc::new(PublishIndex::open(dir.path()).unwrap());
+        let row = PublishedAppSummary {
+            snapshot_id: PublishedSnapshotId::new(format!("pub_{}", "a".repeat(32))),
+            artifact_id: ArtifactId::new("art_1"),
+            version_id: ArtifactVersionId::new("artv_1"),
+            version: 1,
+            title: "safe".into(),
+            visibility: ArtifactPublishVisibility::AnyoneWithLink,
+            state: PublishedSnapshotState::Pending,
+            url: None,
+            created_at_ms: 1,
+            expires_at_ms: 2,
+            published_bytes: 4,
+        };
+        index
+            .reserve(&account, "https://example.com", "approval", "session", &row)
+            .unwrap();
+        let new = NetGuardPublishTransport::new(
+            Some(Url::parse("https://example.com").unwrap()),
+            Some("new-account-token".into()),
+            sender,
+        );
+        let new_account = new.account_id().await.unwrap();
+        let holds = Arc::new(Holds::default());
+        let service = PublishService::new(
+            index.clone(),
+            holds.clone(),
+            Arc::new(new),
+            true,
+            "https://example.com".into(),
+        )
+        .with_account_id(new_account);
+        service.recover().await.unwrap();
+        assert_eq!(
+            index
+                .by_approval("approval", "session")
+                .unwrap()
+                .unwrap()
+                .state,
+            PublishedSnapshotState::Revoked
+        );
+        assert_eq!(holds.0.load(Ordering::SeqCst), 1);
     }
     #[tokio::test]
     async fn sends_worker_routes_and_payloads_via_injected_http() {
         use goat2_contracts::{ArtifactId, ArtifactKind, PublishedSnapshotId};
         use goat2_host_assets::artifact_snapshot::publish::manifest::ExternalPublishedManifest;
         let sender = Arc::new(RecordingSender::default());
-        let t = NetGuardPublishTransport {
-            endpoint: Some(Url::parse("https://example.com/base").unwrap()),
-            token: Some("token".into()),
-            sender: sender.clone(),
-        };
+        let t = NetGuardPublishTransport::new(
+            Some(Url::parse("https://example.com/base").unwrap()),
+            Some("worker-test-token".into()),
+            sender.clone(),
+        );
         let id = format!("pub_{}", "a".repeat(32));
         let manifest = ExternalPublishedManifest {
             snapshot_id: PublishedSnapshotId::new(id.clone()),
@@ -302,7 +428,7 @@ mod tests {
         assert_eq!(calls.len(), 5);
         assert_eq!(calls[0].0, Method::PUT);
         assert_eq!(calls[0].1.path(), format!("/v1/snapshots/{id}"));
-        assert_eq!(calls[0].2, "token");
+        assert_eq!(calls[0].2, "worker-test-token");
         let body = calls[0].3.as_ref().unwrap();
         assert_eq!(body["contentBase64"], "Ym9keQ==");
         assert_eq!(body["publishedSha256"], "digest");
@@ -318,11 +444,11 @@ mod tests {
     }
     #[test]
     fn rejects_insecure_endpoint_and_masks_token() {
-        let t = NetGuardPublishTransport {
-            endpoint: Some(Url::parse("http://example.com").unwrap()),
-            token: Some("private-token".into()),
-            sender: Arc::new(GuardedSender(NetGuard::system())),
-        };
+        let t = NetGuardPublishTransport::new(
+            Some(Url::parse("http://example.com").unwrap()),
+            Some("private-token".into()),
+            Arc::new(GuardedSender(NetGuard::system())),
+        );
         assert!(t.url(&format!("pub_{}", "a".repeat(32)), None).is_err());
         assert!(!format!("{t:?}").contains("private-token"));
     }

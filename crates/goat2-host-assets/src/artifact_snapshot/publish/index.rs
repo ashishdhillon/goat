@@ -51,7 +51,7 @@ impl PublishIndex {
             file.set_permissions(std::fs::Permissions::from_mode(0o600))
                 .map_err(|_| "publish_index_io")?;
         }
-        let conn = Connection::open_with_flags(
+        let mut conn = Connection::open_with_flags(
             &path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
                 | rusqlite::OpenFlags::SQLITE_OPEN_CREATE
@@ -60,7 +60,37 @@ impl PublishIndex {
         .map_err(|_| "publish_index_open")?;
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
           CREATE TABLE IF NOT EXISTS snapshots (snapshot_id TEXT PRIMARY KEY, approval_id TEXT UNIQUE NOT NULL, account_id TEXT NOT NULL, owner_session_id TEXT NOT NULL, state TEXT NOT NULL, bytes INTEGER NOT NULL, summary_json TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS publish_requests (client_request_id TEXT PRIMARY KEY, frame_kind TEXT NOT NULL, args_sha256 TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('in_flight','done')), reply_json TEXT);").map_err(|_| "publish_index_schema")?;
+          CREATE TABLE IF NOT EXISTS publish_requests (client_request_id TEXT PRIMARY KEY, frame_kind TEXT NOT NULL, args_sha256 TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('in_flight','done')), reply_json TEXT);
+          CREATE TABLE IF NOT EXISTS visibility_intents (snapshot_id TEXT PRIMARY KEY, request_id TEXT NOT NULL, target_json TEXT NOT NULL, passcode_supplied INTEGER NOT NULL, needs_passcode INTEGER NOT NULL DEFAULT 0);").map_err(|_| "publish_index_schema")?;
+        let migration = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "publish_index_schema")?;
+        let has_cleanup: bool = migration
+            .prepare(
+                "SELECT name FROM pragma_table_info('snapshots') WHERE name='cleanup_required'",
+            )
+            .map_err(|_| "publish_index_schema")?
+            .exists([])
+            .map_err(|_| "publish_index_schema")?;
+        if !has_cleanup {
+            migration
+                .execute(
+                    "ALTER TABLE snapshots ADD COLUMN cleanup_required INTEGER NOT NULL DEFAULT 0",
+                    [],
+                )
+                .map_err(|_| "publish_index_schema")?;
+        }
+        let has_destination = migration
+            .prepare("SELECT name FROM pragma_table_info('snapshots') WHERE name='destination'")
+            .map_err(|_| "publish_index_schema")?
+            .exists([])
+            .map_err(|_| "publish_index_schema")?;
+        if !has_destination {
+            migration
+                .execute("ALTER TABLE snapshots ADD COLUMN destination TEXT", [])
+                .map_err(|_| "publish_index_schema")?;
+        }
+        migration.commit().map_err(|_| "publish_index_schema")?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -68,6 +98,7 @@ impl PublishIndex {
     pub fn reserve(
         &self,
         account: &str,
+        destination: &str,
         approval: &str,
         owner_session_id: &str,
         summary: &PublishedAppSummary,
@@ -90,18 +121,59 @@ impl PublishIndex {
         .map_err(str::to_owned)?;
         let json = serde_json::to_string(summary).map_err(|_| "publish_index_io")?;
         tx.execute(
-            "INSERT INTO snapshots VALUES (?1,?2,?3,?4,'pending',?5,?6)",
+            "INSERT INTO snapshots (snapshot_id,approval_id,account_id,owner_session_id,state,bytes,summary_json,destination) VALUES (?1,?2,?3,?4,'pending',?5,?6,?7)",
             params![
                 summary.snapshot_id.as_str(),
                 approval,
                 account,
                 owner_session_id,
                 i64::try_from(summary.published_bytes).map_err(|_| "invalid_request")?,
-                json
+                json,
+                destination
             ],
         )
         .map_err(|_| "invalid_request")?;
         tx.commit().map_err(|_| "publish_index_io")?;
+        Ok(())
+    }
+    pub fn matches_destination(
+        &self,
+        snapshot: &str,
+        account: &str,
+        destination: &str,
+    ) -> Result<bool, String> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        c.query_row("SELECT EXISTS(SELECT 1 FROM snapshots WHERE snapshot_id=?1 AND account_id=?2 AND destination=?3)", params![snapshot,account,destination], |r| r.get(0)).map_err(|_| "publish_index_io".into())
+    }
+    pub fn require_cleanup(&self, snapshot: &str) -> Result<(), String> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        if c.execute(
+            "UPDATE snapshots SET cleanup_required=1 WHERE snapshot_id=?1 AND state='pending'",
+            [snapshot],
+        )
+        .map_err(|_| "publish_index_io")?
+            != 1
+        {
+            return Err("invalid_transition".into());
+        }
+        Ok(())
+    }
+    pub fn needs_cleanup(&self, snapshot: &str) -> Result<bool, String> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        c.query_row(
+            "SELECT cleanup_required FROM snapshots WHERE snapshot_id=?1",
+            [snapshot],
+            |r| r.get(0),
+        )
+        .map_err(|_| "publish_index_io".into())
+    }
+    pub fn clear_cleanup(&self, snapshot: &str) -> Result<(), String> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        c.execute(
+            "UPDATE snapshots SET cleanup_required=0 WHERE snapshot_id=?1 AND state='revoked'",
+            [snapshot],
+        )
+        .map_err(|_| "publish_index_io")?;
         Ok(())
     }
     pub fn list(&self, account: &str) -> Result<Vec<PublishedAppSummary>, String> {
@@ -149,6 +221,100 @@ impl PublishIndex {
         if n != 1 {
             return Err("invalid_transition".into());
         }
+        Ok(())
+    }
+    pub fn visibility_intent(
+        &self,
+        snapshot: &str,
+        request: &str,
+        visibility: goat2_contracts::ArtifactPublishVisibility,
+        passcode: bool,
+    ) -> Result<(), String> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        if c.execute("INSERT INTO visibility_intents(snapshot_id,request_id,target_json,passcode_supplied) VALUES (?1,?2,?3,?4) ON CONFLICT(snapshot_id) DO UPDATE SET request_id=excluded.request_id,target_json=excluded.target_json,passcode_supplied=excluded.passcode_supplied,needs_passcode=0 WHERE visibility_intents.needs_passcode=1", params![snapshot,request,serde_json::to_string(&visibility).map_err(|_| "publish_index_io")?,passcode]).map_err(|_| "publish_index_io")? != 1 { return Err("request_in_flight".into()); }
+        Ok(())
+    }
+    pub fn visibility_intents(
+        &self,
+    ) -> Result<
+        Vec<(
+            String,
+            String,
+            goat2_contracts::ArtifactPublishVisibility,
+            bool,
+        )>,
+        String,
+    > {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stmt = c.prepare("SELECT snapshot_id,request_id,target_json,passcode_supplied FROM visibility_intents WHERE needs_passcode=0").map_err(|_| "publish_index_io")?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, bool>(3)?,
+                ))
+            })
+            .map_err(|_| "publish_index_io")?;
+        rows.map(|row| {
+            let (s, r, v, p) = row.map_err(|_| "publish_index_io")?;
+            Ok((
+                s,
+                r,
+                serde_json::from_str(&v).map_err(|_| "publish_index_corrupt")?,
+                p,
+            ))
+        })
+        .collect()
+    }
+    pub fn visibility_needs_passcode(&self, request: &str) -> Result<(), String> {
+        let mut c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = c
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "publish_index_io")?;
+        tx.execute(
+            "UPDATE visibility_intents SET needs_passcode=1 WHERE request_id=?1",
+            [request],
+        )
+        .map_err(|_| "publish_index_io")?;
+        let reply = serde_json::to_string(&Result::<PublishedAppSummary, String>::Err(
+            "needs_passcode".into(),
+        ))
+        .map_err(|_| "publish_index_io")?;
+        tx.execute("UPDATE publish_requests SET state='done',reply_json=?2 WHERE client_request_id=?1 AND state='in_flight'", params![request,reply]).map_err(|_| "publish_index_io")?;
+        tx.commit().map_err(|_| "publish_index_io")?;
+        Ok(())
+    }
+    pub fn complete_visibility(
+        &self,
+        summary: &PublishedAppSummary,
+        request: &str,
+    ) -> Result<(), String> {
+        let mut c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = c
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "publish_index_io")?;
+        let json = serde_json::to_string(summary).map_err(|_| "publish_index_io")?;
+        let reply = serde_json::to_string(&Result::<_, String>::Ok(summary))
+            .map_err(|_| "publish_index_io")?;
+        if tx
+            .execute(
+                "UPDATE snapshots SET summary_json=?2 WHERE snapshot_id=?1 AND state='active'",
+                params![summary.snapshot_id.as_str(), json],
+            )
+            .map_err(|_| "publish_index_io")?
+            != 1
+        {
+            return Err("invalid_transition".into());
+        }
+        if tx.execute("UPDATE publish_requests SET state='done',reply_json=?2 WHERE client_request_id=?1 AND state='in_flight'",params![request,reply]).map_err(|_| "publish_index_io")? != 1 { return Err("invalid_request".into()); }
+        tx.execute(
+            "DELETE FROM visibility_intents WHERE request_id=?1",
+            [request],
+        )
+        .map_err(|_| "publish_index_io")?;
+        tx.commit().map_err(|_| "publish_index_io")?;
         Ok(())
     }
     pub fn quota(&self, account: &str) -> Result<PublishQuotaView, String> {
@@ -234,7 +400,7 @@ impl PublishIndex {
         ))
         .map_err(|_| "publish_index_io")?;
         c.execute(
-            "UPDATE publish_requests SET state='done', reply_json=?1 WHERE state='in_flight'",
+            "UPDATE publish_requests SET state='done', reply_json=?1 WHERE state='in_flight' AND client_request_id NOT IN (SELECT request_id FROM visibility_intents)",
             [reply],
         )
         .map_err(|_| "publish_index_io")?;
@@ -286,13 +452,67 @@ mod tests {
         }
     }
     #[test]
+    fn upgrades_legacy_snapshot_index_with_cleanup_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let artifacts = dir.path().join("artifacts");
+        std::fs::create_dir(&artifacts).unwrap();
+        let conn = Connection::open(artifacts.join("published-index.sqlite")).unwrap();
+        conn.execute_batch("CREATE TABLE snapshots (snapshot_id TEXT PRIMARY KEY, approval_id TEXT UNIQUE NOT NULL, account_id TEXT NOT NULL, owner_session_id TEXT NOT NULL, state TEXT NOT NULL, bytes INTEGER NOT NULL, summary_json TEXT NOT NULL);").unwrap();
+        let legacy = row();
+        conn.execute(
+            "INSERT INTO snapshots VALUES (?1,'legacy','account','session','pending',10,?2)",
+            params![
+                legacy.snapshot_id.as_str(),
+                serde_json::to_string(&legacy).unwrap()
+            ],
+        )
+        .unwrap();
+        drop(conn);
+        let index = PublishIndex::open(dir.path()).unwrap();
+        assert!(
+            !index
+                .matches_destination(
+                    legacy.snapshot_id.as_str(),
+                    "account",
+                    "https://example.invalid"
+                )
+                .unwrap()
+        );
+        let mut s = row();
+        s.snapshot_id = PublishedSnapshotId::new("pub_22222222222222222222222222222222");
+        index
+            .reserve(
+                "account",
+                "https://example.invalid",
+                "approval",
+                "session",
+                &s,
+            )
+            .unwrap();
+        assert!(!index.needs_cleanup(s.snapshot_id.as_str()).unwrap());
+        index.require_cleanup(s.snapshot_id.as_str()).unwrap();
+        drop(index);
+        assert!(
+            PublishIndex::open(dir.path())
+                .unwrap()
+                .needs_cleanup(s.snapshot_id.as_str())
+                .unwrap()
+        );
+    }
+    #[test]
     fn quota_state_machine_and_request_replay_are_durable() {
         let dir = tempfile::tempdir().unwrap();
         let index = PublishIndex::open(dir.path()).unwrap();
         let mut s = row();
-        index.reserve("a", "approval", "session", &s).unwrap();
+        index
+            .reserve("a", "https://example.invalid", "approval", "session", &s)
+            .unwrap();
         assert_eq!(index.quota("a").unwrap().apps, 1);
-        assert!(index.reserve("a", "approval", "session", &s).is_err());
+        assert!(
+            index
+                .reserve("a", "https://example.invalid", "approval", "session", &s)
+                .is_err()
+        );
         s.state = PublishedSnapshotState::Revoking;
         assert!(
             index

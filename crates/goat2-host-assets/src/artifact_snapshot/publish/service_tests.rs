@@ -8,7 +8,7 @@ use std::{
 };
 
 #[derive(Default)]
-struct Holds(StdMutex<(HashSet<String>, HashSet<String>)>);
+struct Holds(StdMutex<(HashSet<String>, HashSet<String>, usize)>);
 impl HoldStore for Holds {
     fn increment(&self, _: &ArtifactId, _: &ArtifactVersionId, h: &str) -> Result<(), String> {
         let mut state = self.0.lock().unwrap();
@@ -26,6 +26,7 @@ impl HoldStore for Holds {
         h: &str,
     ) -> Result<(), String> {
         let mut state = self.0.lock().unwrap();
+        state.2 += 1;
         state.0.remove(h);
         state.1.insert(h.into());
         Ok(())
@@ -75,7 +76,242 @@ fn fixture() -> (ExternalPublishedManifest, ArtifactPublishReviewChallenge) {
     (manifest, challenge)
 }
 #[tokio::test]
-async fn review_binds_redacted_body_title_and_metadata_to_the_challenge() {
+async fn failed_upload_and_fence_are_retried_by_maintenance() {
+    let dir = tempfile::tempdir().unwrap();
+    let holds = Arc::new(Holds::default());
+    let transport = Arc::new(FakeTransport::default());
+    let service = PublishService::new(
+        Arc::new(PublishIndex::open(dir.path()).unwrap()),
+        holds.clone(),
+        transport.clone(),
+        true,
+        "https://example.invalid".into(),
+    )
+    .with_account_id("account".into());
+    service.recover().await.unwrap();
+    let (manifest, challenge) = fixture();
+    let challenge = service
+        .challenges
+        .issue(challenge, &ArtifactCapabilities::default(), 0)
+        .unwrap();
+    service
+        .challenges
+        .attach_payload(&challenge.approval_id, manifest, "body".into())
+        .unwrap();
+    *transport.fail.lock().await = Some("put_and_fence".into());
+    assert!(
+        service
+            .publish(
+                "failure",
+                "session",
+                &challenge.approval_id,
+                &challenge.challenge_sha256,
+                None,
+                false,
+                false,
+                1
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(holds.0.lock().unwrap().0.len(), 1);
+    *transport.fail.lock().await = None;
+    service.sweep_expired(1).await.unwrap();
+    service.sweep_expired(1).await.unwrap();
+    assert!(holds.0.lock().unwrap().0.is_empty());
+    assert_eq!(holds.0.lock().unwrap().1.len(), 1);
+    assert_eq!(holds.0.lock().unwrap().2, 1);
+    assert_eq!(transport.tombstones.lock().await.len(), 1);
+}
+#[tokio::test]
+async fn recovery_at_another_destination_never_revokes_or_releases() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = Arc::new(PublishIndex::open(dir.path()).unwrap());
+    let holds = Arc::new(Holds::default());
+    let original = Arc::new(FakeTransport::default());
+    let service = PublishService::new(
+        index.clone(),
+        holds.clone(),
+        original,
+        true,
+        "https://example.invalid".into(),
+    )
+    .with_account_id("account".into());
+    service.recover().await.unwrap();
+    let (manifest, challenge) = fixture();
+    let challenge = service
+        .challenges
+        .issue(challenge, &ArtifactCapabilities::default(), 0)
+        .unwrap();
+    service
+        .challenges
+        .attach_payload(&challenge.approval_id, manifest, "body".into())
+        .unwrap();
+    let row = service
+        .publish(
+            "publish",
+            "session",
+            &challenge.approval_id,
+            &challenge.challenge_sha256,
+            None,
+            false,
+            false,
+            1,
+        )
+        .await
+        .unwrap();
+    let other = Arc::new(FakeTransport::default());
+    let service = PublishService::new(
+        index.clone(),
+        holds.clone(),
+        other.clone(),
+        true,
+        "https://other.invalid".into(),
+    )
+    .with_account_id("account".into());
+    service.recover().await.unwrap();
+    assert_eq!(
+        index
+            .by_approval(&challenge.approval_id, "session")
+            .unwrap(),
+        Some(row.clone())
+    );
+    let id = row.snapshot_id.as_str();
+    assert!(service.unpublish("account", id).await.is_err());
+    assert!(service.owner_link("account", id).await.is_err());
+    assert!(
+        service
+            .visibility_request(
+                "mismatch",
+                "account",
+                id,
+                ArtifactPublishVisibility::PrivateOwnerOnly,
+                None
+            )
+            .await
+            .is_err()
+    );
+    service.sweep_expired(u64::MAX).await.unwrap();
+    assert_eq!(holds.0.lock().unwrap().0.len(), 1);
+    assert!(other.tombstones.lock().await.is_empty());
+}
+#[tokio::test]
+async fn visibility_after_remote_change_is_reconciled_and_replayed() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = Arc::new(PublishIndex::open(dir.path()).unwrap());
+    let transport = Arc::new(FakeTransport::default());
+    let service = PublishService::new(
+        index.clone(),
+        Arc::new(Holds::default()),
+        transport.clone(),
+        true,
+        "https://example.invalid".into(),
+    )
+    .with_account_id("account".into());
+    service.recover().await.unwrap();
+    let (mut manifest, mut challenge) = fixture();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    manifest.expires_at_ms = now + 60_000;
+    challenge.expires_at_ms = manifest.expires_at_ms;
+    challenge.external_manifest_sha256 =
+        canonical_sha256(&serde_json::to_value(&manifest).unwrap()).unwrap();
+    let challenge = service
+        .challenges
+        .issue(challenge, &ArtifactCapabilities::default(), now)
+        .unwrap();
+    service
+        .challenges
+        .attach_payload(&challenge.approval_id, manifest, "body".into())
+        .unwrap();
+    let row = service
+        .publish(
+            "publish",
+            "session",
+            &challenge.approval_id,
+            &challenge.challenge_sha256,
+            None,
+            false,
+            false,
+            now,
+        )
+        .await
+        .unwrap();
+    let id = row.snapshot_id.as_str();
+    let target = ArtifactPublishVisibility::PrivateOwnerOnly;
+    let args = serde_json::json!(["account", id, target, false]);
+    assert_eq!(
+        index
+            .begin_request("vis", "visibility", &canonical_sha256(&args).unwrap())
+            .unwrap(),
+        RequestState::New
+    );
+    index.visibility_intent(id, "vis", target, false).unwrap();
+    transport.set_visibility(id, target, None).await.unwrap();
+    service.recover().await.unwrap();
+    let replay = service
+        .visibility_request("vis", "account", id, target, None)
+        .await
+        .unwrap();
+    assert_eq!(replay.visibility, target);
+    assert_eq!(
+        index
+            .by_approval(&challenge.approval_id, "session")
+            .unwrap()
+            .unwrap(),
+        replay
+    );
+    let args = serde_json::json!([
+        "account",
+        id,
+        ArtifactPublishVisibility::PasscodeProtected,
+        true
+    ]);
+    let hash = canonical_sha256(&args).unwrap();
+    assert_eq!(
+        index
+            .begin_request("passcode", "visibility", &hash)
+            .unwrap(),
+        RequestState::New
+    );
+    index
+        .visibility_intent(
+            id,
+            "passcode",
+            ArtifactPublishVisibility::PasscodeProtected,
+            true,
+        )
+        .unwrap();
+    service.recover().await.unwrap();
+    assert_eq!(
+        service
+            .visibility_request(
+                "passcode",
+                "account",
+                id,
+                ArtifactPublishVisibility::PasscodeProtected,
+                Some("12345678".into())
+            )
+            .await
+            .unwrap_err(),
+        "needs_passcode"
+    );
+    assert_eq!(
+        transport
+            .objects
+            .lock()
+            .await
+            .get(id)
+            .unwrap()
+            .manifest
+            .visibility,
+        target
+    );
+}
+#[tokio::test]
+async fn owner_link_credential_is_not_written_to_replay_ledger() {
     let dir = tempfile::tempdir().unwrap();
     let service = PublishService::new(
         Arc::new(PublishIndex::open(dir.path()).unwrap()),
@@ -83,10 +319,62 @@ async fn review_binds_redacted_body_title_and_metadata_to_the_challenge() {
         Arc::new(FakeTransport::default()),
         true,
         "https://example.invalid".into(),
-    );
+    )
+    .with_account_id("account".into());
     service.recover().await.unwrap();
     let (manifest, challenge) = fixture();
-    let secret = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB";
+    let challenge = service
+        .challenges
+        .issue(challenge, &ArtifactCapabilities::default(), 0)
+        .unwrap();
+    service
+        .challenges
+        .attach_payload(&challenge.approval_id, manifest, "body".into())
+        .unwrap();
+    let row = service
+        .publish(
+            "publish",
+            "session",
+            &challenge.approval_id,
+            &challenge.challenge_sha256,
+            None,
+            false,
+            false,
+            1,
+        )
+        .await
+        .unwrap();
+    let link = service
+        .owner_link_request("open", "account", row.snapshot_id.as_str())
+        .await
+        .unwrap();
+    let conn =
+        rusqlite::Connection::open(dir.path().join("artifacts/published-index.sqlite")).unwrap();
+    let count: u32 = conn
+        .query_row(
+            "SELECT count(*) FROM publish_requests WHERE reply_json LIKE ?1",
+            [format!("%{}%", link.url)],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+}
+#[tokio::test]
+async fn review_binds_redacted_body_title_and_metadata_to_the_challenge() {
+    let dir = tempfile::tempdir().unwrap();
+    let transport = Arc::new(FakeTransport::default());
+    let service = PublishService::new(
+        Arc::new(PublishIndex::open(dir.path()).unwrap()),
+        Arc::new(Holds::default()),
+        transport.clone(),
+        true,
+        "https://example.invalid".into(),
+    )
+    .with_account_id("account".into());
+    service.recover().await.unwrap();
+    let (manifest, challenge) = fixture();
+    let secret = "publish-scan-canary-exact-value-12345";
+    let _secret = goat2_secret_redaction::register_live_secret_variants(secret).unwrap();
     let artifact = ArtifactRecord {
         artifact_id: manifest.artifact_id.clone(),
         title: secret.into(),
@@ -174,6 +462,12 @@ async fn review_binds_redacted_body_title_and_metadata_to_the_challenge() {
         .await
         .unwrap();
     assert_eq!(published.snapshot_id, output.snapshot_id);
+    let objects = transport.objects.lock().await;
+    let upload = objects.get(published.snapshot_id.as_str()).unwrap();
+    assert!(!String::from_utf8_lossy(&upload.body).contains(secret));
+    assert!(!upload.manifest.title.contains(secret));
+    assert!(!upload.manifest.metadata["key"].contains(secret));
+    drop(objects);
     assert!(
         service
             .review(
@@ -196,13 +490,16 @@ async fn recover_fences_delayed_upload_and_releases_once() {
     let index = Arc::new(PublishIndex::open(dir.path()).unwrap());
     let holds = Arc::new(Holds::default());
     let transport = Arc::new(FakeTransport::default());
-    let service = Arc::new(PublishService::new(
-        index,
-        holds.clone(),
-        transport.clone(),
-        true,
-        "https://example.invalid".into(),
-    ));
+    let service = Arc::new(
+        PublishService::new(
+            index,
+            holds.clone(),
+            transport.clone(),
+            true,
+            "https://example.invalid".into(),
+        )
+        .with_account_id("account".into()),
+    );
     service.recover().await.unwrap();
     let (manifest, challenge) = fixture();
     let challenge = service
@@ -232,6 +529,13 @@ async fn recover_fences_delayed_upload_and_releases_once() {
     };
     transport.put_started.notified().await;
     assert_eq!(holds.0.lock().unwrap().0.len(), 1);
+    service
+        .index
+        .require_cleanup(manifest.snapshot_id.as_str())
+        .unwrap();
+    service.sweep_expired(1).await.unwrap();
+    assert_eq!(holds.0.lock().unwrap().0.len(), 1);
+    assert!(transport.tombstones.lock().await.is_empty());
     service.recover().await.unwrap();
     service.recover().await.unwrap();
     transport.resume_put.notify_one();
@@ -262,7 +566,13 @@ async fn recovery_replays_every_persisted_boundary() {
             published_bytes: 4,
         };
         index
-            .reserve("account", "approval", "session", &summary)
+            .reserve(
+                "account",
+                "https://example.invalid",
+                "approval",
+                "session",
+                &summary,
+            )
             .unwrap();
         let hold = PublishService::keys(&summary).0;
         if stage >= 1 {
@@ -306,7 +616,8 @@ async fn recovery_replays_every_persisted_boundary() {
             transport.clone(),
             true,
             "https://example.invalid".into(),
-        );
+        )
+        .with_account_id("account".into());
         service.recover().await.unwrap();
         service.recover().await.unwrap();
         assert!(holds.0.lock().unwrap().0.is_empty(), "stage {stage}");
@@ -328,13 +639,16 @@ async fn concurrent_identical_publishes_share_one_request() {
     let dir = tempfile::tempdir().unwrap();
     let holds = Arc::new(Holds::default());
     let transport = Arc::new(FakeTransport::default());
-    let service = Arc::new(PublishService::new(
-        Arc::new(PublishIndex::open(dir.path()).unwrap()),
-        holds,
-        transport.clone(),
-        true,
-        "https://example.invalid".into(),
-    ));
+    let service = Arc::new(
+        PublishService::new(
+            Arc::new(PublishIndex::open(dir.path()).unwrap()),
+            holds,
+            transport.clone(),
+            true,
+            "https://example.invalid".into(),
+        )
+        .with_account_id("account".into()),
+    );
     service.recover().await.unwrap();
     let (manifest, challenge) = fixture();
     let challenge = service
@@ -383,7 +697,8 @@ async fn private_publication_has_no_public_url() {
         Arc::new(FakeTransport::default()),
         true,
         "https://example.invalid".into(),
-    );
+    )
+    .with_account_id("account".into());
     service.recover().await.unwrap();
     let (mut manifest, mut challenge) = fixture();
     manifest.visibility = ArtifactPublishVisibility::PrivateOwnerOnly;
@@ -425,7 +740,8 @@ async fn replay_and_expiry_release_quota() {
         transport.clone(),
         true,
         "https://example.invalid".into(),
-    );
+    )
+    .with_account_id("account".into());
     service.recover().await.unwrap();
     let (manifest, challenge) = fixture();
     let challenge = service
@@ -556,7 +872,8 @@ async fn first_execution_requires_the_original_live_session() {
         transport.clone(),
         true,
         "https://example.invalid".into(),
-    );
+    )
+    .with_account_id("account".into());
     service.recover().await.unwrap();
     let (manifest, challenge) = fixture();
     let challenge = service

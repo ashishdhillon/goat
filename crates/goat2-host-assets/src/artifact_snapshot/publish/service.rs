@@ -11,6 +11,7 @@ use goat2_contracts::{
     PublishedAppOpenResult, PublishedAppSummary, PublishedAppsResult, PublishedSnapshotState,
 };
 use goat2_host_store::artifacts::ArtifactStore;
+use std::collections::HashSet;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -77,6 +78,20 @@ pub struct PublishService {
     pub configured: bool,
     pub destination: String,
     pub account_id: String,
+    in_flight: std::sync::Mutex<HashSet<String>>,
+    mismatch_logged: AtomicBool,
+}
+struct UploadGuard<'a> {
+    active: &'a std::sync::Mutex<HashSet<String>>,
+    id: String,
+}
+impl Drop for UploadGuard<'_> {
+    fn drop(&mut self) {
+        self.active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.id);
+    }
 }
 impl PublishService {
     pub fn new(
@@ -97,6 +112,8 @@ impl PublishService {
             configured,
             destination,
             account_id: String::new(),
+            in_flight: std::sync::Mutex::new(HashSet::new()),
+            mismatch_logged: AtomicBool::new(false),
         }
     }
     pub fn with_account_id(mut self, account_id: String) -> Self {
@@ -122,6 +139,32 @@ impl PublishService {
     fn release(&self, s: &PublishedAppSummary) -> Result<(), String> {
         let (h, r) = Self::keys(s);
         self.holds.release(&s.artifact_id, &s.version_id, &r, &h)
+    }
+    fn matches_transport(&self, s: &PublishedAppSummary) -> Result<bool, String> {
+        let matches = !self.account_id.is_empty()
+            && !self.destination.is_empty()
+            && self.index.matches_destination(
+                s.snapshot_id.as_str(),
+                &self.account_id,
+                &self.destination,
+            )?;
+        if !matches && !self.mismatch_logged.swap(true, Ordering::Relaxed) {
+            tracing::warn!("publish row does not match the current destination or account");
+        }
+        Ok(matches)
+    }
+    fn require_bound(&self, account: &str, snapshot: &str) -> Result<(), String> {
+        let s = self
+            .index
+            .list(account)?
+            .into_iter()
+            .find(|s| s.snapshot_id.as_str() == snapshot)
+            .ok_or("not_found")?;
+        if self.matches_transport(&s)? {
+            Ok(())
+        } else {
+            Err("publish_unavailable".into())
+        }
     }
     async fn revoke_locked(
         &self,
@@ -150,6 +193,7 @@ impl PublishService {
             PublishedSnapshotState::Revoked => {}
         }
         self.release(&s)?;
+        self.index.clear_cleanup(s.snapshot_id.as_str())?;
         Ok(s)
     }
     /// Scan an exact source version and mint the approval for its redacted external manifest.
@@ -402,16 +446,34 @@ impl PublishService {
             expires_at_ms: manifest.expires_at_ms,
             published_bytes: manifest.bytes,
         };
-        self.index
-            .reserve(&reviewed.account_id, approval, session, &summary)?;
+        if reviewed.account_id != self.account_id || self.account_id.is_empty() {
+            return Err("publish_unavailable".into());
+        }
+        self.index.reserve(
+            &reviewed.account_id,
+            &self.destination,
+            approval,
+            session,
+            &summary,
+        )?;
         let (hold, _) = Self::keys(&summary);
         if let Err(error) = self
             .holds
             .increment(&summary.artifact_id, &summary.version_id, &hold)
         {
+            self.index.require_cleanup(summary.snapshot_id.as_str())?;
             self.revoke_locked(summary).await?;
             return Err(error);
         }
+        let id = summary.snapshot_id.as_str().to_owned();
+        self.in_flight
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.clone());
+        let _upload_guard = UploadGuard {
+            active: &self.in_flight,
+            id,
+        };
         drop(guard);
         let uploaded = self
             .transport
@@ -443,6 +505,7 @@ impl PublishService {
                 Ok(summary)
             }
             Err(error) => {
+                self.index.require_cleanup(summary.snapshot_id.as_str())?;
                 self.revoke_locked(summary).await?;
                 Err(error)
             }
@@ -450,12 +513,16 @@ impl PublishService {
     }
     pub async fn recover(&self) -> Result<(), String> {
         let _guard = self.gate.lock().await;
+        self.reconcile_visibility().await?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| "clock_unavailable")?
             .as_millis()
             .min(u128::from(u64::MAX)) as u64;
         for (_, s) in self.index.all()? {
+            if !self.matches_transport(&s)? {
+                continue;
+            }
             if s.state != PublishedSnapshotState::Active || s.expires_at_ms <= now {
                 self.revoke_locked(s).await?;
             }
@@ -468,9 +535,22 @@ impl PublishService {
     }
     pub async fn sweep_expired(&self, now: u64) -> Result<(), String> {
         let _guard = self.gate.lock().await;
+        self.reconcile_visibility().await?;
         for (_, s) in self.index.all()? {
+            if !self.matches_transport(&s)? {
+                continue;
+            }
             if s.state == PublishedSnapshotState::Revoking
                 || (s.state == PublishedSnapshotState::Active && s.expires_at_ms <= now)
+                || (s.state == PublishedSnapshotState::Pending
+                    && self.index.needs_cleanup(s.snapshot_id.as_str())?
+                    && !self
+                        .in_flight
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .contains(s.snapshot_id.as_str()))
+                || (s.state == PublishedSnapshotState::Revoked
+                    && self.index.needs_cleanup(s.snapshot_id.as_str())?)
             {
                 self.revoke_locked(s).await?;
             }
@@ -569,6 +649,7 @@ impl PublishService {
         account: &str,
         snapshot: &str,
     ) -> Result<PublishedAppSummary, String> {
+        self.require_bound(account, snapshot)?;
         self.idempotent(
             request_id,
             "unpublish",
@@ -585,16 +666,95 @@ impl PublishService {
         visibility: ArtifactPublishVisibility,
         passcode: Option<String>,
     ) -> Result<PublishedAppSummary, String> {
-        let args = serde_json::json!([
-            account,
-            snapshot,
-            visibility,
-            passcode.as_ref().map(|s| sha256_hex(s.as_bytes()))
-        ]);
-        self.idempotent(request_id, "visibility", args, || {
-            self.visibility(account, snapshot, visibility, passcode)
-        })
-        .await
+        self.require_bound(account, snapshot)?;
+        let args = serde_json::json!([account, snapshot, visibility, passcode.is_some()]);
+        if request_id.is_empty() {
+            return Err("invalid_request".into());
+        }
+        check_passcode(visibility, passcode.as_deref())?;
+        let hash = canonical_sha256(&args).map_err(|_| "invalid_request")?;
+        let _guard = self.gate.lock().await;
+        match self.index.begin_request(request_id, "visibility", &hash)? {
+            RequestState::Done(reply) => {
+                return serde_json::from_str(&reply)
+                    .map_err(|_| "publish_index_corrupt".to_owned())?;
+            }
+            RequestState::InFlight => return Err("request_in_flight".into()),
+            RequestState::New => {}
+        }
+        let result = async {
+            let mut s = self
+                .index
+                .list(account)?
+                .into_iter()
+                .find(|s| {
+                    s.snapshot_id.as_str() == snapshot && s.state == PublishedSnapshotState::Active
+                })
+                .ok_or("not_found")?;
+            if !self.matches_transport(&s)? {
+                return Err("publish_unavailable".into());
+            }
+            self.index
+                .visibility_intent(snapshot, request_id, visibility, passcode.is_some())?;
+            self.transport
+                .set_visibility(snapshot, visibility, passcode)
+                .await?;
+            self.apply_visibility(&mut s, visibility);
+            self.index.complete_visibility(&s, request_id)?;
+            Ok(s)
+        }
+        .await;
+        if result.is_err()
+            && !self
+                .index
+                .visibility_intents()?
+                .iter()
+                .any(|(_, request, _, _)| request == request_id)
+        {
+            self.index.finish_request(
+                request_id,
+                &serde_json::to_string(&result).map_err(|_| "publish_index_io")?,
+            )?;
+        }
+        self.changed.notify_waiters();
+        result
+    }
+    fn apply_visibility(&self, s: &mut PublishedAppSummary, visibility: ArtifactPublishVisibility) {
+        s.visibility = visibility;
+        s.url = if visibility == ArtifactPublishVisibility::PrivateOwnerOnly {
+            None
+        } else {
+            Some(format!("{}/a/{}", self.destination, s.snapshot_id.as_str()))
+        };
+    }
+    async fn reconcile_visibility(&self) -> Result<(), String> {
+        for (snapshot, request, visibility, passcode) in self.index.visibility_intents()? {
+            let Some((_, mut s)) = self
+                .index
+                .all()?
+                .into_iter()
+                .find(|(_, s)| s.snapshot_id.as_str() == snapshot)
+            else {
+                return Err("publish_index_corrupt".into());
+            };
+            if !self.matches_transport(&s)? {
+                continue;
+            }
+            if passcode {
+                self.index.visibility_needs_passcode(&request)?;
+                continue;
+            }
+            if s.state != PublishedSnapshotState::Active {
+                return Err("invalid_transition".into());
+            }
+            self.transport
+                .set_visibility(&snapshot, visibility, None)
+                .await?;
+            self.apply_visibility(&mut s, visibility);
+            self.index.complete_visibility(&s, &request)?;
+        }
+        self.changed.notify_waiters();
+        Ok(())
     }
     pub async fn owner_link_request(
         &self,
@@ -602,13 +762,13 @@ impl PublishService {
         account: &str,
         snapshot: &str,
     ) -> Result<PublishedAppOpenResult, String> {
-        self.idempotent(
-            request_id,
-            "owner_link",
-            serde_json::json!([account, snapshot]),
-            || self.owner_link(account, snapshot),
-        )
-        .await
+        self.require_bound(account, snapshot)?;
+        if request_id.is_empty() {
+            return Err("invalid_request".into());
+        }
+        // Owner links are bearer credentials. A retry mints a fresh link rather
+        // than persisting the original link in the request ledger.
+        self.owner_link(account, snapshot).await
     }
     pub async fn unpublish(
         &self,
@@ -616,12 +776,16 @@ impl PublishService {
         snapshot: &str,
     ) -> Result<PublishedAppSummary, String> {
         let _guard = self.gate.lock().await;
+        self.reconcile_visibility().await?;
         let s = self
             .index
             .list(account)?
             .into_iter()
             .find(|s| s.snapshot_id.as_str() == snapshot)
             .ok_or("not_found")?;
+        if !self.matches_transport(&s)? {
+            return Err("publish_unavailable".into());
+        }
         self.revoke_locked(s).await
     }
     pub async fn owner_link(
@@ -630,6 +794,7 @@ impl PublishService {
         snapshot: &str,
     ) -> Result<PublishedAppOpenResult, String> {
         let _guard = self.gate.lock().await;
+        self.reconcile_visibility().await?;
         let s = self
             .index
             .list(account)?
@@ -638,39 +803,10 @@ impl PublishService {
                 s.snapshot_id.as_str() == snapshot && s.state == PublishedSnapshotState::Active
             })
             .ok_or("not_found")?;
-        self.transport.owner_link(s.snapshot_id.as_str()).await
-    }
-    pub async fn visibility(
-        &self,
-        account: &str,
-        snapshot: &str,
-        visibility: ArtifactPublishVisibility,
-        passcode: Option<String>,
-    ) -> Result<PublishedAppSummary, String> {
-        check_passcode(visibility, passcode.as_deref())?;
-        let _guard = self.gate.lock().await;
-        let mut s = self
-            .index
-            .list(account)?
-            .into_iter()
-            .find(|s| {
-                s.snapshot_id.as_str() == snapshot && s.state == PublishedSnapshotState::Active
-            })
-            .ok_or("not_found")?;
-        if s.visibility != visibility || visibility == ArtifactPublishVisibility::PasscodeProtected
-        {
-            self.transport
-                .set_visibility(snapshot, visibility, passcode)
-                .await?;
-            s.visibility = visibility;
-            s.url = if visibility == ArtifactPublishVisibility::PrivateOwnerOnly {
-                None
-            } else {
-                Some(format!("{}/a/{}", self.destination, s.snapshot_id.as_str()))
-            };
-            self.index.update_active(&s)?;
+        if !self.matches_transport(&s)? {
+            return Err("publish_unavailable".into());
         }
-        Ok(s)
+        self.transport.owner_link(s.snapshot_id.as_str()).await
     }
 }
 fn check_passcode(

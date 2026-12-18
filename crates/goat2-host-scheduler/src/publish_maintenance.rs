@@ -11,7 +11,7 @@ impl Drop for InstalledServiceGuard {
     }
 }
 use goat2_host_assets::artifact_snapshot::publish::{
-    index::PublishIndex, registry, service::PublishService,
+    index::PublishIndex, registry, service::PublishService, transport::PublishTransport,
 };
 use goat2_host_core::core::Host;
 use std::{
@@ -23,24 +23,51 @@ pub fn start(host: &Host) {
     if host.is_shutting_down() {
         return;
     }
-    let Some(store) = host.artifact_store().cloned() else {
-        return;
-    };
+    let store = host.artifact_store().cloned();
     let host = host.clone();
     let tracked_host = host.clone();
     let handle = tokio::spawn(async move {
         let data_dir = &host.options().data_dir;
-        let index = match PublishIndex::open(data_dir) {
-            Ok(index) => index,
-            Err(_) => {
-                tracing::warn!("publish index unavailable");
-                return;
+        let transport = NetGuardPublishTransport::from_env();
+        let _approval_token = transport
+            .token()
+            .and_then(|token| host.approval_values().register(token));
+        let Some(store) = store else {
+            while !host.is_shutting_down() {
+                tokio::time::sleep(Duration::from_secs(600)).await;
+            }
+            return;
+        };
+        let index = loop {
+            match PublishIndex::open(data_dir) {
+                Ok(index) => break index,
+                Err(_) => {
+                    tracing::warn!("publish index unavailable");
+                    tokio::time::sleep(Duration::from_secs(600)).await;
+                    if host.is_shutting_down() {
+                        return;
+                    }
+                }
             }
         };
-        let transport = NetGuardPublishTransport::from_env();
         let configured = transport.configured();
         let destination = transport.destination();
-        let account_id = transport.account_id().unwrap_or_default();
+        let account_id = if configured {
+            loop {
+                match transport.account_id().await {
+                    Ok(account) => break account,
+                    Err(_) => {
+                        tracing::warn!("publish account unavailable");
+                        tokio::time::sleep(Duration::from_secs(600)).await;
+                        if host.is_shutting_down() {
+                            return;
+                        }
+                    }
+                }
+            }
+        } else {
+            String::new()
+        };
         let service = Arc::new(
             PublishService::new(
                 Arc::new(index),

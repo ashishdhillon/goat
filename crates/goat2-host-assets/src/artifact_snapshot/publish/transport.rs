@@ -24,6 +24,7 @@ pub struct UploadReceipt {
 }
 #[async_trait]
 pub trait PublishTransport: Send + Sync {
+    async fn account_id(&self) -> Result<String, String>;
     async fn put(&self, request: UploadRequest) -> Result<UploadReceipt, String>;
     async fn delete(&self, snapshot_id: &str) -> Result<(), String>;
     async fn fence_revoked(&self, snapshot_id: &str) -> Result<(), String>;
@@ -53,7 +54,11 @@ pub mod fake {
     }
     impl FakeTransport {
         async fn check(&self, operation: &str) -> Result<(), String> {
-            if self.fail.lock().await.as_deref() == Some(operation) {
+            let fail = self.fail.lock().await;
+            if fail.as_deref() == Some(operation)
+                || (fail.as_deref() == Some("put_and_fence")
+                    && matches!(operation, "put" | "fence"))
+            {
                 Err("transport_failure".into())
             } else {
                 Ok(())
@@ -62,6 +67,9 @@ pub mod fake {
     }
     #[async_trait]
     impl PublishTransport for FakeTransport {
+        async fn account_id(&self) -> Result<String, String> {
+            Ok("account".into())
+        }
         async fn put(&self, mut request: UploadRequest) -> Result<UploadReceipt, String> {
             self.check("put").await?;
             if self.pause_put.load(std::sync::atomic::Ordering::Acquire) {
