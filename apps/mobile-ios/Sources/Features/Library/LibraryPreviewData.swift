@@ -76,7 +76,7 @@ public final class PreviewLibraryClient: GoatLibraryClientProtocol, GoatArtifact
         ]
         texts = [
             report.artifactId: "# Pen relay latency report\n\nReconnects got faster after the native cutover.\n\n- Direct LAN p50: 4 ms\n- Tailscale p95: 14 ms\n- Relay fallback p95: 29 ms\n",
-            chart.artifactId: "{\"type\":\"bar\",\"title\":\"Daily token burn (M)\",\"series\":[{\"label\":\"Mon\",\"value\":4.2},{\"label\":\"Tue\",\"value\":6.8},{\"label\":\"Wed\",\"value\":5.4},{\"label\":\"Thu\",\"value\":7.1}]}",
+            chart.artifactId: "{\"type\":\"bar\",\"title\":\"Daily token burn\",\"labels\":[\"Mon\",\"Tue\",\"Wed\",\"Thu\"],\"values\":[4.2,6.8,5.4,7.1],\"unit\":\"M\"}",
             page.artifactId: "<!doctype html><html><body><h1>iOS beta</h1><p>All checks green.</p></body></html>",
             code.artifactId: "import Foundation\n\npublic func penRetryDelayMillis(attempt: Int) -> Int {\n    let clamped = max(0, min(attempt, 10))\n    return min(30_000, 250 * (1 << clamped))\n}\n",
         ]

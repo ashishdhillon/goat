@@ -146,11 +146,13 @@ struct ArtifactViewerSheet: View {
             .toolbar {
                 // RN `Sheet` header: title plus an xmark labelled "Close {title}" (components/ui/Sheet.tsx:51-62).
                 ToolbarItem(placement: .cancellationAction) {
-                    Button { close() } label: { Image(systemName: "xmark") }
+                    Button { close() } label: { Image(systemName: "xmark").foregroundStyle(palette.icon.color) }
                         .accessibilityLabel("Close \(sheetTitle)")
                 }
             }
         }
+        // Monochrome rows like RN's `text-foreground` actions; destructive Delete keeps its role color.
+        .tint(palette.foreground.color)
         .presentationDetents([.fraction(0.5), .fraction(0.9)])
         .onDisappear {
             model.renameOpen = false
