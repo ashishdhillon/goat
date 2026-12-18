@@ -137,6 +137,20 @@ async fn review_binds_redacted_body_title_and_metadata_to_the_challenge() {
     );
     assert_eq!(review.findings.len(), 3);
     assert!(review.secret_findings_present);
+    let published = service
+        .publish(
+            "reviewed",
+            "session",
+            &review.approval_id,
+            &review.challenge_sha256,
+            None,
+            true,
+            false,
+            1,
+        )
+        .await
+        .unwrap();
+    assert_eq!(published.snapshot_id, output.snapshot_id);
     assert!(
         service
             .review(
@@ -172,6 +186,10 @@ async fn recover_fences_delayed_upload_and_releases_once() {
         .challenges
         .issue(challenge, &ArtifactCapabilities::default(), 0)
         .unwrap();
+    service
+        .challenges
+        .attach_payload(&challenge.approval_id, manifest.clone(), "body".into())
+        .unwrap();
     transport.pause_put.store(true, Ordering::Release);
     let task = {
         let s = service.clone();
@@ -181,8 +199,6 @@ async fn recover_fences_delayed_upload_and_releases_once() {
                 "session",
                 &challenge.approval_id,
                 &challenge.challenge_sha256,
-                manifest,
-                "body".into(),
                 None,
                 false,
                 false,
@@ -302,19 +318,20 @@ async fn concurrent_identical_publishes_share_one_request() {
         .challenges
         .issue(challenge, &ArtifactCapabilities::default(), 0)
         .unwrap();
+    service
+        .challenges
+        .attach_payload(&challenge.approval_id, manifest.clone(), "body".into())
+        .unwrap();
     transport.pause_put.store(true, Ordering::Release);
-    let launch = || {
+    let launch = |session: &'static str| {
         let s = service.clone();
-        let m = manifest.clone();
         let c = challenge.clone();
         tokio::spawn(async move {
             s.publish(
                 "same",
-                "session",
+                session,
                 &c.approval_id,
                 &c.challenge_sha256,
-                m,
-                "body".into(),
                 None,
                 false,
                 false,
@@ -323,9 +340,9 @@ async fn concurrent_identical_publishes_share_one_request() {
             .await
         })
     };
-    let first = launch();
+    let first = launch("session");
     transport.put_started.notified().await;
-    let second = launch();
+    let second = launch("reconnected");
     transport.resume_put.notify_one();
     assert_eq!(
         first.await.unwrap().unwrap(),
@@ -352,26 +369,41 @@ async fn replay_and_expiry_release_quota() {
         .challenges
         .issue(challenge, &ArtifactCapabilities::default(), 0)
         .unwrap();
-    let publish = |body: &str| {
+    service
+        .challenges
+        .attach_payload(&challenge.approval_id, manifest.clone(), "body".into())
+        .unwrap();
+    let publish = |redacted: bool| {
         service.publish(
             "one",
             "session",
             &challenge.approval_id,
             &challenge.challenge_sha256,
-            manifest.clone(),
-            body.to_owned(),
             None,
-            false,
+            redacted,
             false,
             1,
         )
     };
-    let first = publish("body").await.unwrap();
-    assert_eq!(first, publish("body").await.unwrap());
+    let first = publish(false).await.unwrap();
+    assert_eq!(first, publish(false).await.unwrap());
     assert_eq!(
-        publish("different").await.unwrap_err(),
-        "idempotency_key_reused"
+        first,
+        service
+            .publish(
+                "one",
+                "reconnected",
+                &challenge.approval_id,
+                &challenge.challenge_sha256,
+                None,
+                false,
+                false,
+                1,
+            )
+            .await
+            .unwrap()
     );
+    assert_eq!(publish(true).await.unwrap_err(), "idempotency_key_reused");
     assert_eq!(service.list("account").unwrap().quota.apps, 1);
     let snapshot = first.snapshot_id.as_str();
     let changed = service
@@ -449,4 +481,61 @@ fn passcode_is_required_only_for_passcode_visibility() {
         .is_ok()
     );
     assert!(check_passcode(ArtifactPublishVisibility::AnyoneWithLink, Some("12345678")).is_err());
+}
+
+#[tokio::test]
+async fn first_execution_requires_the_original_live_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let transport = Arc::new(FakeTransport::default());
+    let service = PublishService::new(
+        Arc::new(PublishIndex::open(dir.path()).unwrap()),
+        Arc::new(Holds::default()),
+        transport.clone(),
+        true,
+        "https://example.invalid".into(),
+    );
+    service.recover().await.unwrap();
+    let (manifest, challenge) = fixture();
+    let challenge = service
+        .challenges
+        .issue(challenge, &ArtifactCapabilities::default(), 0)
+        .unwrap();
+    service
+        .challenges
+        .attach_payload(&challenge.approval_id, manifest, "body".into())
+        .unwrap();
+    assert_eq!(
+        service
+            .publish(
+                "wrong",
+                "other",
+                &challenge.approval_id,
+                &challenge.challenge_sha256,
+                None,
+                false,
+                false,
+                1
+            )
+            .await
+            .unwrap_err(),
+        "challenge_mismatch"
+    );
+    service.challenges.drop_session("session");
+    assert_eq!(
+        service
+            .publish(
+                "closed",
+                "session",
+                &challenge.approval_id,
+                &challenge.challenge_sha256,
+                None,
+                false,
+                false,
+                1
+            )
+            .await
+            .unwrap_err(),
+        "challenge_expired"
+    );
+    assert!(transport.objects.lock().await.is_empty());
 }

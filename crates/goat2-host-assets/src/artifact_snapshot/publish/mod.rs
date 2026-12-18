@@ -183,7 +183,7 @@ mod challenge_tests {
         assert_eq!(
             book.redeem(&c.approval_id, "other", &c.challenge_sha256, 1, true, true)
                 .unwrap_err(),
-            "invalid_approval"
+            "challenge_mismatch"
         );
         assert_eq!(
             book.redeem(

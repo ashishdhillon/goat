@@ -1,6 +1,6 @@
 //! Short-lived approvals bound to the exact publication and its owner session.
 use super::super::random_hex_128;
-use super::manifest::canonical_sha256;
+use super::manifest::{ExternalPublishedManifest, canonical_sha256};
 use goat2_contracts::{
     ArtifactCapabilities, ArtifactPublishReviewChallenge, PUBLISH_CHALLENGE_TTL_MS,
     PUBLISH_MAX_SNAPSHOT_BYTES, PublishFindingKind,
@@ -9,9 +9,12 @@ use std::{collections::HashMap, sync::Mutex};
 
 const MAX_TTL_MS: u64 = 90 * 24 * 60 * 60 * 1000;
 
+type ReviewPayload = (ExternalPublishedManifest, String);
+type Entry = (ArtifactPublishReviewChallenge, u64, Option<ReviewPayload>);
+
 #[derive(Default)]
 pub struct ChallengeBook {
-    entries: Mutex<HashMap<String, (ArtifactPublishReviewChallenge, u64)>>,
+    entries: Mutex<HashMap<String, Entry>>,
 }
 
 impl ChallengeBook {
@@ -48,9 +51,34 @@ impl ChallengeBook {
                 (
                     challenge.clone(),
                     now.saturating_add(PUBLISH_CHALLENGE_TTL_MS),
+                    None,
                 ),
             );
         Ok(challenge)
+    }
+
+    pub(crate) fn attach_payload(
+        &self,
+        approval_id: &str,
+        manifest: ExternalPublishedManifest,
+        body: String,
+    ) -> Result<(), &'static str> {
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = entries.get_mut(approval_id).ok_or("invalid_approval")?;
+        entry.2 = Some((manifest, body));
+        Ok(())
+    }
+
+    pub(crate) fn payload(
+        &self,
+        approval_id: &str,
+    ) -> Result<(ExternalPublishedManifest, String), &'static str> {
+        self.entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(approval_id)
+            .and_then(|entry| entry.2.clone())
+            .ok_or("challenge_expired")
     }
 
     /// Redeem once, only for the session that reviewed it.
@@ -64,12 +92,12 @@ impl ChallengeBook {
         approve_local_paths: bool,
     ) -> Result<ArtifactPublishReviewChallenge, &'static str> {
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        let (challenge, expires) = entries.get(approval_id).ok_or("invalid_approval")?;
-        if challenge.owner_session_id != owner_session_id
-            || challenge.challenge_sha256 != hash
-            || now >= *expires
-        {
-            return Err("invalid_approval");
+        let (challenge, expires, _) = entries.get(approval_id).ok_or("challenge_expired")?;
+        if now >= *expires {
+            return Err("challenge_expired");
+        }
+        if challenge.owner_session_id != owner_session_id || challenge.challenge_sha256 != hash {
+            return Err("challenge_mismatch");
         }
         if challenge
             .findings
@@ -96,6 +124,6 @@ impl ChallengeBook {
         self.entries
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .retain(|_, (c, _)| c.owner_session_id != owner_session_id);
+            .retain(|_, (c, _, _)| c.owner_session_id != owner_session_id);
     }
 }

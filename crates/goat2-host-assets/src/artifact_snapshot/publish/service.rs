@@ -221,6 +221,13 @@ impl PublishService {
             .challenges
             .issue(challenge, &artifact.capabilities, now)
             .map_err(str::to_owned)?;
+        self.challenges
+            .attach_payload(
+                &challenge.approval_id,
+                manifest.clone(),
+                scanned.body.clone(),
+            )
+            .map_err(str::to_owned)?;
         Ok((challenge, manifest, scanned.body))
     }
     #[allow(clippy::too_many_arguments)]
@@ -230,8 +237,6 @@ impl PublishService {
         session: &str,
         approval: &str,
         challenge_hash: &str,
-        manifest: ExternalPublishedManifest,
-        body: String,
         passcode: Option<String>,
         publish_redacted_copy: bool,
         approve_local_paths: bool,
@@ -243,7 +248,7 @@ impl PublishService {
         if request_id.is_empty() {
             return Err("invalid_request".into());
         }
-        let args = canonical_sha256(&serde_json::json!({"session":session,"approval":approval,"challenge":challenge_hash,"manifest":manifest,"bodySha256":sha256_hex(body.as_bytes()),"passcodeSha256":passcode.as_ref().map(|s| sha256_hex(s.as_bytes())),"redacted":publish_redacted_copy,"paths":approve_local_paths})).map_err(|_| "invalid_request")?;
+        let args = canonical_sha256(&serde_json::json!({"approval":approval,"challenge":challenge_hash,"passcodeSha256":passcode.as_ref().map(|s| sha256_hex(s.as_bytes())),"redacted":publish_redacted_copy,"paths":approve_local_paths})).map_err(|_| "invalid_request")?;
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
             let notified = self.changed.notified();
@@ -262,20 +267,31 @@ impl PublishService {
                     }
                 }
                 RequestState::New => {
-                    let result = self
-                        .publish_started(
-                            guard,
-                            session,
-                            approval,
-                            challenge_hash,
-                            manifest,
-                            body,
-                            passcode,
-                            publish_redacted_copy,
-                            approve_local_paths,
-                            now,
-                        )
-                        .await;
+                    let prior = self.index.by_approval(approval, session);
+                    let result = match prior {
+                        Ok(Some(existing)) => Ok(existing),
+                        Err(err) => Err(err),
+                        Ok(None) => {
+                            match self.challenges.payload(approval).map_err(str::to_owned) {
+                                Ok((manifest, body)) => {
+                                    self.publish_started(
+                                        guard,
+                                        session,
+                                        approval,
+                                        challenge_hash,
+                                        manifest,
+                                        body,
+                                        passcode,
+                                        publish_redacted_copy,
+                                        approve_local_paths,
+                                        now,
+                                    )
+                                    .await
+                                }
+                                Err(err) => Err(err),
+                            }
+                        }
+                    };
                     let encoded = serde_json::to_string(&result).map_err(|_| "publish_index_io")?;
                     self.index.finish_request(request_id, &encoded)?;
                     self.changed.notify_waiters();

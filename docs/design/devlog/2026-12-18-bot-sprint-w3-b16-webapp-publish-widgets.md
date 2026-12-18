@@ -1,0 +1,111 @@
+# Bot sprint W3-B16: one-click WebApp publish (B-16a) and 0-LLM home screen widgets (B-16b)
+
+## Goal
+
+- B-16a: a person publishes one reviewed, immutable, redacted snapshot of an artifact version to a separate sandbox domain
+  with one click and an owner review, sees it in a Library "Apps" tab, copies its link, changes visibility or revokes it.
+  Agents can only read publish status.
+- B-16b: phones show a `BotDashboard` home screen widget (iOS and Android) fed by a host collector that never calls a
+  model, with strict deep links and lock-screen privacy.
+
+## Baseline & audit evidence
+
+- Baseline `origin/goat2` 5ff904673e (2026-12-18).
+- Existing foundation (read): `crates/goat2-host-assets/src/artifact_snapshot/` (scan, published store, revocation,
+  publish switch with no network client), `docs/design/artifacts-publish.md` ("design, not built"), artifact store
+  `hold_count` column without a setter.
+- Plan audit: three Terra (high) rounds on the lane plan. Round 1 found 7 P1 (crash ordering of hold vs intent, trusted
+  person principal, mobile data path, widget broadcast, contract `f32`/`Eq`, passcode and provisioning, ratchet headroom).
+  Rounds 2-3 narrowed them; the last two (service-level idempotency, ticket principal) were folded into the plan.
+
+## Decisions
+
+1. **Person-only frames are served in `goat2-host-ws`**, on the local UI connection path, before the core command
+   branch. Reason: host-core had about 54 production lines of ratchet headroom and `Inner` was at 50/50 fields. The
+   connection carries an explicit principal from the upgrade: the UI token, or a consumed WS ticket whose principal is
+   exactly `ui`/`ws`. Phones, other tickets, relay-attached connections, peers, runs, webhooks and Bot API callers are
+   refused (`person_only`); core routing refuses the same commands independently.
+2. **Uploader and maintenance live in `goat2-host-scheduler`** (layer 6, may use the layer 5 network guard), started from
+   the existing `SchedulerPort::start_background`, so the host facade gains no lines. The spec named host-core for the
+   uploader; it moved for the ratchet. `goat2-host-assets` keeps only the pure `PublishTransport` trait.
+3. **Crash safety**: intent row (Pending) first, then the version hold, then upload, then Active. A release is a permanent
+   tombstone for its hold key. Recovery fences unfinished uploads at the Worker before releasing. Registry admission only
+   after recovery.
+4. **Publishing is off unless configured**: `GOAT2_ARTIFACTS_PUBLISH_ENDPOINT` (https Worker URL) and
+   `GOAT2_ARTIFACTS_PUBLISH_TOKEN`. Off shows a disabled Publish control with the reason. Deploying the Worker and minting
+   a token are owner operations (`workers/published-apps/README.md`); this lane deployed nothing.
+5. **Mobile reads widgets by `list_home_widgets`** on foreground and every 15 min while active (home screen widgets update
+   from the app process); the live push consumer is the desktop Settings card. All mobile code stays in
+   `apps/mobile/src/widgets/` and `app.config.ts`; the client method lives in `packages/client-runtime`.
+6. Widget specs: built-in `host-overview` (host metrics) always, `bot-<botId>` derived per bot with routines (last routine
+   output, redacted, bounded), custom specs and the opt-in "Local check script (no GOAT model call)" from Settings > Devices.
+
+## Commits (branch of this lane)
+
+- c8cdc5d855 published-apps sandbox Worker (`workers/published-apps`)
+- adedee3e74 contracts: publish and home widget types and frames, phone policy, core `person_only` refusal
+- 3d1024a61c web: Publish button, owner review dialog, Apps tab, home widgets settings card, 9 locales
+- ce3efb965f mobile: BotDashboard widget, strict deep links, lock-screen privacy, invalidation
+- 1bfc96cd0d publish core: V5 hold journal, review challenge, quota, index, transport trait, recovery
+- 3a39c62798 web: readable sizes in the dialog and Apps tab
+
+## Verification (observed, per slice; final-head gates are recorded below when they run)
+
+- Worker: `pnpm --filter @goat2/published-apps-worker test` 36 passed; typecheck passed.
+- Contracts: `cargo test -p goat2-contracts` 917 passed (after the V5 bump); roundtrip 52/52.
+- Store: `cargo test -p goat2-host-store artifacts` 85 passed, 1 ignored. Assets: `cargo test -p goat2-host-assets`
+  326 passed, 1 ignored. Clippy clean on contracts, store, assets.
+- Web: 57 unit tests (12 files) and 1 browser test passed; `pnpm --filter @goat2/web typecheck`, `pnpm check:i18n`,
+  `check-web-flat` passed.
+- Mobile: widgets 82 tests; colorClassCoverage, nativeHeaderTopInset, mobileNativeBoundaryContracts, startupModuleGraph
+  159 tests; `pnpm --filter @goat/mobile typecheck` passed; `pnpm check:frontend` ok after passing appearance values
+  down from the existing coordinator.
+
+## Open
+
+- KV and R2 are not transactional: the Worker's single-use owner link and per-account counters can race under
+  simultaneous requests. A coordination primitive would close it.
+- The durable request-replay table keeps the short-lived owner-link URL for replay; reviewed at the final gate.
+- In the browser test harness the shared ghost buttons render without the app's utility styles (dark Apps tab
+  screenshot); the dialog and layout are covered.
+
+NOT RUN: Release Hermes iOS Simulator boot and screenshot (no Xcode on the build machine: NEEDS_LOCAL_SIMULATOR_PROOF).
+NOT RUN: live Worker deployment and an end-to-end upload against Cloudflare.
+
+
+## Host wiring (2026-12-19)
+
+Base: `1f8c83a49146efdc3774ee3061a1cfa5b91ab008` (shared worktree also has other builders' uncommitted changes).
+
+Scope: WS person principal and widget commands/feed, artifact share projection, and read-only MCP publish status. Shared scheduler and widget-store work belongs to T3b.
+
+The ticket principal is carried through the WS connection; widget writes require a local UI principal without a tab relay. Phone widget reads use the existing live scope check and feed deliveries recheck it. A lagged feed asks the client to re-list. Artifact list and detail project the active publish state from the registry. MCP exposes only status, with no publication write path.
+
+The publish-frame adapter and published-app change fanout are outstanding. The service's publish replay currently hashes the connection session and needs manifest/body from that connection, so the specified replay across reconnects needs an additional service boundary; the coordinator was notified.
+
+Initial `pnpm check:ratchets` failed on the existing HomeWidgetSnapshotUpdated and PublishedAppsChanged seams; after widget wiring the seam audit reports only PublishedAppsChanged. The host-core source measure is 91,481 / 91,495. `python3 scripts/check-layers.py --manifests` passed with 74 crates and zero violations. `cargo test -p goat2-host-ws ws::widgets::tests` passed 2 tests. `cargo clippy -p goat2-host-ws -p goat2-host-core -p goat2-host-mcp -p goat2-host-mcp-dispatch -p goat2-host-mcp-catalog -p goat2-host-ports --all-targets -- -D warnings` passed; a WS harness test was added after Clippy started. `cargo fmt -p goat2-host-ws -p goat2-host-core -p goat2-host-mcp -p goat2-host-mcp-dispatch -p goat2-host-mcp-catalog -p goat2-host-ports -- --check` passed.
+
+After the final WS test addition, the same Clippy command passed again.
+
+`cargo test -p goat2-host-mcp -p goat2-host-mcp-dispatch -p goat2-host-mcp-catalog`: MCP 325 passed; catalog 36 passed; dispatch 625 passed, 1 ignored, 1 failed (`mcp::thread_groups::tests::force_stop_answers_when_the_engine_never_stops`, expected stopped, got pending at `crates/goat2-host-mcp-dispatch/src/mcp/thread_groups_tests.rs:193`). `cargo test -p goat2-host-mcp-dispatch force_stop_answers_when_the_engine_never_stops` reproduced the same failure (0 passed, 1 failed).
+
+`cargo test -p goat2-host-core artifact`: 12 passed, 0 failed; no test in this filter proves the new share projection after publication.
+
+`cargo test -p goat2-host-ws`: 522 unit tests passed, 1 ignored; integration tests 5 + 4 + 6 passed, 0 failed. The real WS missing-store test and the widget feed tests passed.
+
+The red-first WS test compile was queued on the shared Cargo lock and did not complete before implementation; no pre-fix failure was observed. Catalog code generation also changed the three generated engine allowlists, and the MCP argument router required a small `goat2-host-ports` boundary edit.
+
+NOT RUN: publish WS end-to-end tests, publish challenge/reconnect/idempotency tests, peer refusal tests, and artifact share host-handler test.
+
+
+### T4b continuation (2026-12-19)
+
+Base: `ecaaf9cd2f`. Publish review now retains the reviewed manifest and redacted body in the challenge book; request replay hashes the frame inputs, including only a passcode digest, and excludes the session. A completed or in-flight request can replay across sessions; a new request still needs the reviewing session. Tests exercise concurrent replay, completed replay, mismatch, session removal and the review-to-publish path. A red-first run was started before implementation, but source changed while it compiled, so it did not establish a pre-fix failure.
+
+Open integration gap: the installed service exposes its destination but does not expose an account ID. The transport has the token, and the Worker resolves the account ID internally from that token; there is no host identity endpoint. The WS adapter needs an authoritative account ID source before it can use the service as requested. The adapter, connection challenge cleanup, publish event fanout, and real-frame tests remain unimplemented.
+
+`python3 scripts/check-layers.py --manifests`: passed, 74 crates, 0 violations. `node scripts/audit-unwired-seams.ts --verbose`: failed, one added unwired seam (`PublishedAppsChanged`, 1 / 0). `pnpm check:ratchets`: failed at the same seam before reporting the requested ratchet measures.
+
+NOT RUN: publish WS frame/authorization/fanout tests; host-handler share-after-publish test; full integration and final-head proof. Do not treat the assets slice as completed host wiring.
+
+Final assets checks: `cargo test -p goat2-host-assets publish` passed 25, failed 0; `cargo clippy -p goat2-host-assets --all-targets -- -D warnings` passed; `cargo fmt -p goat2-host-assets -- --check` passed. `cargo test -p goat2-host-ws` passed 522 unit tests (1 ignored) and 15 integration tests (0 failed); its build began before the last assets source changes, so it is not final-source proof. `git diff --check` passed.
