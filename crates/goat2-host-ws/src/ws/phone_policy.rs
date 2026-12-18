@@ -400,8 +400,11 @@ pub fn phone_frame_policy(frame: &ClientFrame) -> PhoneFramePolicy {
             gate_script,
             gate_timeout_ms,
         } => {
+            // A binding change moves a routine's runs (and a gate's shell) to another thread's folder
+            // and runtime mode, which may be a gated or team routine's: bind and unbind stay local-UI.
             if gate_script.is_some()
                 || gate_timeout_ms.is_some()
+                || bound_thread_id.is_some()
                 || prompt.as_deref().is_some_and(is_local_ui_only_prompt)
             {
                 PhoneFramePolicy::LocalUiOnly

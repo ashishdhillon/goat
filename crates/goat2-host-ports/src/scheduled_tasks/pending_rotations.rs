@@ -89,6 +89,9 @@ pub enum RotateError {
     Schedule(ScheduleError),
     /// The journal could not be read or written; nothing was rotated.
     Journal,
+    /// This clientRequestId already rotated another routine (its receipt never landed): a reused
+    /// request id with other arguments, refused like any idempotency conflict; nothing was rotated.
+    ConflictingRequest,
 }
 
 impl From<ScheduleError> for RotateError {
@@ -175,6 +178,12 @@ pub fn rotate_webhook_token(
     }
     let path = journal_path(data_dir);
     let mut entries = load(&path).map_err(|_| RotateError::Journal)?;
+    if entries
+        .iter()
+        .any(|e| e.client_request_id == client_request_id && e.task_id != task_id)
+    {
+        return Err(RotateError::ConflictingRequest);
+    }
     if let Some(entry) = entries
         .iter()
         .find(|e| e.client_request_id == client_request_id)
@@ -271,6 +280,10 @@ pub fn rotate_command(
             RotateError::Journal => command_error(
                 Reason::NotAvailable,
                 "the webhook rotation journal is unavailable; nothing was rotated",
+            ),
+            RotateError::ConflictingRequest => command_error(
+                Reason::IdempotencyConflict,
+                "clientRequestId was already used with different arguments",
             ),
         })?;
     Ok(goat2_contracts::CommandValue {

@@ -1377,7 +1377,7 @@ async fn paired_owner_phone_manages_scheduled_tasks_but_never_gate_scripts_or_we
     assert_eq!(current.title, "Edited from phone");
     assert!(current.enabled);
 
-    // 4. Present-nullable boundThreadId: null (unbind) is an edit too, and allowed.
+    // 4. Unbinding (present-nullable boundThreadId: null) moves where runs and gates execute: local-UI only.
     let res = phone_cmd!(
         ws,
         "req-sched-unbind",
@@ -1389,7 +1389,8 @@ async fn paired_owner_phone_manages_scheduled_tasks_but_never_gate_scripts_or_we
             "boundThreadId": null
         })
     );
-    assert_eq!(res["ok"], true, "{res}");
+    assert_eq!(res["ok"], false, "{res}");
+    assert_eq!(res["error"]["code"], "permission_denied");
 
     // 4b. A gate script is a shell command this machine runs: setting or clearing it stays local-UI only.
     for (req, gate) in [

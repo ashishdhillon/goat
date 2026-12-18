@@ -185,6 +185,10 @@ export function validateGenUiRelativePath(raw: unknown): string {
   ) {
     fail("unsafe_path", "relativePath must be workspace-relative");
   }
+  // "~" and "~user" expand to a home folder in file viewers: never workspace-relative.
+  if (normalized.startsWith("~")) {
+    fail("unsafe_path", "relativePath cannot start with ~");
+  }
   if (normalized.length >= 2 && /^[A-Za-z]:/.test(normalized)) {
     fail("unsafe_path", "relativePath cannot specify a drive letter");
   }

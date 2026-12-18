@@ -223,6 +223,13 @@ describe("GenUI Interactive Card Protocol (@goat2/client)", () => {
     );
     expect(absPath.ok).toBe(false);
 
+    for (const relativePath of ["~/Documents/example.txt", "~", "~other/notes.md"]) {
+      const home = parseGenUiCard(
+        JSON.stringify({ ...base, intents: { ...base.intents, open: { kind: "open_file", relativePath } } }),
+      );
+      expect(home.ok, relativePath).toBe(false);
+    }
+
     const proto = parseGenUiCard('{"version":1,"cardId":"c1","initialState":{"__proto__":true},"root":{"type":"divider","id":"d1"}}');
     expect(proto.ok).toBe(false);
   });

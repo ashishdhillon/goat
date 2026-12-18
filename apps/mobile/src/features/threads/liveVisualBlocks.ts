@@ -61,9 +61,13 @@ function utf8Bytes(text: string): number {
  * The budget left after `markdown`'s cards. A message split into pieces (artifact templates,
  * details folds, streaming chunks) hands each later piece only what the earlier ones left.
  */
-export function genUiBudgetAfter(markdown: string, budget: GenUiBudget): GenUiBudget {
+export function genUiBudgetAfter(
+  markdown: string,
+  budget: GenUiBudget,
+  streaming = false,
+): GenUiBudget {
   let { cards, bytes } = budget;
-  for (const segment of splitLiveVisualBlocks(markdown, false, budget)) {
+  for (const segment of splitLiveVisualBlocks(markdown, streaming, budget)) {
     if (segment.kind !== "genui") continue;
     cards -= 1;
     bytes -= utf8Bytes(segment.code);

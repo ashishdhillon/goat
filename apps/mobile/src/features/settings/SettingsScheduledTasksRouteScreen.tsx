@@ -679,6 +679,8 @@ export function TaskForm({
     }
     const input: ScheduledTaskUpsertInput = {
       ...(draft.task ? { id: draft.task.id, requireExisting: true } : {}),
+      // A GOAT 2 host's edit sends only what changed since the editor opened the task.
+      ...(draft.task && goat2Phone ? { baselineTask: draft.task } : {}),
       title: draft.title.trim(),
       prompt: draft.prompt.trim(),
       projectId: context.projectId,

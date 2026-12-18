@@ -432,7 +432,6 @@ fn routine_writes_need_an_owner_phone_with_operate_and_settings_write() {
     let writes = [
         create(None, None),
         update(Some("t".into()), None, None, None),
-        update(None, None, Some(None), None),
         ClientFrame::DeleteScheduledTask {
             req_id: "r".into(),
             client_request_id: "c".into(),
@@ -480,6 +479,7 @@ fn routine_writes_need_an_owner_phone_with_operate_and_settings_write() {
         update(None, None, None, Some(Some("echo hi".into()))),
         update(None, None, None, Some(None)),
         update(None, Some(true), None, Some(None)),
+        update(None, None, Some(None), None),
     ] {
         assert_eq!(
             phone_frame_policy(&frame),
@@ -595,4 +595,33 @@ fn phone_routine_writes_never_carry_team_routines_and_rotation_replies_are_redac
         .task;
     assert_eq!(rotated.prompt, placeholder);
     assert_eq!(rotated.gate_timeout_ms, None);
+}
+
+/// Review r2 P1-1: binding or unbinding an existing routine's thread from a phone stays local-UI.
+#[test]
+fn phone_routine_binding_changes_stay_local_ui() {
+    use goat2_contracts::PhoneTrustLevel::Owner;
+    let both = ["orchestration:operate", "settings:write"];
+    for bound in [Some(Some("thr_other".to_owned())), Some(None)] {
+        let frame = ClientFrame::UpdateScheduledTask {
+            req_id: "r".into(),
+            client_request_id: "c".into(),
+            scheduled_task_id: "sched_gated".into(),
+            title: None,
+            prompt: None,
+            schedule: None,
+            notification_policy: None,
+            enabled: None,
+            bound_thread_id: bound.clone(),
+            fresh_session: None,
+            gate_script: None,
+            gate_timeout_ms: None,
+        };
+        assert_eq!(
+            phone_frame_policy(&frame),
+            PhoneFramePolicy::LocalUiOnly,
+            "{bound:?}"
+        );
+        assert!(!phone_frame_allowed_for_grant(&frame, Owner, &both));
+    }
 }

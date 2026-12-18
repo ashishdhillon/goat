@@ -318,6 +318,11 @@ export type ScheduledTaskListResult = typeof ScheduledTaskListResult.Type;
 
 const ScheduledTaskUpsertInputFields = Schema.Struct({
   routineMode: Schema.optional(RoutineMode),
+  /**
+   * The task as the editor loaded it. A GOAT 2 host's edit sends only the fields the person changed
+   * against it, so a stale editor never restores an older prompt or re-enables a paused task.
+   */
+  baselineTask: Schema.optional(ScheduledTask),
   id: Schema.optional(ScheduledTaskId),
   requireExisting: Schema.optional(Schema.Boolean).annotate({
     description:

@@ -6,14 +6,10 @@ import {
   type CodexArtifactTemplate,
 } from "@goat2/client/codex-artifact-templates";
 import { textDirection } from "@goat2/client/text-direction";
-import {
-  renderCodexInlineDirectivesAsMarkdown,
-  splitCodexArtifactTemplateMarkdown,
-} from "@goat2/shared/codexMarkdownDirectives";
+import { renderCodexInlineDirectivesAsMarkdown } from "@goat2/shared/codexMarkdownDirectives";
 import { Button } from "../../components/ui/Button";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { splitMarkdownDetails } from "../../lib/markdownDetails";
 import { markdownWithAssistantInsights } from "../../lib/markdownAssistantInsights";
 import { markdownReferenceDefinitions, withReferenceDefinitions } from "../../lib/markdownDocument";
 import {
@@ -25,10 +21,10 @@ import {
   type NativeMarkdownTextStyle,
   type SelectableMarkdownSkill,
 } from "../../native/SelectableMarkdownText";
+import { splitAssistantMarkdownBlocks } from "./assistantMarkdownGenUi";
 import {
   fencedCodeBlock,
   GENUI_MESSAGE_BUDGET,
-  genUiBudgetAfter,
   splitLiveVisualBlocks,
   type GenUiBudget,
   type LiveVisualBlockSegment,
@@ -129,50 +125,6 @@ function ArtifactTemplateCard(props: {
   );
 }
 
-type AssistantMarkdownSegment =
-  | Extract<
-      ReturnType<typeof splitCodexArtifactTemplateMarkdown>[number],
-      { readonly kind: "artifact-template" }
-    >
-  | LiveVisualBlockSegment;
-
-// Folds split first, so an artifact card inside a fold stays inside it.
-/**
- * The reply's blocks with its GenUI budget spent in document order across artifact-template splits and
- * details folds (each fold gets what came before it left). Pure, outside render, for the React Compiler.
- */
-function splitAssistantMarkdownBlocks(
-  markdown: string,
-  streaming: boolean,
-  initialBudget: GenUiBudget,
-) {
-  let remaining = initialBudget;
-  return splitMarkdownDetails(markdown).map((block) => {
-    if (block.kind === "details") {
-      const budget = remaining;
-      remaining = genUiBudgetAfter(block.body, budget);
-      return { ...block, genUiBudget: budget };
-    }
-    return {
-      ...block,
-      segments: splitCodexArtifactTemplateMarkdown(block.markdown).flatMap<AssistantMarkdownSegment>(
-        (segment) => {
-          if (segment.kind === "artifact-template") {
-            return [segment];
-          }
-          const budget = remaining;
-          remaining = genUiBudgetAfter(segment.markdown, budget);
-          return splitLiveVisualBlocks(segment.markdown, streaming, budget).map(
-            (piece): LiveVisualBlockSegment => ({
-              ...piece,
-              sourceOffset: segment.sourceOffset + piece.sourceOffset,
-            }),
-          );
-        },
-      ),
-    };
-  });
-}
 
 export function AssistantMarkdownBlocks(props: {
   readonly markdown: string;
@@ -193,7 +145,7 @@ export function AssistantMarkdownBlocks(props: {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill> | undefined;
 }) {
   const { blocks, definitions } = useMemo(() => {
-    const blocks = splitAssistantMarkdownBlocks(
+    const { blocks } = splitAssistantMarkdownBlocks(
       props.markdown,
       props.streaming === true,
       props.genUiBudget ?? GENUI_MESSAGE_BUDGET,

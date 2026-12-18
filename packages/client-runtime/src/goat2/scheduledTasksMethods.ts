@@ -597,10 +597,11 @@ export function upsertGoat2ScheduledTask(
   const schedule = toGoat2ScheduleInput(input.schedule);
   const notification =
     input.notificationPolicy !== undefined ? { notificationPolicy: input.notificationPolicy } : {};
+  // The task as the editor loaded it, else as this phone last saw it.
   const current =
     input.id === undefined
       ? undefined
-      : latestTasksByWire.get(wire)?.find((task) => task.id === input.id);
+      : (input.baselineTask ?? latestTasksByWire.get(wire)?.find((task) => task.id === input.id));
   const unbind = input.unbindThread === true || input.threadId === null;
   const bound = unbind
     ? input.id !== undefined && (current === undefined || current.threadId !== null)

@@ -224,3 +224,29 @@ fn a_later_rotation_keeps_an_earlier_unreceipted_swap_from_minting_again() {
         "A's retry never replaces B's secret"
     );
 }
+
+/// Review r2 P1-3: a request id whose rotation of routine A swapped but never got its receipt is
+/// refused on routine B (an idempotency conflict), and A's entry stays for A's own retry.
+#[test]
+fn a_reused_request_id_on_another_routine_is_refused_and_rotates_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = service(dir.path());
+    let a = webhook_task(&svc);
+    let b = webhook_task(&svc);
+    rotate_webhook_token(dir.path(), &svc, "req-x", &a).unwrap(); // swapped, no finish()
+    let b_before = svc.get_task(&b).unwrap().unwrap().webhook_secret_digest;
+    let err = rotate_webhook_token(dir.path(), &svc, "req-x", &b).unwrap_err();
+    assert!(matches!(err, RotateError::ConflictingRequest));
+    assert_eq!(
+        svc.get_task(&b).unwrap().unwrap().webhook_secret_digest,
+        b_before
+    );
+    let kept = pending(dir.path()).unwrap();
+    assert!(
+        kept.iter()
+            .any(|e| e.client_request_id == "req-x" && e.task_id == a)
+    );
+    let retry_a = rotate_webhook_token(dir.path(), &svc, "req-x", &a).unwrap();
+    assert_eq!(retry_a.webhook_secret_once, None);
+    assert!(retry_a.secret_already_revealed);
+}

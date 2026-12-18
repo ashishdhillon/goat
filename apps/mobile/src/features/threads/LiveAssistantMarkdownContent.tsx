@@ -22,7 +22,8 @@ import type {
 import { useAssistantMessageText } from "../../state/entities";
 import type { MarkdownLinkHandlers, MarkdownStyleSet } from "./AssistantMarkdownBlocks";
 import { AssistantMarkdownContent } from "./AssistantMarkdownContent";
-import { GENUI_MESSAGE_BUDGET, genUiBudgetAfter, type GenUiBudget } from "./liveVisualBlocks";
+import { spendAssistantMarkdownGenUi } from "./assistantMarkdownGenUi";
+import { GENUI_MESSAGE_BUDGET, type GenUiBudget } from "./liveVisualBlocks";
 import { splitStreamingMarkdown } from "./streamingMarkdownChunks";
 
 const WIDE_MARKDOWN_BLOCK_OPTIONS = {
@@ -45,7 +46,7 @@ function budgetAfterChunk(chunk: string, budget: GenUiBudget): GenUiBudget {
   const key = `${budget.cards}:${budget.bytes}:${chunk}`;
   const cached = chunkGenUiBudgets.get(key);
   if (cached) return cached;
-  const after = genUiBudgetAfter(chunk, budget);
+  const after = spendAssistantMarkdownGenUi(chunk, false, budget);
   chunkGenUiBudgets.set(key, after);
   if (chunkGenUiBudgets.size > MAX_CACHED_CHUNK_BUDGETS) {
     const oldest = chunkGenUiBudgets.keys().next().value;

@@ -467,6 +467,54 @@ describe("GOAT 2 scheduled task methods", () => {
     }
   });
 
+  it("diffs an edit against the task the editor loaded, not a newer poll", async () => {
+    const loaded = adaptGoat2ScheduledTaskView({ ...SAMPLE_VIEW, prompt: "Old prompt", enabled: true });
+    // Meanwhile the desktop paused the routine and rewrote its prompt.
+    const newer = { ...SAMPLE_VIEW, prompt: "New prompt from desktop", enabled: false };
+    const host = makeHostDouble({
+      command: (frame) => {
+        if (frame.type === "list_scheduled_tasks") {
+          return { type: "command_result", ok: true, value: { scheduledTasks: [newer] } };
+        }
+        if (frame.type === "update_scheduled_task") {
+          return {
+            type: "command_result",
+            ok: true,
+            value: { scheduledTask: { ...newer, title: frame.title ?? newer.title } },
+          };
+        }
+        return { type: "command_result", ok: true };
+      },
+    });
+    await run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const wire = yield* makeGoat2Wire(host.socket);
+          yield* listGoat2ScheduledTasks(wire, {});
+          yield* upsertGoat2ScheduledTask(wire, {
+            id: loaded.id,
+            baselineTask: loaded,
+            title: "Renamed",
+            prompt: loaded.prompt,
+            enabled: loaded.enabled,
+            schedule: loaded.schedule,
+            projectId: loaded.projectId,
+            threadId: loaded.threadId,
+            workspaceStrategy: loaded.workspaceStrategy,
+            modelSelection: loaded.modelSelection,
+            runtimeMode: loaded.runtimeMode,
+            interactionMode: loaded.interactionMode,
+          } as never);
+        }),
+      ),
+    );
+    const update = host.sent.find((frame) => frame.type === "update_scheduled_task");
+    expect(update).toMatchObject({ title: "Renamed" });
+    // Neither the stale prompt nor the stale enabled flag goes back to the host.
+    expect(update).not.toHaveProperty("prompt");
+    expect(update).not.toHaveProperty("enabled");
+  });
+
   it("answers a repeated rotation without a secret", async () => {
     const host = makeHostDouble({
       command: () => ({

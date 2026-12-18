@@ -1113,22 +1113,6 @@ fn phone_frame_policy_allows_operational_scheduled_tasks_and_owner_writes_only_w
         }),
         json!({
             "type": "update_scheduled_task",
-            "reqId": "r-upd-bound",
-            "clientRequestId": "c-upd-bound",
-            "scheduledTaskId": "task-1",
-            "enabled": false,
-            "boundThreadId": "th-1"
-        }),
-        json!({
-            "type": "update_scheduled_task",
-            "reqId": "r-upd-unbind",
-            "clientRequestId": "c-upd-unbind",
-            "scheduledTaskId": "task-1",
-            "enabled": false,
-            "boundThreadId": null
-        }),
-        json!({
-            "type": "update_scheduled_task",
             "reqId": "r-upd-fresh-false",
             "clientRequestId": "c-upd-fresh-false",
             "scheduledTaskId": "task-1",
@@ -1164,6 +1148,23 @@ fn phone_frame_policy_allows_operational_scheduled_tasks_and_owner_writes_only_w
 
     // A gate script is a command this machine runs unattended: never from a phone.
     let denied_samples = [
+        // A binding change moves runs (and gates) to another thread's folder: local-UI only.
+        json!({
+            "type": "update_scheduled_task",
+            "reqId": "r-upd-bound",
+            "clientRequestId": "c-upd-bound",
+            "scheduledTaskId": "task-1",
+            "enabled": false,
+            "boundThreadId": "th-1"
+        }),
+        json!({
+            "type": "update_scheduled_task",
+            "reqId": "r-upd-unbind",
+            "clientRequestId": "c-upd-unbind",
+            "scheduledTaskId": "task-1",
+            "enabled": false,
+            "boundThreadId": null
+        }),
         json!({
             "type": "create_scheduled_task",
             "reqId": "r-create-gate",
