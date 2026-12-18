@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type CSSProperties } from "react";
+import { useId, useRef, useState, type CSSProperties, type RefCallback } from "react";
 import type { WebLocale } from "../../i18n/index.ts";
 import { FAINT, INK, LINE, MUTED, text } from "../../providers/ui.tsx";
 import { MONO_TEXT, SECONDARY_BUTTON, disabledStyle } from "../projects/styles.tsx";
@@ -61,6 +61,7 @@ export interface WebhookDeliveriesDrawerProps {
   readonly onReplay: (deliveryId: string) => Promise<{ readonly ok: boolean; readonly message?: string }>;
   readonly onOpenThread?: (threadId: string) => void;
   readonly openThreadLabel?: string;
+  readonly drawerRef?: RefCallback<HTMLElement>;
 }
 
 interface ReplayFeedback {
@@ -132,6 +133,7 @@ export function WebhookDeliveriesDrawer({
   onReplay,
   onOpenThread,
   openThreadLabel,
+  drawerRef,
 }: WebhookDeliveriesDrawerProps) {
   const titleId = useId();
   const [expandedPayloadIds, setExpandedPayloadIds] = useState<readonly string[]>([]);
@@ -188,6 +190,8 @@ export function WebhookDeliveriesDrawer({
 
   return (
     <section
+      ref={drawerRef}
+      tabIndex={-1}
       role="region"
       aria-labelledby={titleId}
       data-webhook-deliveries-drawer=""

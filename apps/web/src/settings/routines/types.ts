@@ -25,11 +25,19 @@ export interface RoutineFixedTimeSchedule {
   readonly weekdays?: readonly number[] | null;
 }
 
+export interface RoutineWebhookDedupe {
+  readonly replayKey?: string;
+  readonly coalesceKey?: string;
+  readonly coalesceWindowSeconds?: number;
+}
+
 export interface RoutineWebhookSchedule {
   readonly type: "webhook";
   readonly preset?: WebhookPresetId | null;
   readonly scheme?: WebhookVerificationScheme | null;
   readonly signatureSet?: boolean;
+  readonly signatureRequired?: boolean;
+  readonly signatureSecretRef?: string | null;
   readonly signatureHeader?: string | null;
   readonly signaturePrefix?: string | null;
   readonly signatureEncoding?: WebhookSignatureEncoding | null;
@@ -39,6 +47,9 @@ export interface RoutineWebhookSchedule {
   readonly secretPreview?: string | null;
   readonly secret?: string | null;
   readonly bearerToken?: string | null;
+  readonly maxDeliveryAgeMinutes?: number | null;
+  readonly dedupe?: RoutineWebhookDedupe | null;
+  readonly allowChecksWithoutPullRequest?: boolean;
   readonly filters?: readonly WebhookFilterValue[];
   readonly captureMode?: boolean;
   readonly capturedSample?: WebhookCapturedSample | null;

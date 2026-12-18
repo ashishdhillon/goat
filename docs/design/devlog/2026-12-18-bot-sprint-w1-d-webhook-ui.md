@@ -40,3 +40,14 @@
   - Fixed React Compiler `try/finally` bailouts (`0` bailouts across all 6 touched JSX components), CJK IME Enter guard (`goat2(ime-enter-guard)`), and functional state updaters in `WebhookFilterBuilder.tsx` (red → green on batched filter adds).
   - Captured and inspected real Chromium Light & Dark screenshots (`webhook-create-presets-light.png`, `webhook-card-capture-light.png`, `webhook-deliveries-drawer-dark.png`); refined preset grid to balanced 3×2 layout (`minmax(240px, 1fr)`) and removed orphan wrap on Capture Mode hint.
   - Targeted routines Vitest suite: `8/8` files, `83/83` tests green.
+- **2026-12-18 (Astra 6.3 C-Gate Round 1 → Fixes):**
+  - Astra 6.3 (`gpt-6.3-astra`, `high`/`default`) returned `CHANGES_REQUIRED` on `b454f4ce7` with 0 P0, 6 P1, 3 P2, 2 P3 findings.
+  - Fixed all 6 P1 + 3 P2 + 2 P3 findings:
+    - P1-1: Added `maskWebhookUrl` so private path/query tokens are masked in DOM while 1-click Copy copies the raw URL; removed HMAC-to-Bearer credential fallback so `Copy Bearer header` requires an actual bearer credential.
+    - P1-2: Failed closed on empty/unconfirmed `rotate_webhook_secret` replies; cleared obsolete `secret`/`bearerToken` on rotation before applying new credentials.
+    - P1-3: Preserved `maxDeliveryAgeMinutes`, `dedupe`, `allowChecksWithoutPullRequest`, `signature.required`, `signature.secretRef`, and `timestampHeader` losslessly in `parseSchedule`/`toWireSchedule` (fixing Slack `timestampHeader` on create too); failed closed on unconfirmed `captureMode` responses.
+    - P1-4: Extended controller refresh predicate to poll while any webhook routine has `captureMode === true` so external 0-LLM captured samples arrive on an idle page.
+    - P1-5: Added controller-level `inFlightWebhookRef` mutex map surviving card unmount/remount so deferred test/replay/rotate/capture mutations cannot double-fire.
+    - P1-6: Separated delivery verification from outcome (`signatureVerified: false` always fails even with `accepted`) and failed test event results whenever `delivery.ok === false` or `capturedSample.verified === false`.
+    - P2/P3: Added monotonic delivery sequence guard against late list overwrites; handled `Escape` from trigger + single-shot drawer focus on open; preserved scalar filter whitespace matching GOAT 1 (`packages/contracts/src/scheduledTask.ts`); cleared copy timer on unmount via React 19 ref cleanup; replaced hardcoded fallback colors in `routines.css` with pure semantic tokens.
+  - Split webhook host-adapter tests into `webhookHostAdapter.test.ts` (keeping `hostAdapter.test.ts` at 723 lines). Fresh routines Vitest suite: `9/9` files, `87/87` tests green; `0` i18n, `0` oxlint, `0` React Compiler bailouts.

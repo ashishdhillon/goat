@@ -12,6 +12,7 @@ import {
   type RoutineLastRunStatus,
   type RoutineNotificationPolicy,
   type RoutineSchedule,
+  type RoutineWebhookDedupe,
   type RoutineWebhookSchedule,
   type RoutinesListResult,
   type RoutinesMutationResult,
@@ -101,6 +102,22 @@ function parseWebhookEncoding(raw: unknown): WebhookSignatureEncoding | null {
   return null;
 }
 
+function parseWebhookDedupe(raw: unknown): RoutineWebhookDedupe | null {
+  if (!isRecord(raw)) return null;
+  const replayKey = asString(raw.replayKey);
+  const coalesceKey = asString(raw.coalesceKey);
+  const coalesceWindowSeconds =
+    typeof raw.coalesceWindowSeconds === "number" && Number.isFinite(raw.coalesceWindowSeconds)
+      ? raw.coalesceWindowSeconds
+      : undefined;
+  if (!replayKey && !coalesceKey && coalesceWindowSeconds === undefined) return null;
+  return {
+    ...(replayKey ? { replayKey } : {}),
+    ...(coalesceKey ? { coalesceKey } : {}),
+    ...(coalesceWindowSeconds !== undefined ? { coalesceWindowSeconds } : {}),
+  };
+}
+
 function parseSchedule(raw: unknown, taskRaw: Record<string, unknown>): RoutineSchedule | null {
   if (!isRecord(raw)) return null;
   if (raw.type === "interval") {
@@ -128,6 +145,12 @@ function parseSchedule(raw: unknown, taskRaw: Record<string, unknown>): RoutineS
       taskRaw.webhookSignature === "set" ||
       sigObj?.secretSet === true ||
       raw.signatureSet === true;
+    const signatureRequired =
+      typeof sigObj?.required === "boolean" ? sigObj.required : undefined;
+    const signatureSecretRef =
+      asString(sigObj?.secretRef) ??
+      asString(taskRaw.webhookSignatureSecretRef) ??
+      asString(raw.signatureSecretRef);
     const signatureHeader = asString(sigObj?.header) ?? asString(raw.signatureHeader);
     const signaturePrefix =
       typeof sigObj?.prefix === "string" && sigObj.prefix.length > 0
@@ -165,6 +188,15 @@ function parseSchedule(raw: unknown, taskRaw: Record<string, unknown>): RoutineS
       asString(taskRaw.webhook_token) ??
       asString(raw.bearerToken) ??
       asString(raw.bearer_token);
+    const maxDeliveryAgeMinutes =
+      typeof raw.maxDeliveryAgeMinutes === "number" && Number.isFinite(raw.maxDeliveryAgeMinutes)
+        ? raw.maxDeliveryAgeMinutes
+        : undefined;
+    const dedupe = parseWebhookDedupe(raw.dedupe);
+    const allowChecksWithoutPullRequest =
+      typeof raw.allowChecksWithoutPullRequest === "boolean"
+        ? raw.allowChecksWithoutPullRequest
+        : undefined;
     const filters = parseWebhookFilters(raw.filters);
     const captureModeRaw =
       raw.captureMode ?? raw.capture_mode ?? taskRaw.captureMode ?? taskRaw.capture_mode;
@@ -199,6 +231,8 @@ function parseSchedule(raw: unknown, taskRaw: Record<string, unknown>): RoutineS
       signatureSet,
       ...(preset ? { preset } : {}),
       ...(scheme ? { scheme } : {}),
+      ...(signatureRequired !== undefined ? { signatureRequired } : {}),
+      ...(signatureSecretRef ? { signatureSecretRef } : {}),
       ...(signatureHeader ? { signatureHeader } : {}),
       ...(signaturePrefix ? { signaturePrefix } : {}),
       ...(signatureEncoding ? { signatureEncoding } : {}),
@@ -208,6 +242,9 @@ function parseSchedule(raw: unknown, taskRaw: Record<string, unknown>): RoutineS
       ...(secretPreview ? { secretPreview } : {}),
       ...(secret ? { secret } : {}),
       ...(bearerToken ? { bearerToken } : {}),
+      ...(maxDeliveryAgeMinutes !== undefined ? { maxDeliveryAgeMinutes } : {}),
+      ...(dedupe ? { dedupe } : {}),
+      ...(allowChecksWithoutPullRequest !== undefined ? { allowChecksWithoutPullRequest } : {}),
       ...(filters ? { filters } : {}),
       ...(captureMode !== undefined ? { captureMode } : {}),
       ...(capturedSample ? { capturedSample } : {}),
@@ -237,6 +274,8 @@ function toWireSchedule(schedule: RoutineSchedule): ScheduledTaskSchedule {
       ? schedule.signaturePrefix
       : null;
   const signatureEncoding = schedule.signatureEncoding ?? null;
+  const timestampHeader = asString(schedule.timestampHeader);
+  const signatureSecretRef = asString(schedule.signatureSecretRef);
   const filters =
     schedule.filters && schedule.filters.length > 0
       ? schedule.filters.map((filter) =>
@@ -255,9 +294,21 @@ function toWireSchedule(schedule: RoutineSchedule): ScheduledTaskSchedule {
             header: signatureHeader,
             ...(signaturePrefix ? { prefix: signaturePrefix } : {}),
             ...(signatureEncoding ? { encoding: signatureEncoding } : {}),
+            ...(typeof schedule.signatureRequired === "boolean"
+              ? { required: schedule.signatureRequired }
+              : {}),
             secretSet: Boolean(schedule.signatureSet),
+            ...(signatureSecretRef ? { secretRef: signatureSecretRef } : {}),
           },
         }
+      : {}),
+    ...(timestampHeader ? { timestampHeader } : {}),
+    ...(typeof schedule.maxDeliveryAgeMinutes === "number"
+      ? { maxDeliveryAgeMinutes: schedule.maxDeliveryAgeMinutes }
+      : {}),
+    ...(schedule.dedupe ? { dedupe: schedule.dedupe } : {}),
+    ...(typeof schedule.allowChecksWithoutPullRequest === "boolean"
+      ? { allowChecksWithoutPullRequest: schedule.allowChecksWithoutPullRequest }
       : {}),
     ...(filters ? { filters } : {}),
     ...(schedule.scheme ? { scheme: schedule.scheme } : {}),
@@ -604,6 +655,19 @@ export function createHostRoutinesStore(client: HostClient | null): RoutinesStor
         };
       }
       const parsed = parseWebhookSecretRotatePayload(result.value);
+      const confirmed =
+        parsed.secret !== null ||
+        parsed.secretPreview !== null ||
+        parsed.bearerToken !== null ||
+        parsed.webhookUrl !== null ||
+        parsed.rotatedAt !== null;
+      if (!confirmed) {
+        return {
+          ok: false,
+          message: webT("settings.routines.webhook.rotateError"),
+          code: "error",
+        };
+      }
       return { ok: true, routine: parsed };
     },
 
@@ -636,7 +700,19 @@ export function createHostRoutinesStore(client: HostClient | null): RoutinesStor
       }
       const valueRecord = asCommandPayload(result.value);
       const parsed = valueRecord ? parseRoutineEntry(valueRecord.scheduledTask) : null;
-      return parsed ? { ok: true, routine: parsed } : { ok: true };
+      if (parsed && parsed.schedule.type === "webhook" && parsed.schedule.captureMode === captureMode) {
+        return { ok: true, routine: parsed };
+      }
+      const directCapture =
+        valueRecord?.captureMode ?? valueRecord?.capture_mode;
+      if (directCapture === captureMode) {
+        return parsed ? { ok: true, routine: parsed } : { ok: true };
+      }
+      return {
+        ok: false,
+        message: webT("settings.routines.webhook.captureModeError"),
+        code: "error",
+      };
     },
 
     async sendWebhookTestEvent(

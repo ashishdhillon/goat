@@ -18,10 +18,11 @@ import {
   type UpdateRoutineInput,
   type WebhookDeliveriesListResult,
 } from "./types.ts";
-import type {
-  WebhookDeliveryRecord,
-  WebhookSecretRotateResult,
-  WebhookTestEventResult,
+import {
+  maskWebhookSecret,
+  type WebhookDeliveryRecord,
+  type WebhookSecretRotateResult,
+  type WebhookTestEventResult,
 } from "./webhookPresets.ts";
 
 /** How often an open Routines page lists its routines again while one shows Running (#5704): the host sends no
@@ -159,8 +160,28 @@ export function useRoutinesController({
     return pending;
   };
   const hasRunning = useLatestRef(
-    loadState.kind === "ready" && loadState.routines.some((item) => item.lastRunStatus === "running"),
+    loadState.kind === "ready" &&
+      loadState.routines.some(
+        (item) =>
+          item.lastRunStatus === "running" ||
+          (item.schedule.type === "webhook" && item.schedule.captureMode === true),
+      ),
   );
+  // Survives card unmount/remount so switching away and back cannot double-fire in-flight webhook mutations.
+  const inFlightWebhookRef = useRef<Map<string, Promise<unknown>>>(new Map());
+  const dedupeWebhookMutation = <T,>(key: string, run: () => Promise<T>): Promise<T> => {
+    const existing = inFlightWebhookRef.current.get(key);
+    if (existing) return existing as Promise<T>;
+    const pending = mutate(run);
+    inFlightWebhookRef.current.set(key, pending);
+    const clear = () => {
+      if (inFlightWebhookRef.current.get(key) === pending) {
+        inFlightWebhookRef.current.delete(key);
+      }
+    };
+    pending.then(clear, clear);
+    return pending;
+  };
 
   // oxlint-disable-next-line goat/react-effect-budget -- loads scheduled routines from the injected or host store on mount and retry, and lists them again while one runs (#5704)
   useEffect(() => {
@@ -337,9 +358,13 @@ export function useRoutinesController({
       return { ok: false, message: copy.webhook.rotateError, code: "unavailable" };
     }
     const rotate = activeStore.rotateWebhookSecret;
-    const result = await mutate(() => rotate(id));
+    const result = await dedupeWebhookMutation(`rotate:${id}`, () => rotate(id));
     if (result.ok && result.routine) {
       const rotated = result.routine;
+      const nextSecret = rotated.secret ?? null;
+      const nextBearerToken = rotated.bearerToken ?? null;
+      const nextPreview =
+        rotated.secretPreview ?? (nextSecret ? maskWebhookSecret(nextSecret) : null);
       setLoadState((prev) => {
         if (prev.kind !== "ready") return prev;
         return {
@@ -351,9 +376,9 @@ export function useRoutinesController({
               schedule: {
                 ...item.schedule,
                 ...(rotated.webhookUrl ? { webhookUrl: rotated.webhookUrl } : {}),
-                ...(rotated.secretPreview ? { secretPreview: rotated.secretPreview } : {}),
-                ...(rotated.secret ? { secret: rotated.secret } : {}),
-                ...(rotated.bearerToken ? { bearerToken: rotated.bearerToken } : {}),
+                secret: nextSecret,
+                secretPreview: nextPreview,
+                bearerToken: nextBearerToken,
               },
             };
           }),
@@ -376,7 +401,9 @@ export function useRoutinesController({
     const existingSchedule =
       existing?.schedule.type === "webhook" ? existing.schedule : undefined;
     const setCapture = activeStore.setWebhookCaptureMode;
-    const result = await mutate(() => setCapture(id, captureMode, existingSchedule));
+    const result = await dedupeWebhookMutation(`capture:${id}`, () =>
+      setCapture(id, captureMode, existingSchedule),
+    );
     if (result.ok) {
       setLoadState((prev) => {
         if (prev.kind !== "ready") return prev;
@@ -407,7 +434,7 @@ export function useRoutinesController({
       return { ok: false, message: copy.webhook.testEventError, code: "unavailable" };
     }
     const sendTest = activeStore.sendWebhookTestEvent;
-    const result = await mutate(() => sendTest(id));
+    const result = await dedupeWebhookMutation(`test:${id}`, () => sendTest(id));
     if (result.ok && result.routine) {
       const capturedSample = result.routine.capturedSample;
       if (capturedSample) {
@@ -451,7 +478,7 @@ export function useRoutinesController({
       return { ok: false, message: copy.webhook.deliveryReplayError, code: "unavailable" };
     }
     const replay = activeStore.replayWebhookDelivery;
-    return mutate(() => replay(id, deliveryId));
+    return dedupeWebhookMutation(`replay:${id}:${deliveryId}`, () => replay(id, deliveryId));
   };
 
   const routines = loadState.kind === "ready" ? loadState.routines : [];

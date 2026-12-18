@@ -34,6 +34,7 @@ import {
   getWebhookPreset,
   inferWebhookPreset,
   maskWebhookSecret,
+  maskWebhookUrl,
   type WebhookDeliveryRecord,
   type WebhookSecretRotateResult,
   type WebhookTestEventResult,
@@ -135,6 +136,8 @@ export function WebhookRoutinePanel({
 
   const actionLockRef = useRef(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deliveriesSeqRef = useRef(0);
+  const justOpenedDrawerRef = useRef(false);
 
   const presetId = inferWebhookPreset({
     preset: schedule.preset ?? null,
@@ -149,11 +152,15 @@ export function WebhookRoutinePanel({
   const presetLabel = copy.webhook.presets[presetId].label;
 
   const rawSecret = schedule.secret ?? null;
-  const rawBearerToken = schedule.bearerToken ?? rawSecret;
+  // Never repurpose an HMAC signing secret as a Bearer credential: only use an explicit bearerToken
+  // (or secret strictly when the routine uses the bearer_token preset).
+  const rawBearerToken =
+    schedule.bearerToken ?? (presetId === "bearer_token" ? rawSecret : null);
+  const maskedUrl = schedule.webhookUrl ? maskWebhookUrl(schedule.webhookUrl) : null;
   const maskedSecret = rawSecret
     ? maskWebhookSecret(rawSecret)
     : schedule.secretPreview ?? (schedule.signatureSet ? maskWebhookSecret(null) : null);
-  const maskedBearerHeader = formatBearerAuthHeader(rawBearerToken ?? schedule.secretPreview, true);
+  const maskedBearerHeader = formatBearerAuthHeader(rawBearerToken, true);
   const copyableBearerHeader = rawBearerToken ? formatBearerAuthHeader(rawBearerToken, false) : null;
   const captureModeOn = schedule.captureMode === true;
   const filterCount = schedule.filters?.length ?? 0;
@@ -163,6 +170,7 @@ export function WebhookRoutinePanel({
     setCopiedTarget(target);
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     copyTimerRef.current = setTimeout(() => {
+      copyTimerRef.current = null;
       setCopiedTarget((current) => (current === target ? null : current));
     }, 1800);
   };
@@ -182,21 +190,26 @@ export function WebhookRoutinePanel({
       setDeliveriesError(copy.webhook.deliveriesError);
       return;
     }
+    const seq = ++deliveriesSeqRef.current;
     setDeliveriesLoading(true);
     setDeliveriesError(null);
     await (async () => {
       try {
         const result = await onListDeliveries(routine.id, 20);
+        if (seq !== deliveriesSeqRef.current) return;
         if (result.ok) {
           setDeliveries(result.deliveries);
         } else {
           setDeliveriesError(result.message || copy.webhook.deliveriesError);
         }
       } catch {
+        if (seq !== deliveriesSeqRef.current) return;
         setDeliveriesError(copy.webhook.deliveriesError);
       }
     })().finally(() => {
-      setDeliveriesLoading(false);
+      if (seq === deliveriesSeqRef.current) {
+        setDeliveriesLoading(false);
+      }
     });
   };
 
@@ -257,6 +270,8 @@ export function WebhookRoutinePanel({
           setPanelNotice(result.routine?.message || copy.webhook.testEventSuccess);
           const testDelivery = result.routine?.delivery ?? null;
           if (testDelivery) {
+            deliveriesSeqRef.current += 1;
+            setDeliveriesLoading(false);
             setDeliveries((prev) => [
               testDelivery,
               ...prev.filter((item) => item.deliveryId !== testDelivery.deliveryId),
@@ -281,6 +296,7 @@ export function WebhookRoutinePanel({
       setDrawerOpen(false);
       return;
     }
+    justOpenedDrawerRef.current = true;
     setDrawerOpen(true);
     void loadDeliveries();
   };
@@ -295,6 +311,8 @@ export function WebhookRoutinePanel({
     if (result.ok) {
       const replayed = result.routine;
       if (replayed) {
+        deliveriesSeqRef.current += 1;
+        setDeliveriesLoading(false);
         setDeliveries((prev) => [
           replayed,
           ...prev.filter((item) => item.deliveryId !== replayed.deliveryId),
@@ -309,7 +327,23 @@ export function WebhookRoutinePanel({
   const formattedSample = capturedSample ? formatJsonPreview(capturedSample.payload) : "";
 
   return (
-    <div data-webhook-panel={routine.id} style={{ ...SUBTLE_BOX_STYLE, gap: 10 }}>
+    <div
+      ref={() => () => {
+        if (copyTimerRef.current) {
+          clearTimeout(copyTimerRef.current);
+          copyTimerRef.current = null;
+        }
+      }}
+      data-webhook-panel={routine.id}
+      onKeyDown={(event) => {
+        if (drawerOpen && event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          setDrawerOpen(false);
+        }
+      }}
+      style={{ ...SUBTLE_BOX_STYLE, gap: 10 }}
+    >
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <span
           data-webhook-preset-badge={presetId}
@@ -350,7 +384,7 @@ export function WebhookRoutinePanel({
         {schedule.webhookUrl ? (
           <div style={CREDENTIAL_ROW}>
             <div data-webhook-url={routine.id} style={CODE_CHIP_STYLE}>
-              <CardPreview text={schedule.webhookUrl} />
+              <CardPreview text={maskedUrl ?? ""} />
             </div>
             <button
               type="button"
@@ -641,6 +675,12 @@ export function WebhookRoutinePanel({
       ) : null}
 
       <WebhookDeliveriesDrawer
+        drawerRef={(node) => {
+          if (node && justOpenedDrawerRef.current) {
+            justOpenedDrawerRef.current = false;
+            node.focus();
+          }
+        }}
         open={drawerOpen}
         routineTitle={routine.title}
         locale={locale}

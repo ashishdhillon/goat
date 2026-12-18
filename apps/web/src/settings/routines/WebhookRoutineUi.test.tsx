@@ -385,7 +385,10 @@ describe("Webhook presets, filter builder, controls, capture mode, and deliverie
     ]);
     const container = await mountPage(store, onOpenThread);
 
-    // 1-click Copy URL, masked Secret, and Bearer header.
+    // Masked URL is shown in DOM while 1-click Copy URL copies full raw URL; masked Secret and Bearer copy raw credentials.
+    expect(container.querySelector('[data-webhook-url="rt-wh-1"]')?.textContent).toBe(
+      "https://hooks.goat.example/v1/••••••••d_01",
+    );
     expect(container.querySelector('[data-webhook-secret-preview="rt-wh-1"]')?.textContent).toBe("••••••••abcd");
     expect(container.querySelector('[data-webhook-bearer-preview="rt-wh-1"]')?.textContent).toBe(
       "Authorization: Bearer ••••••••7766",
@@ -480,5 +483,145 @@ describe("Webhook presets, filter builder, controls, capture mode, and deliverie
       drawer?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     expect(container.querySelector("[data-webhook-deliveries-drawer]")).toBeNull();
+  });
+
+  it("never copies HMAC secret as Bearer, clears stale secrets on rotation, deduplicates in-flight mutations across remount, protects against late list overwrites, and closes drawer on Escape from trigger", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+
+    let resolveTest: ((value: RoutinesMutationResult<WebhookTestEventResult>) => void) | null = null;
+    let resolveDeliveries: ((value: WebhookDeliveriesListResult) => void) | null = null;
+
+    const hmacOnlyRoutine = makeWebhookRoutine({
+      id: "rt-hmac",
+      schedule: {
+        type: "webhook",
+        preset: "github",
+        scheme: "HmacSha256",
+        signatureSet: true,
+        signatureHeader: "X-Hub-Signature-256",
+        webhookUrl: "https://hooks.goat.example/v1/wh_secret_9999",
+        secret: "whsec_hmac_only_1111",
+        secretPreview: "••••••••1111",
+        bearerToken: null,
+      },
+    });
+    const { store, testEventSpy } = makeWebhookStore([hmacOnlyRoutine], {
+      rotateWebhookSecret: vi.fn(async () => ({
+        ok: true,
+        routine: {
+          secret: null,
+          secretPreview: "••••••••2222",
+          bearerToken: null,
+          webhookUrl: null,
+          rotatedAt: "2026-12-18T11:00:00.000Z",
+        },
+      })),
+      sendWebhookTestEvent: vi.fn(
+        () =>
+          new Promise<RoutinesMutationResult<WebhookTestEventResult>>((resolve) => {
+            resolveTest = resolve;
+          }),
+      ),
+      listWebhookDeliveries: vi.fn(
+        () =>
+          new Promise<WebhookDeliveriesListResult>((resolve) => {
+            resolveDeliveries = resolve;
+          }),
+      ),
+    });
+
+    const container = await mountPage(store);
+
+    // HMAC routine without bearerToken disables Copy Bearer header (never falls back to HMAC secret).
+    const copyBearerBtn = container.querySelector<HTMLButtonElement>('[data-webhook-copy="bearer"]');
+    expect(copyBearerBtn?.disabled).toBe(true);
+    expect(container.querySelector('[data-webhook-bearer-preview="rt-hmac"]')?.textContent).toBe(
+      "Authorization: Bearer <token>",
+    );
+
+    // Rotate secret without returning plaintext clears the obsolete copyable secret.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-webhook-rotate-secret]")?.click();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-webhook-rotate-confirm-btn]")?.click();
+    });
+    await flush();
+    expect(container.querySelector('[data-webhook-secret-preview="rt-hmac"]')?.textContent).toBe("••••••••2222");
+    expect(container.querySelector<HTMLButtonElement>('[data-webhook-copy="secret"]')?.disabled).toBe(true);
+
+    // Open deliveries drawer (stays loading), then trigger Test Event; Escape from trigger button closes drawer,
+    // and late list response must not overwrite the newer test delivery.
+    const deliveriesToggle = container.querySelector<HTMLButtonElement>("[data-webhook-deliveries-toggle]");
+    await act(async () => {
+      deliveriesToggle?.click();
+    });
+    expect(container.querySelector("[data-webhook-deliveries-drawer]")).not.toBeNull();
+    await act(async () => {
+      deliveriesToggle?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(container.querySelector("[data-webhook-deliveries-drawer]")).toBeNull();
+
+    // Start deferred Test Event, switch filter tab (unmounting card) and switch back (remounting card),
+    // then click Test Event again: controller-level mutex prevents a second host command.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-webhook-test-event]")?.click();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-routine-filter="paused"]')?.click();
+    });
+    expect(container.querySelector('[data-routine-row="rt-hmac"]')).toBeNull();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-routine-filter="active"]')?.click();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-webhook-test-event]")?.click();
+    });
+    expect(store.sendWebhookTestEvent).toHaveBeenCalledTimes(1);
+    expect(testEventSpy).not.toHaveBeenCalled();
+
+    // Resolve test event BEFORE resolving the stale listWebhookDeliveries promise -> stale list must be dropped.
+    await act(async () => {
+      resolveTest?.({
+        ok: true,
+        routine: {
+          ok: true,
+          message: "Test OK",
+          delivery: {
+            deliveryId: "del-fresh-test",
+            receivedAt: "2026-12-18T11:05:00.000Z",
+            status: "verified",
+            ok: true,
+            reason: "Fresh test delivery",
+            payloadPreview: null,
+            eventType: null,
+            replayedFromDeliveryId: null,
+            runThreadId: null,
+          },
+          capturedSample: null,
+        },
+      });
+    });
+    await flush();
+    await act(async () => {
+      resolveDeliveries?.({
+        ok: true,
+        deliveries: [
+          {
+            deliveryId: "del-stale",
+            receivedAt: "2026-12-18T09:00:00.000Z",
+            status: "verified",
+            ok: true,
+            reason: "Stale delivery",
+            payloadPreview: null,
+            eventType: null,
+            replayedFromDeliveryId: null,
+            runThreadId: null,
+          },
+        ],
+      });
+    });
+    await flush();
   });
 });

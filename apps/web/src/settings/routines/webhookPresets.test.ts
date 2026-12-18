@@ -10,6 +10,7 @@ import {
   getWebhookPreset,
   inferWebhookPreset,
   maskWebhookSecret,
+  maskWebhookUrl,
   parseWebhookCapturedSample,
   parseWebhookDeliveriesPayload,
   parseWebhookDeliveryRecord,
@@ -157,7 +158,7 @@ describe("webhook filter drafts", () => {
     expect(MAX_WEBHOOK_FILTER_ROWS).toBe(16);
   });
 
-  it("parses comparison, list, and exists rows and trims stored text", () => {
+  it("parses comparison, list, and exists rows and preserves scalar whitespace like GOAT 1", () => {
     const parsed = parseWebhookFilterDraftRows([
       row("  body.event_type  ", "equals", "  push  "),
       row("headers.x-event", "notEquals", "ping"),
@@ -169,9 +170,9 @@ describe("webhook filter drafts", () => {
     expect(parsed).toEqual({
       ok: true,
       filters: [
-        { path: "body.event_type", op: "equals", value: "push" },
+        { path: "body.event_type", op: "equals", value: "  push  " },
         { path: "headers.x-event", op: "notEquals", value: "ping" },
-        { path: "query.source", op: "startsWith", value: "git" },
+        { path: "query.source", op: "startsWith", value: "  git " },
         { path: "body.action", op: "in", value: ["opened", "closed", "merged"] },
         { path: "headers.x-github-event", op: "exists" },
         { path: "body", op: "equals", value: "ok" },
@@ -190,7 +191,7 @@ describe("webhook filter drafts", () => {
       rowIndex: 0,
       reason: "path",
     });
-    expect(parseWebhookFilterDraftRows([row("body.a", "equals", "   ")])).toEqual({
+    expect(parseWebhookFilterDraftRows([row("body.a", "equals", "")])).toEqual({
       ok: false,
       rowIndex: 0,
       reason: "value",
@@ -256,6 +257,19 @@ describe("webhook secret display", () => {
     expect(formatBearerAuthHeader(null)).toBe("Authorization: Bearer <token>");
     expect(formatBearerAuthHeader(undefined)).toBe("Authorization: Bearer <token>");
     expect(formatBearerAuthHeader("   ")).toBe("Authorization: Bearer <token>");
+  });
+
+  it("masks private webhook URL path tokens and sensitive query params", () => {
+    expect(maskWebhookUrl("https://hooks.goat.dev/v1/wh_prod_94f2a8c1")).toBe(
+      "https://hooks.goat.dev/v1/" + BULLETS_8 + "a8c1",
+    );
+    expect(maskWebhookUrl("https://hooks.goat.dev/hooks/abc?token=secret_token_4321&env=prod")).toContain(
+      "https://hooks.goat.dev/hooks/" + BULLETS_12,
+    );
+    expect(maskWebhookUrl("https://hooks.goat.dev/hooks/abc?token=secret_token_4321&env=prod")).not.toContain(
+      "secret_token",
+    );
+    expect(maskWebhookUrl("")).toBe("");
   });
 });
 
@@ -424,7 +438,7 @@ describe("webhook wire parsers", () => {
     });
   });
 
-  it("reads a test event, including a nested error message", () => {
+  it("reads a test event, fails when delivery or sample verification failed, and keeps nested error message", () => {
     expect(parseWebhookTestEventPayload({
       ok: true,
       delivery_record: { id: "d1", received_at: "2026-12-18T00:00:00Z", outcome: "accepted" },
@@ -436,7 +450,7 @@ describe("webhook wire parsers", () => {
       },
       error: { message: "check failed" },
     })).toEqual({
-      ok: true,
+      ok: false,
       delivery: {
         deliveryId: "d1",
         receivedAt: "2026-12-18T00:00:00Z",
@@ -457,6 +471,29 @@ describe("webhook wire parsers", () => {
         payload: "{\"a\":1}",
       },
       message: "check failed",
+    });
+    expect(parseWebhookTestEventPayload({
+      ok: true,
+      delivery: {
+        id: "d-bad-sig",
+        received_at: "2026-12-18T00:00:00Z",
+        outcome: "rejected_signature",
+        reason: "Bad HMAC",
+      },
+    })).toMatchObject({
+      ok: false,
+      message: "Bad HMAC",
+      delivery: { deliveryId: "d-bad-sig", status: "failed", ok: false },
+    });
+    expect(parseWebhookDeliveryRecord({
+      id: "d-unverified-accepted",
+      received_at: "2026-12-18T00:00:00Z",
+      outcome: "accepted",
+      signatureVerified: false,
+    })).toMatchObject({
+      deliveryId: "d-unverified-accepted",
+      status: "failed",
+      ok: false,
     });
     expect(parseWebhookTestEventPayload({
       captured_sample: { received_at: "2026-12-18T00:00:00Z", verified: true, payload: "{}" },

@@ -385,9 +385,8 @@ export function parseWebhookFilterDraftRows(
       filters.push({ path, op: "in", value: items });
       continue;
     }
-    const value = rawValue.trim();
-    if (value.length === 0) return invalidFilterRow(index, "value");
-    filters.push({ path, op, value });
+    if (rawValue.length === 0) return invalidFilterRow(index, "value");
+    filters.push({ path, op, value: rawValue });
   }
   return { ok: true, filters };
 }
@@ -398,6 +397,48 @@ const SECRET_MASK_PREFIX = "\u2022".repeat(8);
 export function maskWebhookSecret(secret: string | null | undefined): string {
   if (typeof secret !== "string" || secret.length < 8) return SECRET_MASK_SHORT;
   return SECRET_MASK_PREFIX + secret.slice(-4);
+}
+
+/**
+ * Masks the private path token segment and sensitive query values of a webhook URL for
+ * on-screen display while keeping the host and route prefix recognizable.
+ */
+export function maskWebhookUrl(url: string | null | undefined): string {
+  if (typeof url !== "string" || url.trim().length === 0) return "";
+  const trimmed = url.trim();
+  try {
+    const parsed = new URL(trimmed);
+    const segments = parsed.pathname.split("/");
+    let lastNonEmpty = -1;
+    for (let i = segments.length - 1; i >= 0; i -= 1) {
+      if ((segments[i] ?? "").length > 0) {
+        lastNonEmpty = i;
+        break;
+      }
+    }
+    if (lastNonEmpty >= 0) {
+      const tokenSeg = segments[lastNonEmpty] ?? "";
+      segments[lastNonEmpty] =
+        tokenSeg.length >= 8 ? `${SECRET_MASK_PREFIX}${tokenSeg.slice(-4)}` : SECRET_MASK_SHORT;
+    }
+    const maskedPath = segments.join("/");
+    let maskedSearch = "";
+    if (parsed.searchParams.toString().length > 0) {
+      const maskedParams = new URLSearchParams();
+      for (const [key, value] of parsed.searchParams.entries()) {
+        const sensitive = /token|secret|key|auth|sig/i.test(key);
+        maskedParams.append(key, sensitive ? maskWebhookSecret(value) : value);
+      }
+      maskedSearch = `?${maskedParams.toString()}`;
+    }
+    return `${parsed.origin}${maskedPath}${maskedSearch}`;
+  } catch {
+    const slash = trimmed.lastIndexOf("/");
+    if (slash > 0 && slash < trimmed.length - 1) {
+      return `${trimmed.slice(0, slash + 1)}${maskWebhookSecret(trimmed.slice(slash + 1))}`;
+    }
+    return maskWebhookSecret(trimmed);
+  }
 }
 
 export function formatBearerAuthHeader(token: string | null | undefined, masked = false): string {
@@ -526,6 +567,8 @@ function statusFromLabel(value: string): WebhookDeliveryStatus | null {
 }
 
 function readDeliveryStatus(record: Record<string, unknown>): WebhookDeliveryStatus | null {
+  const signatureVerified = readBoolean(record, ["signatureVerified", "signature_verified", "verified"]);
+  if (signatureVerified === false) return "failed";
   const explicit = readNonEmptyString(record, ["status"]);
   if (explicit) {
     const status = statusFromLabel(explicit);
@@ -537,16 +580,15 @@ function readDeliveryStatus(record: Record<string, unknown>): WebhookDeliverySta
     if (status) return status;
   }
   if (readBoolean(record, ["captureMode", "capture_mode"]) === true) return "captured";
-  const signatureVerified = readBoolean(record, ["signatureVerified", "signature_verified", "verified"]);
   if (signatureVerified === true) return "verified";
-  if (signatureVerified === false) return "failed";
   return null;
 }
 
 function readDeliveryOk(record: Record<string, unknown>, status: WebhookDeliveryStatus): boolean {
+  const signatureVerified = readBoolean(record, ["signatureVerified", "signature_verified", "verified"]);
+  if (signatureVerified === false || status === "failed" || status === "filtered") return false;
   const explicit = readBoolean(record, ["ok", "success"]);
   if (explicit !== null) return explicit;
-  if (status === "failed" || status === "filtered") return false;
   return true;
 }
 
@@ -691,12 +733,28 @@ export function parseWebhookTestEventPayload(raw: unknown): WebhookTestEventResu
     readField(raw, ["capturedSample", "captured_sample", "sample"]) ?? raw,
   );
   const explicitOk = readBoolean(raw, ["ok", "success"]);
-  const ok = explicitOk !== null ? explicitOk : delivery ? delivery.ok : capturedSample ? capturedSample.verified : false;
+  const signatureFailed = readBoolean(raw, ["signatureVerified", "signature_verified", "verified"]) === false;
+  const deliveryFailed = delivery !== null && !delivery.ok;
+  const sampleUnverified = capturedSample !== null && !capturedSample.verified;
+  const ok =
+    !signatureFailed &&
+    !deliveryFailed &&
+    !sampleUnverified &&
+    (explicitOk !== null
+      ? explicitOk
+      : delivery
+        ? delivery.ok
+        : capturedSample
+          ? capturedSample.verified
+          : false);
+  const message =
+    readTestMessage(raw) ??
+    (!ok ? (delivery?.reason ?? capturedSample?.reason ?? null) : null);
   return {
     ok,
     delivery,
     capturedSample,
-    message: readTestMessage(raw),
+    message,
   };
 }
 

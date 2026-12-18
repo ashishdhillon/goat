@@ -209,5 +209,53 @@ describe("useRoutinesController running refresh (#5704)", () => {
     await tick();
     expect(second.lists).toHaveLength(2);
   });
+
+  it("refreshes idle webhook routines while Capture Mode (0-LLM) is enabled so external captured samples arrive", async () => {
+    const { store, lists } = scriptedStore();
+    await mount(store);
+    const waitingHook = routine({
+      id: "wh-cap",
+      lastRunStatus: "never",
+      schedule: {
+        type: "webhook",
+        signatureSet: true,
+        captureMode: true,
+        capturedSample: null,
+      },
+    });
+    lists[0]?.resolve(ok([waitingHook]));
+    await settle();
+    expect(lists).toHaveLength(1);
+
+    await tick();
+    expect(lists).toHaveLength(2);
+    lists[1]?.resolve(
+      ok([
+        routine({
+          ...waitingHook,
+          schedule: {
+            type: "webhook",
+            signatureSet: true,
+            captureMode: false,
+            capturedSample: {
+              receivedAt: "2026-12-18T10:30:00.000Z",
+              verified: true,
+              reason: null,
+              eventType: "deploy.failed",
+              headers: null,
+              payload: '{"event_type":"deploy.failed"}',
+            },
+          },
+        }),
+      ]),
+    );
+    await settle();
+    const updated = latest?.routines[0];
+    expect(updated?.schedule.type === "webhook" && updated.schedule.capturedSample?.eventType).toBe("deploy.failed");
+
+    // Once captureMode turns off and nothing is running, polling stops.
+    await tick();
+    expect(lists).toHaveLength(2);
+  });
 });
 
