@@ -237,6 +237,7 @@ mod closed_forge;
 mod closed_frames;
 mod closed_git;
 mod closed_projects_threads;
+mod closed_publish_widgets;
 mod closed_workspace;
 pub use closed_forge::valid_pr_url;
 use closed_forge::*;
@@ -246,6 +247,7 @@ pub(crate) use closed_frames::{
 };
 use closed_git::*;
 use closed_projects_threads::*;
+use closed_publish_widgets::*;
 use closed_workspace::*;
 
 impl HostFrame {

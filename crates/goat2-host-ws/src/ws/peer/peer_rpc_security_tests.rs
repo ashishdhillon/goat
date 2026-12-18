@@ -127,6 +127,10 @@ impl WsHost for RecordingPeerRpcHost {
         ))
     }
 
+    fn peer_device_id(&self, _node_id: &str) -> Option<String> {
+        Some("device-test".into())
+    }
+
     fn this_machine(&self) -> Option<MachineRef> {
         Some(MachineRef {
             node_id: "self-host".into(),
@@ -490,4 +494,83 @@ fn opencodex_child_link_changes_finish_once_admitted_and_its_op_is_known() {
         json!({"action": "status"})
     )));
     assert!(super::rpc::KNOWN_PEER_RPC_OPS.contains(&"opencodex_child_link"));
+}
+
+#[tokio::test]
+async fn peer_panel_stream_rejects_publish_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, dispatched) = RecordingPeerRpcHost::new(dir.path());
+    use goat2_host_assets::artifact_snapshot::publish::{
+        index::PublishIndex, registry, service::PublishService, transport::fake::FakeTransport,
+    };
+    use goat2_host_store::artifacts::{ArtifactStore, ArtifactStoreConfig};
+    let artifacts = Arc::new(
+        ArtifactStore::open(ArtifactStoreConfig::new(dir.path(), "peer-test"))
+            .unwrap()
+            .0,
+    );
+    let service = Arc::new(
+        PublishService::new(
+            Arc::new(PublishIndex::open(dir.path()).unwrap()),
+            artifacts,
+            Arc::new(FakeTransport::default()),
+            true,
+            "https://example.invalid".into(),
+        )
+        .with_account_id("acct_test".into()),
+    );
+    registry::install(dir.path(), service.clone())
+        .await
+        .unwrap();
+    let access = PeerAccess::new("self-host");
+    access.set_members(BTreeSet::from([
+        "self-host".to_owned(),
+        "peer-a".to_owned(),
+    ]));
+    access.set_member_role("peer-a", PeerRole::Peer);
+    let (tx, rx) = mpsc::channel(4);
+    let server = tokio::spawn(serve_peers(
+        rx,
+        peer_router(host, access, crate::ws::WsOptions::default()),
+    ));
+    let (client, peer_stream) = tokio::io::duplex(1 << 16);
+    tx.send((
+        peer_io(Vec::new(), peer_stream),
+        Peer {
+            node_id: "peer-a".into(),
+            name: "peer-a".into(),
+        },
+    ))
+    .await
+    .unwrap();
+    let (mut ws, _) =
+        tokio_tungstenite::client_async(format!("ws://peer{PEER_PANEL_STREAM_PATH}"), client)
+            .await
+            .unwrap();
+    let hello = tokio::time::timeout(Duration::from_secs(10), ws.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(hello.to_text().unwrap()).unwrap()["type"],
+        "mesh_hello"
+    );
+    ws.send(ClientMessage::Text(
+        json!({"type":"list_published_apps","reqId":"publish","clientRequestId":"publish"})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let reply = tokio::time::timeout(Duration::from_secs(10), ws.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let reply: Value = serde_json::from_str(reply.to_text().unwrap()).unwrap();
+    assert_eq!(reply["code"], "bad_frame", "{reply}");
+    assert!(dispatched.lock().unwrap().is_empty());
+    registry::uninstall_if_current(dir.path(), &service);
+    server.abort();
 }

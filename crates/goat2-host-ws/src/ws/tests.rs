@@ -10998,15 +10998,33 @@ async fn publish_real_socket_review_replay_and_fanout() {
     let tickets = crate::auth::ws_ticket::WsTicketStore::default();
     let listener = super::test_listener();
     let addr = listener.local_addr().unwrap();
-    let router = super::router_with_tickets(host.clone(), tickets.clone());
+    let router = super::router_with_tickets(host.clone(), tickets.clone()).merge(
+        crate::auth::ws_ticket::router(host.ui_token(), tickets.clone()),
+    );
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let ui_ticket = tickets
-        .mint(crate::auth::ws_ticket::WsTicketPrincipal::ui())
+    let ui_ticket: serde_json::Value = reqwest::Client::new()
+        .post(format!("http://{addr}/auth/ws-ticket"))
+        .bearer_auth(host.ui_token())
+        .header("origin", "goat2://app")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
         .unwrap();
-    let (mut ui, _) =
-        tokio_tungstenite::connect_async(format!("ws://{addr}/ws?ticket={}", ui_ticket.ticket))
-            .await
-            .unwrap();
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let mut request = format!(
+        "ws://{addr}/ws?ticket={}",
+        ui_ticket["ticket"].as_str().unwrap()
+    )
+    .into_client_request()
+    .unwrap();
+    request
+        .headers_mut()
+        .insert("origin", "goat2://app".parse().unwrap());
+    let (mut ui, _) = tokio_tungstenite::connect_async(request).await.unwrap();
     write(&mut ui, json!({"type":"scan_artifact_for_publish","reqId":"ticket-scan","clientRequestId":"ticket-scan-key","artifactId":artifact.artifact.artifact_id,"version":1,"visibility":"anyone_with_link","ttlMs":60000})).await;
     let ticket_review = read(&mut ui).await["value"]["publishReview"].clone();
     assert!(ticket_review["approvalId"].is_string());
@@ -11028,4 +11046,102 @@ async fn publish_real_socket_review_replay_and_fanout() {
     .await;
     assert_eq!(read(&mut other).await["error"]["reason"], "person_only");
     registry::uninstall_if_current(dir.path(), &service);
+}
+
+#[tokio::test]
+async fn artifact_share_projection_tracks_real_publication_over_websocket() {
+    use goat2_host_assets::artifact_snapshot::publish::{
+        index::PublishIndex, registry, service::PublishService, transport::fake::FakeTransport,
+    };
+    use goat2_host_core::{
+        core::{Host, HostOptions},
+        engine::fake::{FakeEngine, FakeScript},
+        stall::StallRecorder,
+    };
+    use goat2_host_store::artifacts::CreateArtifact;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(LaneAStore::open_unsynced(dir.path()).unwrap().0);
+    let mut options = HostOptions::new(
+        dir.path().to_owned(),
+        1,
+        "secret".into(),
+        dir.path().display().to_string(),
+    );
+    options.artifacts_store_enabled = Some(true);
+    let host = Arc::new(
+        Host::open(
+            options,
+            store,
+            Arc::new(FakeEngine::new(FakeScript::default())),
+            StallRecorder::open(dir.path()).unwrap(),
+        )
+        .unwrap(),
+    );
+    let artifacts = Arc::new(host.artifact_store().unwrap().clone());
+    let artifact = artifacts
+        .create(CreateArtifact {
+            request: None,
+            title: "Demo".into(),
+            kind: goat2_contracts::ArtifactKind::Html,
+            project_id: None,
+            project_from_thread: false,
+            thread_id: None,
+            origin: Default::default(),
+            capabilities: Default::default(),
+            text: "<p>Hello</p>".into(),
+        })
+        .unwrap();
+    let service = Arc::new(
+        PublishService::new(
+            Arc::new(PublishIndex::open(dir.path()).unwrap()),
+            artifacts,
+            Arc::new(FakeTransport::default()),
+            true,
+            "https://example.invalid".into(),
+        )
+        .with_account_id("acct_test".into()),
+    );
+    registry::install(dir.path(), service.clone())
+        .await
+        .unwrap();
+    let listener = super::test_listener();
+    let addr = listener.local_addr().unwrap();
+    let server =
+        tokio::spawn(async move { axum::serve(listener, super::router(host)).await.unwrap() });
+    let mut ws = connect(&format!("ws://{addr}/ws")).await;
+    write(&mut ws, json!({"type":"scan_artifact_for_publish","reqId":"scan-share","clientRequestId":"scan-share","artifactId":artifact.artifact.artifact_id,"version":1,"visibility":"anyone_with_link","ttlMs":60000})).await;
+    let review =
+        read_until(&mut ws, |v| v["reqId"] == "scan-share").await["value"]["publishReview"].clone();
+    write(&mut ws, json!({"type":"publish_artifact_snapshot","reqId":"publish-share","clientRequestId":"publish-share","approvalId":review["approvalId"],"challengeSha256":review["challengeSha256"],"approveLocalPaths":true,"publishRedactedCopy":true})).await;
+    let published = read_until(&mut ws, |v| v["reqId"] == "publish-share").await;
+    let snapshot = published["value"]["publishedApp"]["snapshotId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for expected in [true, false] {
+        if !expected {
+            write(&mut ws, json!({"type":"unpublish_artifact_snapshot","reqId":"unpublish-share","clientRequestId":"unpublish-share","snapshotId":snapshot})).await;
+            let reply = read_until(&mut ws, |v| v["reqId"] == "unpublish-share").await;
+            assert!(reply.get("error").is_none(), "{reply}");
+        }
+        write(
+            &mut ws,
+            json!({"type":"artifact_list","reqId":"list-share","clientRequestId":"list-share"}),
+        )
+        .await;
+        let list = read_until(&mut ws, |v| v["reqId"] == "list-share").await;
+        assert_eq!(
+            list["value"]["artifactList"]["artifacts"][0]["capabilities"]["share"], expected,
+            "{list}"
+        );
+        write(&mut ws, json!({"type":"artifact_get","reqId":"get-share","clientRequestId":"get-share","artifactId":artifact.artifact.artifact_id})).await;
+        let detail = read_until(&mut ws, |v| v["reqId"] == "get-share").await;
+        assert_eq!(
+            detail["value"]["artifactDetail"]["artifact"]["capabilities"]["share"], expected,
+            "{detail}"
+        );
+    }
+    registry::uninstall_if_current(dir.path(), &service);
+    server.abort();
 }

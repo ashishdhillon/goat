@@ -5,6 +5,7 @@ use futures_util::StreamExt as _;
 use goat2_host_ports::push::phone_alerts::{PhoneAlert, PhoneAlertHub};
 
 struct QuietHost {
+    data_dir: std::path::PathBuf,
     dismissals: Arc<goat2_host_kit::notification_dismiss::DismissHub>,
     store: Arc<dyn crate::store::ThreadStore>,
     cards_tx: tokio::sync::broadcast::Sender<crate::api::CardUpdate>,
@@ -35,6 +36,10 @@ impl WsHost for QuietHost {
         &self,
     ) -> Result<tokio::sync::watch::Receiver<Vec<goat2_contracts::Project>>, String> {
         Ok(tokio::sync::watch::channel(Vec::new()).1)
+    }
+
+    fn storage_measure_dir(&self) -> Option<std::path::PathBuf> {
+        Some(self.data_dir.clone())
     }
 
     fn ui_token(&self) -> String {
@@ -137,6 +142,7 @@ async fn phone_socket_as(
     );
     let dismissals = Arc::new(goat2_host_kit::notification_dismiss::DismissHub::default());
     let host: Arc<dyn WsHost> = Arc::new(QuietHost {
+        data_dir: tmp.path().to_owned(),
         dismissals: dismissals.clone(),
         store,
         cards_tx: tokio::sync::broadcast::channel(4).0,
@@ -493,5 +499,132 @@ async fn a_pairing_granted_read_access_after_it_connected_starts_getting_alerts(
         .unwrap();
     assert_eq!(frame["type"], "phone_alert", "{frame}");
     assert_eq!(frame["eventId"], "evt_after_grant");
+    server.abort();
+}
+
+#[tokio::test]
+async fn paired_phone_cannot_send_publish_frames() {
+    use futures_util::SinkExt as _;
+    use tokio_tungstenite::tungstenite::Message;
+
+    let (mut socket, _, server, tmp, _, _) = phone_socket_as(
+        WsOptions::default(),
+        Client::Paired(
+            goat2_contracts::AUTH_STANDARD_CLIENT_SCOPES
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
+        ),
+    )
+    .await;
+    use goat2_host_assets::artifact_snapshot::publish::{
+        index::PublishIndex, registry, service::PublishService, transport::fake::FakeTransport,
+    };
+    use goat2_host_store::artifacts::{ArtifactStore, ArtifactStoreConfig, CreateArtifact};
+    let artifacts = Arc::new(
+        ArtifactStore::open(ArtifactStoreConfig::new(tmp.path(), "phone-test"))
+            .unwrap()
+            .0,
+    );
+    let artifact = artifacts
+        .create(CreateArtifact {
+            request: None,
+            title: "Demo".into(),
+            kind: goat2_contracts::ArtifactKind::Html,
+            project_id: None,
+            project_from_thread: false,
+            thread_id: None,
+            origin: Default::default(),
+            capabilities: Default::default(),
+            text: "<p>Hello</p>".into(),
+        })
+        .unwrap();
+    let service = Arc::new(
+        PublishService::new(
+            Arc::new(PublishIndex::open(tmp.path()).unwrap()),
+            artifacts,
+            Arc::new(FakeTransport::default()),
+            true,
+            "https://example.invalid".into(),
+        )
+        .with_account_id("acct_test".into()),
+    );
+    registry::install(tmp.path(), service.clone())
+        .await
+        .unwrap();
+    for request in [
+        json!({"type":"scan_artifact_for_publish","reqId":"scan","clientRequestId":"c","artifactId":"a","version":1,"visibility":"anyone_with_link","ttlMs":900}),
+        json!({"type":"publish_artifact_snapshot","reqId":"publish","clientRequestId":"c","approvalId":"a","challengeSha256":"h","approveLocalPaths":false,"publishRedactedCopy":true}),
+        json!({"type":"unpublish_artifact_snapshot","reqId":"unpublish","clientRequestId":"c","snapshotId":"s"}),
+        json!({"type":"list_published_apps","reqId":"list","clientRequestId":"c"}),
+        json!({"type":"update_published_app_visibility","reqId":"visibility","clientRequestId":"c","snapshotId":"s","visibility":"private_owner_only"}),
+        json!({"type":"open_published_app","reqId":"open","clientRequestId":"c","snapshotId":"s"}),
+    ] {
+        socket
+            .send(Message::text(request.to_string()))
+            .await
+            .unwrap();
+        let reply = tokio::time::timeout(Duration::from_secs(10), next_frame(&mut socket))
+            .await
+            .unwrap();
+        assert_eq!(reply["reqId"], request["reqId"]);
+        assert_eq!(reply["error"]["reason"], "person_only", "{reply}");
+    }
+    let local_store_dir = tmp.path().join("local-store");
+    let local_host: Arc<dyn WsHost> = Arc::new(QuietHost {
+        data_dir: tmp.path().to_owned(),
+        store: Arc::new(
+            crate::store::LaneAStore::open_unsynced(&local_store_dir)
+                .unwrap()
+                .0,
+        ),
+        dismissals: Arc::new(goat2_host_kit::notification_dismiss::DismissHub::default()),
+        cards_tx: tokio::sync::broadcast::channel(4).0,
+        thread_tx: tokio::sync::broadcast::channel(4).0,
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let local_server = tokio::spawn(async move {
+        axum::serve(listener, crate::ws::router(local_host))
+            .await
+            .unwrap()
+    });
+    let (mut ui, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws?token=tok"))
+        .await
+        .unwrap();
+    let (mut observer, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws?token=tok"))
+        .await
+        .unwrap();
+    ui.send(Message::text(json!({"type":"scan_artifact_for_publish","reqId":"scan-local","clientRequestId":"scan-local","artifactId":artifact.artifact.artifact_id,"version":1,"visibility":"anyone_with_link","ttlMs":60000}).to_string())).await.unwrap();
+    let review = tokio::time::timeout(Duration::from_secs(10), next_frame(&mut ui))
+        .await
+        .unwrap()["value"]["publishReview"]
+        .clone();
+    ui.send(Message::text(json!({"type":"publish_artifact_snapshot","reqId":"publish-local","clientRequestId":"publish-local","approvalId":review["approvalId"],"challengeSha256":review["challengeSha256"],"approveLocalPaths":true,"publishRedactedCopy":true}).to_string())).await.unwrap();
+    let event = tokio::time::timeout(Duration::from_secs(10), next_frame(&mut observer))
+        .await
+        .unwrap();
+    assert_eq!(event["type"], "published_apps_changed", "{event}");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), next_frame(&mut socket))
+            .await
+            .is_err()
+    );
+    let reply = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let value = next_frame(&mut ui).await;
+            if value["reqId"] == "publish-local" {
+                break value;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        reply["value"]["publishedApp"]["snapshotId"].is_string(),
+        "{reply}"
+    );
+    registry::uninstall_if_current(tmp.path(), &service);
+    local_server.abort();
     server.abort();
 }
