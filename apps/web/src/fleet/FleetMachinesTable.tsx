@@ -24,6 +24,8 @@ import { FleetVirtualList } from "./FleetVirtualList";
 import { formatGoatVersion, type FleetMachineVersions } from "./fleetVersions";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { isImeComposingEvent } from "../ui-state/ime.ts";
+import { FleetHubStatusLabel } from "./FleetHubStatusNotice.tsx";
+import type { FleetHubStatus } from "./fleetHubStatus.ts";
 
 const FONT = '"SF Pro", system-ui, sans-serif';
 const INK = "var(--goat2-ink, #0D0D0D)";
@@ -202,7 +204,7 @@ function ConnectionCell({
 }
 
 /** "GOAT <v>" and, once the update check answered, whether a newer GOAT is out (v1 versionSkew.ts:47-75). */
-function VersionCell({ versions }: { readonly versions: FleetMachineVersions | undefined }) {
+function VersionCell({ versions, hubStatus, hubName }: { readonly versions: FleetMachineVersions | undefined; readonly hubStatus?: FleetHubStatus | null | undefined; readonly hubName?: string | null | undefined }) {
   const webT = useWebT();
   const goat = versions?.goat ?? null;
   const latest = versions?.goatState === "behind" ? versions.goatLatest : null;
@@ -211,7 +213,9 @@ function VersionCell({ versions }: { readonly versions: FleetMachineVersions | u
   return (
     <div role="cell" data-fleet-version="" style={{ boxSizing: "border-box", display: "flex", flexDirection: "column", minWidth: 0 }}>
       <div style={{ ...text(12, 16, INK), ...line }}>{currentLabel}</div>
-      {latestLabel !== null ? (
+      {hubStatus != null ? (
+        <FleetHubStatusLabel status={hubStatus} machine={hubName || hubStatus.host} />
+      ) : latestLabel !== null ? (
         <div style={{ ...text(12, 16, NEEDS_YOU), ...line }}>{latestLabel}</div>
       ) : versions?.goatState === "current" ? (
         <div style={{ ...text(12, 16, FAINT), ...line }}>{webT("fleet.table.upToDate")}</div>
@@ -252,6 +256,8 @@ export interface FleetMachinesTableProps {
   readonly live: boolean;
   /** Each machine's GOAT and provider versions (fleetVersions.ts), or null before the fleet view exists. */
   readonly versions?: ReadonlyMap<string, FleetMachineVersions> | null | undefined;
+  readonly hubStatus?: FleetHubStatus | null | undefined;
+  readonly hubName?: string | null | undefined;
   readonly selected: string | null;
   readonly hostControls: FleetHostControlState;
   readonly statusNotice: string | null;
@@ -407,7 +413,7 @@ export function FleetMachinesTable(props: FleetMachinesTableProps) {
           </>
         )}
 
-        <VersionCell versions={versions} />
+        <VersionCell versions={versions} hubStatus={machine.id === view.currentMachineId ? props.hubStatus : null} hubName={props.hubName} />
         <ProvidersCell versions={versions} />
 
         <ConnectionCell

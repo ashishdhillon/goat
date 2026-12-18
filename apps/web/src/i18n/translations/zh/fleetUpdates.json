@@ -125,6 +125,8 @@
   "fleetUpdates.dialog.updating": "正在更新…",
   "fleetUpdates.dialog.waitingOne": "由于该机器上有线程正在工作，1 个更新正在等待。",
   "fleetUpdates.dialog.waitingOther": "由于这些机器上有线程正在工作，{count} 个更新正在等待。",
+  "fleetUpdates.fleet.hubOffline": "Hub 离线",
+  "fleetUpdates.fleet.hubUpdate": "更新 Hub",
   "fleetUpdates.machine.hostTooOld": "{machine} 运行的是旧版 GOAT 2，无法在这里报告其更新。请直接在 {machine} 上更新 GOAT 2，然后再检查一次。",
   "fleetUpdates.machine.hubTooOld": "本机群的 Hub {machine} 运行的是旧版 GOAT 2，无法共享机群的更新信息。目前只显示本机；在 {machine} 上更新 GOAT 2 后即可看到其他机器。",
   "fleetUpdates.machine.hubUnreachable": "本机通过 Hub {machine} 查看机群中的其他机器，但现在无法连接到它。目前只显示本机；请再检查一次。",

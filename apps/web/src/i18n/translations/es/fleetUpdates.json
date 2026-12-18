@@ -125,6 +125,8 @@
   "fleetUpdates.dialog.updating": "Actualizando…",
   "fleetUpdates.dialog.waitingOne": "1 actualización espera porque hay hilos trabajando en su máquina.",
   "fleetUpdates.dialog.waitingOther": "{count} actualizaciones esperan porque hay hilos trabajando en sus máquinas.",
+  "fleetUpdates.fleet.hubOffline": "Hub sin conexión",
+  "fleetUpdates.fleet.hubUpdate": "Actualizar Hub",
   "fleetUpdates.machine.hostTooOld": "{machine} usa una versión anterior de GOAT 2 que no puede informar aquí de sus actualizaciones. Actualiza GOAT 2 directamente en {machine} y vuelve a comprobar.",
   "fleetUpdates.machine.hubTooOld": "{machine}, el Hub de esta flota, usa una versión anterior de GOAT 2 que no puede compartir las actualizaciones de la flota. Solo se muestra este equipo; actualiza GOAT 2 en {machine} para ver el resto.",
   "fleetUpdates.machine.hubUnreachable": "Este equipo ve el resto de la flota a través de {machine}, su Hub, al que ahora mismo no se puede llegar. Solo se muestra este equipo; vuelve a comprobar.",

@@ -52,9 +52,13 @@ const SCENARIOS = {
     checkedAt: "2026-12-16T10:00:00.000Z", checkingMore: false, ...local,
     errors: [{ host: HUB, reason: "hub_unreachable", error: "mbp-hub is this fleet's Hub and cannot be reached over Pen: offline." }],
   },
+  tooOld: {
+    checkedAt: "2026-12-16T10:00:00.000Z", checkingMore: false, ...local,
+    errors: [{ host: HUB, reason: "hub_too_old", error: "Update GOAT 2 on the Hub mbp-hub to see this fleet." }],
+  },
 };
 
-async function open(page: Page, scenario: keyof typeof SCENARIOS, scheme: "light" | "dark") {
+async function installCheck(page: Page, scenario: keyof typeof SCENARIOS, scheme: "light" | "dark") {
   await page.addInitScript((value) => { (globalThis as Record<string, unknown>)["__CHILD_HUB_CHECK"] = value; }, JSON.stringify(SCENARIOS[scenario]));
   await page.route("**/goat2-client/src/fleetUpdateRpc.ts*", async (route) => {
     const response = await route.fetch();
@@ -67,15 +71,50 @@ async function open(page: Page, scenario: keyof typeof SCENARIOS, scheme: "light
   await page.emulateMedia({ colorScheme: scheme });
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/?fake=1NEM-1");
+}
+
+async function open(page: Page, scenario: keyof typeof SCENARIOS, scheme: "light" | "dark") {
+  await installCheck(page, scenario, scheme);
   await page.locator('[data-fleet-update-trigger="sidebar"]').click();
   const dialog = page.locator("[data-fleet-update-dialog]");
   await expect(dialog).toBeVisible();
   return dialog;
 }
 
+async function openFleet(page: Page, scenario: "offline" | "tooOld", scheme: "light" | "dark") {
+  await installCheck(page, scenario, scheme);
+  await page.getByRole("button", { name: "Account and settings" }).click();
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+  await page.locator("[data-settings-nav]").getByRole("button", { name: "Fleet", exact: true }).click();
+  const fleet = page.locator('[data-settings-page="fleet"]');
+  await expect(fleet.locator("[data-fleet-screen]")).toBeVisible();
+  return fleet;
+}
+
 const shots = process.env.GOAT2_CHILD_HUB_SHOTS;
 
 for (const scheme of ["light", "dark"] as const) {
+  for (const scenario of ["offline", "tooOld"] as const) {
+    test(`Settings Fleet explains a Child's ${scenario} Hub and marks this machine (${scheme})`, async ({ page }) => {
+      const fleet = await openFleet(page, scenario, scheme);
+      const reason = scenario === "offline" ? "hub_unreachable" : "hub_too_old";
+      const notice = fleet.locator(`[data-fleet-hub-notice="${reason}"]`);
+      await expect(notice).toBeVisible();
+      await expect(notice).toContainText(scenario === "offline" ? "cannot be reached right now" : "runs an older GOAT 2");
+      await expect(notice.getByRole("button", { name: "Check again" })).toBeEnabled();
+      const rowStatus = fleet.locator(`[data-fleet-machine-row] [data-fleet-hub-status="${reason}"]`);
+      await expect(rowStatus).toHaveCount(1);
+      await expect(rowStatus).toHaveText(scenario === "offline" ? "Hub offline" : "Update Hub");
+      const diagnostic = notice.locator("[data-fleet-hub-diagnostic]");
+      await expect(diagnostic).toBeHidden();
+      await notice.locator("summary").click();
+      await expect(diagnostic).toBeVisible();
+      await expect(diagnostic).toContainText(scenario === "offline" ? "cannot be reached over Pen: offline" : "Update GOAT 2 on the Hub mbp-hub");
+      await fleet.locator("[data-fleet-screen]").evaluate((element) => { element.scrollTop = 0; });
+      if (shots) await page.screenshot({ path: `${shots}/fleet-child-hub-${scenario}-${scheme}.png`, animations: "disabled" });
+    });
+  }
+
   test(`a Child lists the fleet through its Hub (${scheme})`, async ({ page }) => {
     const dialog = await open(page, "proxied", scheme);
     await expect(dialog.locator('[data-fleet-row="dev-hub:server"]')).toContainText("Home");
