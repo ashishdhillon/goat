@@ -9,6 +9,7 @@ public struct WorkspaceShellView: View {
     @Namespace private var museDockNamespace
     @State private var destinationAfterDismiss: AccountMenuDestination?
     @State private var fleetUI = FleetUIStore()
+    @State private var usesSplitLayout = false
 
     public init(viewModel: WorkspaceViewModel) {
         self.viewModel = viewModel
@@ -27,6 +28,8 @@ public struct WorkspaceShellView: View {
                 }
             }
             .background(palette.screen.color.ignoresSafeArea())
+            .onAppear { usesSplitLayout = useSplitView }
+            .onChange(of: useSplitView) { _, split in usesSplitLayout = split }
             .overlay {
                 if viewModel.isAccountMenuPresented && !viewModel.isBlockedByCutover {
                     AccountMenuPopover(workspace: viewModel)
@@ -35,22 +38,12 @@ public struct WorkspaceShellView: View {
             }
             .animation(.easeOut(duration: 0.16), value: viewModel.isAccountMenuPresented)
         }
-        .sheet(
-            item: Binding(
-                get: { viewModel.activePairingViewModel },
-                set: { next in
-                    if next == nil {
-                        viewModel.dismissPairing()
-                    }
-                }
-            )
-        ) { pairingViewModel in
-            PairingSheetView(
-                viewModel: pairingViewModel,
-                onPaired: {
-                    Task { await viewModel.refresh() }
-                }
-            )
+        // Add Environment (lane S1b). iPhone pushes it; the iPad split shell has no stack to push onto until the
+        // shared navigator lands, so it keeps this sheet slot (listed in S1b's Wiring).
+        .sheet(item: pairingBinding(whenSplit: true)) { pairingViewModel in
+            NavigationStack {
+                addEnvironment(pairingViewModel)
+            }
             .environment(\.goatPalette, palette)
         }
         .sheet(isPresented: $viewModel.isMachinePickerPresented) {
@@ -152,7 +145,27 @@ public struct WorkspaceShellView: View {
             .navigationDestination(item: $viewModel.selectedThreadID) { threadID in
                 ThreadDetailView(viewModel: viewModel.detailViewModel(for: threadID))
             }
+            .navigationDestination(item: pairingBinding(whenSplit: false)) { pairingViewModel in
+                addEnvironment(pairingViewModel)
+            }
         }
+    }
+
+    private func pairingBinding(whenSplit split: Bool) -> Binding<PairingViewModel?> {
+        Binding(
+            get: { usesSplitLayout == split ? viewModel.activePairingViewModel : nil },
+            set: { if $0 == nil { viewModel.dismissPairing() } }
+        )
+    }
+
+    private func addEnvironment(_ pairingViewModel: PairingViewModel) -> some View {
+        AddEnvironmentView(viewModel: pairingViewModel)
+            .onAppear {
+                pairingViewModel.onFinished = {
+                    viewModel.dismissPairing()
+                    Task { await viewModel.refresh() }
+                }
+            }
     }
 
     /// Exact 1:1 RN `WorkspaceMuseDock` (`WorkspaceMuseDock.tsx:188-310`) on floating glass

@@ -543,12 +543,7 @@ public final class WorkspaceViewModel {
     public func presentPairing() {
         guard !isBlockedByCutover else { return }
         if activePairingViewModel == nil {
-            activePairingViewModel = PairingViewModel(
-                client: client,
-                identity: identity,
-                cutoverGate: cutoverGate,
-                initialCutoverState: cutoverState
-            )
+            activePairingViewModel = PairingViewModel(client: client, identity: identity)
         }
     }
 

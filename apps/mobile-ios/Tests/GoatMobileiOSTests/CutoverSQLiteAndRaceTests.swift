@@ -430,14 +430,12 @@ final class CutoverSQLiteAndRaceTests: XCTestCase {
         XCTAssertFalse(ws.isPairingSheetPresented)
 
         // Pairing, Library, and Threads all MUST fail closed through CutoverGatedGoatCoreClient!
-        let pairingVM = PairingViewModel(client: ws.client, identity: .productionCutover, cutoverGate: ws.cutoverGate)
-        pairingVM.pairingLinkText = "goat2-native://pair?host=192.168.1.42:47021"
-        await pairingVM.submitPairingLink()
-        if case .failed = pairingVM.submissionState {
-            // Expected blocked
-        } else {
-            XCTFail("Expected pairing to be blocked while cutover failed, got \(pairingVM.submissionState)")
-        }
+        let pairingVM = PairingViewModel(client: GoatCorePairingClient(ws.client), identity: .productionCutover)
+        await pairingVM.load()
+        pairingVM.hostChanged("192.168.1.42:3773")
+        pairingVM.codeChanged("abcd")
+        await pairingVM.submitHub()
+        XCTAssertNotNil(pairingVM.pairingConnectionError, "Expected pairing to be blocked while cutover failed")
 
         let libraryVM = LibraryViewModel()
         await libraryVM.load(using: ws.client, identity: .productionCutover)

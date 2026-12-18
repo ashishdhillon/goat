@@ -111,16 +111,15 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
         }
         XCTAssertTrue(workspace.isPairingSheetPresented)
 
-        firstVM.selectedInputTab = .manualCode
-        firstVM.manualCodeText = "ABCD1234"
-        firstVM.qrPayloadText = "goat2-native://pair?host=100.84.12.9:47021"
+        firstVM.hostChanged("192.168.1.42:3773")
+        firstVM.codeChanged("ABCD1234")
 
         // Parent refresh / re-render must NOT replace the active PairingViewModel or clear typed inputs.
         await workspace.refresh()
         workspace.presentPairing()
         XCTAssertTrue(workspace.activePairingViewModel === firstVM)
-        XCTAssertEqual(workspace.activePairingViewModel?.manualCodeText, "ABCD1234")
-        XCTAssertEqual(workspace.activePairingViewModel?.qrPayloadText, "goat2-native://pair?host=100.84.12.9:47021")
+        XCTAssertEqual(workspace.activePairingViewModel?.codeInput, "ABCD1234")
+        XCTAssertEqual(workspace.activePairingViewModel?.hostInput, "192.168.1.42:3773")
 
         // Dismiss clears it; next presentation allocates a fresh PairingViewModel.
         workspace.dismissPairing()
@@ -130,7 +129,7 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
         workspace.presentPairing()
         XCTAssertNotNil(workspace.activePairingViewModel)
         XCTAssertFalse(workspace.activePairingViewModel === firstVM)
-        XCTAssertEqual(workspace.activePairingViewModel?.manualCodeText, "")
+        XCTAssertEqual(workspace.activePairingViewModel?.codeInput, "")
     }
 
     func testP0_2_WorkspaceShellDoesNotRecreatePairingViewModelInlineInSheet() throws {
@@ -402,9 +401,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
         let inboxComponents = try readSource("Features/Inbox/InboxComponents.swift")
         XCTAssertFalse(inboxComponents.contains("strokeBorder"), "InboxDecisionCard must not nest strokeBorder controls inside a bordered card")
 
-        let pairingSheetSource = try readSource("Features/Pairing/PairingSheetView.swift")
-        XCTAssertFalse(pairingSheetSource.contains("strokeBorder"), "PairingSheetView must not nest bordered TextFields inside bordered pairing cards")
-        XCTAssertFalse(pairingSheetSource.contains("GoatRouteBadge("), "PairingSheetView must use borderless GoatCardRouteBadge inside cards")
 
         // RN FleetSwitcherSheet.tsx:201-270: Machines rows have no context menu, swipe action or remove action.
         for machinesFile in ["Features/Pairing/FleetSwitcherSheetView.swift", "Features/Pairing/FleetSwitcherRows.swift"] {
@@ -450,19 +446,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             "User-facing copy must not expose internal identifier OwnedAgentsOnly"
         )
 
-        let pairingSheetSource = try readSource("Features/Pairing/PairingSheetView.swift")
-        XCTAssertFalse(
-            pairingSheetSource.contains("Point the camera"),
-            "Pairing sheet must not tell users to point a camera when no scanner exists"
-        )
-
-        let pairingVM = PairingViewModel(client: PreviewGoatCoreClient(), identity: .preview)
-        await pairingVM.submitQRPayload()
-        if case .failed(let message) = pairingVM.submissionState {
-            XCTAssertFalse(message.localizedCaseInsensitiveContains("scan"))
-        } else {
-            XCTFail("Expected empty QR payload validation error")
-        }
     }
 
     // MARK: - C-Gate Review R1 Regression Proofs
