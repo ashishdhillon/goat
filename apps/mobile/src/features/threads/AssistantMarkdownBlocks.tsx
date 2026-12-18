@@ -36,6 +36,10 @@ const LazyNativeChartCard = lazy(() =>
   import("./NativeChartCard").then((module) => ({ default: module.NativeChartCard })),
 );
 
+const LazyGenUiCardHost = lazy(() =>
+  import("../genui").then((module) => ({ default: module.GenUiCardHost })),
+);
+
 const CHART_CARD_SUSPENSE_HEIGHT = 240;
 
 export { splitLiveVisualBlocks, type LiveVisualBlockSegment };
@@ -134,6 +138,8 @@ export function AssistantMarkdownBlocks(props: {
   readonly linkHandlers: MarkdownLinkHandlers;
   readonly onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
   readonly onRequestVisualFix?: ((errorMessage: string) => void) | undefined;
+  readonly onVisualFollowUp?: ((prompt: string) => void) | undefined;
+  readonly onComposerPrefill?: ((command: string) => void) | undefined;
   readonly visualScopeId?: string | undefined;
   readonly renderImage: MarkdownImageRenderer;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill> | undefined;
@@ -238,6 +244,33 @@ export function AssistantMarkdownBlocks(props: {
               compact={segment.compact}
               title={segment.title}
               onRequestFix={props.onRequestVisualFix}
+            />
+          </Suspense>
+        );
+      }
+      if (segment.kind === "genui") {
+        const fallback = (
+          <SelectableMarkdownText
+            markdown={`\`\`\`${segment.language}\n${segment.code}\n\`\`\``}
+            skills={props.skills}
+            textStyle={props.markdownStyles.nativeTextStyle}
+            streaming={false}
+            {...props.linkHandlers}
+            renderImage={props.renderImage}
+          />
+        );
+        return (
+          <Suspense key={`genui:${offset}`} fallback={fallback}>
+            <LazyGenUiCardHost
+              code={segment.code}
+              isFinal={segment.isFinal}
+              title={segment.title}
+              onFollowUp={props.onVisualFollowUp}
+              onComposerPrefill={props.onComposerPrefill}
+              onOpenFile={(relativePath, line) =>
+                props.linkHandlers.onLinkPress(`${relativePath}${line === undefined ? "" : `#L${line}`}`)
+              }
+              fallback={fallback}
             />
           </Suspense>
         );

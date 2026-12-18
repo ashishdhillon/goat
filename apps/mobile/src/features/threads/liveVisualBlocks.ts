@@ -1,5 +1,6 @@
-// Fenced live visuals in assistant Markdown (`live-html`, `chart-json`), split out of the text ahead of the native
-// Markdown renderer. Pure, so a bot bubble can ask whether it holds one without loading the renderer.
+// Fenced live visuals in assistant Markdown (`live-html`, `chart-json`, `genui`, `interactive-card`), split out of
+// the text ahead of the native Markdown renderer. Pure, so a bot bubble can ask whether it holds one without loading
+// the renderer.
 import { parseLiveVisualFenceMeta } from "@goat2/client";
 import type { LiveVisualMode } from "./LiveVisualWebView";
 
@@ -26,9 +27,21 @@ export type LiveVisualBlockSegment =
       readonly closed: boolean;
       readonly isFinal: boolean;
       readonly sourceOffset: number;
+    }
+  | {
+      readonly kind: "genui";
+      readonly code: string;
+      readonly language: "genui" | "interactive-card";
+      readonly title?: string | undefined;
+      readonly closed: boolean;
+      readonly isFinal: boolean;
+      readonly sourceOffset: number;
     };
 
-const LIVE_VISUAL_QUICK_CHECK = /live-html|chart-json/i;
+export const MAX_GENUI_CARDS_PER_MESSAGE = 8;
+export const MAX_GENUI_SOURCE_BYTES_PER_MESSAGE = 262_144;
+
+const LIVE_VISUAL_QUICK_CHECK = /live-html|chart-json|genui|interactive-card/i;
 const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/;
 
 function isClosingFenceLine(line: string, fenceChar: "`" | "~", minLen: number): boolean {
@@ -58,7 +71,7 @@ function isClosingFenceLine(line: string, fenceChar: "`" | "~", minLen: number):
 }
 
 /**
- * Extracts fenced `live-html` and `chart-json` blocks (both streaming/unclosed and closed)
+ * Extracts fenced live visual and GenUI blocks (both streaming/unclosed and closed)
  * ahead of `SelectableMarkdownText` while respecting outer code fences and preserving exact
  * `sourceOffset`s so native text selection and streaming React keys remain stable.
  */
@@ -75,6 +88,8 @@ export function splitLiveVisualBlocks(
   let markdownStart = 0;
   let outerFenceChar: "`" | "~" | null = null;
   let outerFenceLen = 0;
+  let genUiCardCount = 0;
+  let genUiSourceBytes = 0;
 
   while (cursor < markdown.length) {
     const lineStart = cursor;
@@ -110,7 +125,7 @@ export function splitLiveVisualBlocks(
 
     const firstSpace = info.search(/\s/);
     const lang = (firstSpace === -1 ? info : info.slice(0, firstSpace)).toLowerCase();
-    if (lang !== "live-html" && lang !== "chart-json") {
+    if (lang !== "live-html" && lang !== "chart-json" && lang !== "genui" && lang !== "interactive-card") {
       outerFenceChar = fenceChar;
       outerFenceLen = fence.length;
       cursor = nextCursor;
@@ -150,7 +165,31 @@ export function splitLiveVisualBlocks(
     }
 
     const body = markdown.slice(bodyStart, bodyEnd).replace(/\r?\n$/, "");
-    if (lang === "chart-json") {
+    if (lang === "genui" || lang === "interactive-card") {
+      const sourceBytes = new TextEncoder().encode(body).byteLength;
+      const capped =
+        genUiCardCount >= MAX_GENUI_CARDS_PER_MESSAGE ||
+        genUiSourceBytes + sourceBytes > MAX_GENUI_SOURCE_BYTES_PER_MESSAGE;
+      if (capped) {
+        segments.push({
+          kind: "markdown",
+          markdown: markdown.slice(lineStart, scan),
+          sourceOffset: lineStart,
+        });
+      } else {
+        genUiCardCount += 1;
+        genUiSourceBytes += sourceBytes;
+        segments.push({
+          kind: "genui",
+          code: body,
+          language: lang,
+          ...(title ? { title } : {}),
+          closed,
+          isFinal: closed || !streaming,
+          sourceOffset: lineStart,
+        });
+      }
+    } else if (lang === "chart-json") {
       segments.push({
         kind: "chart-json",
         rawJson: body,

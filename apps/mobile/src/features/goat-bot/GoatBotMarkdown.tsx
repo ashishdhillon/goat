@@ -39,6 +39,9 @@ const LazyLiveVisualWebView = lazy(() =>
 const LazyNativeChartCard = lazy(() =>
   import("../threads/NativeChartCard").then((module) => ({ default: module.NativeChartCard })),
 );
+const LazyGenUiCardHost = lazy(() =>
+  import("../genui").then((module) => ({ default: module.GenUiCardHost })),
+);
 const CHART_CARD_SUSPENSE_HEIGHT = 240;
 
 interface GoatBotMarkdownProps {
@@ -59,6 +62,8 @@ interface GoatBotMarkdownProps {
   readonly visualScopeId?: string | undefined;
   /** A live-html visual's follow-up button (goat-viz `followUp`): sends its prompt to the bot as a message. */
   readonly onVisualFollowUp?: ((prompt: string) => void) | undefined;
+  /** A GenUI command proposal replaces the composer draft through its monotonic native revision. */
+  readonly onComposerPrefill?: ((command: string) => void) | undefined;
   /**
    * Native text selection under a long press; off where the bubble's long press opens the message
    * menu instead. Defaults to on.
@@ -113,6 +118,39 @@ export const GoatBotMarkdown = memo(function GoatBotMarkdown(props: GoatBotMarkd
                 renderFallback={(code) => (
                   <GoatBotMarkdownProse {...props} text={`\`\`\`json\n${code}\n\`\`\``} />
                 )}
+              />
+            </Suspense>
+          );
+        }
+        if (segment.kind === "genui") {
+          const fallback = (
+            <GoatBotMarkdownProse
+              {...props}
+              text={`\`\`\`${segment.language}\n${segment.code}\n\`\`\``}
+            />
+          );
+          return (
+            <Suspense key={key} fallback={fallback}>
+              <LazyGenUiCardHost
+                code={segment.code}
+                isFinal={segment.isFinal}
+                title={segment.title}
+                onFollowUp={props.onVisualFollowUp}
+                onComposerPrefill={props.onComposerPrefill}
+                onOpenFile={
+                  props.environmentId !== null && props.threadId
+                    ? (relativePath, line) => {
+                        void openGoatBotFileLink({
+                          kind: "file",
+                          environmentId: props.environmentId as EnvironmentId,
+                          threadId: props.threadId as string,
+                          path: relativePath,
+                          ...(line === undefined ? {} : { line }),
+                        });
+                      }
+                    : undefined
+                }
+                fallback={fallback}
               />
             </Suspense>
           );
