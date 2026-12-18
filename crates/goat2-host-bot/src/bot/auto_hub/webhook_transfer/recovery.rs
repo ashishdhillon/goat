@@ -74,7 +74,7 @@ fn recover_one(
         }
         // The relay cannot have activated before gateway quarantine. No relay call is needed for local rollback.
         TransferJournalState::Staged | TransferJournalState::TasksImported => {
-            rollback(data_dir, gateway, journal, false)?;
+            rollback(data_dir, gateway, journal)?;
             return Ok(RecoveryOutcome::RolledBack);
         }
         TransferJournalState::GatewayQuarantined | TransferJournalState::Activating => {}
@@ -93,32 +93,24 @@ fn recover_one(
         )?;
         return Ok(RecoveryOutcome::Activated);
     }
-    let old_epoch = binding.hub_epoch == journal.old_hub_epoch;
-    let another_node =
-        binding.active_hub_node_id.as_deref() != Some(journal.target_hub_node_id.as_str());
-    if old_epoch || another_node {
-        let may_have_live_endpoint = journal.state == TransferJournalState::Activating;
-        rollback(data_dir, gateway, journal, may_have_live_endpoint)?;
+    // Only the old epoch proves this transfer never activated remotely. A newer epoch, or the next epoch on another
+    // node, is ambiguous for this journal: keep the quarantine (fenced, invisible, accepting nothing) and report it.
+    if binding.hub_epoch == journal.old_hub_epoch {
+        rollback(data_dir, gateway, journal)?;
         return Ok(RecoveryOutcome::RolledBack);
     }
-    // A newer epoch on this node is not this journal's activation proof. Keep quarantine instead of guessing.
-    Ok(RecoveryOutcome::Deferred)
+    Err(TransferError::RelayState)
 }
 
 fn rollback(
     data_dir: &Path,
     gateway: &GatewayStore,
     mut journal: TransferJournal,
-    may_have_live_endpoint: bool,
 ) -> Result<(), TransferError> {
+    // Under this transfer's own target fence only; a webhook live here outside the transfer is refused.
     gateway
-        .discard_staged_webhook_transfer(&journal.transfer_id)
+        .discard_activated_webhook_import(&journal.transfer_id, &journal.webhook_id)
         .map_err(|_| TransferError::Gateway)?;
-    if may_have_live_endpoint {
-        gateway
-            .retire_transferred_webhook(&journal.webhook_id)
-            .map_err(|_| TransferError::Gateway)?;
-    }
     rollback_imported_webhook_task(data_dir, &journal.webhook_id, journal.task_created_at_ms)
         .map_err(|_| TransferError::ScheduledTasks)?;
     journal.state = TransferJournalState::RolledBack;

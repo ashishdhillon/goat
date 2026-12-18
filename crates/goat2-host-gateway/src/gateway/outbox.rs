@@ -35,7 +35,8 @@ impl GatewayStore {
     /// Read pending deliveries in stable arrival order for the host consumer.
     pub fn pending_webhooks(&self, limit: usize) -> Result<Vec<PendingWebhook>, GatewayStoreError> {
         let conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
-        let mut stmt = conn.prepare("SELECT delivery_id, webhook_id, body, received_at_ms, headers_json, request_path, request_query FROM webhook_outbox ORDER BY received_at_ms, delivery_id LIMIT ?1").map_err(|_| GatewayStoreError::Sqlite)?;
+        // A webhook fenced by an Auto-Hub transfer is skipped: its rows belong to the transfer until it ends.
+        let mut stmt = conn.prepare("SELECT delivery_id, webhook_id, body, received_at_ms, headers_json, request_path, request_query FROM webhook_outbox WHERE webhook_id NOT IN (SELECT webhook_id FROM webhook_transfer_fences) ORDER BY received_at_ms, delivery_id LIMIT ?1").map_err(|_| GatewayStoreError::Sqlite)?;
         let limit = i64::try_from(limit.min(MAX_PENDING_WEBHOOKS as usize))
             .map_err(|_| GatewayStoreError::CorruptData("limit overflow"))?;
         let rows = stmt
@@ -102,6 +103,16 @@ impl GatewayStore {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| GatewayStoreError::Sqlite)?;
+        let fenced: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM webhook_transfer_fences WHERE webhook_id = ?1)",
+                params![delivery.webhook_id],
+                |r| r.get(0),
+            )
+            .map_err(|_| GatewayStoreError::Sqlite)?;
+        if fenced {
+            return Err(GatewayStoreError::TransferFenced);
+        }
         tx.execute(
             "DELETE FROM webhook_replay_nonces WHERE webhook_id = ?1 AND expires_at_ms <= ?2",
             params![delivery.webhook_id, now],

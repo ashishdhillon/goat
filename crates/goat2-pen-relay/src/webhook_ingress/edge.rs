@@ -349,6 +349,18 @@ impl WebhookIngress {
             .now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
+        // The registration may have changed while the body streamed in (an ingress hold, a token rotation or a
+        // re-bind). Re-read it and frame the delivery only for the binding that holds now; anything else is a
+        // retryable 503. The Hub stays the authority: a fenced or re-bound Hub refuses the store by itself.
+        let current = self.table.lookup(&token);
+        let unchanged = current.as_ref().is_some_and(|now| {
+            now.state == super::registry::BindingState::Active
+                && now.registration.hub_epoch == reg.hub_epoch
+                && now.registration.hub_node_id == reg.hub_node_id
+        });
+        if !unchanged {
+            return ack_response(EdgeAck::HubOffline, Some("migrating"));
+        }
         let delivery = Delivery {
             webhook_id: reg.webhook_id.clone(),
             hub_epoch: reg.hub_epoch,

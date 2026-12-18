@@ -72,6 +72,21 @@ fn staged_transfer_is_quarantined_until_activation_and_keeps_72h_replay() {
         WebhookIngressVerdict::Accepted
     );
 
+    // Source fence: the consumer skips the webhook and new deliveries get a retryable 503.
+    a_store.fence_webhook_for_export("wh-gh", "t1").unwrap();
+    a_store.fence_webhook_for_export("wh-gh", "t1").unwrap();
+    assert!(a_store.pending_webhooks(64).unwrap().is_empty());
+    let blocked = a.verify_delivery(&github_request("wh-gh", &secret, "gh-dlv-src-late"));
+    assert_eq!(edge_ack_for(&blocked), WebhookEdgeAck::Rejected(503));
+    assert_eq!(
+        crate::gateway::edge::edge_error_code(&blocked),
+        Some("migrating")
+    );
+    assert!(matches!(
+        a_store.fence_webhook_for_export("wh-gh", "t-other"),
+        Err(GatewayStoreError::TransferFenced)
+    ));
+
     let snapshot = a_store
         .snapshot_webhook("wh-gh", now.load(Ordering::SeqCst))
         .unwrap()
@@ -116,6 +131,13 @@ fn staged_transfer_is_quarantined_until_activation_and_keeps_72h_replay() {
         .activate_staged_webhook("t1", "wh-gh", &secret)
         .expect("activation is idempotent");
     assert!(b_store.pending_webhooks(64).unwrap().is_empty());
+    // Fenced until promotion: a fresh delivery is a retryable 503, never stored.
+    let early = b.verify_delivery(&github_request("wh-gh", &secret, "gh-dlv-early"));
+    assert_eq!(edge_ack_for(&early), WebhookEdgeAck::Rejected(503));
+    assert_eq!(
+        b_store.webhook_transfer_fence("wh-gh").unwrap(),
+        Some(("t1".to_owned(), "target".to_owned()))
+    );
 
     // 71h later the transferred replay key still refuses the same GitHub delivery on B (lazy endpoint load).
     now.fetch_add(
@@ -133,6 +155,7 @@ fn staged_transfer_is_quarantined_until_activation_and_keeps_72h_replay() {
     assert_eq!(pending[0].delivery_id, snapshot.outbox[0].delivery_id);
     assert_eq!(pending[0].body, snapshot.outbox[0].body);
     assert!(b_store.staged_webhook_transfer_ids().unwrap().is_empty());
+    assert_eq!(b_store.webhook_transfer_fence("wh-gh").unwrap(), None);
     assert_eq!(b_store.promote_webhook_outbox_staging("t1").unwrap(), 0);
 
     // A fresh delivery is accepted on B with the transferred secret.
@@ -142,8 +165,10 @@ fn staged_transfer_is_quarantined_until_activation_and_keeps_72h_replay() {
         WebhookEdgeAck::Stored
     );
 
-    // The source retires its copy: endpoint, nonces and outbox rows go.
-    a_store.retire_transferred_webhook("wh-gh").unwrap();
+    // The source retires its copy under its own fence only: endpoint, nonces and outbox rows go.
+    assert!(a_store.retire_exported_webhook("wh-gh", "t-other").is_err());
+    a_store.retire_exported_webhook("wh-gh", "t1").unwrap();
+    assert_eq!(a_store.webhook_transfer_fence("wh-gh").unwrap(), None);
     assert!(a_store.load_webhook_endpoint("wh-gh").unwrap().is_none());
     assert!(a_store.pending_webhooks(64).unwrap().is_empty());
     assert!(
@@ -271,4 +296,80 @@ fn second_gateway_follows_the_shared_store() {
             .unwrap_err(),
         WebhookGatewayError::UnknownEndpoint
     );
+}
+
+/// An activated but unpromoted import rolls back under its own fence; a webhook live outside the transfer is never
+/// deleted by a rollback, and an export abort makes the source's rows visible again.
+#[test]
+fn rollback_and_abort_only_touch_their_own_generation() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = Arc::new(AtomicU64::new(START_MS));
+    let a_store = Arc::new(GatewayStore::open(dir.path().join("a.sqlite")).unwrap());
+    let b_store = Arc::new(GatewayStore::open(dir.path().join("b.sqlite")).unwrap());
+    let a = WebhookIngressGateway::with_store(clock(&now), a_store.clone()).unwrap();
+    let secret = WebhookSecret::new(b"gen".to_vec()).unwrap();
+    a.register_endpoint(WebhookEndpoint::github("wh-g", secret.clone()))
+        .unwrap();
+    a.verify_delivery(&github_request("wh-g", &secret, "g-1"))
+        .unwrap();
+    a_store.fence_webhook_for_export("wh-g", "t-g").unwrap();
+    let snapshot = a_store.snapshot_webhook("wh-g", START_MS).unwrap().unwrap();
+
+    // Abort on the source: fence dropped, the pending row is the consumer's again.
+    assert!(a_store.release_webhook_export_fence("wh-g", "t-g").unwrap());
+    assert_eq!(a_store.pending_webhooks(64).unwrap().len(), 1);
+    assert!(a_store.retire_exported_webhook("wh-g", "t-g").is_err());
+
+    b_store
+        .stage_webhook_transfer("t-g", &import_of(&snapshot), START_MS)
+        .unwrap();
+    b_store
+        .activate_staged_webhook("t-g", "wh-g", &secret)
+        .unwrap();
+    // Another transfer cannot activate or roll back over this generation.
+    assert!(
+        b_store
+            .discard_activated_webhook_import("t-x", "wh-g")
+            .is_err()
+    );
+    assert!(b_store.load_webhook_endpoint("wh-g").unwrap().is_some());
+    b_store
+        .discard_activated_webhook_import("t-g", "wh-g")
+        .unwrap();
+    assert!(b_store.load_webhook_endpoint("wh-g").unwrap().is_none());
+    assert_eq!(b_store.webhook_transfer_fence("wh-g").unwrap(), None);
+    assert!(b_store.staged_webhook_transfer_ids().unwrap().is_empty());
+
+    // A webhook registered here normally is never removed by a transfer rollback.
+    let b = WebhookIngressGateway::with_store(clock(&now), b_store.clone()).unwrap();
+    b.register_endpoint(WebhookEndpoint::github("wh-g", secret.clone()))
+        .unwrap();
+    assert!(
+        b_store
+            .discard_activated_webhook_import("t-g", "wh-g")
+            .is_err()
+    );
+    assert!(b_store.load_webhook_endpoint("wh-g").unwrap().is_some());
+}
+
+#[test]
+fn staging_refuses_a_config_the_gateway_would_not_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = GatewayStore::open(dir.path().join("g.sqlite")).unwrap();
+    let mut import = StagedWebhookImport {
+        config: WebhookEndpoint::github("wh-bad", WebhookSecret::new(b"s".to_vec()).unwrap())
+            .config,
+        scheme: crate::gateway::webhooks::WebhookAuthScheme::GitHub,
+        timestamp_in_signed_payload: false,
+        sealed_secret: sealed(),
+        replay_nonces: Vec::new(),
+        outbox: Vec::new(),
+    };
+    import.config.replay_window_secs = 0;
+    assert!(
+        store
+            .stage_webhook_transfer("t", &import, START_MS)
+            .is_err()
+    );
+    assert!(store.staged_webhook_transfer_ids().unwrap().is_empty());
 }

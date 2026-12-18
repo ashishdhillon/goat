@@ -136,6 +136,23 @@ NOT RUN: `cargo test --workspace`, `cargo test -p goat2-host` integration tests,
 Playwright/e2e suites, a live relay or Pen uplink (Stage 2), `scripts/disk-preflight.sh` (exits 1 on this VM: kache
 and the OpenSSL development package are missing; 237 GB free), CI on a pushed branch (lane hands over a bundle).
 
+## C-Gate review (Astra 6.3, high, default tier)
+
+Round 1 on `cbb766f580`: CHANGES_REQUIRED, six P1 and three P2 (the reviewer reproduced the first P1 with the
+pinned SQL). Fixed in the round-1 fix commit:
+
+| Finding | Fix |
+|---|---|
+| P1 promotion exposed staged rows while the imported task was still disabled (the consumer finishes those as failed) | target order is now: endpoint activated under a target fence -> bind update -> task enabled -> one gateway transaction promotes the rows and drops the fence; the race test asserts a visible row always has an enabled task |
+| P1 the source consumer could still dispatch exported rows | new `webhook_transfer_fences` table: `fence_webhook_for_export` before the hold; while fenced, `enqueue_webhook` refuses (`webhook_migrating`, a retryable 503) and `pending_webhooks` skips the webhook; the export returns `Draining` while a source admission is still `pending` |
+| P1 the relay edge captured the registration before reading the body | the edge re-reads the registration after the body and answers 503 `migrating` when the epoch, node or hold changed; the Hub-side fence refuses a late store anyway |
+| P1 recovery rolled back on any other node or newer epoch and deleted live state by webhook id | rollback only on exactly the old epoch; anything else is deferred; rollback goes through `discard_activated_webhook_import` (only under its own target fence) and retirement through `retire_exported_webhook` (only under its own source fence) |
+| P1 a higher-epoch re-registration replaced the account and node and lifted a hold | it must keep the account and the node and is refused while the binding is `Migrating` |
+| P1 derived `Debug` printed the token, URL secret, header values, query and body | hand-written redacted `Debug` on `PublicWebhookRegistration`, `PublicWebhookDelivery` and the relay mirror, with sentinel tests |
+| P2 activation enabled a task disabled on the source | disabled tasks are not exported (`TaskDisabled`) |
+| P2 bundle validation differed from the gateway's | `stage_webhook_transfer` runs the gateway's own endpoint validator |
+| P2 the Unix listener removed a live socket | an existing socket is removed only when nothing answers on it (`AddrInUse` otherwise) |
+
 ## Open Gaps
 
 1. Stage 2 (after P3-D): serve `webhook_ingress` from the relay listener, implement `HubUplink` over the Pen framing

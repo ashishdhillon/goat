@@ -736,7 +736,7 @@ impl WebhookIngressGateway {
     }
 }
 
-fn validate_endpoint(endpoint: &WebhookEndpoint) -> Result<(), WebhookGatewayError> {
+pub(crate) fn validate_endpoint(endpoint: &WebhookEndpoint) -> Result<(), WebhookGatewayError> {
     if endpoint.secret.as_bytes().is_empty() {
         return Err(WebhookGatewayError::EmptySecret);
     }

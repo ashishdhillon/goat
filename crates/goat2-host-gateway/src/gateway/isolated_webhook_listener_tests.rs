@@ -419,8 +419,12 @@ async fn unix_socket_serves_one_request_and_refuses_a_non_socket() {
     let raw = read_response(&mut stream);
     assert_eq!(status_of(&raw), 200, "{raw}");
     assert_eq!(body_of(&raw), LISTENER_HEALTH_BODY);
-    handle.abort();
     drop(stream);
+    // A socket a live listener answers on is never taken over.
+    let busy = super::bind_unix_listener(&path).unwrap_err();
+    assert_eq!(busy.kind(), std::io::ErrorKind::AddrInUse);
+    handle.abort();
+    let _ = handle.await;
 
     let again = super::bind_unix_listener(&path).unwrap();
     drop(again);

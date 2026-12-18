@@ -563,13 +563,23 @@ fn consumer_sees_no_staged_rows_until_promotion() {
     let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
     let reader = {
         let gateway = Arc::clone(&world.target_gateway);
+        let target_dir = world.target_dir.clone();
         let activated = Arc::clone(&activated);
         std::thread::spawn(move || {
             let mut reads = 0usize;
             while !activated.load(Ordering::SeqCst) {
                 let pending = gateway.pending_webhooks(64).unwrap();
                 if pending.len() == 1 {
-                    // Promotion won the race with the main thread's completion flag.
+                    // Promotion won the race with the main thread's completion flag. The consumer finishes a
+                    // delivery of a disabled task as failed, so a visible row must already have an enabled task.
+                    assert!(
+                        snapshot_webhook_task(&target_dir, "hook")
+                            .unwrap()
+                            .unwrap()
+                            .task
+                            .enabled,
+                        "promoted row visible while the imported task is disabled"
+                    );
                     return reads;
                 }
                 assert!(pending.is_empty());
@@ -842,6 +852,12 @@ fn default_refusal_gate_script_bad_signature_and_unavailable_relay_stage_nothing
             .exists()
     );
 
+    // The source fence of the refused transfer stays until it is aborted; only then may another transfer export.
+    assert_eq!(
+        world.export("transfer-target-disabled", true).unwrap_err(),
+        TransferError::Fenced
+    );
+    assert!(abort_portable_export(&world.source_gateway, "hook", "transfer-bad-proof").unwrap());
     let bundle = world.export("transfer-target-disabled", true).unwrap();
     assert!(matches!(
         world.stage(&bundle, false),
@@ -994,4 +1010,133 @@ fn relay_expired_epoch_fence_allows_a_departed_old_hub() {
         world.activate("transfer-expired").unwrap().state,
         TransferJournalState::Activated
     );
+}
+
+/// The source fence: once exported, the source neither dispatches the exported rows nor stores new deliveries
+/// (a retryable 503) until it retires; an abort hands the rows back to the source consumer.
+#[test]
+fn source_fence_blocks_source_consumer_and_ingress_until_abort_or_retire() {
+    let world = World::new();
+    world
+        .source_ingress
+        .verify_delivery(&world.request("github-delivery-1"))
+        .unwrap();
+    assert_eq!(world.source_gateway.pending_webhooks(64).unwrap().len(), 1);
+    let bundle = world.export("transfer-fence", true).unwrap();
+    assert_eq!(bundle.outbox.len(), 1);
+    assert!(
+        world
+            .source_gateway
+            .pending_webhooks(64)
+            .unwrap()
+            .is_empty()
+    );
+    let late = world
+        .source_ingress
+        .verify_delivery(&world.request("github-delivery-late"));
+    assert_eq!(edge_ack_for(&late), WebhookEdgeAck::Rejected(503));
+    // Another transfer can not take the fence; the same one re-exports idempotently.
+    assert_eq!(
+        world.export("transfer-other", true).unwrap_err(),
+        TransferError::Fenced
+    );
+    assert!(world.export("transfer-fence", true).is_ok());
+
+    assert!(abort_portable_export(&world.source_gateway, "hook", "transfer-fence").unwrap());
+    assert_eq!(world.source_gateway.pending_webhooks(64).unwrap().len(), 1);
+    // Without its fence the source copy is never retired.
+    let journal = TransferJournal {
+        state: TransferJournalState::Activated,
+        ..TransferJournal::new(&bundle)
+    };
+    assert!(
+        retire_source_after_activation(&world.source_dir, &world.source_gateway, &journal).is_err()
+    );
+    assert!(
+        world
+            .source_gateway
+            .load_webhook_endpoint("hook")
+            .unwrap()
+            .is_some()
+    );
+}
+
+/// A delivery the source consumer took before the fence (a pending admission) must finish before the export.
+#[test]
+fn export_waits_for_an_in_flight_source_delivery() {
+    let world = World::new();
+    let mut tasks = ScheduleStore::open(&world.source_dir).unwrap();
+    let in_flight = scheduled_delivery("delivery-in-flight");
+    tasks.intake_webhook(&in_flight).unwrap();
+    assert_eq!(
+        world.export("transfer-drain", true).unwrap_err(),
+        TransferError::Draining
+    );
+    // The fence stays while draining: nothing new is stored on the source.
+    assert_eq!(
+        edge_ack_for(
+            &world
+                .source_ingress
+                .verify_delivery(&world.request("github-delivery-2"))
+        ),
+        WebhookEdgeAck::Rejected(503)
+    );
+    tasks.finish_webhook(&in_flight.id, true, None).unwrap();
+    drop(tasks);
+    let bundle = world.export("transfer-drain", true).unwrap();
+    assert_eq!(bundle.task.admissions.len(), 2);
+}
+
+#[test]
+fn disabled_task_is_not_exported() {
+    let world = World::new();
+    let mut tasks = ScheduleStore::open(&world.source_dir).unwrap();
+    let mut disabled = task("hook", false);
+    disabled.enabled = false;
+    tasks.update_task(&disabled).unwrap();
+    drop(tasks);
+    assert_eq!(
+        world.export("transfer-disabled", true).unwrap_err(),
+        TransferError::TaskDisabled
+    );
+    assert_eq!(
+        world.source_gateway.webhook_transfer_fence("hook").unwrap(),
+        None
+    );
+}
+
+/// Only the old epoch proves the transfer never activated remotely; a newer epoch or the next epoch on another
+/// node is ambiguous and the quarantine stays (fenced, invisible) instead of being rolled back.
+#[test]
+fn boot_recovery_defers_ambiguous_epochs() {
+    for (epoch, node) in [(9u64, None), (8u64, Some("another-node".to_owned()))] {
+        let world = World::new();
+        world
+            .source_ingress
+            .verify_delivery(&world.request("github-delivery-1"))
+            .unwrap();
+        let bundle = world.export("transfer-ambiguous", true).unwrap();
+        world.stage(&bundle, true).unwrap();
+        world.relay.set_binding(
+            "hook",
+            RelayBinding {
+                hub_epoch: epoch,
+                active_hub_node_id: node,
+                state: PublicWebhookBindingState::Active,
+                expired: false,
+            },
+        );
+        let report = world.recover().unwrap();
+        assert_eq!((report.rolled_back, report.activated), (0, 0));
+        assert_eq!(report.deferred, 1);
+        assert_eq!(
+            world.target_gateway.staged_webhook_transfer_ids().unwrap(),
+            vec!["transfer-ambiguous"]
+        );
+        assert!(
+            snapshot_webhook_task(&world.target_dir, "hook")
+                .unwrap()
+                .is_some()
+        );
+    }
 }

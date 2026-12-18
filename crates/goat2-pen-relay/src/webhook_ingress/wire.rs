@@ -83,7 +83,7 @@ pub(crate) fn valid_id(value: &str) -> bool {
 }
 
 /// One public webhook route (mirror of `PublicWebhookRegistration`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Registration {
     pub account_id: String,
@@ -104,6 +104,21 @@ pub struct Registration {
 
 fn default_max_body_bytes() -> u32 {
     DEFAULT_MAX_BODY_BYTES
+}
+
+impl std::fmt::Debug for Registration {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The opaque token is a routing credential: never in logs.
+        f.debug_struct("Registration")
+            .field("account_id", &self.account_id)
+            .field("normalized_host", &self.normalized_host)
+            .field("opaque_token", &"<redacted>")
+            .field("webhook_id", &self.webhook_id)
+            .field("hub_node_id", &self.hub_node_id)
+            .field("hub_epoch", &self.hub_epoch)
+            .field("portable", &self.portable)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Registration {

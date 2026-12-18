@@ -134,7 +134,7 @@ pub fn is_valid_url_secret(value: &str) -> bool {
 
 /// One public webhook route the relay edge serves: the atomic registration unit. The relay accepts a
 /// registration only when `hub_epoch` is newer than the one it holds for the token and the account is entitled.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PublicWebhookRegistration {
     /// The account the relay checks the hosted-webhook entitlement of.
@@ -166,6 +166,26 @@ pub struct PublicWebhookRegistration {
 
 fn default_max_body_bytes() -> u32 {
     PUBLIC_WEBHOOK_DEFAULT_MAX_BODY_BYTES
+}
+
+impl std::fmt::Debug for PublicWebhookRegistration {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The opaque token is a routing credential: never in logs.
+        f.debug_struct("PublicWebhookRegistration")
+            .field("account_id", &self.account_id)
+            .field("normalized_host", &self.normalized_host)
+            .field("opaque_token", &"<redacted>")
+            .field("webhook_id", &self.webhook_id)
+            .field("hub_node_id", &self.hub_node_id)
+            .field("hub_epoch", &self.hub_epoch)
+            .field("max_body_bytes", &self.max_body_bytes)
+            .field("portable", &self.portable)
+            .field(
+                "hosted_relay_bearer_opt_in",
+                &self.hosted_relay_bearer_opt_in,
+            )
+            .finish_non_exhaustive()
+    }
 }
 
 impl PublicWebhookRegistration {
@@ -232,7 +252,7 @@ pub struct PublicWebhookBinding {
 
 /// One delivery the relay edge frames to the Hub over Pen. The body is base64url (no padding). `peer_ip` is the
 /// verified TCP peer of the edge connection; a caller's `X-Forwarded-For` is never consulted.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PublicWebhookDelivery {
     pub webhook_id: String,
@@ -246,6 +266,22 @@ pub struct PublicWebhookDelivery {
     pub body_b64: String,
     pub peer_ip: String,
     pub received_at_ms: u64,
+}
+
+impl std::fmt::Debug for PublicWebhookDelivery {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Header values, the URL secret, the query and the body are sender data and credentials: names and sizes
+        // only.
+        f.debug_struct("PublicWebhookDelivery")
+            .field("webhook_id", &self.webhook_id)
+            .field("hub_epoch", &self.hub_epoch)
+            .field("has_url_secret", &self.url_secret.is_some())
+            .field("header_names", &self.headers.keys().collect::<Vec<_>>())
+            .field("query_len", &self.query.len())
+            .field("body_b64_len", &self.body_b64.len())
+            .field("received_at_ms", &self.received_at_ms)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What the Hub (or the edge on its own) answers for one framed delivery. The edge waits only for the Hub's
@@ -500,5 +536,34 @@ mod tests {
         };
         let dbg = format!("{s:?}");
         assert!(!dbg.contains("CIPHERTEXT") && !dbg.contains("EPH"));
+    }
+
+    #[test]
+    fn registration_and_delivery_debug_redact_credentials_and_payloads() {
+        let mut r = registration();
+        r.opaque_token = format!("whpub_{}", "Z".repeat(43));
+        let dbg = format!("{r:?}");
+        assert!(!dbg.contains("ZZZZZZZZ"), "{dbg}");
+        let d = PublicWebhookDelivery {
+            webhook_id: "wh".into(),
+            hub_epoch: 1,
+            url_secret: Some("URLSECRETSENTINEL".into()),
+            headers: BTreeMap::from([("x-sig".to_owned(), "SIGSENTINEL".to_owned())]),
+            path: "/v1/hooks/wh".into(),
+            query: "token=QUERYSENTINEL".into(),
+            body_b64: "Qk9EWVNFTlRJTkVM".into(),
+            peer_ip: "203.0.113.9".into(),
+            received_at_ms: 1,
+        };
+        let dbg = format!("{d:?}");
+        for sentinel in [
+            "URLSECRETSENTINEL",
+            "SIGSENTINEL",
+            "QUERYSENTINEL",
+            "Qk9EWVNFTlRJTkVM",
+        ] {
+            assert!(!dbg.contains(sentinel), "{sentinel} leaked: {dbg}");
+        }
+        assert!(dbg.contains("x-sig"));
     }
 }

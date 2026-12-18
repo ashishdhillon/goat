@@ -18,8 +18,8 @@ use goat2_host_core::gateway::store::GatewayStore;
 use goat2_host_core::gateway::transfer::StagedWebhookImport;
 use goat2_host_core::gateway::webhooks::WebhookSecret;
 use goat2_host_ports::scheduled_tasks::webhook_transfer::{
-    activate_imported_webhook_task, import_webhook_task, retire_transferred_webhook_task,
-    snapshot_webhook_task,
+    activate_imported_webhook_task, import_webhook_task, pending_webhook_admissions,
+    retire_transferred_webhook_task, snapshot_webhook_task,
 };
 use goat2_pen_proto::identity::{self, PenIdentity};
 
@@ -65,6 +65,12 @@ pub trait PeerKeys {
 pub enum TransferError {
     PortableWebhooksDisabled,
     GateScriptLocalOnly,
+    /// A disabled task is not exported: activation enables the imported copy.
+    TaskDisabled,
+    /// The source still has a delivery in flight for this webhook; the fence stays and the export is retried.
+    Draining,
+    /// Another transfer holds this webhook's fence.
+    Fenced,
     RelayUnavailable,
     RelayState,
     InvalidProof,
@@ -87,6 +93,9 @@ impl std::fmt::Display for TransferError {
         let text = match self {
             Self::PortableWebhooksDisabled => "portable_webhooks is disabled",
             Self::GateScriptLocalOnly => "gate-script tasks are machine-local",
+            Self::TaskDisabled => "disabled webhook tasks are not exported",
+            Self::Draining => "a webhook delivery is still in flight on the source",
+            Self::Fenced => "another transfer holds this webhook",
             Self::RelayUnavailable => "relay_unavailable",
             Self::RelayState => "relay binding does not permit this transfer",
             Self::InvalidProof => "invalid old-Hub lease proof",
@@ -142,6 +151,9 @@ pub fn export_portable_webhook(
     if task.task.gate_script.is_some() {
         return Err(TransferError::GateScriptLocalOnly);
     }
+    if !task.task.enabled {
+        return Err(TransferError::TaskDisabled);
+    }
     let source_node_id = signer.node_id()?;
     let initial_gateway = gateway
         .snapshot_webhook(&request.task_id, request.now_ms)
@@ -158,9 +170,26 @@ pub fn export_portable_webhook(
     {
         return Err(TransferError::RelayState);
     }
+    // Fence first (idempotent for this transfer): from here the source stores nothing new for the webhook (a
+    // retryable 503) and its consumer skips the webhook's rows, so an exported row can not also run here.
+    gateway
+        .fence_webhook_for_export(&request.task_id, &request.transfer_id)
+        .map_err(|error| match error {
+            goat2_host_core::gateway::store::GatewayStoreError::TransferFenced => {
+                TransferError::Fenced
+            }
+            _ => TransferError::Gateway,
+        })?;
     relay.hold(&request.task_id, &binding)?;
+    // A delivery the consumer took before the fence must finish first; its admission then travels as decided.
+    if pending_webhook_admissions(source_data_dir, &request.task_id)
+        .map_err(|_| TransferError::ScheduledTasks)?
+        > 0
+    {
+        return Err(TransferError::Draining);
+    }
 
-    // The hold precedes these final reads, so no new relay delivery can race the exported outbox.
+    // The fence and the drain precede these final reads, so neither ingress nor the consumer races the export.
     let task = snapshot_webhook_task(source_data_dir, &request.task_id)
         .map_err(|_| TransferError::ScheduledTasks)?
         .ok_or(TransferError::TaskNotFound)?;
@@ -363,6 +392,9 @@ fn finish_activation(
     now_ms: u64,
     publish: bool,
 ) -> Result<TransferJournal, TransferError> {
+    // Order matters for delivery safety: the endpoint goes live fenced (ingress answers a retryable 503, the
+    // consumer skips it), the relay re-binds, the task is enabled, and only then does one gateway transaction make
+    // the staged rows visible and drop the fence. A consumer pass can never meet a promoted row of a disabled task.
     let staged = gateway
         .staged_webhook_transfer(&journal.transfer_id)
         .map_err(|_| TransferError::Gateway)?;
@@ -397,11 +429,11 @@ fn finish_activation(
             sig,
         })?;
     }
+    activate_imported_webhook_task(target_data_dir, &journal.webhook_id)
+        .map_err(|_| TransferError::ScheduledTasks)?;
     gateway
         .promote_webhook_outbox_staging(&journal.transfer_id)
         .map_err(|_| TransferError::Gateway)?;
-    activate_imported_webhook_task(target_data_dir, &journal.webhook_id)
-        .map_err(|_| TransferError::ScheduledTasks)?;
     journal.state = TransferJournalState::Activated;
     journal.save(target_data_dir)?;
     Ok(journal)
@@ -420,7 +452,8 @@ fn open_staged_secret(
     )
 }
 
-/// Delete the source's gateway and scheduled-task copies only after the target journal is `Activated`.
+/// Delete the source's gateway and scheduled-task copies only after the target journal is `Activated`, and only
+/// under this transfer's own export fence (a later generation of the webhook is never deleted).
 pub fn retire_source_after_activation(
     source_data_dir: &Path,
     source_gateway: &GatewayStore,
@@ -430,7 +463,7 @@ pub fn retire_source_after_activation(
         return Err(TransferError::InvalidState);
     }
     source_gateway
-        .retire_transferred_webhook(&target_journal.webhook_id)
+        .retire_exported_webhook(&target_journal.webhook_id, &target_journal.transfer_id)
         .map_err(|_| TransferError::Gateway)?;
     retire_transferred_webhook_task(
         source_data_dir,
@@ -438,6 +471,19 @@ pub fn retire_source_after_activation(
         target_journal.task_created_at_ms,
     )
     .map_err(|_| TransferError::ScheduledTasks)
+}
+
+/// Source side abort before the target activated: drop this transfer's export fence so the webhook's rows are the
+/// source consumer's again. (Lifting the relay hold is the relay adapter's job, Stage 2.)
+pub fn abort_portable_export(
+    source_gateway: &GatewayStore,
+    webhook_id: &str,
+    transfer_id: &str,
+) -> Result<bool, TransferError> {
+    validate_transfer_id(transfer_id)?;
+    source_gateway
+        .release_webhook_export_fence(webhook_id, transfer_id)
+        .map_err(|_| TransferError::Gateway)
 }
 
 fn verify_activation_proof(

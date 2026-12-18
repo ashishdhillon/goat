@@ -211,6 +211,15 @@ pub(super) fn init_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
             request_path TEXT NOT NULL,
             request_query TEXT NOT NULL,
             PRIMARY KEY (transfer_id, delivery_id)
+        );
+        -- A webhook in the middle of an Auto-Hub transfer: on the source from the export fence until retirement
+        -- or abort, on the target from activation until outbox promotion. While a row exists, enqueue refuses
+        -- (a retryable 503) and the outbox consumer skips the webhook's rows.
+        CREATE TABLE IF NOT EXISTS webhook_transfer_fences (
+            webhook_id TEXT PRIMARY KEY NOT NULL,
+            transfer_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            created_at_ms INTEGER NOT NULL
         );",
     )
 }

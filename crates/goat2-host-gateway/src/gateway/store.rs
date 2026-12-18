@@ -42,6 +42,9 @@ pub enum GatewayStoreError {
     /// The bounded webhook outbox (count or bytes) is full: a retryable `503`, never a `504`.
     #[error("gateway webhook outbox is full")]
     OutboxFull,
+    /// The webhook is fenced by an Auto-Hub transfer: a retryable `503` until the transfer finishes or aborts.
+    #[error("gateway webhook is fenced by a transfer")]
+    TransferFenced,
 }
 
 impl GatewayStoreError {
@@ -53,6 +56,7 @@ impl GatewayStoreError {
             Self::Sqlite => "sqlite_error",
             Self::CorruptData(_) => "corrupt_data",
             Self::OutboxFull => "outbox_full",
+            Self::TransferFenced => "webhook_migrating",
         }
     }
 }

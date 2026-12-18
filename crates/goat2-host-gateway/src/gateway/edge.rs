@@ -113,6 +113,7 @@ pub fn edge_error_code(
 ) -> Option<&'static str> {
     match result {
         Err(WebhookGatewayError::Storage("outbox_full")) => Some("outbox_full"),
+        Err(WebhookGatewayError::Storage("webhook_migrating")) => Some("migrating"),
         Ok(d) if d.verdict == WebhookIngressVerdict::RejectedHold => Some("held"),
         _ => None,
     }

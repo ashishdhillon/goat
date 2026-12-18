@@ -551,6 +551,57 @@ fn registration_is_fenced_by_epoch_entitlement_and_token() {
     assert!(t.lookup(&tok).is_none());
     assert!(t.lookup(&token('E')).is_some());
     assert_eq!(t.binding("scheduled-task:hook").unwrap().hub_epoch, 8);
+    // A re-registration never changes the account or the node, and never lifts an ingress hold.
+    let mut other_account = registration(&token('F'));
+    other_account.hub_epoch = 9;
+    other_account.account_id = "acct-2".into();
+    assert_eq!(
+        t.register(other_account, &AllowAll),
+        Err(RegisterError::WrongAccount)
+    );
+    let mut other_node = registration(&token('F'));
+    other_node.hub_epoch = 9;
+    other_node.hub_node_id = "node-z".into();
+    assert_eq!(
+        t.register(other_node, &AllowAll),
+        Err(RegisterError::WrongNode)
+    );
+    t.fence_expired_epoch("scheduled-task:hook", 8).unwrap();
+    let mut during_hold = registration(&token('F'));
+    during_hold.hub_epoch = 9;
+    assert_eq!(
+        t.register(during_hold, &AllowAll),
+        Err(RegisterError::Migrating)
+    );
+    assert_eq!(
+        t.binding("scheduled-task:hook").unwrap().state,
+        BindingState::Migrating
+    );
+    assert_eq!(t.binding("scheduled-task:hook").unwrap().hub_epoch, 8);
+}
+
+/// A hold that lands while the body is still streaming in stops the delivery: 503, nothing framed to the Hub.
+#[tokio::test]
+async fn hold_during_body_read_is_503_and_never_stored() {
+    let tok = token('A');
+    let up = FakeUplink::new(true, Behaviour::Ack(EdgeAck::Stored));
+    let e = edge(up.clone(), registration(&tok));
+    let table = e.table().clone();
+    let chunk = futures_util::stream::once(async move {
+        table.fence_expired_epoch("scheduled-task:hook", 7).unwrap();
+        Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"{}")))
+    });
+    let req = Request::post(format!("/v1/hooks/{tok}"))
+        .header("host", HOST)
+        .body(StreamBody::new(chunk))
+        .unwrap();
+    let (s, retry, body) = read(e.handle(req, peer()).await).await;
+    assert_eq!(
+        (s, retry.as_deref()),
+        (StatusCode::SERVICE_UNAVAILABLE, Some("5"))
+    );
+    assert!(body.contains("\"migrating\""));
+    assert!(up.seen.lock().unwrap().is_empty());
 }
 
 #[test]

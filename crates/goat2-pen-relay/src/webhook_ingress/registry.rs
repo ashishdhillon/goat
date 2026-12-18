@@ -1,8 +1,10 @@
 //! The relay's public webhook registration table: one [`Registration`] per opaque token, fenced by a monotonic
 //! `hub_epoch`, the account's hosted-webhook entitlement and the Hub nodes' Ed25519 keys.
 //!
-//! - A registration replaces the one held for its webhook only with a strictly higher epoch (a token rotation is
-//!   a new registration at a higher epoch: the old token stops resolving at once).
+//! - A registration replaces the one held for its webhook only with a strictly higher epoch, for the same account
+//!   and the same Hub node, and never while the binding is in the ingress hold (a token rotation is a new
+//!   registration at a higher epoch: the old token stops resolving at once). Moving a webhook to another node only
+//!   goes through the signed lease-revoke and bind-update path below.
 //! - An Auto-Hub move goes `Active` -> `Migrating` (the old Hub's signed lease-revoked proof, or the relay's own
 //!   expired-epoch fence when the old Hub is gone) -> `Active` at `old + 1` on the new node (a bind update signed by
 //!   the new node). The edge answers `503` + `Retry-After` while `Migrating`.
@@ -54,6 +56,8 @@ pub enum RegisterError {
     BadSignature,
     NotMigrating,
     WrongNode,
+    WrongAccount,
+    Migrating,
 }
 
 #[derive(Debug, Clone)]
@@ -110,12 +114,19 @@ impl RegistrationTable {
             return Err(RegisterError::TokenInUse);
         }
         if let Some(old_token) = table.token_of.get(&registration.webhook_id).cloned() {
-            let held = table
-                .by_token
-                .get(&old_token)
-                .map_or(0, |e| e.registration.hub_epoch);
-            if registration.hub_epoch <= held {
-                return Err(RegisterError::StaleEpoch);
+            if let Some(held) = table.by_token.get(&old_token) {
+                if held.registration.account_id != registration.account_id {
+                    return Err(RegisterError::WrongAccount);
+                }
+                if held.registration.hub_node_id != registration.hub_node_id {
+                    return Err(RegisterError::WrongNode);
+                }
+                if held.state == BindingState::Migrating {
+                    return Err(RegisterError::Migrating);
+                }
+                if registration.hub_epoch <= held.registration.hub_epoch {
+                    return Err(RegisterError::StaleEpoch);
+                }
             }
             table.by_token.remove(&old_token);
         }
