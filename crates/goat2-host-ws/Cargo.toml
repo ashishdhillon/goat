@@ -66,6 +66,7 @@ uuid.workspace = true
 zstd = "0.13"
 
 [dev-dependencies]
+goat2-host-assets = { workspace = true, features = ["test-support"] }
 # Phones test hooks (`*_for_test`), `LaneAStore::open_unsynced` and the fake herdr-core for the moved tests.
 goat2-host-core = { workspace = true, features = ["test-support"] }
 goat2-host-mesh = { workspace = true, features = ["test-support"] }

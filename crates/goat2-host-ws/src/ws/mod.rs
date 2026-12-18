@@ -34,6 +34,7 @@ pub mod pen_delivery;
 pub mod phone;
 mod preview;
 mod project_pages;
+mod publish;
 mod push;
 pub mod remote_app;
 mod remote_artifacts;

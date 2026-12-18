@@ -18,6 +18,13 @@ use std::sync::{
 use tokio::sync::{Mutex, Notify};
 
 pub trait HoldStore: Send + Sync {
+    fn read_for_publish(
+        &self,
+        _artifact: &ArtifactId,
+        _version: u32,
+    ) -> Result<goat2_host_store::artifacts::ArtifactContent, String> {
+        Err("publish_unavailable".into())
+    }
     fn increment(
         &self,
         artifact: &ArtifactId,
@@ -33,6 +40,14 @@ pub trait HoldStore: Send + Sync {
     ) -> Result<(), String>;
 }
 impl HoldStore for ArtifactStore {
+    fn read_for_publish(
+        &self,
+        artifact: &ArtifactId,
+        version: u32,
+    ) -> Result<goat2_host_store::artifacts::ArtifactContent, String> {
+        self.read(artifact, Some(version))
+            .map_err(|_| "artifact_unavailable".into())
+    }
     fn increment(&self, a: &ArtifactId, v: &ArtifactVersionId, h: &str) -> Result<(), String> {
         self.increment_hold(a, v, h)
             .map(|_| ())
@@ -61,6 +76,7 @@ pub struct PublishService {
     recovered: AtomicBool,
     pub configured: bool,
     pub destination: String,
+    pub account_id: String,
 }
 impl PublishService {
     pub fn new(
@@ -80,7 +96,19 @@ impl PublishService {
             recovered: AtomicBool::new(false),
             configured,
             destination,
+            account_id: String::new(),
         }
+    }
+    pub fn with_account_id(mut self, account_id: String) -> Self {
+        self.account_id = account_id;
+        self
+    }
+    pub fn read_for_publish(
+        &self,
+        artifact: &ArtifactId,
+        version: u32,
+    ) -> Result<goat2_host_store::artifacts::ArtifactContent, String> {
+        self.holds.read_for_publish(artifact, version)
     }
     pub fn is_recovered(&self) -> bool {
         self.recovered.load(Ordering::Acquire)

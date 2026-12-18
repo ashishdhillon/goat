@@ -42,7 +42,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// 32 lowercase hex digits from the system CSPRNG (128 bits).
-pub(crate) fn random_hex_128() -> Result<String, SnapshotError> {
+pub fn random_hex_128() -> Result<String, SnapshotError> {
     use ring::rand::SecureRandom;
     let mut bytes = [0u8; 16];
     ring::rand::SystemRandom::new()

@@ -40,13 +40,17 @@ pub fn start(host: &Host) {
         let transport = NetGuardPublishTransport::from_env();
         let configured = transport.configured();
         let destination = transport.destination();
-        let service = Arc::new(PublishService::new(
-            Arc::new(index),
-            Arc::new(store),
-            Arc::new(transport),
-            configured,
-            destination,
-        ));
+        let account_id = transport.account_id().unwrap_or_default();
+        let service = Arc::new(
+            PublishService::new(
+                Arc::new(index),
+                Arc::new(store),
+                Arc::new(transport),
+                configured,
+                destination,
+            )
+            .with_account_id(account_id),
+        );
         while registry::install(data_dir, Arc::clone(&service))
             .await
             .is_err()

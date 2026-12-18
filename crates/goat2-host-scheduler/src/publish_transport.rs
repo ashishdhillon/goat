@@ -81,6 +81,15 @@ impl NetGuardPublishTransport {
     pub fn configured(&self) -> bool {
         self.endpoint.is_some() && self.token.is_some()
     }
+    pub fn account_id(&self) -> Option<String> {
+        self.token
+            .as_ref()
+            .filter(|_| self.configured())
+            .map(|token| {
+                let hash = goat2_host_assets::artifact_snapshot::sha256_hex(token.as_bytes());
+                format!("acct_{}", &hash[..16])
+            })
+    }
     pub fn destination(&self) -> String {
         self.endpoint
             .as_ref()
@@ -237,6 +246,20 @@ mod tests {
                 json!({"url":"https://example.com/o/one", "expiresAtMs":60000}),
             ))
         }
+    }
+    #[test]
+    fn account_id_is_derived_from_configured_token() {
+        let mut transport = NetGuardPublishTransport {
+            endpoint: Some(Url::parse("https://example.com").unwrap()),
+            token: Some("token".into()),
+            sender: Arc::new(RecordingSender::default()),
+        };
+        assert_eq!(
+            transport.account_id().as_deref(),
+            Some("acct_3c469e9d6c5875d3")
+        );
+        transport.token = None;
+        assert_eq!(transport.account_id(), None);
     }
     #[tokio::test]
     async fn sends_worker_routes_and_payloads_via_injected_http() {

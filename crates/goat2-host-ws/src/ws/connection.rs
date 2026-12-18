@@ -32,12 +32,16 @@ pub(super) async fn connection(
     principal: ConnPrincipal,
 ) {
     let conn_id = NEXT_UI_CONN_ID.fetch_add(1, Ordering::Relaxed);
+    let publish_session = goat2_host_assets::artifact_snapshot::random_hex_128()
+        .ok()
+        .map(|nonce| format!("ui:{conn_id}:{nonce}"));
     let conn_alive = Arc::new(AtomicBool::new(true));
     let _ui_conn_guard = UiConnGuard {
         host: app.host.clone(),
         conn_id,
         alive: conn_alive.clone(),
         provider_oauth_relay: app.provider_oauth_relay.clone(),
+        publish_session: publish_session.clone(),
     };
     let (mut sink, mut stream) = socket.split();
     let (raw_tx, mut rx) = mpsc::unbounded_channel::<Outgoing>();
@@ -61,6 +65,9 @@ pub(super) async fn connection(
     let mut live_access_rx = live_access_fence.as_ref().map(|fence| fence.subscribe());
     // This connection's desktop tab relay attachment, once it attached with the relay credential.
     let mut relay_seq: Option<u64> = None;
+    let mut publish_updates = app.host.storage_measure_dir().and_then(|dir| {
+        goat2_host_assets::artifact_snapshot::publish::registry::subscribe(&dir).ok()
+    });
     // SchemaBinary (Part 9 P9-1) and client_ws.zstd/1 (Part 14 P14-3) negotiation:
     // binary frames close with 1003 until a matching grant exists.
     let mut transport = super::transport_negotiation::ConnTransport::new_with(
@@ -274,6 +281,11 @@ pub(super) async fn connection(
             drop_unwatchable_previews(&mut subs, &tx, &state);
         }
         tokio::select! {
+            update = async { match publish_updates.as_mut() { Some(rx) => match rx.recv().await { Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => Some(()), Err(broadcast::error::RecvError::Closed) => None }, None => std::future::pending().await } } => {
+                if update.is_some() && principal == ConnPrincipal::LocalUi && relay_seq.is_none() {
+                    send(&tx, HostFrame::PublishedAppsChanged {});
+                }
+            }
             _ = locate_tasks.join_next(), if !locate_tasks.is_empty() => {}
             Some(event) = board_events.recv() => remote_boards.receive(&tx, event),
             incoming = stream.next() => {
@@ -332,6 +344,13 @@ pub(super) async fn connection(
                             }
                             continue;
                         } };
+                        if publish::is_publish(&frame) {
+                            let allowed = principal == ConnPrincipal::LocalUi && relay_seq.is_none();
+                            let session = if allowed { publish_session.clone() } else { None };
+                            let (host, tx, alive) = (app.host.clone(), tx.clone(), conn_alive.clone());
+                            tokio::spawn(async move { publish::command(host, tx, frame, session, alive).await });
+                            continue;
+                        }
                         let send_trace = match &frame {
                             ClientFrame::SendInput { client_request_id, .. } => {
                                 let trace = crate::send_trace::SendTrace::new(client_request_id.clone());

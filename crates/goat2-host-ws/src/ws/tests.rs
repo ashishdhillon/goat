@@ -35,6 +35,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite::Message as
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 type OnWatch = std::sync::Mutex<Option<Box<dyn FnOnce(&Fake) + Send>>>;
 struct Fake {
+    publish_data_dir: std::sync::Mutex<Option<std::path::PathBuf>>,
     store: Arc<LaneAStore>,
     cards: broadcast::Sender<CardUpdate>,
     /// What [WsHost::bots] answers (none unless a test sets them).
@@ -115,6 +116,9 @@ struct Fake {
 const ANSWER_MARK: &str = "ANSWER-CONTENT-";
 #[async_trait]
 impl WsHost for Fake {
+    fn storage_measure_dir(&self) -> Option<std::path::PathBuf> {
+        self.publish_data_dir.lock().unwrap().clone()
+    }
     fn watch_settings(&self) -> tokio::sync::watch::Receiver<goat2_contracts::HostSettings> {
         tokio::sync::watch::channel(goat2_contracts::HostSettings::default()).1
     }
@@ -571,6 +575,7 @@ async fn setup_with_pause(
     let (cards, _) = broadcast::channel(256);
     let (lines, _) = broadcast::channel(256);
     let host = Arc::new(Fake {
+        publish_data_dir: Default::default(),
         store,
         cards,
         bot_list: Default::default(),
@@ -3371,6 +3376,39 @@ async fn widget_frames_report_missing_store_over_websocket() {
     assert_eq!(reply["code"], "widgets_unavailable");
 }
 
+#[tokio::test]
+async fn publish_list_without_service_is_disabled_over_websocket() {
+    let (_dir, _host, url) = setup().await;
+    let mut ws = connect(&url).await;
+    write(
+        &mut ws,
+        json!({"type":"list_published_apps","reqId":"r","clientRequestId":"k"}),
+    )
+    .await;
+    let reply = read(&mut ws).await;
+    assert_eq!(reply["value"]["publishedApps"]["configured"], false);
+    assert_eq!(reply["value"]["publishedApps"]["apps"], json!([]));
+}
+
+#[tokio::test]
+async fn publish_frames_refuse_attached_relay() {
+    let (_dir, host, url) = setup().await;
+    host.screen_relay.set_environment("env".into());
+    let credential = host.screen_relay.credential_for_host_json().to_owned();
+    let mut ws = connect(&url).await;
+    write(&mut ws, json!({"type":"desktop_screen_attach","reqId":"a","version":2,"epoch":"0123456789abcdef0123456789abcdef","relayCredential":credential})).await;
+    assert_eq!(
+        read_until(&mut ws, |f| f["type"] == "command_result").await["ok"],
+        true
+    );
+    write(
+        &mut ws,
+        json!({"type":"list_published_apps","reqId":"r","clientRequestId":"k"}),
+    )
+    .await;
+    assert_eq!(read(&mut ws).await["error"]["reason"], "person_only");
+}
+
 /// The next frame matching `want` (pings and other frames in between are skipped).
 /// The workspace tests wait on the OS watcher and on blocking-pool work, which a loaded
 /// `cargo test --workspace` can slow past read's 2 s per frame: one 15 s deadline for the whole wait.
@@ -4654,6 +4692,7 @@ async fn setup_served(
     let (cards, _) = broadcast::channel(256);
     let (lines, _) = broadcast::channel(256);
     let host = Arc::new(Fake {
+        publish_data_dir: Default::default(),
         store,
         cards,
         bot_list: Default::default(),
@@ -10861,4 +10900,132 @@ async fn compact_fleet_tracks_home_without_membership_changes() {
         assert_eq!(delta.get("homeNodeId"), Some(&expected));
         assert!(delta.get("updated").is_none() && delta.get("removed").is_none());
     }
+}
+
+#[tokio::test]
+async fn publish_real_socket_review_replay_and_fanout() {
+    use goat2_host_assets::artifact_snapshot::publish::{
+        index::PublishIndex, registry, service::PublishService, transport::fake::FakeTransport,
+    };
+    use goat2_host_store::artifacts::{ArtifactStore, ArtifactStoreConfig, CreateArtifact};
+    let (dir, host, url) = setup().await;
+    *host.publish_data_dir.lock().unwrap() = Some(dir.path().to_owned());
+    let store = Arc::new(
+        ArtifactStore::open(ArtifactStoreConfig::new(dir.path(), "test"))
+            .unwrap()
+            .0,
+    );
+    let artifact = store
+        .create(CreateArtifact {
+            request: None,
+            title: "Demo".into(),
+            kind: goat2_contracts::ArtifactKind::Html,
+            project_id: None,
+            project_from_thread: false,
+            thread_id: None,
+            origin: Default::default(),
+            capabilities: Default::default(),
+            text: "<p>Hello</p>".into(),
+        })
+        .unwrap();
+    let transport = Arc::new(FakeTransport::default());
+    let service = Arc::new(
+        PublishService::new(
+            Arc::new(PublishIndex::open(dir.path()).unwrap()),
+            store,
+            transport.clone(),
+            true,
+            "https://example.invalid".into(),
+        )
+        .with_account_id("acct_test".into()),
+    );
+    registry::install(dir.path(), service.clone())
+        .await
+        .unwrap();
+    let mut a = connect(&url).await;
+    let mut b = connect(&url).await;
+    write(&mut a, json!({"type":"scan_artifact_for_publish","reqId":"scan","clientRequestId":"scan-key","artifactId":artifact.artifact.artifact_id,"version":1,"visibility":"anyone_with_link","ttlMs":60000})).await;
+    let review = read(&mut a).await["value"]["publishReview"].clone();
+    assert!(review["approvalId"].is_string(), "{review}");
+    let command = |req: &str, key: &str| json!({"type":"publish_artifact_snapshot","reqId":req,"clientRequestId":key,"approvalId":review["approvalId"],"challengeSha256":review["challengeSha256"],"approveLocalPaths":true,"publishRedactedCopy":true});
+    write(&mut b, command("bad", "bad-key")).await;
+    assert_eq!(read(&mut b).await["error"]["reason"], "challenge_mismatch");
+    write(&mut a, command("p1", "publish-key")).await;
+    write(&mut a, command("p2", "publish-key")).await;
+    let mut replies = Vec::new();
+    while replies.len() < 2 {
+        let v = read(&mut a).await;
+        if v["reqId"] == "p1" || v["reqId"] == "p2" {
+            replies.push(v);
+        }
+    }
+    assert_eq!(
+        replies[0]["value"]["publishedApp"]["snapshotId"],
+        replies[1]["value"]["publishedApp"]["snapshotId"]
+    );
+    assert!(replies[0]["value"]["publishedApp"]["snapshotId"].is_string());
+    assert_eq!(transport.objects.lock().await.len(), 1);
+    assert_eq!(read(&mut b).await["type"], "published_apps_changed");
+    drop(a);
+    let mut c = connect(&url).await;
+    write(&mut c, command("replay", "publish-key")).await;
+    let replay = read(&mut c).await;
+    assert_eq!(
+        replay["value"]["publishedApp"]["snapshotId"],
+        replies[0]["value"]["publishedApp"]["snapshotId"]
+    );
+    let mut mismatch = command("mismatch", "publish-key");
+    mismatch["approveLocalPaths"] = json!(false);
+    write(&mut c, mismatch).await;
+    assert_eq!(
+        read_until(&mut c, |frame| frame["reqId"] == "mismatch").await["error"]["reason"],
+        "idempotency_key_reused"
+    );
+    assert!(service.is_shared(&artifact.artifact.artifact_id).unwrap());
+    write(&mut c, json!({"type":"scan_artifact_for_publish","reqId":"scan2","clientRequestId":"scan-key-2","artifactId":artifact.artifact.artifact_id,"version":1,"visibility":"anyone_with_link","ttlMs":60000})).await;
+    let second =
+        read_until(&mut c, |frame| frame["reqId"] == "scan2").await["value"]["publishReview"]
+            .clone();
+    c.close(None).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while c.next().await.is_some() {}
+    })
+    .await
+    .unwrap();
+    let mut d = connect(&url).await;
+    write(&mut d, json!({"type":"publish_artifact_snapshot","reqId":"closed","clientRequestId":"closed-key","approvalId":second["approvalId"],"challengeSha256":second["challengeSha256"],"approveLocalPaths":true,"publishRedactedCopy":true})).await;
+    assert_eq!(read(&mut d).await["error"]["reason"], "challenge_expired");
+    let tickets = crate::auth::ws_ticket::WsTicketStore::default();
+    let listener = super::test_listener();
+    let addr = listener.local_addr().unwrap();
+    let router = super::router_with_tickets(host.clone(), tickets.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let ui_ticket = tickets
+        .mint(crate::auth::ws_ticket::WsTicketPrincipal::ui())
+        .unwrap();
+    let (mut ui, _) =
+        tokio_tungstenite::connect_async(format!("ws://{addr}/ws?ticket={}", ui_ticket.ticket))
+            .await
+            .unwrap();
+    write(&mut ui, json!({"type":"scan_artifact_for_publish","reqId":"ticket-scan","clientRequestId":"ticket-scan-key","artifactId":artifact.artifact.artifact_id,"version":1,"visibility":"anyone_with_link","ttlMs":60000})).await;
+    let ticket_review = read(&mut ui).await["value"]["publishReview"].clone();
+    assert!(ticket_review["approvalId"].is_string());
+    write(&mut ui, json!({"type":"publish_artifact_snapshot","reqId":"ticket-publish","clientRequestId":"ticket-publish-key","approvalId":ticket_review["approvalId"],"challengeSha256":ticket_review["challengeSha256"],"approveLocalPaths":true,"publishRedactedCopy":true})).await;
+    assert!(read_until(&mut ui, |frame| frame["reqId"] == "ticket-publish").await["value"]["publishedApp"]["snapshotId"].is_string());
+    let other_ticket = tickets
+        .mint(crate::auth::ws_ticket::WsTicketPrincipal::new(
+            "agent", "ws",
+        ))
+        .unwrap();
+    let (mut other, _) =
+        tokio_tungstenite::connect_async(format!("ws://{addr}/ws?ticket={}", other_ticket.ticket))
+            .await
+            .unwrap();
+    write(
+        &mut other,
+        json!({"type":"list_published_apps","reqId":"other","clientRequestId":"other-key"}),
+    )
+    .await;
+    assert_eq!(read(&mut other).await["error"]["reason"], "person_only");
+    registry::uninstall_if_current(dir.path(), &service);
 }
