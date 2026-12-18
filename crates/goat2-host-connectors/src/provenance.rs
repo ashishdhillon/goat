@@ -382,24 +382,31 @@ impl HumanConnectorApprovalStore {
     }
 
     /// Lane W2-B12: one live card per identical held action. Returns the open, unexpired pending
-    /// card `same` accepts (never one whose approval id is in `taken`), else registers `preview`.
-    /// Both happen under one lock, so two concurrent identical holds share a card.
+    /// card `same` accepts (never one whose approval id is in `taken`); else, when
+    /// `receipt_live` reports an unspent receipt for the action, `None` (it was approved
+    /// meanwhile); else registers `preview`. All under the pending lock, which a decision also
+    /// holds while it issues its receipt and removes its card, so a card and the receipt of an
+    /// identical action never both appear, and two concurrent identical holds share a card.
     pub fn reuse_open_or_register(
         &self,
         preview: ConnectorApprovalPreview,
         taken: &std::collections::HashSet<String>,
         same: impl Fn(&ConnectorApprovalPreview) -> bool,
+        receipt_live: &dyn Fn() -> bool,
         now_ms: i64,
-    ) -> ConnectorApprovalPreview {
+    ) -> Option<ConnectorApprovalPreview> {
         let mut guard = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, open)) = guard.iter().find(|(id, e)| {
             e.expires_at_ms >= now_ms && !taken.contains(id.as_str()) && same(&e.preview)
         }) {
-            return open.preview.clone();
+            return Some(open.preview.clone());
+        }
+        if receipt_live() {
+            return None;
         }
         let (id, entry) = pending_entry(preview.clone(), None);
         guard.insert(id, entry);
-        preview
+        Some(preview)
     }
 
     /// Lists non-expired pending approvals for UI / owner-phone display.

@@ -152,3 +152,19 @@ two identical held calls on one thread its own approval identity. Fixed:
   `a_batch_of_two_identical_calls_needs_two_separate_approvals`. Red-first: with reuse disabled both fail
   (`tiers.rs:568`, `tiers.rs:638`); restored afterwards.
 
+
+Follow-up verification at `29d658b449` kept the P1 open on a race: the gateway's receipt lookup and its card
+registration were separate steps, so a retry checked just before the person approved the open card could register a
+second card while the first card's receipt was still unspent. Fixed:
+
+- `reuse_open_or_register` now also takes `receipt_live` and checks it under the pending-card lock. A decision holds
+  that same lock while it issues its receipt and removes its card (`decide_atomic_with_effect`), so under the lock
+  either the identical card is still open (reused) or its receipt is visible, and then no card is registered. The
+  gateway answers that item with "approved while it was being checked; send it again" (`approvedMeanwhile`) and
+  sends nothing. Receipts an earlier item of the same request claimed do not count.
+- Test: `approval_scope_tests::a_hold_racing_the_approval_of_its_identical_card_publishes_no_second_card` replays the
+  exact interleaving (hold, approve, delayed registration). Red-first: with the locked check removed it fails
+  (`approval_scope_tests.rs:779`); restored afterwards.
+- `cargo clippy --all-targets -- -D warnings` on the six touched crates found three lane lints (a test builder's
+  argument count, the dispatch helper's axum error type, a constant assertion); fixed in the same commit.
+

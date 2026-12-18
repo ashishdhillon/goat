@@ -250,6 +250,7 @@ pub(super) async fn check(
     // so every approval stays tied to exactly one held action through dispatch.
     let mut cards = Vec::new();
     let mut taken: HashSet<String> = HashSet::new();
+    let mut approved_meanwhile = Vec::new();
     let mut first_reason = held[0].1;
     for (n, (idx, reason)) in held.iter().enumerate() {
         let item = items[*idx];
@@ -262,6 +263,23 @@ pub(super) async fn check(
             .get("params")
             .and_then(|p| p.get("arguments"))
             .unwrap_or(&Value::Null);
+        let action = action_hash(tool, args, policy_version);
+        // An unspent receipt for this action that no earlier item of this request has claimed:
+        // its card was approved after this item was checked.
+        let receipt_live = || {
+            svc.standing_grants
+                .find_request_bound_receipts(
+                    thread_id,
+                    account_id,
+                    server,
+                    tool,
+                    &action,
+                    policy_version,
+                    now_ms,
+                )
+                .iter()
+                .any(|r| !claimed.contains(&r.receipt_id))
+        };
         let preview = svc.register_external_action(
             server,
             account_id,
@@ -269,13 +287,21 @@ pub(super) async fn check(
             tool,
             args,
             item_target(args),
-            &action_hash(tool, args, policy_version),
+            &action,
             policy_version,
             reason,
             Some(origin.clone()),
             &taken,
+            &receipt_live,
             now_ms,
         );
+        if n == 0 {
+            first_reason = reason;
+        }
+        let Some(preview) = preview else {
+            approved_meanwhile.push(tool.to_owned());
+            continue;
+        };
         if let goat2_contracts::ConnectorApprovalPreview::ExternalAction {
             approval_id,
             approval_hash,
@@ -292,22 +318,25 @@ pub(super) async fn check(
                 "reason": reason,
             }));
         }
-        if n == 0 {
-            first_reason = reason;
-        }
     }
     let code = held_code(first_reason);
     let first = cards.first().cloned().unwrap_or(Value::Null);
+    let message = if approved_meanwhile.is_empty() {
+        "A person must approve this connector call in GOAT. It was not sent."
+    } else {
+        "A person approved this call while it was being checked. It was not sent; send it again."
+    };
     let mut resp = (
         StatusCode::FORBIDDEN,
         axum::Json(json!({
             "error": code,
             "code": code,
-            "message": "A person must approve this connector call in GOAT. It was not sent.",
+            "message": message,
             "approvalId": first.get("approvalId"),
             "approvalHash": first.get("approvalHash"),
             "requestId": first.get("requestId"),
             "approvals": cards,
+            "approvedMeanwhile": approved_meanwhile,
         })),
     )
         .into_response();
@@ -317,6 +346,7 @@ pub(super) async fn check(
 }
 
 /// Consumes every reserved receipt all-or-nothing, right before the request goes upstream.
+#[allow(clippy::result_large_err)] // reason: the refusal is the gateway's axum answer, returned as is
 pub(super) fn consume_at_dispatch(
     svc: &ConnectorService,
     receipts: &[DispatchReceipt],

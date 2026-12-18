@@ -114,7 +114,7 @@ fn both_identity_gates_are_required() {
     system.source = InputSource::System;
     assert_eq!(precheck(&system), Err(ChatApprovalRefusal::NotOwner));
     // Messenger channels stay off.
-    assert!(!ALLOW_CHANNEL_CHAT_APPROVAL);
+    const { assert!(!ALLOW_CHANNEL_CHAT_APPROVAL) };
     let mut channel = command("yes", binding.clone());
     channel.source = InputSource::Discord {
         connection_id: "c".into(),

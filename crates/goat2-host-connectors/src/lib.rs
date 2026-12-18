@@ -290,8 +290,10 @@ impl ConnectorService {
         origin: Option<ApprovalOrigin>,
         // Approval ids this request already holds (one card per held item of a batch).
         taken: &std::collections::HashSet<String>,
+        // Whether an unspent receipt for exactly this action exists (checked under the card lock).
+        receipt_live: &dyn Fn() -> bool,
         now_ms: i64,
-    ) -> ConnectorApprovalPreview {
+    ) -> Option<ConnectorApprovalPreview> {
         let (url, preset) = self.connector_context(connector_id);
         let class = policy::ExternalSendLabeler::classify_with_context(
             connector_id,
@@ -350,11 +352,14 @@ impl ConnectorService {
         };
         // One live card per identical held action: a hold while an identical card is still open
         // (same thread, account, connector, tool, canonical arguments, policy version, bot and
-        // offered scopes) returns that card, so each approval maps to exactly one held action.
+        // offered scopes) returns that card, and a hold whose identical card was approved
+        // meanwhile gets none (`None`: send again), so each approval maps to exactly one held
+        // action.
         self.approvals.reuse_open_or_register(
             preview.clone(),
             taken,
             |open| same_held_action(open, &preview),
+            receipt_live,
             now_ms,
         )
     }

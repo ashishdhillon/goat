@@ -29,8 +29,10 @@ fn card(
         "needs_approval",
         None,
         &Default::default(),
+        &|| false,
         NOW,
     )
+    .expect("no receipt is live, so a card is registered")
 }
 
 fn parts(
@@ -712,4 +714,85 @@ fn a_person_receipt_beats_an_auto_review_escalation_but_not_a_block() {
             ..
         }
     ));
+}
+
+/// The race a concurrent retry hits: the gateway found no receipt, then the person approved the
+/// open card, then the gateway registers its hold. No second card may appear while the first
+/// card's receipt is unspent.
+#[test]
+fn a_hold_racing_the_approval_of_its_identical_card_publishes_no_second_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = ConnectorService::open(dir.path()).unwrap();
+    let origin = goat2_contracts::ApprovalOrigin {
+        thread_id: goat2_contracts::ThreadId::from("thr-race"),
+        parent_thread_id: None,
+        bot_name: None,
+        role: None,
+        depth: 0,
+    };
+    let args = json!({"title": "Same"});
+    let live = || {
+        !svc.standing_grants
+            .find_request_bound_receipts(
+                "thr-race",
+                "work",
+                "notion",
+                "create_page",
+                "sha256:same",
+                3,
+                NOW,
+            )
+            .is_empty()
+    };
+    let hold = |svc: &ConnectorService| {
+        svc.register_external_action(
+            "notion",
+            "work",
+            None,
+            "create_page",
+            &args,
+            None,
+            "sha256:same",
+            3,
+            "needs_approval",
+            Some(origin.clone()),
+            &Default::default(),
+            &live,
+            NOW,
+        )
+    };
+    let first = hold(&svc).expect("first hold opens a card");
+    // A retry before the decision gets the same card back.
+    assert_eq!(hold(&svc), Some(first.clone()));
+    let (id, hash, request_id, _, _) = parts(&first);
+    svc.decide_approval_with_scope(
+        ApprovalActor::AuthenticatedHuman,
+        &id,
+        &hash,
+        true,
+        NOW,
+        ApprovalDecisionScope::Once,
+    )
+    .unwrap();
+    assert!(live(), "the approval left one unspent receipt");
+    // The retry's delayed registration: no card while that receipt is live.
+    assert_eq!(hold(&svc), None);
+    let open = svc
+        .approvals
+        .list_pending(NOW)
+        .into_iter()
+        .filter(|p| matches!(p, ConnectorApprovalPreview::ExternalAction { tool_name, .. } if tool_name == "create_page"))
+        .count();
+    assert_eq!(open, 0);
+    let receipts = svc.standing_grants.find_request_bound_receipts(
+        "thr-race",
+        "work",
+        "notion",
+        "create_page",
+        "sha256:same",
+        3,
+        NOW,
+    );
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].request_id.as_ref(), Some(&request_id));
 }

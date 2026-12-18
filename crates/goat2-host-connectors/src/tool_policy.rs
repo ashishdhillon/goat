@@ -623,6 +623,7 @@ mod tests {
         (dir, tiers, allows, grants)
     }
 
+    #[allow(clippy::too_many_arguments)] // -- test builder: one argument per context field a case varies
     fn ctx<'a>(
         tiers: &'a ToolTierStore,
         allows: &'a BotReadOnlyAllowStore,
