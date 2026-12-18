@@ -146,6 +146,7 @@ final class LibraryRenderTests: XCTestCase {
         controller.view.layoutIfNeeded()
         // Suspend (not block) the main actor so the views' load tasks can answer from the preview client.
         for _ in 0..<12 {
+            // discipline-allow: test-fixed-sleep opt-in evidence render; lets in-process SwiftUI load tasks answer from the preview client before drawing, no child process or deadline
             try await Task.sleep(for: .milliseconds(100))
             controller.view.setNeedsLayout()
             controller.view.layoutIfNeeded()
