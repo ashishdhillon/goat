@@ -116,6 +116,12 @@ export abstract class FakeHostScenes extends FakeHostState {
     for (const subId of this.hostStatusSubs) this.emitHostStatus(subId);
   }
 
+  /** Tests and `?fake=team-routines-v2`: a saved approval DAG with one run waiting for a person. */
+  enableTeamRoutinesV2Scene(): void {
+    this.routineCommands.enable();
+    for (const subId of this.hostStatusSubs) this.emitHostStatus(subId);
+  }
+
   /** Tests & `?fake=codex-hooks`: advertise `host_status.codexHooks` and serve fake `codex_hooks` commands. */
   enableCodexHooksScene(
     entries: ReadonlyArray<CodexHooksListEntry> = seedDemoCodexHooksEntries(),
@@ -438,6 +444,7 @@ export abstract class FakeHostScenes extends FakeHostState {
         },
       } : {}),
       ...(this.botChannelsServed ? { botChannels: true } : {}),
+      ...(this.routineCommands.served ? { teamRoutinesV2: true } : {}),
       ...(this.codexHooksState.served ? { codexHooks: true } : {}),
       ...(this.world.forgePullRequests
         ? {

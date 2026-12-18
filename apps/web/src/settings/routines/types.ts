@@ -72,6 +72,8 @@ export interface CreateRoutineInput {
   readonly projectTitle?: string | null;
   /** The bot chat (sessionThreadId) runs post into; null or omitted starts a new thread per run. */
   readonly boundThreadId?: string | null;
+  /** Durable v2 team routine referenced by prompt team-routine:v2/<id>. */
+  readonly teamRoutineV2Ref?: string;
   /** Optional 0-token shell pre-check command. */
   readonly gateScript?: string | null;
   /** Optional timeout (ms, 100..=120_000) for the pre-check command. */

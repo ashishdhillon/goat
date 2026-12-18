@@ -24,6 +24,7 @@ import type { ServerProviderEntry } from "../../providers/wire.ts";
 import type { ClientFrame,CommandResult,CommandValue,DesktopAppsListing,DevImportReport,DevImportStatus,GlobalSkillEntry,HostFrame,HostSettings,ThreadCard,ThreadDeleteReceipt,UsageLedgerSnapshot } from "../wire.ts";
 import { TUI_HOLDS,FAKE_TUI_PROGRAMS,type Ev,type StopAgentTarget,type StopAgentResult,type FakeThread,type FakeWorld,type FakeOptions } from "./types.ts";
 import { fakeHostCounters,encodedBytes,inheritedContext,line,item,defaultFakeHostSettings } from "./helpers.ts";
+import { FakeRoutineCommands } from "./routineCommands.ts";
 
 
 export abstract class FakeHostState {
@@ -48,6 +49,8 @@ export abstract class FakeHostState {
   /** Whether <dataDir>/keybindings.json exists (any save creates it, even of an empty list). */
   protected keybindingsFileExists = false;
   protected keybindingsServed = true;
+  /** Scheduled and team routine commands, with team routine v2 behind its opt-in scene. */
+  protected readonly routineCommands = new FakeRoutineCommands(() => Date.parse(this.opts.now()));
   /** Opt-in demo scene (`?fake=bot-channels` or `enableBotChannelsScene()`): off by default, matching `slackChannel`. */
   protected botChannelsServed = false;
   protected codexHooksState: FakeCodexHooksState = createDefaultFakeCodexHooksState();

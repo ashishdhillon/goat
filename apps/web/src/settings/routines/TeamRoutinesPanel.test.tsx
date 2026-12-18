@@ -354,13 +354,12 @@ describe("TeamRoutinesPanel", () => {
     change(field("Routine name"), "Release Review");
     change(field<HTMLTextAreaElement>("Step instructions"), "Prepare the release");
     await click(button("Add step"));
-    const builderSteps = container.querySelectorAll("[data-team-builder-step]");
-    expect(builderSteps).toHaveLength(2);
-    change(field("Step ID", builderSteps[1]!), "review");
-    change(field("Assigned bot", builderSteps[1]!), "bot-qa");
-    change(field("On failure", builderSteps[1]!), "skip_dependents");
-    change(field<HTMLTextAreaElement>("Step instructions", builderSteps[1]!), "Review the release");
-    await click(builderSteps[1]!.querySelector("input[type='checkbox']")!);
+    expect(container.querySelectorAll("[data-dag-step]")).toHaveLength(2);
+    change(field("Step ID"), "review");
+    change(field("Assigned bot"), "bot-qa");
+    change(field("On failure"), "skip_dependents");
+    change(field<HTMLTextAreaElement>("Step instructions"), "Review the release");
+    await click(container.querySelector(".dag-dependencies input[type='checkbox']")!);
     await submitBuilder();
 
     expect(onCreate).toHaveBeenCalledTimes(1);
@@ -399,9 +398,8 @@ describe("TeamRoutinesPanel", () => {
 
     change(field("Step ID"), "same");
     await click(button("Add step"));
-    const builderSteps = container.querySelectorAll("[data-team-builder-step]");
-    change(field("Step ID", builderSteps[1]!), "same");
-    change(field<HTMLTextAreaElement>("Step instructions", builderSteps[1]!), "More work");
+    change(field("Step ID"), "same");
+    change(field<HTMLTextAreaElement>("Step instructions"), "More work");
     await submitBuilder();
     expect(container.textContent).toContain("Step IDs must be unique.");
     expect(onCreate).not.toHaveBeenCalled();
@@ -481,5 +479,22 @@ describe("TeamRoutinesPanel", () => {
     );
     await settle();
     expect(container.querySelector("[data-team-routine-card='release']")).not.toBeNull();
+  });
+
+  it("moves between canvas steps and confirms keyboard deletion", async () => {
+    renderPanel();
+    await settle();
+    await click(button("New team routine"));
+    await click(button("Add step"));
+    const first = container.querySelector<HTMLButtonElement>("[data-dag-step-key='1']")!;
+    const second = container.querySelector<HTMLButtonElement>("[data-dag-step-key='2']")!;
+    second.focus();
+    act(() => second.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })));
+    expect(document.activeElement).toBe(first);
+    expect(container.querySelector("[data-dag-inspector]")?.getAttribute("data-dag-inspector")).toBe("step-1");
+    act(() => first.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true })));
+    expect(container.textContent).toContain("Remove this step and its dependency links?");
+    await click(button("Remove"));
+    expect(container.querySelectorAll("[data-dag-step]")).toHaveLength(1);
   });
 });

@@ -276,6 +276,25 @@ describe("createHostRoutinesStore", () => {
     });
   });
 
+  it("forwards a durable teamRoutineV2Ref when creating a v2 schedule", async () => {
+    const created = makeTaskView({ scheduledTaskId: "task-v2", prompt: "team-routine:v2/release" });
+    const { client, command } = makeClient(async () => ({ ok: true, value: { scheduledTask: created } }));
+    const result = await createHostRoutinesStore(client).createRoutine({
+      title: "Release",
+      prompt: "team-routine:v2/release",
+      teamRoutineV2Ref: "release",
+      enabled: true,
+      schedule: { type: "interval", everyMs: 60_000 },
+      notificationPolicy: "all_runs",
+    });
+    expect(result.ok).toBe(true);
+    expect(command).toHaveBeenCalledWith(expect.objectContaining({
+      type: "create_scheduled_task",
+      prompt: "team-routine:v2/release",
+      teamRoutineV2Ref: "release",
+    }));
+  });
+
   it("toggles routine enabled state via update_scheduled_task and scheduledTaskId", async () => {
     const updated = makeTaskView({ scheduledTaskId: "task-1", enabled: false });
     const value: CommandValue = { scheduledTask: updated };
