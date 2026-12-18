@@ -1471,3 +1471,122 @@ html.dark .artifact-viewer { --artifact-paper: var(--fg-primary); }
   scrollbar-width: thin;
 }
 
+
+/* Owner publishing and the Devices home-widget card: quiet rows, one raised dialog, semantic surfaces only. */
+.artifact-publish-action,
+.artifact-publish-inline {
+  align-items: center;
+  background: transparent;
+  border-color: transparent;
+  color: var(--fg-muted);
+  display: inline-flex;
+  font-size: 12px;
+  gap: 0.375rem;
+  min-height: 1.75rem;
+  padding: 0.25rem 0.5rem;
+}
+.artifact-publish-action:hover:not(:disabled),
+.artifact-publish-inline:hover:not(:disabled) { background: var(--surface-row-hover); color: var(--fg-primary); }
+.artifact-publish-action:disabled { cursor: not-allowed; opacity: 0.55; }
+.artifact-publish-inline { border-radius: var(--radius-md); }
+.publish-review-dialog { background: var(--surface-popover); max-width: 42rem; width: min(42rem, 100%); }
+.publish-review-panel { display: flex; flex-direction: column; gap: 1rem; max-height: 62vh; overflow-y: auto; }
+.publish-review-fields { display: grid; gap: 0.875rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.publish-review-fields label { color: var(--fg-primary); display: flex; flex-direction: column; font-size: 13px; font-weight: 600; gap: 0.375rem; }
+.publish-review-fields label:has([data-publish-passcode]) { grid-column: 1 / -1; }
+.publish-review-fields select,
+.published-app-visibility select {
+  background: var(--surface-code-well);
+  border: var(--hairline-width, 1px) solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  color: var(--fg-primary);
+  font-size: 12px;
+  min-height: 2rem;
+  padding: 0.375rem 0.5rem;
+}
+.publish-review-fields small { color: var(--fg-muted); font-size: 12px; font-weight: 400; line-height: 1.4; }
+.publish-review-summary { display: flex; flex-direction: column; gap: 0.875rem; }
+.publish-review-summary dl,
+.home-widget-details dl { display: grid; gap: 0.5rem; margin: 0; }
+.publish-review-summary dl > div,
+.home-widget-details dl > div { display: grid; gap: 0.75rem; grid-template-columns: minmax(6rem, 0.35fr) minmax(0, 1fr); }
+.publish-review-summary dt,
+.home-widget-details dt { color: var(--fg-muted); font-size: 12px; }
+.publish-review-summary dd,
+.home-widget-details dd { color: var(--fg-primary); font-size: 12px; margin: 0; overflow-wrap: anywhere; }
+.publish-clean { color: var(--fg-muted); font-size: 12px; margin: 0; }
+.publish-findings h3 { color: var(--fg-primary); font-size: 13px; font-weight: 600; margin: 0 0 0.5rem; }
+.publish-findings ul,
+.publish-path-review ul { display: grid; gap: 0.375rem; list-style: none; margin: 0; padding: 0; }
+.publish-findings li { color: var(--fg-muted); display: flex; flex-wrap: wrap; font-size: 12px; gap: 0.75rem; }
+.publish-secret-refusal,
+.publish-redacted-confirm,
+.publish-error { color: var(--signal-danger-text, var(--signal-danger)); font-size: 12px; }
+.publish-redacted-confirm { background: var(--surface-code-well); border-radius: var(--radius-md); padding: 0.75rem; }
+.publish-redacted-confirm p { margin: 0 0 0.625rem; }
+.publish-path-review { color: var(--fg-muted); font-size: 12px; }
+.publish-path-review label,
+.home-widget-toggle { align-items: center; display: flex; font-size: 12px; gap: 0.5rem; margin-top: 0.625rem; }
+.publish-path-review input,
+.home-widget-toggle input { accent-color: var(--fg-primary); }
+.publish-url-row { display: flex; gap: 0.5rem; }
+.publish-url-row input { background: var(--surface-code-well); border: var(--hairline-width, 1px) solid var(--border-subtle); border-radius: var(--radius-md); color: var(--fg-primary); flex: 1; font-size: 12px; min-width: 0; padding: 0.5rem; }
+.publish-success { display: flex; flex-direction: column; gap: 0.75rem; }
+.publish-success strong { font-size: 14px; }
+.artifact-library-tabs { border-bottom: var(--hairline-width, 1px) solid var(--border-subtle); display: flex; flex: none; gap: 0.25rem; padding: 0.5rem; }
+.artifact-library-tabs button { background: transparent; border: 0; border-radius: var(--radius-md); color: var(--fg-muted); flex: 1; font-size: 12px; font-weight: 500; padding: 0.375rem 0.5rem; }
+.artifact-library-tabs button[aria-selected="true"] { background: var(--surface-row-selected); color: var(--fg-primary); }
+.artifact-library-tabs button:focus-visible,
+.home-widget-summary:focus-visible,
+.publish-review-dialog input:focus-visible,
+.publish-review-dialog select:focus-visible,
+.published-app-visibility select:focus-visible { outline: 2px solid var(--goat2-focus-ring); outline-offset: 2px; }
+.artifact-apps-sidebar-note { color: var(--fg-muted); font-size: 12px; line-height: 1.5; padding: 0.75rem; }
+.published-apps-page { background: var(--surface-well); flex: 1; min-width: 0; overflow: auto; padding: 1.5rem; }
+.published-apps { color: var(--fg-primary); margin: 0 auto; max-width: 60rem; }
+.published-apps-heading { align-items: flex-start; display: flex; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+.published-apps-heading h2 { font-size: 16px; font-weight: 600; margin: 0; }
+.published-apps-heading p,
+.published-apps-state p { color: var(--fg-muted); font-size: 12px; line-height: 1.5; margin: 0.25rem 0 0; }
+.published-apps-heading > span { color: var(--fg-muted); font-size: 12px; }
+.published-apps-list { display: grid; gap: 0.5rem; }
+.published-app-row { align-items: center; border-radius: var(--radius-lg); display: flex; gap: 1rem; justify-content: space-between; padding: 0.75rem; }
+.published-app-row:hover { background: var(--surface-row-hover); }
+.published-app-copy { display: flex; flex-direction: column; min-width: 0; }
+.published-app-copy strong { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.published-app-copy span,
+.published-app-copy small { color: var(--fg-muted); font-size: 12px; }
+.published-app-actions { align-items: center; display: flex; flex-wrap: wrap; gap: 0.375rem; justify-content: flex-end; }
+.published-app-visibility,
+.published-app-passcode { align-items: center; display: inline-flex; gap: 0.375rem; }
+.published-app-passcode [data-slot="input-control"] { width: 9rem; }
+.published-apps-state { color: var(--fg-muted); font-size: 13px; padding: 1rem 0; }
+.home-widgets-card { font-family: var(--font-sans); }
+.home-widget-list { display: grid; gap: 0.25rem; }
+.home-widget-item { border-radius: var(--radius-md); }
+.home-widget-item:hover { background: var(--surface-row-hover); }
+.home-widget-summary { align-items: center; background: transparent; border: 0; color: var(--fg-primary); display: flex; font-size: 13px; gap: 0.625rem; min-height: 2rem; padding: 0.375rem 0.5rem; text-align: start; width: 100%; }
+.home-widget-summary-title { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-widget-summary-meta { color: var(--fg-muted); flex: 1; font-size: 12px; overflow: hidden; text-align: end; text-overflow: ellipsis; white-space: nowrap; }
+.home-widget-chevron { color: var(--fg-muted); transform: rotate(0); }
+.home-widget-summary[aria-expanded="true"] .home-widget-chevron { transform: rotate(90deg); }
+.home-widget-preview { display: flex; flex-wrap: wrap; gap: 0.75rem; padding: 0.25rem 0.5rem 0.625rem; }
+.home-widget-preview > span { display: inline-flex; font-size: 12px; gap: 0.375rem; }
+.home-widget-preview > span > span { color: var(--fg-muted); }
+.home-widget-preview strong { color: var(--fg-primary); font-weight: 600; }
+.home-widget-details,
+.home-widget-editor { border-top: var(--hairline-width, 1px) solid var(--border-subtle); display: flex; flex-direction: column; gap: 0.75rem; padding: 0.75rem 0.5rem; }
+.home-widget-editor > label:not(.home-widget-toggle) { color: var(--fg-primary); display: grid; font-size: 12px; gap: 0.375rem; }
+.home-widget-help,
+.home-widget-built-in,
+.home-widgets-state { color: var(--fg-muted); font-size: 12px; line-height: 1.5; margin: 0; }
+.home-widget-editor-actions,
+.home-widget-row-actions { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; }
+@container artifact-viewer (max-width: 38rem) {
+  .artifact-publish-action span { display: none; }
+}
+@media (max-width: 40rem) {
+  .publish-review-fields { grid-template-columns: 1fr; }
+  .published-app-row { align-items: flex-start; flex-direction: column; }
+  .published-app-actions { justify-content: flex-start; }
+}

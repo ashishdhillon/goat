@@ -2,7 +2,13 @@
 // answers the UI socket's artifact frames as goat2-host does (docs/design/artifacts-p1d.md section 2), publishes
 // artifact_updated to subscribers, and opens renders at the dev server's demo render route (vite.config.ts), which sends
 // the real route's frame headers. Not a store: nothing is persisted, there is no storage bridge.
-import type { ArtifactRecord, ArtifactVersionRecord, HostFrame, MachineRef } from "@goat2/contracts-rs";
+import type { ArtifactPublishReviewChallenge, ArtifactPublishVisibility, ArtifactRecord, ArtifactVersionRecord, ClientFrame, HomeWidgetSnapshot, HomeWidgetSpec, HostFrame, MachineRef, PublishFinding, PublishedAppSummary } from "@goat2/contracts-rs";
+
+const PUBLISH_WIDGET_COMMANDS = new Set(["scan_artifact_for_publish", "publish_artifact_snapshot", "unpublish_artifact_snapshot", "list_published_apps", "update_published_app_visibility", "open_published_app", "list_home_widgets", "upsert_home_widget_spec", "delete_home_widget_spec", "run_home_widget_now"]);
+export type FakePublishWidgetCommand = Extract<ClientFrame, { type: "scan_artifact_for_publish" | "publish_artifact_snapshot" | "unpublish_artifact_snapshot" | "list_published_apps" | "update_published_app_visibility" | "open_published_app" | "list_home_widgets" | "upsert_home_widget_spec" | "delete_home_widget_spec" | "run_home_widget_now" }>;
+export function isPublishWidgetCommand(frame: ClientFrame): frame is FakePublishWidgetCommand {
+  return PUBLISH_WIDGET_COMMANDS.has(frame.type);
+}
 
 export type FakeArtifactAnswer =
   | { readonly ok: true; readonly value: Record<string, unknown> }
@@ -20,6 +26,13 @@ interface Scope {
   readonly ledger: Map<string, { readonly args: string; readonly artifactId: string; readonly version: number }>;
   readonly deleted: Map<string, { readonly args: string; readonly artifact: ArtifactRecord }>;
   readonly files: Map<string, string>;
+}
+
+interface FakeChallenge {
+  readonly review: ArtifactPublishReviewChallenge;
+  readonly expiresAtMs: number;
+  readonly title: string;
+  readonly version: number;
 }
 
 /** The dev server route that keeps a demo frame's text and serves it with the render route's headers (vite.config.ts):
@@ -61,11 +74,50 @@ export class FakeArtifacts {
   private readonly scopes = new Map<string, Scope>();
   private seq = 0;
   private renders = 0;
+  private readonly challenges = new Map<string, FakeChallenge>();
+  private readonly published = new Map<string, PublishedAppSummary>();
+  private readonly approvals = new Map<string, string>();
+  private readonly publishRequests = new Map<string, { readonly args: string; readonly answer: FakeArtifactAnswer }>();
+  private publishBehaviour = { configured: true, unavailable: false, personOnly: false };
+  private widgetsAvailable = true;
+  private readonly widgetSubs = new Set<string>();
+  private readonly widgetSpecs = new Map<string, HomeWidgetSpec>();
+  private readonly widgetSnapshots = new Map<string, HomeWidgetSnapshot>();
   private readonly emit: (frame: HostFrame) => void;
   private readonly now: () => number;
   constructor(emit: (frame: HostFrame) => void, now: () => number) {
     this.emit = emit;
     this.now = now;
+    const builtIn: HomeWidgetSpec = { id: "host-overview", title: "Machine overview", template: "metric_grid", dataSource: { type: "host_metrics" }, deepLinkRoute: "home", hostCollectIntervalSecs: 900, updatedAtMs: now(), staleAfterMs: 1_800_000, builtIn: true, enabled: true };
+    this.widgetSpecs.set(builtIn.id, builtIn);
+    this.widgetSnapshots.set(builtIn.id, this.collectWidget(builtIn));
+  }
+
+  setPublishBehaviour(behaviour: Partial<typeof this.publishBehaviour>): void {
+    this.publishBehaviour = { ...this.publishBehaviour, ...behaviour };
+  }
+
+  setWidgetsAvailable(available: boolean): void { this.widgetsAvailable = available; }
+
+  subscribeHomeWidgets(subId: string): void {
+    if (!this.widgetsAvailable) { this.emit({ type: "error", subId, code: "widgets_unavailable", message: "Home screen widgets are not available." }); return; }
+    this.widgetSubs.add(subId);
+    for (const snapshot of this.widgetSnapshots.values()) this.emit({ type: "home_widget_snapshot_updated", subId, snapshot });
+  }
+
+  unsubscribeHomeWidgets(subId: string): void { this.widgetSubs.delete(subId); }
+
+  private collectWidget(spec: HomeWidgetSpec): HomeWidgetSnapshot {
+    return {
+      specId: spec.id, title: spec.title, template: spec.template,
+      items: spec.enabled ? [{ label: "Running", value: "2", status: "ok", progressPermille: null, sensitive: false }, { label: "Threads", value: "8", status: null, progressPermille: null, sensitive: false }] : [],
+      deepLinkRoute: spec.deepLinkRoute, collectedAtMs: this.now(), staleAfterMs: spec.staleAfterMs, error: null,
+    };
+  }
+
+  private publishWidget(snapshot: HomeWidgetSnapshot): void {
+    this.widgetSnapshots.set(snapshot.specId, snapshot);
+    for (const subId of this.widgetSubs) this.emit({ type: "home_widget_snapshot_updated", subId, snapshot });
   }
 
   private scope(machine: MachineRef | null | undefined): Scope {
@@ -150,6 +202,43 @@ export class FakeArtifacts {
     const find = (id: unknown) => (typeof id === "string" ? scope.artifacts.get(id) : undefined);
     const missing: FakeArtifactAnswer = { ok: false, code: "not_found", reason: "not_found", message: "No such artifact." };
     switch (frame.type) {
+      case "scan_artifact_for_publish": return this.scanForPublish(scope, frame);
+      case "publish_artifact_snapshot": return this.publishSnapshot(frame);
+      case "list_published_apps": return { ok: true, value: { publishedApps: { configured: this.publishBehaviour.configured, apps: [...this.published.values()].filter((app) => typeof frame.artifactId !== "string" || app.artifactId === frame.artifactId), quota: this.publishQuota() } } };
+      case "unpublish_artifact_snapshot": return this.unpublishSnapshot(frame);
+      case "update_published_app_visibility": return this.updateVisibility(frame);
+      case "open_published_app": {
+        const app = typeof frame.snapshotId === "string" ? this.published.get(frame.snapshotId) : undefined;
+        if (!app || app.state !== "active") return { ok: false, code: "not_found", reason: "not_found", message: "No active published app." };
+        return { ok: true, value: { publishedAppOpen: { url: app.url ?? "https://apps.example.test/o/" + app.snapshotId + "?t=" + demoHash(String(frame.clientRequestId)), expiresAtMs: this.now() + 60_000 } } };
+      }
+      case "list_home_widgets":
+        if (!this.widgetsAvailable) return { ok: false, code: "unavailable", reason: "widgets_unavailable", message: "Home screen widgets are not available." };
+        return { ok: true, value: { homeWidgets: { specs: [...this.widgetSpecs.values()], snapshots: [...this.widgetSnapshots.values()], available: true } } };
+      case "upsert_home_widget_spec": {
+        if (!this.widgetsAvailable) return { ok: false, code: "unavailable", reason: "widgets_unavailable", message: "Home screen widgets are not available." };
+        const spec = frame.spec as HomeWidgetSpec | undefined;
+        if (!spec || !spec.id || !spec.title.trim() || spec.hostCollectIntervalSecs < 900 || spec.hostCollectIntervalSecs > 86_400 || (spec.dataSource.type === "local_check_script" && !spec.dataSource.scriptPath.trim())) return { ok: false, code: "invalid_request", reason: "invalid_widget", message: "Invalid home widget specification." };
+        const previous = this.widgetSpecs.get(spec.id);
+        const stored = { ...spec, builtIn: previous?.builtIn ?? false, updatedAtMs: this.now() };
+        this.widgetSpecs.set(stored.id, stored);
+        this.publishWidget(this.collectWidget(stored));
+        return { ok: true, value: { homeWidgetSpec: stored } };
+      }
+      case "delete_home_widget_spec": {
+        const spec = typeof frame.specId === "string" ? this.widgetSpecs.get(frame.specId) : undefined;
+        if (!spec) return { ok: false, code: "not_found", reason: "not_found", message: "No such home widget." };
+        if (spec.builtIn) return { ok: false, code: "invalid_request", reason: "built_in_widget", message: "Built-in widgets can be disabled, not deleted." };
+        this.widgetSpecs.delete(spec.id); this.widgetSnapshots.delete(spec.id);
+        return { ok: true, value: {} };
+      }
+      case "run_home_widget_now": {
+        const spec = typeof frame.specId === "string" ? this.widgetSpecs.get(frame.specId) : undefined;
+        if (!spec) return { ok: false, code: "not_found", reason: "not_found", message: "No such home widget." };
+        if (!this.widgetsAvailable) return { ok: false, code: "unavailable", reason: "widgets_unavailable", message: "Home screen widgets are not available." };
+        const snapshot = this.collectWidget(spec); this.publishWidget(snapshot);
+        return { ok: true, value: { homeWidgetSnapshot: snapshot } };
+      }
       case "artifact_list": {
         const limit = typeof frame.limit === "number" ? Math.min(Math.max(frame.limit, 1), 100) : 50;
         const all = [...scope.artifacts.values()].map((a) => a.record)
@@ -250,6 +339,102 @@ export class FakeArtifacts {
       default:
         return null;
     }
+  }
+
+  private publishQuota() {
+    const apps = [...this.published.values()].filter((app) => app.state !== "revoked");
+    return { apps: apps.length, appsMax: 50, bytes: apps.reduce((sum, app) => sum + app.publishedBytes, 0), bytesMax: 50 * 1024 * 1024, snapshotMax: 2 * 1024 * 1024 };
+  }
+
+  private scanForPublish(scope: Scope, frame: Record<string, unknown>): FakeArtifactAnswer {
+    if (!this.publishBehaviour.configured) return { ok: false, code: "unavailable", reason: "publish_not_configured", message: "Publishing is not configured." };
+    if (this.publishBehaviour.unavailable) return { ok: false, code: "unavailable", reason: "publish_unavailable", message: "Publishing is temporarily unavailable." };
+    if (this.publishBehaviour.personOnly) return { ok: false, code: "permission", reason: "person_only", message: "Only the local owner can publish." };
+    const stored = typeof frame.artifactId === "string" ? scope.artifacts.get(frame.artifactId) : undefined;
+    const version = stored?.versions.find((item) => item.record.version === frame.version);
+    if (!stored || !version) return { ok: false, code: "not_found", reason: "not_found", message: "No such artifact version." };
+    const visibility = frame.visibility as ArtifactPublishVisibility;
+    const ttlMs = typeof frame.ttlMs === "number" ? frame.ttlMs : 0;
+    if (!["private_owner_only", "anyone_with_link", "passcode_protected"].includes(visibility) || ttlMs < 86_400_000 || ttlMs > 90 * 86_400_000) return { ok: false, code: "invalid_request", reason: "invalid_request", message: "Invalid visibility or expiry." };
+    const findings: PublishFinding[] = [];
+    const paths: string[] = [];
+    const lines = version.text.split("\n");
+    lines.forEach((line, index) => {
+      if (/password\s*=|api[_-]?key\s*[=:]|begin [a-z ]*private key/i.test(line)) findings.push({ line: index + 1, kind: "secret", field: "body" });
+      for (const match of line.matchAll(/\/(?:Users|home)\/[^\s<>"']+/g)) {
+        findings.push({ line: index + 1, kind: "local_path", field: "body" });
+        paths.push(match[0].replace(/^\/(?:Users|home)\/[^/]+/, "~"));
+      }
+    });
+    if (/password\s*=|api[_-]?key\s*[=:]/i.test(stored.record.title)) findings.push({ line: 1, kind: "secret", field: "title" });
+    const publishedBytes = new TextEncoder().encode(version.text).length;
+    const quota = this.publishQuota();
+    if (publishedBytes > quota.snapshotMax || quota.apps >= quota.appsMax || quota.bytes + publishedBytes > quota.bytesMax) return { ok: false, code: "conflict", reason: "quota_exceeded", message: "Publishing quota is exhausted." };
+    const approvalId = this.nextId("approval");
+    const review: ArtifactPublishReviewChallenge = {
+      approvalId, ownerSessionId: "local-ui", accountId: "demo", artifactId: stored.record.artifactId, versionId: version.record.versionId,
+      sourceSha256: version.record.contentSha256, publishedSha256: demoHash(version.text + ":published"), externalManifestSha256: demoHash(stored.record.title + ":manifest"),
+      visibility, expiresAtMs: this.now() + ttlMs, uploadDestination: "https://apps.example.test/v1/snapshots",
+      challengeSha256: demoHash(approvalId + version.record.contentSha256 + visibility), findings,
+      secretFindingsPresent: findings.some((finding) => finding.kind === "secret"), localPathPreview: [...new Set(paths)], publishedBytes, quota,
+    };
+    this.challenges.set(approvalId, { review, expiresAtMs: this.now() + 600_000, title: stored.record.title, version: version.record.version });
+    return { ok: true, value: { publishReview: review } };
+  }
+
+  private publishSnapshot(frame: Record<string, unknown>): FakeArtifactAnswer {
+    const requestId = typeof frame.clientRequestId === "string" ? frame.clientRequestId : "";
+    const args = demoHash(JSON.stringify({ ...frame, reqId: undefined, clientRequestId: undefined }));
+    const prior = requestId ? this.publishRequests.get(requestId) : undefined;
+    if (prior) return prior.args === args ? prior.answer : { ok: false, code: "invalid_request", reason: "idempotency_key_reused", message: "This request key was used for different publish arguments." };
+    if (!this.publishBehaviour.configured) return { ok: false, code: "unavailable", reason: "publish_not_configured", message: "Publishing is not configured." };
+    if (this.publishBehaviour.unavailable) return { ok: false, code: "unavailable", reason: "publish_unavailable", message: "Publishing is temporarily unavailable." };
+    if (this.publishBehaviour.personOnly) return { ok: false, code: "permission", reason: "person_only", message: "Only the local owner can publish." };
+    const approvalId = typeof frame.approvalId === "string" ? frame.approvalId : "";
+    const existing = this.approvals.get(approvalId);
+    if (existing) {
+      const answer: FakeArtifactAnswer = { ok: true, value: { publishedApp: this.published.get(existing) } };
+      if (requestId) this.publishRequests.set(requestId, { args, answer });
+      return answer;
+    }
+    const challenge = this.challenges.get(approvalId);
+    if (!challenge || challenge.expiresAtMs < this.now()) return { ok: false, code: "conflict", reason: "challenge_expired", message: "The review expired; scan again." };
+    if (frame.challengeSha256 !== challenge.review.challengeSha256) return { ok: false, code: "conflict", reason: "challenge_mismatch", message: "The review does not match." };
+    if (challenge.review.secretFindingsPresent && frame.publishRedactedCopy !== true) return { ok: false, code: "conflict", reason: "secret_findings_present", message: "Secret findings require a redacted copy." };
+    if (challenge.review.localPathPreview.length > 0 && frame.approveLocalPaths !== true) return { ok: false, code: "conflict", reason: "local_path_approval_required", message: "Local paths need explicit approval." };
+    const passcode = typeof frame.passcode === "string" ? frame.passcode : null;
+    if (challenge.review.visibility === "passcode_protected" && (passcode === null || passcode.length < 8 || passcode.length > 128)) return { ok: false, code: "invalid_request", reason: "invalid_passcode", message: "Passcode must contain 8 to 128 characters." };
+    const snapshotId = this.nextId("snap");
+    const summary: PublishedAppSummary = {
+      snapshotId, artifactId: challenge.review.artifactId, versionId: challenge.review.versionId,
+      version: challenge.version, title: challenge.title, visibility: challenge.review.visibility, state: "active",
+      url: challenge.review.visibility === "private_owner_only" ? null : "https://apps.example.test/a/" + snapshotId,
+      createdAtMs: this.now(), expiresAtMs: challenge.review.expiresAtMs, publishedBytes: challenge.review.publishedBytes,
+    };
+    this.published.set(snapshotId, summary); this.approvals.set(approvalId, snapshotId); this.challenges.delete(approvalId);
+    const answer: FakeArtifactAnswer = { ok: true, value: { publishedApp: summary } };
+    if (requestId) this.publishRequests.set(requestId, { args, answer });
+    this.emit({ type: "published_apps_changed" });
+    return answer;
+  }
+
+  private unpublishSnapshot(frame: Record<string, unknown>): FakeArtifactAnswer {
+    const app = typeof frame.snapshotId === "string" ? this.published.get(frame.snapshotId) : undefined;
+    if (!app) return { ok: false, code: "not_found", reason: "not_found", message: "No such published app." };
+    const revoked = { ...app, state: "revoked" as const, url: null };
+    this.published.set(app.snapshotId, revoked); this.emit({ type: "published_apps_changed" });
+    return { ok: true, value: { publishedApp: revoked } };
+  }
+
+  private updateVisibility(frame: Record<string, unknown>): FakeArtifactAnswer {
+    const app = typeof frame.snapshotId === "string" ? this.published.get(frame.snapshotId) : undefined;
+    if (!app || app.state !== "active") return { ok: false, code: "not_found", reason: "not_found", message: "No active published app." };
+    const visibility = frame.visibility as ArtifactPublishVisibility;
+    const passcode = typeof frame.passcode === "string" ? frame.passcode : null;
+    if (visibility === "passcode_protected" && (passcode === null || passcode.length < 8 || passcode.length > 128)) return { ok: false, code: "invalid_request", reason: "invalid_passcode", message: "Passcode must contain 8 to 128 characters." };
+    const updated = { ...app, visibility, url: visibility === "private_owner_only" ? null : app.url ?? "https://apps.example.test/a/" + app.snapshotId };
+    this.published.set(app.snapshotId, updated); this.emit({ type: "published_apps_changed" });
+    return { ok: true, value: { publishedApp: updated } };
   }
 
   private write(scope: Scope, frame: { readonly type: string; readonly clientRequestId?: string } & Record<string, unknown>): FakeArtifactAnswer {

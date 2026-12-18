@@ -14,7 +14,7 @@ import type { ArtifactRecord, MachineRef } from "@goat2/contracts-rs";
 import { confirmDialog, openArtifactInThreadPanel, replaceArtifactInThreadPanel, SidebarResizeHandle, useThreadPanelArtifact, useThreadRightPanel, useThreadSidebarWidth, V1Boundary, V1ThreadRightPanel } from "../surfaces.ts";
 import * as P from "../paper/parts.tsx";
 import { RAIL_WIDTH, useTitlebarLeftLayout } from "../shell/TopBar.tsx";
-import { useClient } from "../host/HostProvider.tsx";
+import { useHostContext } from "../host/HostProvider.tsx";
 import { useFleetFeed } from "../fleet/useFleetFeed.ts";
 import { artifactsScopeKey, type ArtifactsScopeList } from "../host/artifacts.ts";
 import { useWebLocale, useWebT } from "../i18n/index.ts";
@@ -33,6 +33,7 @@ import { ArtifactQuickActions } from "./ArtifactQuickActions.tsx";
 import { Popover, PopoverPopup, PopoverTrigger } from "../surfaces.ts";
 import type { HostClient } from "../host/client.ts";
 import "./artifacts.css";
+import { PublishedAppsTab } from "./publish/PublishedAppsTab.tsx";
 
 
 export interface ArtifactsModeProps {
@@ -148,13 +149,14 @@ function useLatest<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) 
 }
 
 export function ArtifactsMode(props: ArtifactsModeProps) {
-  const client = useClient();
+  const { client, rawTransport } = useHostContext();
   const webT = useWebT();
   const locale = useWebLocale();
   const machines = useArtifactMachines();
   const fleet = useFleetFeed();
   const feed = useArtifactScopes(client, machines);
   const [query, setQuery] = useState("");
+  const [libraryTab, setLibraryTab] = useState<"artifacts" | "apps">("artifacts");
   const [kind, setKind] = useState("");
   const [project, setProject] = useState("");
   const [machineKey, setMachineKey] = useState("");
@@ -281,6 +283,11 @@ export function ArtifactsMode(props: ArtifactsModeProps) {
   const sidebarContent = (
     <P.Sidebar>
       <nav data-artifacts-sidebar="" aria-label={webT("artifacts.list.aria")} className="artifact-list">
+        <div className="artifact-library-tabs" role="tablist" aria-label={webT("artifacts.publish.apps.libraryLabel")}>
+          <button type="button" role="tab" aria-selected={libraryTab === "artifacts"} data-artifacts-library-tab="artifacts" onClick={() => setLibraryTab("artifacts")}>{webT("artifacts.library.tab")}</button>
+          <button type="button" role="tab" aria-selected={libraryTab === "apps"} data-artifacts-library-tab="apps" onClick={() => { setLibraryTab("apps"); panel.close(); }}>{webT("artifacts.publish.apps.title")}</button>
+        </div>
+        {libraryTab === "apps" ? <div className="artifact-apps-sidebar-note">{webT("artifacts.publish.apps.description")}</div> : <>
         <div className="artifact-list-search">
           <svg className="artifact-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16 16 4 4" /></svg>
           <input
@@ -330,6 +337,7 @@ export function ArtifactsMode(props: ArtifactsModeProps) {
           {bulkError ? <p role="alert">{bulkError}</p> : null}
         </div> : null}
         {footer ? <div className="artifact-list-footer">{footer}</div> : null}
+        </>}
       </nav>
     </P.Sidebar>
   );
@@ -342,7 +350,7 @@ export function ArtifactsMode(props: ArtifactsModeProps) {
 
   const main = (
     <div data-workspace-row="" data-artifacts-page-row="" ref={setRow} className="artifact-page-row">
-      {panel.open ? null : (
+      {libraryTab === "apps" ? <div className="published-apps-page"><PublishedAppsTab client={client} transport={rawTransport} /></div> : panel.open ? null : (
         recent.length ? <div className="artifact-recent" data-artifacts-recent="">
           <h2>{webT("artifacts.well.recent")}</h2>
           {/* The sidebar row's grammar: kind, title over its version and age, and the machine when it is another one. */}
@@ -360,9 +368,9 @@ export function ArtifactsMode(props: ArtifactsModeProps) {
           <p className="artifact-well-empty-body">{webT("artifacts.well.body")}</p>
         </div>
       )}
-      <V1Boundary data-right-panel-column="" data-artifacts-page-panel="" style={{ display: "flex", flex: panel.open ? "1 1 0%" : "none", height: "100%", minWidth: 0, ["--workspace-topbar-height" as string]: "40px" }}>
+      {libraryTab === "artifacts" ? <V1Boundary data-right-panel-column="" data-artifacts-page-panel="" style={{ display: "flex", flex: panel.open ? "1 1 0%" : "none", height: "100%", minWidth: 0, ["--workspace-topbar-height" as string]: "40px" }}>
         <V1ThreadRightPanel threadId={ARTIFACTS_PAGE_PANEL_ID} cwd={null} container={row} fullPane ownsDesktopTitleBar={false} />
-      </V1Boundary>
+      </V1Boundary> : null}
     </div>
   );
 

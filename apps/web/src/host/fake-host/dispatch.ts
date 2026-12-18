@@ -19,6 +19,7 @@ import { FakeHostForgeCommands } from "./commands-forge.ts";
 import { fakeScopedLedger, type FakeMachineLedger } from "./usageScope.ts";
 import { runFakeCodexHooksOp } from "./codexHooks.ts";
 import { FakeBoards } from "./boards.ts";
+import { isPublishWidgetCommand } from "../fakeArtifacts.ts";
 
 /** A demo listing with the folders New folder made in that folder (a folder that exists only that way lists too). */
 function withCreatedFolders(
@@ -44,7 +45,18 @@ export abstract class FakeHostDispatch extends FakeHostForgeCommands {
   send(frame: ClientFrame) {
     if (this.state !== "open") return;
     // The test log never keeps secrets: auth responses and environment values are recorded redacted.
-    this.received.push(redactFrame(frame));
+    const logFrame = isPublishWidgetCommand(frame) && "passcode" in frame && frame.passcode !== undefined ? { ...frame, passcode: "[redacted]" } : frame;
+    this.received.push(redactFrame(logFrame));
+    if (isPublishWidgetCommand(frame)) {
+      const answered = this.artifacts?.command(frame as never, "") ?? null;
+      const reply = (resolved: Awaited<NonNullable<typeof answered>> | null) => {
+        if (resolved === null) this.emit({ ...this.unavailable("not_available", "unavailable", "Publishing and home widgets are not available in the demo host."), reqId: frame.reqId });
+        else if (resolved.ok) this.emit({ ...this.ok(resolved.value as CommandValue), reqId: frame.reqId } as CommandResult);
+        else this.emit({ type: "command_result", reqId: frame.reqId, ok: false, error: { code: resolved.code as CommandError["code"], reason: resolved.reason, message: resolved.message, retryable: resolved.reason === "publish_unavailable" || resolved.reason === "widgets_unavailable" } } as CommandResult);
+      };
+      if (answered instanceof Promise) void answered.then(reply); else reply(answered);
+      return;
+    }
     if (frame.type === "subscribe_board" || frame.type === "unsubscribe_board" || frame.type === "board_action") {
       const node = frame.machine?.nodeId;
       const boards = this.boards.get(node) ?? new FakeBoards(this.opts.now);
@@ -169,7 +181,12 @@ export abstract class FakeHostDispatch extends FakeHostForgeCommands {
         return;
       }
       case "unsubscribe":
+        this.artifacts?.unsubscribeHomeWidgets(frame.subId);
         this.dropSubscription(frame.subId);
+        return;
+      case "subscribe_home_widgets":
+        if (this.artifacts) this.artifacts.subscribeHomeWidgets(frame.subId);
+        else this.emit({ type: "error", subId: frame.subId, code: "widgets_unavailable", message: "Home screen widgets are not available." });
         return;
       // The demo host has no inbox items; settings are served from memory. It writes no bot attention events, so it
       // refuses that feed as a host without it does (ws/mod.rs not_available): its bots alert from their cards.

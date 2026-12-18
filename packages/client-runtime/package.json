@@ -783,6 +783,10 @@
       "types": "./src/goat2/memoryMethods.ts",
       "default": "./src/goat2/memoryMethods.ts"
     },
+    "./goat2/home-widgets": {
+      "types": "./src/goat2/homeWidgetsMethods.ts",
+      "default": "./src/goat2/homeWidgetsMethods.ts"
+    },
     "./goat2/history-search": {
       "types": "./src/goat2/historySearchMethods.ts",
       "default": "./src/goat2/historySearchMethods.ts"

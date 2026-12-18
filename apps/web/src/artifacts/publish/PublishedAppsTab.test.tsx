@@ -1,0 +1,51 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { HostClient } from "../../host/client.ts";
+import { PublishedAppsTab } from "./PublishedAppsTab.tsx";
+import * as api from "./publishApi.ts";
+
+(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+
+vi.mock("./publishApi.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./publishApi.ts")>();
+  return { ...actual, listPublishedApps: vi.fn(), watchPublishedApps: vi.fn(), updatePublishedAppVisibility: vi.fn(), unpublishArtifactSnapshot: vi.fn(), openPublishedApp: vi.fn() };
+});
+const app = { snapshotId: "snap_1", artifactId: "art_1", versionId: "ver_1", version: 1, title: "Portal", visibility: "anyone_with_link", state: "active", url: "https://apps.example.test/a/snap_1", createdAtMs: 1, expiresAtMs: 86_400_001, publishedBytes: 512 } as const;
+const result = { configured: true, apps: [app], quota: { apps: 1, appsMax: 50, bytes: 512, bytesMax: 1000, snapshotMax: 2000 } };
+let root: ReturnType<typeof createRoot> | null = null;
+async function flush() { for (let i = 0; i < 8; i += 1) await act(async () => { await Promise.resolve(); }); }
+async function render() {
+  const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  act(() => root!.render(createElement(PublishedAppsTab, { client: {} as HostClient })));
+  await flush(); return host;
+}
+afterEach(() => { act(() => root?.unmount()); document.body.innerHTML = ""; vi.clearAllMocks(); });
+
+describe("PublishedAppsTab", () => {
+  it("lists apps, changes visibility, revokes, and refreshes on host changes", async () => {
+    let changed: (() => void) | undefined;
+    vi.mocked(api.listPublishedApps).mockResolvedValue({ ok: true, value: result });
+    vi.mocked(api.watchPublishedApps).mockImplementation((_client, _transport, cb) => { changed = cb; return () => {}; });
+    vi.mocked(api.updatePublishedAppVisibility).mockResolvedValue({ ok: true, value: { ...app, visibility: "private_owner_only", url: null } });
+    vi.mocked(api.unpublishArtifactSnapshot).mockResolvedValue({ ok: true, value: { ...app, state: "revoked" } });
+    const host = await render();
+    expect(host.textContent).toContain("Portal"); expect(host.textContent).toContain("Anyone with the link");
+    await act(async () => changed?.()); await flush();
+    expect(vi.mocked(api.listPublishedApps)).toHaveBeenCalledTimes(2);
+    const select = host.querySelector<HTMLSelectElement>("[data-app-visibility]")!;
+    await act(async () => { select.value = "private_owner_only"; select.dispatchEvent(new Event("change", { bubbles: true })); }); await flush();
+    expect(vi.mocked(api.updatePublishedAppVisibility)).toHaveBeenCalled();
+    const revoke = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Revoke")!;
+    await act(async () => revoke.click()); await flush();
+    expect(vi.mocked(api.unpublishArtifactSnapshot)).toHaveBeenCalled();
+  });
+  it("explains the empty and not-configured states", async () => {
+    vi.mocked(api.listPublishedApps).mockResolvedValueOnce({ ok: true, value: { ...result, apps: [] } }).mockResolvedValueOnce({ ok: true, value: { ...result, apps: [], configured: false } });
+    vi.mocked(api.watchPublishedApps).mockReturnValue(() => {});
+    const host = await render(); expect(host.textContent).toContain("Publish an artifact");
+    act(() => root?.unmount()); document.body.innerHTML = "";
+    const next = await render(); expect(next.textContent).toContain("Publishing is not set up on this machine");
+  });
+});

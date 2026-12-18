@@ -74,6 +74,9 @@ import { deferredOverlay } from "../../deferredDialog.ts";
 import { SaveAsArtifactButton } from "./SaveAsArtifactButton";
 import { SavedArtifactChip } from "./TurnArtifactCards";
 import { buildLiveVisualArtifactHtml } from "./liveVisualArtifact";
+import { useOptionalHostClient } from "../../host/HostProvider.tsx";
+import { useSavedArtifact } from "../../artifacts/savedArtifacts.ts";
+import { PublishButton } from "../../artifacts/publish/PublishButton.tsx";
 
 const LiveVisualFullscreenDialog = deferredOverlay(
   () => import("./LiveVisualFullscreenDialog").then((m) => m.LiveVisualFullscreenDialog),
@@ -121,6 +124,8 @@ export const LiveVisualFrame = memo(function LiveVisualFrame(props: LiveVisualFr
   const displayTitle = props.title?.trim() || t("chat.liveVisual");
   const theme = useHtmlRenderTheme();
   const isDraggingFiles = useWindowFileDragActive();
+  const client = useOptionalHostClient();
+  const savedArtifact = useSavedArtifact(props.threadRef ? String(props.threadRef.threadId) : null, props.id);
 
   // 1-time opaque-origin shell per density: MUST NEVER change across streaming chunks.
   // Uses `/live-visual-shell.html` over HTTP/custom-scheme so Chromium/Electron gives the sandboxed
@@ -569,6 +574,7 @@ export const LiveVisualFrame = memo(function LiveVisualFrame(props: LiveVisualFr
               {explicitTitle}
             </span>
             <div className="flex shrink-0 items-center gap-1 opacity-70 transition-opacity duration-90 hover:opacity-100 focus-within:opacity-100 group-hover/live-visual:opacity-100 pointer-coarse:opacity-100">
+              {props.isFinal && client && savedArtifact ? <PublishButton client={client} artifactId={savedArtifact.artifactId} version={savedArtifact.version} className="artifact-action artifact-publish-inline" /> : null}
               {props.isFinal ? (
                 <SaveAsArtifactButton
                   threadRef={props.threadRef}

@@ -23,6 +23,7 @@ import { clearArtifactPaletteTarget, setArtifactPaletteTarget, type ArtifactPale
 import { ArtifactCanvas } from "./ArtifactCanvas.tsx";
 import { artifactCodeLanguage, artifactLineCount, comparesVisually } from "./artifactPresentation.ts";
 import "./artifacts.css";
+import { PublishButton } from "./publish/PublishButton.tsx";
 
 export type ArtifactViewerTab = "preview" | "code" | "diff";
 /** Preview width of an HTML artifact: the pane's own width, or a phone's (390 px) centered in it. */
@@ -74,8 +75,7 @@ export interface ArtifactViewerProps {
   /** The owning machine's name when it is another machine. */
   readonly machineLabel: string | null;
   readonly placement: "panel" | "well";
-  /** Header actions. The person's Publish / Unpublish control plugs in here once public publishing ships
-   * (docs/design/artifacts-publish.md section 5); nothing publishes yet. */
+  /** Additional header actions, such as Close. Publishing is rendered beside them for the displayed saved version. */
   readonly actions?: ReactNode;
   /** Draws Markdown (and fenced code, Mermaid, chart-json) with the chat's renderer inside a [data-v1] boundary. */
   readonly renderMarkdown: (text: string) => ReactNode;
@@ -590,6 +590,7 @@ export function ArtifactViewer(props: ArtifactViewerProps) {
           <div className="artifact-menu-separator" role="separator" />
           <button className="artifact-action" type="button" data-artifact-delete="" onClick={() => void confirmRemove()}>{webT("artifacts.actions.delete")}</button>
           </div></details>
+          {shown !== null ? <PublishButton client={client} artifactId={current.artifactId} version={shown} /> : null}
           {props.actions}
         </div>
         {/* The view's own controls, one slim row: the HTML width, the source's language and Edit, or what Compare reads. */}

@@ -15,6 +15,7 @@ import { SETTINGS_SINGLE_COLUMN_MAX_WIDTH, SettingsSkeleton } from "./SettingsPa
 import { useSettingsMachineScope, type ResolvedSettingsMachineScope } from "./settingsScope.tsx";
 import { useSettingsV1Location } from "./useSettingsV1Location.ts";
 import { INK, MUTED, text } from "../providers/ui.tsx";
+import { HomeWidgetsCard } from "./HomeWidgetsCard.tsx";
 
 export { SETTINGS_DEVICES_PATH };
 
@@ -94,20 +95,23 @@ export function DevicesSettingsMain({ onOpenFleetControlCenter }: { readonly onO
   const canSetUpPhone = client !== null && target.kind === "local";
   const pairedDevicesSlot =
     client && target.kind === "local" ? (
-      <section
-        aria-label={webT("fleet.devices.pairedSectionTitle")}
-        data-fleet-paired-phones=""
-        style={PAIRED_SECTION_STYLE}
-      >
-        <h2 style={PAIRED_HEADING_STYLE}>{webT("fleet.devices.pairedSectionTitle")}</h2>
-        <DevicesSection
-          unavailable={
-            <div style={PAIRED_UNAVAILABLE_STYLE}>
-              {webT("fleet.devices.pairedUnavailable")}
-            </div>
-          }
-        />
-      </section>
+      <>
+        <HomeWidgetsCard client={client} />
+        <section
+          aria-label={webT("fleet.devices.pairedSectionTitle")}
+          data-fleet-paired-phones=""
+          style={PAIRED_SECTION_STYLE}
+        >
+          <h2 style={PAIRED_HEADING_STYLE}>{webT("fleet.devices.pairedSectionTitle")}</h2>
+          <DevicesSection
+            unavailable={
+              <div style={PAIRED_UNAVAILABLE_STYLE}>
+                {webT("fleet.devices.pairedUnavailable")}
+              </div>
+            }
+          />
+        </section>
+      </>
     ) : null;
   return (
     <V1Boundary
