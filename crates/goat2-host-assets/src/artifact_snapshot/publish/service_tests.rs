@@ -137,6 +137,29 @@ async fn review_binds_redacted_body_title_and_metadata_to_the_challenge() {
     );
     assert_eq!(review.findings.len(), 3);
     assert!(review.secret_findings_present);
+    let paths = r"C:\Users\person\file /home/person";
+    let mut path_version = version.clone();
+    path_version.content_sha256 = sha256_hex(paths.as_bytes());
+    let (path_review, _, _) = service
+        .review(
+            "session",
+            "account",
+            &artifact,
+            &path_version,
+            paths,
+            &BTreeMap::new(),
+            ArtifactPublishVisibility::AnyoneWithLink,
+            100_000,
+            1,
+        )
+        .unwrap();
+    assert!(
+        path_review
+            .local_path_preview
+            .iter()
+            .any(|p| p == r"~\file")
+    );
+    assert!(path_review.local_path_preview.iter().any(|p| p == "~"));
     let published = service
         .publish(
             "reviewed",
@@ -350,6 +373,46 @@ async fn concurrent_identical_publishes_share_one_request() {
     );
     assert_eq!(service.list("account").unwrap().quota.apps, 1);
     assert_eq!(transport.objects.lock().await.len(), 1);
+}
+#[tokio::test]
+async fn private_publication_has_no_public_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = PublishService::new(
+        Arc::new(PublishIndex::open(dir.path()).unwrap()),
+        Arc::new(Holds::default()),
+        Arc::new(FakeTransport::default()),
+        true,
+        "https://example.invalid".into(),
+    );
+    service.recover().await.unwrap();
+    let (mut manifest, mut challenge) = fixture();
+    manifest.visibility = ArtifactPublishVisibility::PrivateOwnerOnly;
+    challenge.visibility = manifest.visibility;
+    challenge.external_manifest_sha256 =
+        canonical_sha256(&serde_json::to_value(&manifest).unwrap()).unwrap();
+    let challenge = service
+        .challenges
+        .issue(challenge, &ArtifactCapabilities::default(), 0)
+        .unwrap();
+    service
+        .challenges
+        .attach_payload(&challenge.approval_id, manifest, "body".into())
+        .unwrap();
+    let summary = service
+        .publish(
+            "private",
+            "session",
+            &challenge.approval_id,
+            &challenge.challenge_sha256,
+            None,
+            false,
+            false,
+            1,
+        )
+        .await
+        .unwrap();
+    assert!(summary.url.is_none());
+    assert!(service.list("account").unwrap().apps[0].url.is_none());
 }
 #[tokio::test]
 async fn replay_and_expiry_release_quota() {

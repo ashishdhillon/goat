@@ -214,8 +214,25 @@ impl PublishService {
                 .chain(manifest.metadata.values())
             {
                 for word in value.split_whitespace() {
-                    if let Some(offset) = word.find("~/") {
-                        let preview: String = word[offset..].chars().take(256).collect();
+                    if let Some(offset) = word.find('~') {
+                        let suffix = &word[offset..];
+                        if !matches!(
+                            suffix.chars().nth(1),
+                            None | Some('/')
+                                | Some('\\')
+                                | Some('"')
+                                | Some('\'')
+                                | Some('<')
+                                | Some('>')
+                                | Some('`')
+                        ) {
+                            continue;
+                        }
+                        let preview: String = suffix
+                            .trim_end_matches(['"', '\'', '<', '>', '`'])
+                            .chars()
+                            .take(256)
+                            .collect();
                         if !local_path_preview.contains(&preview) && local_path_preview.len() < 16 {
                             local_path_preview.push(preview);
                         }
@@ -419,7 +436,8 @@ impl PublishService {
         match uploaded {
             Ok(receipt) => {
                 summary.state = PublishedSnapshotState::Active;
-                summary.url = Some(receipt.url);
+                summary.url = (summary.visibility != ArtifactPublishVisibility::PrivateOwnerOnly)
+                    .then_some(receipt.url);
                 self.index
                     .transition(&summary, PublishedSnapshotState::Pending)?;
                 Ok(summary)
@@ -461,7 +479,17 @@ impl PublishService {
     }
     pub fn list(&self, account: &str) -> Result<PublishedAppsResult, String> {
         Ok(PublishedAppsResult {
-            apps: self.index.list(account)?,
+            apps: self
+                .index
+                .list(account)?
+                .into_iter()
+                .map(|mut summary| {
+                    if summary.visibility == ArtifactPublishVisibility::PrivateOwnerOnly {
+                        summary.url = None;
+                    }
+                    summary
+                })
+                .collect(),
             quota: self.index.quota(account)?,
             configured: self.configured,
         })
@@ -474,7 +502,12 @@ impl PublishService {
             .index
             .all()?
             .into_iter()
-            .map(|(_, s)| s)
+            .map(|(_, mut s)| {
+                if s.visibility == ArtifactPublishVisibility::PrivateOwnerOnly {
+                    s.url = None;
+                }
+                s
+            })
             .filter(|s| &s.artifact_id == artifact && s.state != PublishedSnapshotState::Revoked)
             .collect())
     }
@@ -630,6 +663,11 @@ impl PublishService {
                 .set_visibility(snapshot, visibility, passcode)
                 .await?;
             s.visibility = visibility;
+            s.url = if visibility == ArtifactPublishVisibility::PrivateOwnerOnly {
+                None
+            } else {
+                Some(format!("{}/a/{}", self.destination, s.snapshot_id.as_str()))
+            };
             self.index.update_active(&s)?;
         }
         Ok(s)

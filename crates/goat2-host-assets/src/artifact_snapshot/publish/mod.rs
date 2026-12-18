@@ -137,6 +137,28 @@ mod challenge_tests {
         }
     }
     #[test]
+    fn review_challenges_are_bounded_and_expired_entries_are_reclaimed() {
+        let book = ChallengeBook::default();
+        let mut input = challenge();
+        input.expires_at_ms = PUBLISH_CHALLENGE_TTL_MS * 3;
+        for _ in 0..32 {
+            book.issue(input.clone(), &ArtifactCapabilities::default(), 0)
+                .unwrap();
+        }
+        assert!(
+            book.issue(input.clone(), &ArtifactCapabilities::default(), 0)
+                .is_err()
+        );
+        assert!(
+            book.issue(
+                input,
+                &ArtifactCapabilities::default(),
+                PUBLISH_CHALLENGE_TTL_MS
+            )
+            .is_ok()
+        );
+    }
+    #[test]
     fn title_and_metadata_secrets_are_scanned() {
         let secret = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB";
         let scanned = scan_fields(

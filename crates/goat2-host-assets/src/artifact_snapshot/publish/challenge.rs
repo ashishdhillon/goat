@@ -8,6 +8,8 @@ use goat2_contracts::{
 use std::{collections::HashMap, sync::Mutex};
 
 const MAX_TTL_MS: u64 = 90 * 24 * 60 * 60 * 1000;
+const MAX_SESSION_CHALLENGES: usize = 32;
+const MAX_CHALLENGES: usize = 1024;
 
 type ReviewPayload = (ExternalPublishedManifest, String);
 type Entry = (ArtifactPublishReviewChallenge, u64, Option<ReviewPayload>);
@@ -43,17 +45,26 @@ impl ChallengeBook {
             "expiresAtMs": challenge.expires_at_ms, "uploadDestination": challenge.upload_destination,
             "approvalId": challenge.approval_id,
         })).map_err(|_| "invalid_challenge")?;
-        self.entries
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(
-                challenge.approval_id.clone(),
-                (
-                    challenge.clone(),
-                    now.saturating_add(PUBLISH_CHALLENGE_TTL_MS),
-                    None,
-                ),
-            );
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        entries.retain(|_, (_, expires, _)| *expires > now);
+        if entries.len() >= MAX_CHALLENGES
+            || entries
+                .values()
+                .filter(|(c, _, _)| c.owner_session_id == challenge.owner_session_id)
+                .count()
+                >= MAX_SESSION_CHALLENGES
+        {
+            return Err("too_many_challenges");
+        }
+        entries.insert(
+            challenge.approval_id.clone(),
+            (
+                challenge.clone(),
+                now.saturating_add(PUBLISH_CHALLENGE_TTL_MS)
+                    .min(challenge.expires_at_ms),
+                None,
+            ),
+        );
         Ok(challenge)
     }
 
@@ -92,6 +103,7 @@ impl ChallengeBook {
         approve_local_paths: bool,
     ) -> Result<ArtifactPublishReviewChallenge, &'static str> {
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        entries.retain(|_, (_, expires, _)| *expires > now);
         let (challenge, expires, _) = entries.get(approval_id).ok_or("challenge_expired")?;
         if now >= *expires {
             return Err("challenge_expired");

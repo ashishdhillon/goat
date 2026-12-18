@@ -294,7 +294,7 @@ impl WidgetRefresher {
                                 &RunId::new(rid.clone()),
                             )
                         });
-                    match output {
+                    let mut item = match output {
                         Some(value) => item(
                             &task.title,
                             value.lines().next().unwrap_or(""),
@@ -305,7 +305,9 @@ impl WidgetRefresher {
                             },
                         ),
                         None => item(&task.title, "No output yet", HomeWidgetItemStatus::Idle),
-                    }
+                    };
+                    item.sensitive = true;
+                    item
                 })
                 .collect(),
             HomeWidgetDataSource::LocalCheckScript { script_path } => run_script(script_path).await,
@@ -339,6 +341,7 @@ async fn run_script_after_spawn(
     use goat2_engine_api::spawn_guard::NoConsoleWindow as _;
     let mut cmd = tokio::process::Command::new(path);
     goat2_engine_api::process::scrub_host_runtime_env(cmd.as_std_mut());
+    goat2_engine_api::process::scrub_inherited_env_for_child_tool(cmd.as_std_mut());
     cmd.no_console_window()
         .kill_on_drop(true)
         .stdin(std::process::Stdio::null())
@@ -402,11 +405,13 @@ async fn run_script_after_spawn(
         return items;
     }
     let text = String::from_utf8_lossy(&bytes);
-    vec![item(
+    let mut item = item(
         "Check",
         text.lines().next().unwrap_or(""),
         HomeWidgetItemStatus::Ok,
-    )]
+    );
+    item.sensitive = true;
+    vec![item]
 }
 
 #[cfg(test)]
@@ -500,6 +505,23 @@ mod tests {
         let tasks = refresher.service.list_tasks(None).unwrap();
         refresher.derive_bot_specs(&tasks).unwrap();
         let bot_spec = format!("bot-{}", bot.bot_id.as_str());
+        let spec = store
+            .list()
+            .unwrap()
+            .specs
+            .into_iter()
+            .find(|s| s.id == bot_spec)
+            .unwrap();
+        refresher.collect(&spec, &tasks).await.unwrap();
+        let snapshot = store
+            .list()
+            .unwrap()
+            .snapshots
+            .into_iter()
+            .find(|s| s.spec_id == bot_spec)
+            .unwrap();
+        assert_eq!(snapshot.items[0].label, "Routine");
+        assert!(snapshot.items[0].sensitive);
         assert!(
             store
                 .list()
@@ -616,6 +638,45 @@ mod tests {
         shrink(&mut snapshot);
         assert!(snapshot.validate().is_ok());
         assert!(snapshot.items.len() < 6);
+    }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unstructured_script_output_is_sensitive() {
+        use std::os::unix::fs::PermissionsExt;
+        if std::env::var_os("GOAT2_WIDGET_TEST_CHILD").is_none() {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            goat2_engine_api::process::scrub_host_runtime_env(&mut child);
+            let result = child
+                .arg("--exact")
+                .arg("widget_refresh::tests::unstructured_script_output_is_sensitive")
+                .env("GOAT2_WIDGET_TEST_CHILD", "1")
+                .env("AWS_SECRET_ACCESS_KEY", "synthetic-widget-test")
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "child test failed: {}",
+                String::from_utf8_lossy(&result.stdout)
+            );
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("check.sh");
+        let ready = dir.path().join("ready");
+        std::fs::write(&script, format!("#!/bin/sh\nprintf ready > '{}'\nif [ -n \"$AWS_SECRET_ACCESS_KEY\" ]; then printf 'present\\n'; else printf 'absent\\n'; fi\n", ready.display())).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let items = run_script_after_spawn(script.to_str().unwrap(), async {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while !ready.exists() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("script did not start");
+        })
+        .await;
+        assert_eq!(items[0].value, "absent");
+        assert!(items[0].sensitive);
     }
     #[cfg(unix)]
     #[tokio::test]

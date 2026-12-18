@@ -183,6 +183,7 @@
     }
   ],
   "texts": [
+    {"input": "publish goat_pub_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123456789_", "output": "publish [REDACTED]"},
     {"input": "--password=4111 1111 1111 1111", "output": "--password=[REDACTED]"},
     {"input": "sk-4111111111111111TAILsecret", "output": "[REDACTED]"},
     {"input": "--password=4111111111111111TAILsecret", "output": "--password=[REDACTED]"},

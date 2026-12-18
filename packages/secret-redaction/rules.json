@@ -209,6 +209,14 @@
       "separator": ""
     },
     {
+      "id": "goat-publish-token",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_-])goat_pub_[A-Za-z0-9_-]{43,}",
+      "flags": "",
+      "keep": [1],
+      "separator": ""
+    },
+    {
       "id": "goat-mcp-token",
       "kind": "regex",
       "pattern": "(^|[^A-Za-z0-9_])goat_mcp_[A-Za-z0-9_-]{20,}",
