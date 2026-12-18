@@ -77,7 +77,7 @@ const PANEL_STYLE: CSSProperties = {
   display: "flex",
   flexDirection: "column",
   minHeight: 0,
-  border: "1px solid var(--border-subtle)",
+  border: "var(--hairline-width, 1px) solid var(--border-subtle)",
   borderRadius: 12,
   backgroundColor: "var(--surface-popover)",
   color: INK,
@@ -211,7 +211,7 @@ export function WebhookDeliveriesDrawer({
           justifyContent: "space-between",
           gap: 12,
           padding: "14px 16px 12px",
-          borderBottom: `1px solid ${LINE}`,
+          borderBottom: `var(--hairline-width, 1px) solid ${LINE}`,
           flexShrink: 0,
         }}
       >
@@ -308,8 +308,8 @@ export function WebhookDeliveriesDrawer({
               const feedback = replayFeedback[delivery.deliveryId];
               const payloadId = `${titleId}-payload-${index}`;
               const statusColor = delivery.ok
-                ? "var(--signal-success, var(--goat2-status-ready, #0F6D43))"
-                : "var(--signal-danger, var(--goat2-danger, #B51D2B))";
+                ? "var(--signal-success, var(--goat2-status-ready))"
+                : "var(--signal-danger, var(--goat2-danger))";
               return (
                 <li
                   key={delivery.deliveryId}
@@ -319,7 +319,7 @@ export function WebhookDeliveriesDrawer({
                     flexDirection: "column",
                     gap: 9,
                     padding: "14px 0",
-                    borderTop: index === 0 ? undefined : `1px solid ${LINE}`,
+                    borderTop: index === 0 ? undefined : `var(--hairline-width, 1px) solid ${LINE}`,
                   }}
                 >
                   <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
@@ -435,7 +435,7 @@ export function WebhookDeliveriesDrawer({
                         ...text(
                           12,
                           feedback.kind === "error"
-                            ? "var(--signal-danger, var(--goat2-danger, #B51D2B))"
+                            ? "var(--signal-danger, var(--goat2-danger))"
                             : MUTED,
                         ),
                         overflowWrap: "anywhere",

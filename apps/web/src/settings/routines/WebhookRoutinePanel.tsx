@@ -529,7 +529,7 @@ export function WebhookRoutinePanel({
           flexDirection: "column",
           gap: 8,
           paddingTop: 8,
-          borderTop: `1px solid ${LINE}`,
+          borderTop: `var(--hairline-width, 1px) solid ${LINE}`,
         }}
       >
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
@@ -575,8 +575,8 @@ export function WebhookRoutinePanel({
                       ...text(
                         12,
                         capturedSample.verified
-                          ? "var(--signal-success, var(--goat2-status-ready, #0F6D43))"
-                          : "var(--signal-danger, var(--goat2-danger, #B51D2B))",
+                          ? "var(--signal-success, var(--goat2-status-ready))"
+                          : "var(--signal-danger, var(--goat2-danger))",
                         600,
                       ),
                     }}
@@ -639,7 +639,7 @@ export function WebhookRoutinePanel({
           gap: 8,
           flexWrap: "wrap",
           paddingTop: 8,
-          borderTop: `1px solid ${LINE}`,
+          borderTop: `var(--hairline-width, 1px) solid ${LINE}`,
         }}
       >
         {onSendTestEvent ? (
@@ -681,7 +681,7 @@ export function WebhookRoutinePanel({
       {copyError || panelError ? (
         <div
           role="alert"
-          style={text(12, "var(--signal-danger, var(--goat2-danger, #B51D2B))")}
+          style={text(12, "var(--signal-danger, var(--goat2-danger))")}
         >
           <HostErrorText message={copyError ?? panelError ?? ""} />
         </div>

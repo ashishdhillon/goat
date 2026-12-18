@@ -336,5 +336,246 @@ describe("useRoutinesController running refresh (#5704)", () => {
     expect(afterReplacedPoll?.type === "webhook" && afterReplacedPoll.secret).toBeUndefined();
     expect(afterReplacedPoll?.type === "webhook" && afterReplacedPoll.bearerToken).toBeUndefined();
   });
+
+  it("scopes in-flight rotation to the active store, clears prior key during a second rotation, and never resurfaces replaced bearer tokens", async () => {
+    const storeA = scriptedStore();
+    const storeB = scriptedStore();
+    const pendingRotateA = deferred<RoutinesMutationResult<{ secret: string; secretPreview: string; bearerToken: string; webhookUrl: string; rotatedAt: string }>>();
+    storeA.store.rotateWebhookSecret = vi.fn(() => pendingRotateA.promise);
+
+    await mount(storeA.store);
+    storeA.lists[0]?.resolve(
+      ok([
+        routine({
+          id: "wh-shared",
+          lastRunStatus: "never",
+          schedule: {
+            type: "webhook",
+            signatureSet: true,
+            webhookUrl: "https://hooks.goat.dev/v1/store_a",
+            secretPreview: "••••••••1111",
+            secret: "whsec_store_a_old",
+            bearerToken: "tok_store_a_old",
+          },
+        }),
+      ]),
+    );
+    await settle();
+
+    // Start a deferred rotation in store A: prior copyable secret/bearer must clear immediately while pending.
+    let rotatePromiseA: Promise<unknown> | undefined;
+    await act(async () => {
+      rotatePromiseA = latest?.handleRotateWebhookSecret("wh-shared");
+    });
+    expect(rotatePromiseA).toBeDefined();
+    const whilePending = latest?.routines[0]?.schedule;
+    expect(whilePending?.type === "webhook" && whilePending.secret).toBeNull();
+    expect(whilePending?.type === "webhook" && whilePending.bearerToken).toBeNull();
+
+    // Swap store prop to store B (same task id, different URL/preview) while controller remains mounted.
+    await act(async () => {
+      root?.render(<Probe store={storeB.store} />);
+    });
+    storeB.lists[0]?.resolve(
+      ok([
+        routine({
+          id: "wh-shared",
+          lastRunStatus: "never",
+          schedule: {
+            type: "webhook",
+            signatureSet: true,
+            webhookUrl: "https://hooks.goat.dev/v1/store_b",
+            secretPreview: "••••••••2222",
+          },
+        }),
+      ]),
+    );
+    await settle();
+
+    // Resolve store A's stale rotation -> store B must stay completely untouched.
+    await act(async () => {
+      pendingRotateA.resolve({
+        ok: true,
+        routine: {
+          secret: "whsec_store_a_leaked",
+          secretPreview: "••••••••9999",
+          bearerToken: "tok_store_a_leaked",
+          webhookUrl: "https://hooks.goat.dev/v1/store_a_rotated",
+          rotatedAt: "2026-12-18T11:00:00.000Z",
+        },
+      });
+      await rotatePromiseA;
+    });
+    const storeBSchedule = latest?.routines[0]?.schedule;
+    expect(storeBSchedule?.type === "webhook" && storeBSchedule.webhookUrl).toBe(
+      "https://hooks.goat.dev/v1/store_b",
+    );
+    expect(storeBSchedule?.type === "webhook" && storeBSchedule.secretPreview).toBe("••••••••2222");
+    expect(storeBSchedule?.type === "webhook" && storeBSchedule.secret).toBeUndefined();
+    expect(storeBSchedule?.type === "webhook" && storeBSchedule.bearerToken).toBeUndefined();
+
+    // Verify new bearer on poll invalidates cached bearer so a later masked poll cannot resurrect the old bearer.
+    const storeC = scriptedStore();
+    storeC.store.rotateWebhookSecret = vi.fn(async () => ({
+      ok: true as const,
+      routine: {
+        secret: "whsec_c_1",
+        secretPreview: "••••••••1010",
+        bearerToken: "tok_c_old",
+        webhookUrl: "https://hooks.goat.dev/v1/store_c",
+        rotatedAt: "2026-12-18T11:01:00.000Z",
+      },
+    }));
+    await act(async () => {
+      root?.render(<Probe store={storeC.store} />);
+    });
+    storeC.lists[0]?.resolve(
+      ok([
+        routine({
+          id: "wh-c",
+          lastRunStatus: "never",
+          schedule: {
+            type: "webhook",
+            signatureSet: true,
+            webhookUrl: "https://hooks.goat.dev/v1/store_c",
+            secretPreview: "••••••••0000",
+            captureMode: true,
+          },
+        }),
+      ]),
+    );
+    await settle();
+    await act(async () => {
+      await latest?.handleRotateWebhookSecret("wh-c");
+    });
+
+    // Poll 1: same URL/preview, but server returns a different bearer token -> old cached credentials cleared.
+    await tick();
+    storeC.lists[1]?.resolve(
+      ok([
+        routine({
+          id: "wh-c",
+          lastRunStatus: "never",
+          schedule: {
+            type: "webhook",
+            signatureSet: true,
+            webhookUrl: "https://hooks.goat.dev/v1/store_c",
+            secretPreview: "••••••••1010",
+            bearerToken: "tok_c_new",
+            captureMode: true,
+          },
+        }),
+      ]),
+    );
+    await settle();
+
+    // Poll 2: server omits bearer -> old tok_c_old must NOT resurface.
+    await tick();
+    storeC.lists[2]?.resolve(
+      ok([
+        routine({
+          id: "wh-c",
+          lastRunStatus: "never",
+          schedule: {
+            type: "webhook",
+            signatureSet: true,
+            webhookUrl: "https://hooks.goat.dev/v1/store_c",
+            secretPreview: "••••••••1010",
+            captureMode: false,
+          },
+        }),
+      ]),
+    );
+    await settle();
+    const afterOmit = latest?.routines[0]?.schedule;
+    expect(afterOmit?.type === "webhook" && afterOmit.bearerToken).toBeUndefined();
+    expect(afterOmit?.type === "webhook" && afterOmit.secret).toBeUndefined();
+  });
+
+  it("seeds one-time create credentials and preserves transient credentials across masked captureMode toggle", async () => {
+    const { store, lists } = scriptedStore();
+    store.createRoutine = vi.fn(async () => ({
+      ok: true as const,
+      routine: routine({
+        id: "wh-created",
+        title: "New hook",
+        lastRunStatus: "never",
+        schedule: {
+          type: "webhook",
+          signatureSet: true,
+          webhookUrl: "https://hooks.goat.dev/v1/wh_created",
+          secret: "whsec_created_once_7777",
+          secretPreview: "••••••••7777",
+          bearerToken: "tok_created_once_7777",
+          captureMode: true,
+        },
+      }),
+    }));
+    store.setWebhookCaptureMode = vi.fn(async (_id, captureMode) => ({
+      ok: true as const,
+      routine: routine({
+        id: "wh-created",
+        title: "New hook",
+        lastRunStatus: "never",
+        schedule: {
+          type: "webhook",
+          signatureSet: true,
+          webhookUrl: "https://hooks.goat.dev/v1/wh_created",
+          secretPreview: "••••••••7777",
+          captureMode,
+        },
+      }),
+    }));
+    await mount(store);
+    lists[0]?.resolve(ok([]));
+    await settle();
+
+    await act(async () => {
+      await latest?.handleCreateRoutine({
+        title: "New hook",
+        prompt: "Handle {{body}}",
+        enabled: true,
+        schedule: { type: "webhook", signatureSet: true, captureMode: true },
+        notificationPolicy: "all_runs",
+        boundThreadId: null,
+      });
+    });
+    const createdSchedule = latest?.routines[0]?.schedule;
+    expect(createdSchedule?.type === "webhook" && createdSchedule.secret).toBe("whsec_created_once_7777");
+    expect(createdSchedule?.type === "webhook" && createdSchedule.bearerToken).toBe("tok_created_once_7777");
+
+    // Masked poll preserves create-time one-time credentials.
+    await tick();
+    expect(lists).toHaveLength(2);
+    lists[1]?.resolve(
+      ok([
+        routine({
+          id: "wh-created",
+          title: "New hook",
+          lastRunStatus: "never",
+          schedule: {
+            type: "webhook",
+            signatureSet: true,
+            webhookUrl: "https://hooks.goat.dev/v1/wh_created",
+            secretPreview: "••••••••7777",
+            captureMode: true,
+          },
+        }),
+      ]),
+    );
+    await settle();
+    const afterPoll = latest?.routines[0]?.schedule;
+    expect(afterPoll?.type === "webhook" && afterPoll.secret).toBe("whsec_created_once_7777");
+    expect(afterPoll?.type === "webhook" && afterPoll.bearerToken).toBe("tok_created_once_7777");
+
+    // Toggling Capture Mode OFF with a masked scheduledTask for the identical URL/preview preserves credentials too.
+    await act(async () => {
+      await latest?.handleToggleCaptureMode("wh-created", false);
+    });
+    const afterToggleOff = latest?.routines[0]?.schedule;
+    expect(afterToggleOff?.type === "webhook" && afterToggleOff.captureMode).toBe(false);
+    expect(afterToggleOff?.type === "webhook" && afterToggleOff.secret).toBe("whsec_created_once_7777");
+    expect(afterToggleOff?.type === "webhook" && afterToggleOff.bearerToken).toBe("tok_created_once_7777");
+  });
 });
 

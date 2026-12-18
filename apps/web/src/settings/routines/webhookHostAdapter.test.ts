@@ -1,8 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
-import type { CommandValue, ScheduledTaskView } from "@goat2/contracts-rs";
+import type { ScheduledTaskView } from "@goat2/contracts-rs";
 import type { HostClient } from "../../host/client.ts";
-import type { CommandBody, CommandResult } from "../../host/wire.ts";
+import type { CommandBody, CommandResult, CommandValue } from "../../host/wire.ts";
 import { createHostRoutinesStore } from "./hostAdapter.ts";
+
+// W1-A extends host command JSON replies beyond the current generated CommandValue fields.
+// Modeling the mock wire reply explicitly keeps tests strict without pretending CommandValue already carries W1-A fields.
+type MockWireReply =
+  | { readonly ok: true; readonly value?: CommandValue | Readonly<Record<string, unknown>> }
+  | { readonly ok: false; readonly error?: CommandResult["error"] };
 
 function makeTaskView(overrides: Partial<ScheduledTaskView> = {}): ScheduledTaskView {
   return {
@@ -32,12 +38,10 @@ function makeTaskView(overrides: Partial<ScheduledTaskView> = {}): ScheduledTask
   };
 }
 
-function makeClient(
-  commandImpl: (body: CommandBody) => Promise<Omit<CommandResult, "type" | "reqId">>,
-) {
+function makeClient(commandImpl: (body: CommandBody) => Promise<MockWireReply>) {
   const command = vi.fn(async (body: CommandBody): Promise<CommandResult> => {
     const partial = await commandImpl(body);
-    return { type: "command_result", reqId: "req-1", ...partial };
+    return { type: "command_result", reqId: "req-1", ...partial } as CommandResult;
   });
   const client = {
     getSnapshot: () => ({ connection: "open" as const }),
@@ -160,7 +164,7 @@ describe("createHostRoutinesStore webhook extensions (W1-A/W1-D compatibility)",
               webhook_url: "https://hooks.example.test/rotated-1",
               rotated_at: "2026-12-18T10:00:00.000Z",
             },
-          } as unknown as CommandValue,
+          },
         };
       }
       if (type === "update_scheduled_task") {
@@ -310,15 +314,32 @@ describe("createHostRoutinesStore webhook extensions (W1-A/W1-D compatibility)",
     expect(await emptyStore.rotateWebhookSecret?.("task-1")).toMatchObject({ ok: false, code: "error" });
     expect(await emptyStore.setWebhookCaptureMode?.("task-1", true)).toMatchObject({ ok: false, code: "error" });
 
-    // Reject conflicting task id and propagate top-level captureMode onto parsed task when schedule omits it.
+    // Reject conflicting task id, reject conflicting top-level captureMode, and propagate matching top-level captureMode.
     const { client: wrongIdClient } = makeClient(async () => ({
       ok: true,
       value: {
         captureMode: true,
         scheduledTask: makeTaskView({ scheduledTaskId: "other-task", schedule: { type: "webhook" } }),
-      } as unknown as CommandValue,
+      },
     }));
     expect(await createHostRoutinesStore(wrongIdClient).setWebhookCaptureMode?.("task-1", true)).toMatchObject({
+      ok: false,
+      code: "error",
+    });
+
+    const { client: conflictingTopLevelClient } = makeClient(async () => ({
+      ok: true,
+      value: {
+        captureMode: false,
+        scheduledTask: {
+          ...makeTaskView({ scheduledTaskId: "task-conflict", schedule: { type: "webhook" } }),
+          captureMode: true,
+        },
+      },
+    }));
+    expect(
+      await createHostRoutinesStore(conflictingTopLevelClient).setWebhookCaptureMode?.("task-conflict", true),
+    ).toMatchObject({
       ok: false,
       code: "error",
     });
@@ -328,7 +349,7 @@ describe("createHostRoutinesStore webhook extensions (W1-A/W1-D compatibility)",
       value: {
         captureMode: true,
         scheduledTask: makeTaskView({ scheduledTaskId: "task-top", schedule: { type: "webhook" } }),
-      } as unknown as CommandValue,
+      },
     }));
     const propagated = await createHostRoutinesStore(topLevelCaptureClient).setWebhookCaptureMode?.("task-top", true);
     expect(propagated?.ok).toBe(true);

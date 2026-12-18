@@ -710,6 +710,13 @@ export function createHostRoutinesStore(client: HostClient | null): RoutinesStor
             code: "error",
           };
         }
+        if (directCapture !== undefined && directCapture !== captureMode) {
+          return {
+            ok: false,
+            message: webT("settings.routines.webhook.captureModeError"),
+            code: "error",
+          };
+        }
         if (parsed.schedule.captureMode === captureMode) {
           return { ok: true, routine: parsed };
         }

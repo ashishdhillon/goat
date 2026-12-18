@@ -788,8 +788,7 @@ export function parseWebhookTestEventPayload(raw: unknown): WebhookTestEventResu
   const delivery = parseWebhookDeliveryRecord(rawDelivery);
   const capturedSample = parseWebhookCapturedSample(rawSample ?? raw);
   const explicitOk = readBoolean(raw, ["ok", "success"]);
-  const topLevelFailed =
-    readBoolean(raw, ["signatureVerified", "signature_verified", "verified"]) === false;
+  const topLevelFailed = hasExplicitFailureSignal(raw);
   const deliveryFailed =
     (delivery !== null && !delivery.ok) || hasExplicitFailureSignal(rawDelivery);
   const sampleUnverified =
@@ -812,6 +811,7 @@ export function parseWebhookTestEventPayload(raw: unknown): WebhookTestEventResu
         readNestedFailureReason(rawDelivery) ??
         capturedSample?.reason ??
         readNestedFailureReason(rawSample) ??
+        readNestedFailureReason(raw) ??
         null)
       : null);
   return {

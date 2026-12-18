@@ -174,7 +174,7 @@ export function WebhookPresetPicker({
                 <div
                   id={`${headerId}-err`}
                   role="alert"
-                  style={text(12, "var(--signal-danger, var(--goat2-danger, #B51D2B))")}
+                  style={text(12, "var(--signal-danger, var(--goat2-danger))")}
                 >
                   {headerError}
                 </div>

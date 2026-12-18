@@ -282,7 +282,7 @@ export function WebhookFilterBuilder({
       {error ? (
         <div
           role="alert"
-          style={text(12, "var(--signal-danger, var(--goat2-danger, #B51D2B))")}
+          style={text(12, "var(--signal-danger, var(--goat2-danger))")}
         >
           {error}
         </div>

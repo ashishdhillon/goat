@@ -524,6 +524,20 @@ describe("webhook wire parsers", () => {
         capturedSample: { verified: false, reason: "Signature mismatch" },
       }),
     ).toMatchObject({ ok: false, capturedSample: null, message: "Signature mismatch" });
+    // Top-level failure/rejection signals must fail closed consistently with nested objects.
+    expect(
+      parseWebhookTestEventPayload({
+        ok: true,
+        outcome: "rejected_signature",
+        reason: "Bad top-level signature",
+      }),
+    ).toMatchObject({ ok: false, message: "Bad top-level signature" });
+    expect(
+      parseWebhookTestEventPayload({
+        ok: true,
+        status: "failed",
+      }),
+    ).toMatchObject({ ok: false });
     expect(parseWebhookTestEventPayload({
       captured_sample: { received_at: "2026-12-18T00:00:00Z", verified: true, payload: "{}" },
     }).ok).toBe(true);
