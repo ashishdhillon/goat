@@ -506,7 +506,7 @@ struct ThreadWorkGroupDetailList<Content: View>: View {
 
     private func fade(down: Bool, opacity: CGFloat) -> some View {
         let canvas = ThreadRNFeedStyle.threadCanvas(for: palette).color
-        LinearGradient(
+        return LinearGradient(
             colors: [canvas, canvas.opacity(0)],
             startPoint: down ? .top : .bottom,
             endPoint: down ? .bottom : .top
