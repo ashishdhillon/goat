@@ -583,7 +583,8 @@ describe("environment session state", () => {
         expect(registry.get(resumeCuaPerm.permissionAtom(penTarget.environmentId))).toBe(false);
         expect(registry.get(penResumeCuaPerm.permissionAtom(penTarget.environmentId))).toBe(false);
         expect(registry.get(cloneProjectPerm.permissionAtom(penTarget.environmentId))).toBe(false);
-        expect(registry.get(rotateWebhookPerm.permissionAtom(penTarget.environmentId))).toBe(false);
+        // Routine writes and webhook rotation reach owner phones with settings:write (W2-B09).
+        expect(registry.get(rotateWebhookPerm.permissionAtom(penTarget.environmentId))).toBe(true);
         expect(registry.get(storageCleanupPerm.permissionAtom(penTarget.environmentId))).toBe(false);
         expect(registry.get(previewFramesPerm.permissionAtom(penTarget.environmentId))).toBe(false);
         expect(registry.get(providerInstallPerm.permissionAtom(penTarget.environmentId))).toBe(false);
