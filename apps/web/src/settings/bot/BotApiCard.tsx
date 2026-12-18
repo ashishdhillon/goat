@@ -424,7 +424,11 @@ export function BotApiCard({ botId, editable, host: override }: BotApiCardProps)
           busy={busy === "set_acts_as_owner"}
           error={error}
           onCancel={() => { if (!busy) { setOwnerWarning(false); setError(null); } }}
-          onConfirm={() => void runWrite({ op: "set_acts_as_owner", botId, actsAsOwner: true })}
+          onConfirm={() => {
+            // Saving disables both buttons: the dialog keeps focus (and Tab) meanwhile.
+            document.querySelector<HTMLElement>("[data-bot-api-owner-dialog]")?.focus();
+            void runWrite({ op: "set_acts_as_owner", botId, actsAsOwner: true });
+          }}
         />
       ) : null}
     </BotCard>

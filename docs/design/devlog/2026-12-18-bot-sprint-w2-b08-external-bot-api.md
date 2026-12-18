@@ -27,12 +27,15 @@ grant or a replaced key stops it at every check point.
 - Layers (lane): the pure key store, caps, audit, the stamp rule (`check_stamp`), `run_refusal` and
   the Settings op executor live in `goat2-host-gateway` (layer 2, `gateway/bot_api.rs`). The HTTP
   routes and the Settings frame live in `goat2-host-ws` (layer 6, `bot_api_http.rs`, `bot_api_ws.rs`),
-  mounted once in `crates/goat2-host/src/server.rs`. host-core grows by 7 lines: the stamp check inside
-  `bot::tools::refusal`, `Providers::start_factory` in `permit.rs` and `WsHost::bot_api_data_dir`. The
-  approved spec placed the host half in `core/bot_api_host.rs` with the mount in `gateway/mod.rs`; the
-  host-core line ratchet does not allow that.
-- Confinement (lane): one enum, enforced at four boundaries. (1) Run start and send: `run_refusal`.
-  (2) Engine launch: a fenced thread's factory is wrapped in `ConfinedFactory`
+  mounted once in `crates/goat2-host/src/server.rs`. host-core grows by 8 lines: the stamp check inside
+  `bot::tools::refusal`, that refusal again in `turn_start_refusal` (the final dispatch decision),
+  `Providers::start_factory` in `permit.rs` and `WsHost::bot_api_data_dir`. The approved spec placed
+  the host half in `core/bot_api_host.rs` with the mount in `gateway/mod.rs`; the host-core line
+  ratchet does not allow that.
+- Confinement (lane): one enum, enforced at four boundaries. (1) Run start, final dispatch and the
+  launch itself: `run_refusal` (the launch check is `ApiGateFactory`, which wraps every API-stamped
+  thread, owner or confined, and never hands out a warmed process). (2) Engine launch: a fenced
+  thread's factory is also wrapped in `ConfinedFactory`
   (`goat2-host-engines/src/providers/bot_api_confined.rs`): every start goes through
   `EngineFactory::start_bot_api_confined` with the MCP endpoint and servers, skills and subagents
   removed, approval-required and fixed confined instructions; no warmed process, no memory send gate.
@@ -48,6 +51,13 @@ grant or a replaced key stops it at every check point.
 - Store (lane): `bot-api.json` adds `permissionVersions` (monotonic, like `generations`) beside the
   specified fields. Key ids are UUID strings in contracts, which has no uuid dependency.
 - Web (lane): the card lives in the existing per-bot folder `apps/web/src/settings/bot/BotApiCard.tsx`.
+  It renders on Settings > Bots & Channels (`BotsChannelsSettingsPage.tsx`) for this machine's bots
+  only; a first placement in `BotSettingsMain` (rendered only by tests) was caught while taking the
+  screenshots.
+- Delegation (lane): Codex and Claude confined launches by a Grok 4.7 subagent; the web card, adapter,
+  fake host and client methods by a Kimi 3.1 subagent, which stopped on a provider rate limit before
+  its checks; the lane finished and verified that slice. C-Gate by Astra 6.3 (high, default): round 1
+  FAIL (2 P1), round 2 FAIL (1 P1), round 3 PASS (0 P0/P1).
 
 ## Active Branches/SHAs
 | Branch | Owner (lane/thread) | Scope | Tip or landed SHA (date) |
@@ -67,3 +77,9 @@ long-reply and newest-input tests.
 3. P3: "Open in terminal" on a confined thread resumes its session in the owner's own CLI (an owner
    action) without the fence.
 4. P3: memory marked shareable with API callers does not exist yet; confined turns get no memory.
+5. P2: two GETs that read the same new answer at the same moment can both write the informational
+   stamp (the log still decides every answer); write it under the thread's write gate.
+6. P3: the owner dialog keeps focus while saving (it focuses itself before the buttons disable);
+   no test drives a deferred save with Tab yet.
+7. NOT RUN on this VM: `@goat2/client-runtime` tests (its runner requires the pinned Node 26 and
+   toolchain installs are owner-only); live Codex or Claude sessions against a real provider.
