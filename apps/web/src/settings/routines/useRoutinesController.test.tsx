@@ -577,5 +577,171 @@ describe("useRoutinesController running refresh (#5704)", () => {
     expect(afterToggleOff?.type === "webhook" && afterToggleOff.secret).toBe("whsec_created_once_7777");
     expect(afterToggleOff?.type === "webhook" && afterToggleOff.bearerToken).toBe("tok_created_once_7777");
   });
+
+  it("prevents a delayed pre-rotation Capture OFF reply from clobbering a completed Rotate and blocks mid-rotation polls from resurfacing old URL/bearer", async () => {
+    const { store, lists } = scriptedStore();
+    const pendingCaptureOff = deferred<RoutinesMutationResult<RoutineEntry>>();
+    store.setWebhookCaptureMode = vi.fn(() => pendingCaptureOff.promise);
+
+    let rotateCall = 0;
+    const pendingSecondRotate = deferred<
+      RoutinesMutationResult<{
+        secret: string;
+        secretPreview: string;
+        bearerToken: string;
+        webhookUrl: string | null;
+        rotatedAt: string;
+      }>
+    >();
+    store.rotateWebhookSecret = vi.fn(() => {
+      rotateCall += 1;
+      if (rotateCall === 1) {
+        return Promise.resolve({
+          ok: true as const,
+          routine: {
+            secret: "whsec_new_rot1",
+            secretPreview: "••••••••rot1",
+            bearerToken: "tok_new_rot1",
+            webhookUrl: "https://hooks.goat.dev/v1/wh_new_rot1",
+            rotatedAt: "2026-12-18T11:20:00.000Z",
+          },
+        });
+      }
+      return pendingSecondRotate.promise;
+    });
+
+    await mount(store);
+    lists[0]?.resolve(
+      ok([
+        routine({
+          id: "wh-race",
+          title: "Race hook",
+          lastRunStatus: "never",
+          schedule: {
+            type: "webhook",
+            signatureSet: true,
+            webhookUrl: "https://hooks.goat.dev/v1/wh_old_0",
+            secretPreview: "••••••••old0",
+            captureMode: true,
+          },
+        }),
+      ]),
+    );
+    await settle();
+
+    // 1. Start Capture OFF (stays pending), then complete Rotate Secret.
+    let capturePromise: Promise<unknown> | undefined;
+    await act(async () => {
+      capturePromise = latest?.handleToggleCaptureMode("wh-race", false);
+    });
+    await act(async () => {
+      await latest?.handleRotateWebhookSecret("wh-race");
+    });
+
+    // 2. Now resolve the earlier Capture OFF with the stale pre-rotation masked task.
+    await act(async () => {
+      pendingCaptureOff.resolve({
+        ok: true,
+        routine: routine({
+          id: "wh-race",
+          title: "Race hook",
+          lastRunStatus: "never",
+          schedule: {
+            type: "webhook",
+            signatureSet: true,
+            webhookUrl: "https://hooks.goat.dev/v1/wh_old_0",
+            secretPreview: "••••••••old0",
+            captureMode: false,
+          },
+        }),
+      });
+      await capturePromise;
+    });
+    const afterStaleOff = latest?.routines[0]?.schedule;
+    expect(afterStaleOff?.type === "webhook" && afterStaleOff.captureMode).toBe(false);
+    expect(afterStaleOff?.type === "webhook" && afterStaleOff.webhookUrl).toBe(
+      "https://hooks.goat.dev/v1/wh_new_rot1",
+    );
+    expect(afterStaleOff?.type === "webhook" && afterStaleOff.secret).toBe("whsec_new_rot1");
+    expect(afterStaleOff?.type === "webhook" && afterStaleOff.bearerToken).toBe("tok_new_rot1");
+    expect(afterStaleOff?.type === "webhook" && afterStaleOff.secretPreview).toBe("••••••••rot1");
+
+    // 3. Re-enable running state via a running task so polling ticks while a second rotation is pending.
+    store.runRoutineNow = vi.fn(async () => ({
+      ok: true as const,
+      routine: routine({
+        id: "wh-race",
+        title: "Race hook",
+        lastRunStatus: "running",
+        schedule: {
+          type: "webhook",
+          signatureSet: true,
+          webhookUrl: "https://hooks.goat.dev/v1/wh_new_rot1",
+          secretPreview: "••••••••rot1",
+          captureMode: false,
+        },
+      }),
+    }));
+    await act(async () => {
+      await latest?.handleRunNow("wh-race");
+    });
+
+    // Start second rotation (stays pending): URL, secret, and bearer must ALL clear immediately.
+    let secondRotatePromise: Promise<unknown> | undefined;
+    await act(async () => {
+      secondRotatePromise = latest?.handleRotateWebhookSecret("wh-race");
+    });
+    const whileSecondPending = latest?.routines[0]?.schedule;
+    expect(whileSecondPending?.type === "webhook" && whileSecondPending.webhookUrl).toBeNull();
+    expect(whileSecondPending?.type === "webhook" && whileSecondPending.secret).toBeNull();
+    expect(whileSecondPending?.type === "webhook" && whileSecondPending.bearerToken).toBeNull();
+
+    // A poll that starts AND finishes while rotation is pending must NOT re-enable the prior URL or bearer.
+    await tick();
+    expect(lists).toHaveLength(2);
+    lists[1]?.resolve(
+      ok([
+        routine({
+          id: "wh-race",
+          title: "Race hook",
+          lastRunStatus: "running",
+          schedule: {
+            type: "webhook",
+            signatureSet: true,
+            webhookUrl: "https://hooks.goat.dev/v1/wh_new_rot1",
+            secretPreview: "••••••••rot1",
+            bearerToken: "tok_new_rot1",
+            captureMode: false,
+          },
+        }),
+      ]),
+    );
+    await settle();
+    const afterMidPoll = latest?.routines[0]?.schedule;
+    expect(afterMidPoll?.type === "webhook" && afterMidPoll.webhookUrl).toBeNull();
+    expect(afterMidPoll?.type === "webhook" && afterMidPoll.secret).toBeNull();
+    expect(afterMidPoll?.type === "webhook" && afterMidPoll.bearerToken).toBeNull();
+
+    // Resolve second rotation with no new webhookUrl -> previousUrl is preserved alongside new secret.
+    await act(async () => {
+      pendingSecondRotate.resolve({
+        ok: true,
+        routine: {
+          secret: "whsec_new_rot2",
+          secretPreview: "••••••••rot2",
+          bearerToken: "tok_new_rot2",
+          webhookUrl: null,
+          rotatedAt: "2026-12-18T11:25:00.000Z",
+        },
+      });
+      await secondRotatePromise;
+    });
+    const afterSecondRotate = latest?.routines[0]?.schedule;
+    expect(afterSecondRotate?.type === "webhook" && afterSecondRotate.webhookUrl).toBe(
+      "https://hooks.goat.dev/v1/wh_new_rot1",
+    );
+    expect(afterSecondRotate?.type === "webhook" && afterSecondRotate.secret).toBe("whsec_new_rot2");
+    expect(afterSecondRotate?.type === "webhook" && afterSecondRotate.bearerToken).toBe("tok_new_rot2");
+  });
 });
 
