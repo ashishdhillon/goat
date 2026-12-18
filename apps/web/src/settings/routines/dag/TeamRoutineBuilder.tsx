@@ -84,6 +84,7 @@ export function TeamRoutineBuilder({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryScheduling, setRetryScheduling] = useState<(() => Promise<RoutinesMutationResult<RoutineEntry>>) | null>(null);
+  const [definitionSaved, setDefinitionSaved] = useState(false);
   const definitionDisabled = saving || retryScheduling !== null;
   const selected = steps.find((step) => step.key === selectedKey) ?? steps[0] ?? null;
   const items: readonly DagCanvasItem[] = steps.map((step) => ({ key: String(step.key), step: builderStepToView(step) }));
@@ -165,7 +166,10 @@ export function TeamRoutineBuilder({
             const retry = result.retryScheduling;
             if (retry) {
               setRetryScheduling(() => retry);
-              onSaved();
+              if (result.definitionSaved) {
+                setDefinitionSaved(true);
+                onSaved();
+              }
             }
           } else {
             setRetryScheduling(null);
@@ -300,7 +304,7 @@ export function TeamRoutineBuilder({
         </div>
         {error || retryScheduling ? (
           <div role="alert" style={ERROR_STYLE}>
-            {retryScheduling ? <div>{t("settings.routines.team.scheduleCreateFailedDefinitionSaved")}</div> : null}
+            {retryScheduling && definitionSaved ? <div>{t("settings.routines.team.scheduleCreateFailedDefinitionSaved")}</div> : null}
             {error ? <HostErrorText message={error} /> : null}
           </div>
         ) : null}

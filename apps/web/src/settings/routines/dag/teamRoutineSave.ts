@@ -54,8 +54,21 @@ export interface SaveTeamRoutineFlowInput {
 }
 
 export type SaveTeamRoutineFlowResult = RoutinesMutationResult<RoutineEntry> & {
+  /** Retries only the schedule create, with the same request key, so the host replays a create that applied. */
   readonly retryScheduling?: () => Promise<RoutinesMutationResult<RoutineEntry>>;
+  /** Whether a separate v2 definition was saved before the schedule create failed. */
+  readonly definitionSaved?: boolean;
 };
+
+async function createWithRetry(
+  input: CreateRoutineInput,
+  onCreateScheduledRoutine: SaveTeamRoutineFlowInput["onCreateScheduledRoutine"],
+  definitionSaved: boolean,
+): Promise<SaveTeamRoutineFlowResult> {
+  const createSchedule = () => onCreateScheduledRoutine(input);
+  const scheduled = await createSchedule();
+  return scheduled.ok ? scheduled : { ...scheduled, retryScheduling: createSchedule, definitionSaved };
+}
 
 /** Bot-only routines retain the inline v1 scheduler format. Approval routines are durable v2 definitions. */
 export async function saveTeamRoutineFlow({
@@ -80,7 +93,7 @@ export async function saveTeamRoutineFlow({
         return botStep as TeamRoutineStepView;
       }),
     });
-    return onCreateScheduledRoutine({
+    return createWithRetry({
       title: name,
       prompt,
       clientRequestId: newId(),
@@ -88,7 +101,7 @@ export async function saveTeamRoutineFlow({
       schedule,
       notificationPolicy: "all_runs",
       boundThreadId: null,
-    });
+    }, onCreateScheduledRoutine, false);
   }
   if (!v2) return { ok: false, message: webT("settings.routines.team.unavailable"), code: "unavailable" };
   const definition: TeamRoutineDefinitionInput = {
@@ -104,7 +117,7 @@ export async function saveTeamRoutineFlow({
   if (saved.value.formatVersion !== 2 || saved.value.routineId !== id) {
     return { ok: false, message: webT("settings.routines.team.actionFailed"), code: "error" };
   }
-  const scheduleInput: CreateRoutineInput = {
+  return createWithRetry({
     title: name,
     prompt: `team-routine:v2/${id}`,
     teamRoutineV2Ref: id,
@@ -113,8 +126,5 @@ export async function saveTeamRoutineFlow({
     schedule,
     notificationPolicy: "all_runs",
     boundThreadId: null,
-  };
-  const createSchedule = () => onCreateScheduledRoutine(scheduleInput);
-  const scheduled = await createSchedule();
-  return scheduled.ok ? scheduled : { ...scheduled, retryScheduling: createSchedule };
+  }, onCreateScheduledRoutine, true);
 }

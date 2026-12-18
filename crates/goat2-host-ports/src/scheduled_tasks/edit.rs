@@ -568,6 +568,19 @@ pub fn strip_nonlocal_scheduled_task_fields(value: &mut goat2_contracts::Command
     if let Some(run) = value.scheduled_task_run.as_deref_mut() {
         strip_task(&mut run.task);
     }
+    // A team routine approval's question is the routine author's text: it stays on the desktop,
+    // where the person answers it (B-17).
+    let strip_run = |run: &mut goat2_contracts::TeamRoutineRunSummaryView| {
+        for approval in run.steps.iter_mut().filter_map(|s| s.approval.as_mut()) {
+            approval.question = "[question available on desktop]".to_owned();
+        }
+    };
+    if let Some(runs) = value.team_routine_runs.as_deref_mut() {
+        runs.runs.iter_mut().for_each(strip_run);
+    }
+    if let Some(run) = value.team_routine_run.as_deref_mut() {
+        strip_run(run);
+    }
 }
 
 /// Resolves creator runtime mode on local WS `create_scheduled_task`, enforcing FullAccess for
@@ -820,5 +833,41 @@ mod team_routine_v2_ref_tests {
         assert!(normalize_team_routine_v2_ref(None, "goat-team-routine/v2\n{}").is_err());
         assert!(normalize_team_routine_v2_ref(None, "goat-team-routine/v1 {}").is_err());
         assert!(normalize_team_routine_v2_ref(None, "goat-team-routine/v1\n{}").is_ok());
+    }
+    /// B-17: an approval's question is author text that may name local files, so neither the run
+    /// list nor a decided run sent to a phone or temporary web client carries it.
+    #[test]
+    fn a_phone_never_receives_an_approval_question() {
+        let question = r"Ship file:///home/guest/private.txt and \\srv\share\key=value.txt?";
+        let run = serde_json::json!({
+            "runId": "r", "routineId": "release", "routineName": "Release",
+            "status": "waiting_approval", "revision": 3, "startedAtMs": 1,
+            "steps": [{"stepId": "ok", "kind": "approval", "status": "waiting_approval",
+                "approval": {"approvalRequestId": "wfapr_r_ok", "question": question,
+                    "requestedAtMs": 1, "expiresAtMs": 2}}]
+        });
+        let mut value: goat2_contracts::CommandValue = serde_json::from_value(serde_json::json!({
+            "teamRoutineRuns": {"runs": [run.clone()]}, "teamRoutineRun": run
+        }))
+        .unwrap();
+        assert!(
+            serde_json::to_string(&value)
+                .unwrap()
+                .contains("private.txt")
+        );
+        strip_nonlocal_scheduled_task_fields(&mut value);
+        let sent = serde_json::to_string(&value).unwrap();
+        assert!(
+            !sent.contains("private") && !sent.contains("key=value"),
+            "{sent}"
+        );
+        assert!(!sent.contains("guest") && !sent.contains("share"), "{sent}");
+        let listed = &value.team_routine_runs.as_ref().unwrap().runs[0];
+        let decided = value.team_routine_run.as_ref().unwrap();
+        for run in [listed, &**decided] {
+            let approval = run.steps[0].approval.as_ref().unwrap();
+            assert_eq!(approval.question, "[question available on desktop]");
+            assert_eq!(approval.approval_request_id, "wfapr_r_ok");
+        }
     }
 }

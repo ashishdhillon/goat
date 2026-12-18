@@ -209,7 +209,6 @@ pub(super) async fn launch_on_remote_peer(
             true,
         );
     }
-    // The ledger keeps the strictest ceiling a correlation was recorded with (G2-10).
     let caller_runtime_ceiling = Some(caller_runtime_mode.clone());
     {
         let mut guard = dispatch.state.lock().unwrap_or_else(|p| p.into_inner());

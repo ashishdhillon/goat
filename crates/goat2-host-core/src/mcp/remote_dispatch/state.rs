@@ -352,7 +352,7 @@ pub struct PersistedState {
 impl PersistedState {
     /// Records `entry` in the dispatch ledger. A dispatch its launcher unwatched stays unwatched
     /// when it is recorded again (a launch replayed under the same correlation).
-    pub(super) fn record_dispatch(&mut self, mut entry: DispatchedThread) {
+    pub fn record_dispatch(&mut self, mut entry: DispatchedThread) {
         if let Some(old) = self.dispatched.get(&entry.correlation_id) {
             let ceilings = (
                 old.caller_runtime_ceiling.clone(),

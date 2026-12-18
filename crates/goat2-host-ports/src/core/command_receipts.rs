@@ -24,8 +24,17 @@ impl KeyDomain for Domain {
     }
 }
 
+/// A schedule that runs a team routine (B-17): a retry after a lost answer or a restart must never
+/// create a second one, so its create is reserved and kept like a forge write.
+pub fn is_team_routine_schedule_create(command: &Command) -> bool {
+    matches!(command, Command::CreateScheduledTask { prompt, team_routine_v2_ref, .. }
+        if team_routine_v2_ref.is_some()
+            || crate::scheduled_tasks::edit::is_team_routine_prompt(prompt))
+}
+
 pub fn is_durable_receipt_command(command: &Command) -> bool {
-    matches!(command, Command::IssueWrite { input, .. } if input.is_mutation())
+    is_team_routine_schedule_create(command)
+        || matches!(command, Command::IssueWrite { input, .. } if input.is_mutation())
         || matches!(
             command,
             Command::ClientSettingsUpdate { .. }
@@ -80,6 +89,7 @@ pub fn is_pr_write(command: &Command) -> bool {
 /// an unknown outcome).
 pub fn is_reserved_write(command: &Command) -> bool {
     is_pr_write(command)
+        || is_team_routine_schedule_create(command)
         || matches!(
             command,
             Command::WorkspaceCreateDirectory { .. } | Command::CreateDirectory { .. }
@@ -94,6 +104,9 @@ pub fn unknown_write_message(args: &Value) -> &'static str {
         }
         Some("workspace_create_directory" | "create_directory") => {
             "The folder may have been made. Check the folder before trying again."
+        }
+        Some("create_scheduled_task") => {
+            "The schedule may have been created. Check the routine's schedules before trying again."
         }
         _ => "The change may have been applied. Check the pull request before trying again.",
     }

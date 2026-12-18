@@ -518,6 +518,27 @@ describe("TeamRoutinesPanel", () => {
     expect(container.querySelector("[data-team-routine-builder]")).toBeNull();
   });
 
+  it("retries a bot-only routine's failed schedule with the same request without claiming a saved definition", async () => {
+    const catalog = catalogWith();
+    const onCreate = vi.fn(async (_input: CreateRoutineInput): Promise<RoutinesMutationResult<RoutineEntry>> => ({ ok: true }));
+    onCreate.mockResolvedValueOnce({ ok: false, message: "Lost answer", code: "unavailable" });
+    renderPanel({ catalog, onCreateScheduledRoutine: onCreate });
+    await settle();
+    await click(button("New team routine"));
+    change(field("Routine name"), "Release Review");
+    change(field<HTMLTextAreaElement>("Step instructions"), "Prepare the release");
+    await submitBuilder();
+
+    expect(onCreate).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain("Lost answer");
+    expect(container.textContent).not.toContain("The routine definition was saved");
+    expect(field("Routine name").disabled).toBe(true);
+    await submitBuilder();
+    expect(onCreate).toHaveBeenCalledTimes(2);
+    expect(onCreate.mock.calls[1]?.[0]).toEqual(onCreate.mock.calls[0]?.[0]);
+    expect(container.querySelector("[data-team-routine-builder]")).toBeNull();
+  });
+
   it("rejects a missing name, invalid step data, and duplicate step ids", async () => {
     const onCreate = vi.fn(async (_input: CreateRoutineInput) => ({ ok: true as const }));
     renderPanel({ onCreateScheduledRoutine: onCreate });

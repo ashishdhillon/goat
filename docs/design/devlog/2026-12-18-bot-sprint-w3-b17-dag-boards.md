@@ -161,6 +161,31 @@ Astra 6.3 (high, default tier), one conversation continued across rounds:
   record shows a run that waits for a person as completed (the runs list shows its true state).
 - Not done: a 7-day tombstone and undo for deleting a schedule instance (deleting a schedule cancels its
   waiting runs; definitions have the 7-day trash). GOAT 1 hard-deletes schedules as well.
+- Rounds 2 and 3 (G2-11 and the DAG UI): FAIL with 7 and 5 P1. Fixed: notices built from the name the
+  destination actually installs, sent only while that exact operation is the installed publication,
+  queued from durable export evidence of the exact records the published copy carried, remote-only
+  archives carried, collisions refused at staging before Commit, rebind state changes serialized, wakes
+  to a child awaiting rebind deferred without spending send attempts, the real v2 `sourceFile` path
+  accepted, definition delete with `force: false` and an explicit second confirmation, and a
+  schedule-only retry after the definition was saved.
+- Round 4: FAIL with 3 P1. Fixed in this commit:
+  - A team routine schedule create (`teamRoutineV2Ref`, or a `goat-team-routine/` or `team-routine:`
+    prompt) is now a reserved durable receipt (`command_receipts::is_team_routine_schedule_create`). A
+    retry with the same `clientRequestId` replays the first answer after a lost answer or a Host
+    restart. A Host that stopped mid-create answers an unknown outcome. The same key with other
+    arguments is refused. The web no longer guesses a schedule from the list by prompt or reference,
+    and a bot-only routine's failed schedule create is retried with the same key.
+  - Carried dispatch records go through `PersistedState::record_dispatch`, so a return move keeps the
+    stricter ceiling (or no ceiling evidence) and the unwatch already recorded here.
+  - Phone and temporary web clients get `[question available on desktop]` for every approval question
+    in `team_routine_runs` and `team_routine_run`. The desktop keeps the scrubbed question.
+  - P2 also fixed: an explicit remote `board.join` checks the owner and child partitions before the
+    board is created, so a refused join leaves no board behind.
+- Open after round 4 (P2, liveness): per-child degraded status and repair for a missed or superseded
+  rebind (see the G2-11 known limitation). Nested `StoredSchedule` unknown fields and the v1 last-run
+  view of a waiting run remain as recorded above.
+- The lane ran plan, build, check and review by hand. The cxc loop could not bind to this worktree
+  because the session started outside it.
 
 ## Verification
 
@@ -169,6 +194,11 @@ Red-to-green proofs:
   them, 20 of 20 pass.
 - Actor-side `team:` dedup: without the fix the resent step input is admitted twice (two input ids); with
   it, once.
+- Round 4, each with only the fix reverted: the Host restart test made a second schedule
+  (`sched_ea1f...` and `sched_d7e5...`), the carried-record test stored `FullAccess` over the local
+  `ApprovalRequired`, the phone strip test still carried `private.txt`, and 4 web tests failed
+  (list guessing, missing same-key retry for bot-only routines, missing `definitionSaved`). All pass
+  with the fixes.
 - Delegate slices recorded their own red-first runs (G2-10 ceiling direction, G2-12 2 failing then
   passing, DAG save/decide/undo tests failing before the modules existed).
 

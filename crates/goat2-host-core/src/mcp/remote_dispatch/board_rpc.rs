@@ -1,6 +1,5 @@
 //! Serving board frames from a Pen-proved peer (Board W2 C05, `board/1`): calls of a thread this host
-//! launched there ([serve_board_call]), wakes of a thread it launched here ([receive_push_wake]) and a
-//! Hub move's rebind of such a thread to the new Hub (B-17 G2-11).
+//! launched there ([serve_board_call]), wakes and Hub move rebinds of one it launched here (G2-11).
 
 use super::*;
 use crate::bot::capabilities::board_partition;
@@ -73,9 +72,8 @@ pub(super) async fn receive(
             receive_push_wake(&host.inner.opts.data_dir, wake, bound, now, deliver).await
         }
         PeerRpcBody::RebindOrigin { notice } => {
-            let state = &mut ledger().persisted;
             let persist = |s: &PersistedState| svc.persist_checked(s);
-            let peer = (node.as_str(), dispatch);
+            let (state, peer) = (&mut ledger().persisted, (node.as_str(), dispatch));
             goat2_host_peer::rebind::serve(
                 state,
                 |s| &mut s.origin_bindings,

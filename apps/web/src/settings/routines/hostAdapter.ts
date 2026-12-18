@@ -263,35 +263,6 @@ function sendRoutineCommand(
   return clientRequestId ? client.command(payload, clientRequestId) : client.command(payload);
 }
 
-function isUnknownOutcome(result: CommandResult): boolean {
-  return !result.ok && (result.error?.code === "unknown_outcome" || result.error?.reason === "unknown_outcome");
-}
-
-/** A lost create answer may still have applied. Reuse the host's list before the caller offers another create. */
-async function reconcileAmbiguousCreate(
-  client: HostClient,
-  input: CreateRoutineInput,
-): Promise<RoutineEntry | null> {
-  try {
-    const result = await sendRoutineCommand(client, { type: "list_scheduled_tasks" });
-    if (!result.ok) return null;
-    const value = asCommandPayload(result.value);
-    const tasks = value && Array.isArray(value.scheduledTasks) ? value.scheduledTasks : [];
-    for (const raw of tasks) {
-      const routine = parseRoutineEntry(raw);
-      if (!routine) continue;
-      if (input.teamRoutineV2Ref) {
-        if (routine.teamRoutineV2Ref === input.teamRoutineV2Ref || routine.prompt === input.prompt) return routine;
-      } else if (routine.prompt === input.prompt) {
-        return routine;
-      }
-    }
-  } catch {
-    // Preserve the original ambiguous failure when reconciliation cannot answer either.
-  }
-  return null;
-}
-
 /**
  * Host-backed RoutinesStorePort adapter.
  * Dispatches scheduled-task WS commands directly when connected and maps disconnected,
@@ -358,11 +329,9 @@ export function createHostRoutinesStore(client: HostClient | null): RoutinesStor
         ...(gateScript ? { gateScript } : {}),
         ...(gateScript && gateTimeoutMs !== undefined ? { gateTimeoutMs } : {}),
       }, input.clientRequestId);
+      // A team routine schedule's create keeps a durable receipt on the host: a retry with the same
+      // clientRequestId replays the first answer, or the host's unknown outcome, and never creates twice.
       if (!result.ok) {
-        if (isUnknownOutcome(result)) {
-          const existing = await reconcileAmbiguousCreate(client, input);
-          if (existing) return { ok: true, routine: existing };
-        }
         return {
           ok: false,
           message: result.error?.message ?? webT("settings.routines.error.createFailed"),

@@ -45,8 +45,7 @@ pub trait SchedulerPort: Send + Sync + 'static {
         wakes: guards::ScheduleWakes,
     );
 
-    /// Serves the team routine frames: the catalog, and the `goat-team-routine/v2` save, runs,
-    /// approval answers and trash (B-17).
+    /// Serves the team routine frames: catalog, v2 save, runs, approval answers, trash (B-17).
     async fn team_routine_command(
         &self,
         service: &Arc<ScheduledTaskService>,

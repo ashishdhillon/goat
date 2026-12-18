@@ -165,3 +165,48 @@ async fn an_adoption_of_another_seal_rebinds_nothing_of_ours() {
     );
     host.shutdown().await;
 }
+
+/// A carried record for a dispatch already here (the Hub moving back) keeps the stricter ceiling
+/// and the unwatch recorded here, under the conversation's new name. A record here without ceiling
+/// evidence leaves the merged one without it, so its board calls stay refused.
+#[tokio::test]
+async fn a_carried_record_keeps_the_stricter_ceiling_and_unwatch_already_here() {
+    use goat2_contracts::RuntimeMode;
+    let (_dir, host) = crate::bot::auto_hub::archive::boards::tests::desk().await;
+    let mut here = record("thr_old_name", "same");
+    here.caller_runtime_ceiling = Some(RuntimeMode::ApprovalRequired);
+    put(&host, here);
+    put(&host, record("thr_old_legacy", "legacy"));
+    host.remote_dispatch()
+        .state
+        .lock()
+        .unwrap()
+        .persisted
+        .unwatched_dispatches
+        .insert("same".into());
+    let carried = |correlation: &str| {
+        let mut d = record("thr_conv_a", correlation);
+        d.caller_runtime_ceiling = Some(RuntimeMode::FullAccess);
+        d.notify_on_completion = true;
+        serde_json::to_value(d).unwrap()
+    };
+    let map: Mapping = serde_json::from_value(serde_json::json!({
+        "roster": {}, "bots": {}, "threads": {"thr_conv_a": "thr_moved_a"}
+    }))
+    .unwrap();
+    install_carried(&host, &[carried("same"), carried("legacy")], &map).unwrap();
+    let svc = host.remote_dispatch();
+    let state = svc.state.lock().unwrap();
+    let same = &state.persisted.dispatched["same"];
+    assert_eq!(same.origin_thread_id, ThreadId::new("thr_moved_a"));
+    assert_eq!(
+        same.caller_runtime_ceiling,
+        Some(RuntimeMode::ApprovalRequired)
+    );
+    assert!(!same.notify_on_completion);
+    let legacy = &state.persisted.dispatched["legacy"];
+    assert_eq!(legacy.origin_thread_id, ThreadId::new("thr_moved_a"));
+    assert_eq!(legacy.caller_runtime_ceiling, None);
+    drop(state);
+    host.shutdown().await;
+}

@@ -226,11 +226,9 @@ pub(super) fn install_carried(host: &Host, remote: &[Value], map: &Mapping) -> R
                 return Err("Hub dispatch record collision".into());
             }
         }
+        // Through the ledger's own recording: the stricter ceiling and an unwatch already here stay.
         for d in &records {
-            state
-                .persisted
-                .dispatched
-                .insert(d.correlation_id.clone(), d.clone());
+            state.persisted.record_dispatch(d.clone());
         }
         svc.persist_checked(&state.persisted)
             .map_err(|_| "cannot save moved Hub dispatch records")?;

@@ -120,7 +120,12 @@ describe("saveTeamRoutineFlow", () => {
     });
 
     const result = await saveTeamRoutineFlow(args);
-    expect(result).toMatchObject({ ok: false, message: "Schedule refused", retryScheduling: expect.any(Function) });
+    expect(result).toMatchObject({
+      ok: false,
+      message: "Schedule refused",
+      retryScheduling: expect.any(Function),
+      definitionSaved: true,
+    });
     if (result.ok || !result.retryScheduling) throw new Error("Missing scheduling retry");
     expect(await result.retryScheduling()).toEqual({ ok: true });
     expect(saveTeamRoutine).toHaveBeenCalledTimes(1);
@@ -130,5 +135,19 @@ describe("saveTeamRoutineFlow", () => {
     expect(onCreateScheduledRoutine.mock.calls[1]?.[0].clientRequestId).toBe(
       onCreateScheduledRoutine.mock.calls[0]?.[0].clientRequestId,
     );
+  });
+
+  it("retries a bot-only routine's schedule with the same request key", async () => {
+    const onCreateScheduledRoutine = vi.fn(
+      async (_input: CreateRoutineInput): Promise<RoutinesMutationResult<RoutineEntry>> => ({ ok: true }),
+    );
+    onCreateScheduledRoutine.mockResolvedValueOnce({ ok: false, message: "Lost answer", code: "unavailable" });
+    const result = await saveTeamRoutineFlow(input({ onCreateScheduledRoutine }));
+    expect(result).toMatchObject({ ok: false, retryScheduling: expect.any(Function), definitionSaved: false });
+    if (result.ok || !result.retryScheduling) throw new Error("Missing scheduling retry");
+    expect(await result.retryScheduling()).toEqual({ ok: true });
+    const [first, second] = onCreateScheduledRoutine.mock.calls.map(([call]) => call);
+    expect(second).toEqual(first);
+    expect(second?.clientRequestId).toBe(first?.clientRequestId);
   });
 });

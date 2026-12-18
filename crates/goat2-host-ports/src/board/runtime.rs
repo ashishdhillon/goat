@@ -178,8 +178,10 @@ impl HostBoardRuntime {
         self.with_store(move |store| {
             let _membership = membership;
             if let Some((owner, partition, wake)) = create {
-                if let Some(partition) = caller_partition(&caller) {
-                    goat2_board::validate::validate_new_board_join(partition, &input)?;
+                if let Some(member) = caller_partition(&caller) {
+                    goat2_board::validate::validate_new_board_join(member, &input)?;
+                    // Refused before the board exists, so a refused join leaves nothing behind.
+                    goat2_board::trust::check_join_partition(partition, member)?;
                 }
                 store.create_board(&owner, partition, wake)?;
             }

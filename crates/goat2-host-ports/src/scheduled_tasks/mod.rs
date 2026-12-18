@@ -56,6 +56,11 @@ pub fn is_scheduled_firing_id(id: &str) -> bool {
 /// (`team:<routine>:<firing>:<step>`): its run counts as scheduled for the recursion guard.
 pub const TEAM_STEP_PREFIX: &str = "team:";
 
+/// Whether `id` is a team routine step input's request id (`team:<routine>:<firing>:<step>`).
+pub fn is_team_step_id(id: &str) -> bool {
+    id.starts_with(TEAM_STEP_PREFIX)
+}
+
 /// A queued wake a deleted schedule may leave behind: a firing or a team routine step
 /// (`schedule.delete` purges both).
 pub fn is_scheduled_wake_id(id: &str) -> bool {

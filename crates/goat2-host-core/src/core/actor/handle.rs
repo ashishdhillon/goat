@@ -497,13 +497,12 @@ impl Actor {
                     } else {
                         None
                     };
-                    // The wait outbox may replay after acceptance but before its removal is durable,
-                    // and a team routine step is re-sent after a host restart: neither is admitted
-                    // twice. This check runs in the actor, serialized with input acceptance.
+                    // A wait outbox replay or a team step resent after a restart is admitted once.
+                    // This check runs in the actor, serialized with input acceptance.
                     let team_step = matches!(input.from, InputSource::System)
-                        && input
-                            .client_request_id
-                            .starts_with(goat2_host_ports::scheduled_tasks::TEAM_STEP_PREFIX);
+                        && goat2_host_ports::scheduled_tasks::is_team_step_id(
+                            &input.client_request_id,
+                        );
                     let prior = if wait_wake || team_step {
                         let store = self.host.store().clone();
                         let thread = self.id.clone();
