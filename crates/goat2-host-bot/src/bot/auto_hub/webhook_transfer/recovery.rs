@@ -58,7 +58,7 @@ enum RecoveryOutcome {
     Terminal,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // -- injected Stage 1 ports, no shared owner struct yet
 fn recover_one(
     data_dir: &Path,
     gateway: &GatewayStore,

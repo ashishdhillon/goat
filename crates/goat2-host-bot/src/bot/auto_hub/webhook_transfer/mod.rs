@@ -352,7 +352,7 @@ pub fn activate_portable_webhook(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // -- injected Stage 1 ports, no shared owner struct yet
 fn finish_activation(
     target_data_dir: &Path,
     gateway: &GatewayStore,
