@@ -54,3 +54,14 @@ menu, Find in thread and the Board sheet. The fabricated second bar of Diff / Fi
 4. Find bar Load older and Search history wait on the feed lane's history paging (U3-31).
 5. `ThreadBoardScreenView.swift` is over the 600-line cap on the trunk (733 lines, 722 after this change).
 
+
+## 2026-12-19 pass-3 slice D
+- Folded: P3D-03 (split order follows RN's regular size class and 600pt usable window width; one-tap Terminal stays on iPhone),
+  P3D-04 (split leading New task, back chevron hidden in split), P3D-05 (placeholder "Find in thread"), P3D-06 (Search history for local
+  threads, a destination), P3D-08 / P3D-09 (RN's quick-action alerts), P3D-10 (Board header is "Board" and Close only), P3D-11 (Board card at
+  most 880 wide on a window at least 600 wide, iOS 18 fitted form sizing).
+- P3D-02: RN shows the same "Checking status" / disabled "Commit" while git status is unknown or the host is unreachable
+  (`ThreadGitControls.tsx:42-44`, `gitActions.ts:129-136`); the gap is data from a bound client (`loadThreadChrome(threadID:)`).
+- Still open: P3D-01 (shell navigator not on the trunk at 7a72e94220), P3D-07 (lane 12B).
+- Observed at the head of this note: full swift test 433 executed, 5 skipped, 0 failures; filtered 71 / 2 / 0; iOS Simulator build with
+  warnings as errors BUILD SUCCEEDED; snapshot test 1 / 0.
