@@ -203,6 +203,49 @@ pub struct ScheduledTaskRunResult {
     pub task: ScheduledTaskView,
 }
 
+/// Outcome of `rotate_scheduled_task_webhook_token`: the webhook routine with its new URL token and
+/// signing secret in place.
+///
+/// `webhook_secret_once` carries the new plaintext signing secret only in the live reply to the
+/// request that minted it. The host never stores it: the routine keeps a digest, and the
+/// clientRequestId receipt keeps this result with `webhook_secret_once: None` and
+/// `secret_already_revealed: true`, so a retry, a duplicate request or a crash recovery answers
+/// without the secret and never mints a second one.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RotateWebhookTokenResult {
+    pub task: ScheduledTaskView,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[schemars(length(min = 1, max = 256))]
+    pub webhook_secret_once: Option<String>,
+    pub secret_already_revealed: bool,
+}
+
+impl RotateWebhookTokenResult {
+    /// The same result without the one-time secret, as receipts and repeats keep it.
+    pub fn scrubbed(&self) -> Self {
+        Self {
+            task: self.task.clone(),
+            webhook_secret_once: None,
+            secret_already_revealed: true,
+        }
+    }
+}
+
+impl std::fmt::Debug for RotateWebhookTokenResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RotateWebhookTokenResult")
+            .field("task", &self.task.scheduled_task_id)
+            .field(
+                "webhook_secret_once",
+                &self.webhook_secret_once.as_ref().map(|_| "<redacted>"),
+            )
+            .field("secret_already_revealed", &self.secret_already_revealed)
+            .finish()
+    }
+}
+
 /// How a team routine reacts when an individual step fails.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]

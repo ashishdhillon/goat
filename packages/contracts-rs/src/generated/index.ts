@@ -1224,6 +1224,7 @@ export type * from "./ReviewRoundMcp.ts";
 export type * from "./ReviewSeverity.ts";
 export type * from "./ReviewText.ts";
 export type * from "./RightPanelKind.ts";
+export type * from "./RotateWebhookTokenResult.ts";
 export type * from "./RunAccepted.ts";
 export type * from "./RunFinished.ts";
 export type * from "./RunId.ts";

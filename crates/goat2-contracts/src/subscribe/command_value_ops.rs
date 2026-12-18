@@ -201,6 +201,12 @@ macro_rules! command_value_ops {
             #[ts(optional)]
             #[schemars(with = "crate::ScheduledTaskRunResult")]
             pub scheduled_task_run: Option<Box<crate::ScheduledTaskRunResult>>,
+            /// Result of `rotate_scheduled_task_webhook_token`.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            #[schemars(with = "crate::scheduled_task::RotateWebhookTokenResult")]
+            pub scheduled_task_webhook_rotation:
+                Option<Box<crate::scheduled_task::RotateWebhookTokenResult>>,
             /// Result of `list_bot_waits`.
             #[serde(
                 default,

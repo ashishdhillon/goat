@@ -456,6 +456,19 @@ export const ScheduledTaskMutationResult = Schema.Struct({
 });
 export type ScheduledTaskMutationResult = typeof ScheduledTaskMutationResult.Type;
 
+/**
+ * A webhook routine's new URL token and signing secret. webhookSecretOnce is present only in the
+ * reply to the request that minted it; a repeat of that request answers secretAlreadyRevealed: true
+ * without it. Clients show it once and never store it.
+ */
+export const ScheduledTaskRotateWebhookTokenResult = Schema.Struct({
+  task: ScheduledTask,
+  webhookSecretOnce: Schema.optional(Schema.String),
+  secretAlreadyRevealed: Schema.Boolean,
+});
+export type ScheduledTaskRotateWebhookTokenResult =
+  typeof ScheduledTaskRotateWebhookTokenResult.Type;
+
 export const ScheduledTaskDeleteResult = Schema.Struct({
   id: ScheduledTaskId,
 });

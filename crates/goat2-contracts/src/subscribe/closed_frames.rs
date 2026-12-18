@@ -418,6 +418,11 @@ closed_frame!(closed_run_scheduled_task, (String, String, String), {
     #[serde(deserialize_with = "client_frame_id")] client_request_id: String,
     scheduled_task_id: String
 }, |r: Raw| (r.req_id, r.client_request_id, r.scheduled_task_id));
+closed_frame!(closed_rotate_scheduled_task_webhook_token, (String, String, String), {
+    #[serde(deserialize_with = "client_frame_id")] req_id: String,
+    #[serde(deserialize_with = "client_frame_id")] client_request_id: String,
+    scheduled_task_id: String
+}, |r: Raw| (r.req_id, r.client_request_id, r.scheduled_task_id));
 closed_frame!(closed_list_bot_waits, (String, String, Option<crate::BotId>), {
     #[serde(deserialize_with = "client_frame_id")] req_id: String,
     #[serde(deserialize_with = "client_frame_id")] client_request_id: String,

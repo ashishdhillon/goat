@@ -20308,6 +20308,38 @@
     },
     {
       "additionalProperties": false,
+      "description": "Mint a new URL token and signing secret for a webhook scheduled task on this host\n(capability `HostStatus.mobileRoutineCrud`). The reply's `webhookSecretOnce` holds the\nnew secret once; a repeat of the same clientRequestId answers without it.",
+      "properties": {
+        "clientRequestId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "reqId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "scheduledTaskId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "rotate_scheduled_task_webhook_token",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "reqId",
+        "clientRequestId",
+        "scheduledTaskId"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
       "description": "List active durable `bot.wait_until` waits and pending wakes on this host.",
       "properties": {
         "botId": {

@@ -458,6 +458,7 @@ import {
   ScheduledTaskListResult,
   ScheduledTaskRunNowInput,
   ScheduledTaskRotateWebhookTokenInput,
+  ScheduledTaskRotateWebhookTokenResult,
   ScheduledTaskListWebhookDeliveriesInput,
   ScheduledTaskListWebhookDeliveriesResult,
   ScheduledTaskGetWebhookDeliveryInput,
@@ -2243,7 +2244,7 @@ const WsScheduledTasksRotateWebhookTokenRpc = Rpc.make(
   WS_METHODS.scheduledTasksRotateWebhookToken,
   {
     payload: ScheduledTaskRotateWebhookTokenInput,
-    success: ScheduledTaskMutationResult,
+    success: ScheduledTaskRotateWebhookTokenResult,
     error: Schema.Union([ScheduledTaskError, EnvironmentAuthorizationError]),
   },
 );

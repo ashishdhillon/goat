@@ -146,6 +146,21 @@ macro_rules! client_frame_remote_access {
                 #[schemars(length(min = 1, max = 256))]
                 scheduled_task_id: String,
             },
+            /// Mint a new URL token and signing secret for a webhook scheduled task on this host
+            /// (capability `HostStatus.mobileRoutineCrud`). The reply's `webhookSecretOnce` holds the
+            /// new secret once; a repeat of the same clientRequestId answers without it.
+            #[serde(deserialize_with = "closed_rotate_scheduled_task_webhook_token")]
+            #[schemars(extend("additionalProperties" = false))]
+            RotateScheduledTaskWebhookToken {
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                req_id: String,
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                client_request_id: String,
+                #[schemars(length(min = 1, max = 256))]
+                scheduled_task_id: String,
+            },
             /// List active durable `bot.wait_until` waits and pending wakes on this host.
             #[serde(deserialize_with = "closed_list_bot_waits")]
             #[schemars(extend("additionalProperties" = false))]

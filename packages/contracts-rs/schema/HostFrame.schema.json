@@ -7280,6 +7280,10 @@
           "$ref": "#/$defs/ScheduledTaskRunResult",
           "description": "Result of `run_scheduled_task`."
         },
+        "scheduledTaskWebhookRotation": {
+          "$ref": "#/$defs/RotateWebhookTokenResult",
+          "description": "Result of `rotate_scheduled_task_webhook_token`."
+        },
         "scheduledTasks": {
           "description": "Result of `list_scheduled_tasks`.",
           "items": {
@@ -26501,6 +26505,30 @@
         }
       ]
     },
+    "RotateWebhookTokenResult": {
+      "description": "Outcome of `rotate_scheduled_task_webhook_token`: the webhook routine with its new URL token and\nsigning secret in place.\n\n`webhook_secret_once` carries the new plaintext signing secret only in the live reply to the\nrequest that minted it. The host never stores it: the routine keeps a digest, and the\nclientRequestId receipt keeps this result with `webhook_secret_once: None` and\n`secret_already_revealed: true`, so a retry, a duplicate request or a crash recovery answers\nwithout the secret and never mints a second one.",
+      "properties": {
+        "secretAlreadyRevealed": {
+          "type": "boolean"
+        },
+        "task": {
+          "$ref": "#/$defs/ScheduledTaskView"
+        },
+        "webhookSecretOnce": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "task",
+        "secretAlreadyRevealed"
+      ],
+      "type": "object"
+    },
     "RunAccepted": {
       "description": "`run.accepted`: the engine acknowledged the turn. On restart, a run with `run.accepted` or\nany item/request settles as `interrupted`; a run with only `run.started` settles as\n`unknown` and is never re-sent automatically.",
       "properties": {
@@ -39353,6 +39381,10 @@
         },
         "machineInvite": {
           "description": "True when this host answers `machine_invite_create` and `machine_join_invite` (Pen 2 desktop-to-desktop\ninvite token pairing). Omitted when false, as a host before this field sends.",
+          "type": "boolean"
+        },
+        "mobileRoutineCrud": {
+          "description": "This host lets a paired owner phone create, edit and delete scheduled tasks and\nrotate a webhook routine's token (`create_scheduled_task`, `update_scheduled_task`\nbeyond `enabled`, `delete_scheduled_task`, `rotate_scheduled_task_webhook_token`\nwith `orchestration:operate` and `settings:write`). Phones offer those controls only\nwhen this is true. Omitted when false, which is also what a host before it sends.",
           "type": "boolean"
         },
         "phones": {

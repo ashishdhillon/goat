@@ -4072,6 +4072,13 @@ export const client_frame__rewind_branch = {
   "type": "rewind_branch"
 } satisfies ClientFrame;
 
+export const client_frame__rotate_scheduled_task_webhook_token = {
+  "clientRequestId": "creq-sched-rotate-1",
+  "reqId": "req-sched-rotate-1",
+  "scheduledTaskId": "sched_1",
+  "type": "rotate_scheduled_task_webhook_token"
+} satisfies ClientFrame;
+
 export const client_frame__rotate_secret = {
   "clientRequestId": "c",
   "id": "sec_0123456789abcdef0123456789abcdef",
