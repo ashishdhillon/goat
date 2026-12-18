@@ -146,6 +146,7 @@
   "settings.connectors.externalAction.reason.highRisk": "이 고위험 작업은 승인 시 한 번만 실행할 수 있습니다.",
   "settings.connectors.externalAction.reason.needsApproval": "이 도구는 매번 승인을 요청하도록 설정되어 있습니다.",
   "settings.connectors.externalAction.reason.other": "이 작업은 승인을 위해 보류되었습니다 ({reason}).",
+  "settings.connectors.externalAction.reason.protectedAction": "이 도구는 데이터 삭제, 비밀 정보 노출, 명령 실행, 권한 변경, 외부 전송이나 결제를 할 수 있어 항상 먼저 승인을 요청합니다.",
   "settings.connectors.externalAction.target": "대상",
   "settings.connectors.externalAction.tool": "도구",
   "settings.connectors.externalAction.why": "보류된 이유",

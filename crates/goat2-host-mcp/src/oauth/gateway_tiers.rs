@@ -125,6 +125,12 @@ pub(super) async fn check(
     let mut out = TierCheck::default();
     let mut claimed: HashSet<String> = HashSet::new();
     let mut held: Vec<(usize, &'static str)> = Vec::new();
+    // Verified tool metadata (this account's slot and the default slot): a destructive hint from
+    // either makes the call a protected action.
+    let metas = [
+        svc.cached_tool_meta_for_account(server, Some(account_id)),
+        svc.cached_tool_meta(server),
+    ];
     for (idx, item) in items.iter().enumerate() {
         if item.get("method").and_then(Value::as_str) != Some("tools/call") {
             continue;
@@ -186,6 +192,10 @@ pub(super) async fn check(
             account_id,
             bot_id,
             tool_name: tool,
+            destructive_hint: metas
+                .iter()
+                .filter_map(|m| m.get(tool).and_then(|t| t.destructive_hint))
+                .max(),
             peek: &peek,
             matching_receipt: card_receipt.is_some(),
             tiers: &svc.tool_tiers,

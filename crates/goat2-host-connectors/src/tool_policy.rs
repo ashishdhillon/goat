@@ -28,6 +28,9 @@ pub enum ToolPolicyError {
     AlwaysAllowReadOnly,
     #[error("default write tier must be needs_approval, auto_review, or cleared")]
     InvalidDefaultWriteTier,
+    /// A store file exists but cannot be read as its format: refuse rather than drop saved rules.
+    #[error("stored tool policy is unreadable: {0}")]
+    Corrupt(String),
     #[error("io error: {0}")]
     Io(String),
 }
@@ -39,6 +42,7 @@ impl ToolPolicyError {
             Self::WildcardForbidden => "wildcard_forbidden",
             Self::AlwaysAllowReadOnly => "always_allow_read_only",
             Self::InvalidDefaultWriteTier => "invalid_default_write_tier",
+            Self::Corrupt(_) => "store_corrupt",
             Self::Io(_) => "persist_failed",
         }
     }
@@ -268,12 +272,180 @@ pub fn always_allow_name_ok(
 ) -> bool {
     ExternalSendLabeler::is_host_verified_readonly_name(tool_name)
         && !ExternalSendLabeler::is_non_replayable_write_name(tool_name)
+        && protected_action(tool_name, None).is_none()
         && ExternalSendLabeler::classify_with_context(
             connector_id,
             upstream_url,
             catalog_preset_id,
             tool_name,
         ) == ExternalSendClassification::None
+}
+
+/// Words in a tool name that make it a protected action, by class. Matched against whole words of
+/// the name (`delete_page`, `deletePage`, `run-shell-command` all split into words).
+const PROTECTED_WORDS: [(&str, &[&str]); 5] = [
+    (
+        "destructive",
+        &[
+            "delete",
+            "remove",
+            "destroy",
+            "drop",
+            "purge",
+            "wipe",
+            "erase",
+            "truncate",
+            "trash",
+            "unlink",
+            "rm",
+            "rmdir",
+            "overwrite",
+            "reset",
+            "deprovision",
+            "uninstall",
+        ],
+    ),
+    (
+        "secret",
+        &[
+            "secret",
+            "secrets",
+            "credential",
+            "credentials",
+            "password",
+            "passwords",
+            "passphrase",
+            "token",
+            "tokens",
+            "apikey",
+            "key",
+            "keys",
+            "privatekey",
+            "vault",
+            "otp",
+            "mfa",
+            "totp",
+            "keychain",
+            "cookie",
+            "cookies",
+            "session",
+            "sessions",
+        ],
+    ),
+    (
+        "shell",
+        &[
+            "shell",
+            "exec",
+            "execute",
+            "command",
+            "commands",
+            "cmd",
+            "bash",
+            "sh",
+            "zsh",
+            "powershell",
+            "terminal",
+            "spawn",
+            "eval",
+            "script",
+            "scripts",
+            "subprocess",
+        ],
+    ),
+    (
+        "permission",
+        &[
+            "permission",
+            "permissions",
+            "grant",
+            "grants",
+            "revoke",
+            "role",
+            "roles",
+            "acl",
+            "acls",
+            "share",
+            "sharing",
+            "unshare",
+            "access",
+            "admin",
+            "owner",
+            "ownership",
+            "collaborator",
+            "collaborators",
+            "member",
+            "members",
+            "membership",
+            "invite",
+            "sudo",
+            "impersonate",
+        ],
+    ),
+    (
+        "external_or_payment",
+        &[
+            "pay",
+            "payment",
+            "payments",
+            "payout",
+            "charge",
+            "refund",
+            "transfer",
+            "purchase",
+            "checkout",
+            "invoice",
+            "send",
+            "publish",
+            "broadcast",
+            "email",
+            "sms",
+        ],
+    ),
+];
+
+/// The words of a tool name: split on non-alphanumerics and lower-to-upper camel-case steps.
+fn name_words(tool_name: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut prev_lower = false;
+    for c in tool_name.chars() {
+        if !c.is_ascii_alphanumeric() {
+            prev_lower = false;
+            if !word.is_empty() {
+                words.push(std::mem::take(&mut word));
+            }
+            continue;
+        }
+        if c.is_ascii_uppercase() && prev_lower && !word.is_empty() {
+            words.push(std::mem::take(&mut word));
+        }
+        prev_lower = c.is_ascii_lowercase() || c.is_ascii_digit();
+        word.push(c.to_ascii_lowercase());
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words
+}
+
+/// Deterministic check, run before any tier lets a call through without a person: the class of
+/// protected action the tool performs (destructive, secret, shell, permission, external or
+/// payment), from its name or its `destructiveHint`. No classifier verdict and no Always allow
+/// (the tool's own, a default, or a bot's) bypasses it; only a person's receipt does.
+/// Reading is the risk for secrets, so a read-only verb (`list_`, `get_`) exempts only the
+/// permission, shell and external or payment classes (`list_members`, `get_email`).
+pub fn protected_action(tool_name: &str, destructive_hint: Option<bool>) -> Option<&'static str> {
+    if destructive_hint == Some(true) {
+        return Some("destructive");
+    }
+    let words = name_words(tool_name);
+    let reads = ExternalSendLabeler::is_host_verified_readonly_name(tool_name);
+    PROTECTED_WORDS
+        .iter()
+        .filter(|(class, _)| !reads || matches!(*class, "destructive" | "secret"))
+        .find(|(_, list)| words.iter().any(|w| list.contains(&w.as_str())))
+        .map(|(class, _)| *class)
 }
 
 pub fn host_action_class(
@@ -354,6 +526,8 @@ pub struct ToolCallContext<'a> {
     pub account_id: &'a str,
     pub bot_id: Option<&'a str>,
     pub tool_name: &'a str,
+    /// The tool's `destructiveHint` from its verified tool list, when known.
+    pub destructive_hint: Option<bool>,
     pub peek: &'a D5Peek,
     pub matching_receipt: bool,
     pub tiers: &'a ToolTierStore,
@@ -520,7 +694,31 @@ fn decide_unconstrained(
     ctx: &ToolCallContext<'_>,
     tier: Option<ToolApprovalTier>,
 ) -> ToolCallDecision {
+    let protected = protected_action(ctx.tool_name, ctx.destructive_hint);
+    // A protected action is never let through by a tier alone: a person's receipt, or a hold.
+    let held = |reason: &'static str| {
+        if ctx.matching_receipt {
+            ToolCallDecision::AllowWithReceipt
+        } else {
+            ToolCallDecision::NeedsApproval { reason }
+        }
+    };
     match tier {
+        Some(ToolApprovalTier::AlwaysAllow | ToolApprovalTier::AutoReview)
+            if protected.is_some() =>
+        {
+            if tier == Some(ToolApprovalTier::AutoReview)
+                && let AutoReviewOutcome::Block { .. } = reviewed(ctx)
+            {
+                return blocked_by_review();
+            }
+            tracing::info!(
+                tool = ctx.tool_name,
+                class = protected.unwrap_or_default(),
+                "a protected connector action needs a person"
+            );
+            held("protected_action")
+        }
         Some(ToolApprovalTier::AlwaysAllow) => {
             if always_allow_name_ok(
                 ctx.connector_id,
@@ -580,7 +778,10 @@ fn blocked_by_review() -> ToolCallDecision {
 
 fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T, ToolPolicyError> {
     match fs::read(path) {
-        Ok(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),
+        // Fail closed: a damaged file must not silently drop a saved Blocked rule.
+        Ok(bytes) => {
+            serde_json::from_slice(&bytes).map_err(|e| ToolPolicyError::Corrupt(e.to_string()))
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
         Err(e) => Err(ToolPolicyError::Io(e.to_string())),
     }
@@ -605,335 +806,5 @@ fn atomic_write<T: Serialize>(path: &Path, state: &T) -> Result<(), ToolPolicyEr
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::policy::StandingGrantStore;
-    use serde_json::json;
-
-    fn stores() -> (
-        tempfile::TempDir,
-        ToolTierStore,
-        BotReadOnlyAllowStore,
-        StandingGrantStore,
-    ) {
-        let dir = tempfile::tempdir().unwrap();
-        let tiers = ToolTierStore::open(dir.path()).unwrap();
-        let allows = BotReadOnlyAllowStore::open(dir.path()).unwrap();
-        let grants = StandingGrantStore::open(dir.path()).unwrap();
-        (dir, tiers, allows, grants)
-    }
-
-    #[allow(clippy::too_many_arguments)] // -- test builder: one argument per context field a case varies
-    fn ctx<'a>(
-        tiers: &'a ToolTierStore,
-        allows: &'a BotReadOnlyAllowStore,
-        peek: &'a D5Peek,
-        tool: &'a str,
-        bot: Option<&'a str>,
-        receipt: bool,
-        review: Option<&'a AutoReviewOutcome>,
-        provenance: &'a TurnProvenance,
-    ) -> ToolCallContext<'a> {
-        ToolCallContext {
-            connector_id: "slack",
-            upstream_url: Some("https://slack.example/mcp"),
-            catalog_preset_id: Some("slack"),
-            account_id: "work",
-            bot_id: bot,
-            tool_name: tool,
-            peek,
-            matching_receipt: receipt,
-            tiers,
-            allows,
-            provenance,
-            auto_review: review,
-        }
-    }
-
-    #[test]
-    fn always_allow_rejects_writes_wildcards_and_bad_default_tier() {
-        let (_dir, tiers, allows, _grants) = stores();
-        let err = tiers
-            .set_tier(
-                "slack",
-                "create_page",
-                Some(ToolApprovalTier::AlwaysAllow),
-                None,
-                None,
-                1,
-            )
-            .unwrap_err();
-        assert_eq!(err.code(), "always_allow_read_only");
-        let err = tiers
-            .set_tier(
-                "slack",
-                "list_*",
-                Some(ToolApprovalTier::NeedsApproval),
-                None,
-                None,
-                1,
-            )
-            .unwrap_err();
-        assert_eq!(err.code(), "wildcard_forbidden");
-        tiers
-            .set_tier(
-                "slack",
-                "list_pages",
-                Some(ToolApprovalTier::AlwaysAllow),
-                None,
-                Some("slack"),
-                1,
-            )
-            .unwrap();
-        assert_eq!(
-            tiers.tier_for("slack", "list_pages"),
-            Some(ToolApprovalTier::AlwaysAllow)
-        );
-        let err = tiers
-            .set_default_write_tier(Some(ToolApprovalTier::AlwaysAllow))
-            .unwrap_err();
-        assert_eq!(err.code(), "invalid_default_write_tier");
-        tiers
-            .set_default_write_tier(Some(ToolApprovalTier::NeedsApproval))
-            .unwrap();
-        tiers.set_default_write_tier(None).unwrap();
-        let err = allows
-            .add(
-                BotReadOnlyAllowRecord {
-                    bot_id: "bot".into(),
-                    connector_id: "slack".into(),
-                    account_id: "work".into(),
-                    tool_name: "create_page".into(),
-                },
-                None,
-                None,
-            )
-            .unwrap_err();
-        assert_eq!(err.code(), "always_allow_read_only");
-    }
-
-    #[test]
-    fn evaluate_respects_d5_before_tiers() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(
-            dir.path().join("connector-tool-tiers.json"),
-            json!({
-                "tiers": [{
-                    "connectorId": "slack",
-                    "toolName": "charge_payment",
-                    "tier": "always_allow",
-                    "updatedAtMs": 1
-                }, {
-                    "connectorId": "gmail",
-                    "toolName": "delete_message",
-                    "tier": "always_allow",
-                    "updatedAtMs": 1
-                }],
-                "defaultWriteTier": null
-            })
-            .to_string(),
-        )
-        .unwrap();
-        let tiers = ToolTierStore::open(dir.path()).unwrap();
-        let allows = BotReadOnlyAllowStore::open(dir.path()).unwrap();
-        let provenance = TurnProvenance::default();
-        let hard = D5Peek::HardBlock {
-            code: "permanent_email_deletion_forbidden",
-            message: "no".into(),
-        };
-        let decision = evaluate_tool_call(&ctx(
-            &tiers,
-            &allows,
-            &hard,
-            "delete_message",
-            None,
-            false,
-            None,
-            &provenance,
-        ));
-        assert!(matches!(
-            decision,
-            ToolCallDecision::HardBlock {
-                code: "permanent_email_deletion_forbidden",
-                ..
-            }
-        ));
-        let high = D5Peek::HumanReceiptRequired {
-            class: ExternalSendClassification::HighRiskOneShot,
-            has_valid_receipt: false,
-        };
-        let decision = evaluate_tool_call(&ctx(
-            &tiers,
-            &allows,
-            &high,
-            "charge_payment",
-            None,
-            false,
-            None,
-            &provenance,
-        ));
-        assert!(matches!(
-            decision,
-            ToolCallDecision::NeedsApproval {
-                reason: "high_risk_one_shot"
-            }
-        ));
-        tiers
-            .set_tier(
-                "slack",
-                "list_pages",
-                Some(ToolApprovalTier::Blocked),
-                None,
-                None,
-                2,
-            )
-            .unwrap();
-        let open = D5Peek::Unconstrained;
-        let decision = evaluate_tool_call(&ctx(
-            &tiers,
-            &allows,
-            &open,
-            "list_pages",
-            None,
-            false,
-            None,
-            &provenance,
-        ));
-        assert!(matches!(
-            decision,
-            ToolCallDecision::Deny {
-                code: "tool_blocked_by_policy",
-                ..
-            }
-        ));
-        tiers
-            .set_tier(
-                "slack",
-                "list_pages",
-                Some(ToolApprovalTier::AlwaysAllow),
-                None,
-                None,
-                3,
-            )
-            .unwrap();
-        let decision = evaluate_tool_call(&ctx(
-            &tiers,
-            &allows,
-            &open,
-            "list_pages",
-            None,
-            false,
-            None,
-            &provenance,
-        ));
-        assert_eq!(decision, ToolCallDecision::Allow);
-        tiers
-            .set_tier(
-                "slack",
-                "create_page",
-                Some(ToolApprovalTier::NeedsApproval),
-                None,
-                None,
-                4,
-            )
-            .unwrap();
-        let decision = evaluate_tool_call(&ctx(
-            &tiers,
-            &allows,
-            &open,
-            "create_page",
-            None,
-            false,
-            None,
-            &provenance,
-        ));
-        assert!(matches!(
-            decision,
-            ToolCallDecision::NeedsApproval {
-                reason: "needs_approval"
-            }
-        ));
-        let decision = evaluate_tool_call(&ctx(
-            &tiers,
-            &allows,
-            &open,
-            "create_page",
-            None,
-            true,
-            None,
-            &provenance,
-        ));
-        assert_eq!(decision, ToolCallDecision::AllowWithReceipt);
-        let block = AutoReviewOutcome::Block {
-            reason: "no".into(),
-        };
-        tiers
-            .set_tier(
-                "slack",
-                "list_pages",
-                Some(ToolApprovalTier::AutoReview),
-                None,
-                None,
-                5,
-            )
-            .unwrap();
-        let decision = evaluate_tool_call(&ctx(
-            &tiers,
-            &allows,
-            &open,
-            "list_pages",
-            None,
-            true,
-            Some(&block),
-            &provenance,
-        ));
-        assert!(matches!(
-            decision,
-            ToolCallDecision::Deny {
-                code: "auto_review_blocked",
-                ..
-            }
-        ));
-        let allow = AutoReviewOutcome::Allow;
-        let trusted = TurnProvenance {
-            sources: vec![crate::provenance::TurnProvenanceSource::DirectUser],
-        };
-        let decision = evaluate_tool_call(&ctx(
-            &tiers,
-            &allows,
-            &open,
-            "list_pages",
-            Some("bot-1"),
-            false,
-            Some(&allow),
-            &trusted,
-        ));
-        assert_eq!(decision, ToolCallDecision::Allow);
-        let draft = D5Peek::DraftToSend;
-        tiers
-            .set_tier(
-                "gmail",
-                "send_message",
-                Some(ToolApprovalTier::AlwaysAllow),
-                None,
-                None,
-                6,
-            )
-            .unwrap_err();
-        let decision = evaluate_tool_call(&ToolCallContext {
-            connector_id: "gmail",
-            upstream_url: Some("https://gmail.example/mcp"),
-            catalog_preset_id: Some("gmail"),
-            account_id: "work",
-            bot_id: None,
-            tool_name: "send_message",
-            peek: &draft,
-            matching_receipt: false,
-            tiers: &tiers,
-            allows: &allows,
-            provenance: &provenance,
-            auto_review: None,
-        });
-        assert_eq!(decision, ToolCallDecision::DraftToSend);
-    }
-}
+#[path = "tool_policy_tests.rs"]
+mod tests;

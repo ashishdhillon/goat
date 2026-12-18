@@ -581,7 +581,7 @@ impl StandingGrantStore {
 
     /// What evaluate_d5_call would decide, without consuming or rewriting receipts.
     /// Classification uses the upstream URL and catalog preset, not the connector id alone.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)] // -- connector, upstream, preset, account, tool, target, payload hash, receipt, policy version, clock
     pub fn peek_d5_policy(
         &self,
         connector_id: &str,

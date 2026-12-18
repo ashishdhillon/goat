@@ -146,6 +146,7 @@
   "settings.connectors.externalAction.reason.highRisk": "Cette action à haut risque ne peut s’exécuter qu’une fois avec votre approbation.",
   "settings.connectors.externalAction.reason.needsApproval": "Cet outil demande votre approbation à chaque fois.",
   "settings.connectors.externalAction.reason.other": "Cette action attend une approbation ({reason}).",
+  "settings.connectors.externalAction.reason.protectedAction": "Cet outil peut supprimer des données, exposer des secrets, exécuter des commandes, modifier des accès, ou envoyer ou payer hors de GOAT : il demande donc toujours d’abord.",
   "settings.connectors.externalAction.target": "Cible",
   "settings.connectors.externalAction.tool": "Outil",
   "settings.connectors.externalAction.why": "Pourquoi c’est en attente",

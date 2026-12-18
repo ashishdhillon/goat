@@ -8,7 +8,7 @@ impl StandingGrantStore {
     /// Finds one unconsumed receipt for the exact tuple.
     /// When expected_request_id is Some, the stored request id must equal it.
     /// When None, any stored request id matches.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)] // -- receipt id + 4-tuple + payload hash + policy version + request id + clock
     pub fn find_request_bound_receipt(
         &self,
         account_id: &str,
@@ -202,7 +202,7 @@ impl StandingGrantStore {
 
     /// Consumes one receipt only when its request id equals expected_request_id.
     /// A mismatch leaves the receipt in the store.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)] // -- receipt id + 4-tuple + payload hash + policy version + request id + clock
     pub fn consume_request_bound_receipt_atomic(
         &self,
         receipt_id: &str,

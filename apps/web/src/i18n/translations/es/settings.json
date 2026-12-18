@@ -146,6 +146,7 @@
   "settings.connectors.externalAction.reason.highRisk": "Esta acción de alto riesgo solo puede ejecutarse una vez con tu aprobación.",
   "settings.connectors.externalAction.reason.needsApproval": "Esta herramienta está configurada para pedir tu aprobación cada vez.",
   "settings.connectors.externalAction.reason.other": "Esta acción quedó en espera de aprobación ({reason}).",
+  "settings.connectors.externalAction.reason.protectedAction": "Esta herramienta puede borrar datos, exponer secretos, ejecutar comandos, cambiar accesos, o enviar o pagar fuera de GOAT, así que siempre pide aprobación primero.",
   "settings.connectors.externalAction.target": "Destino",
   "settings.connectors.externalAction.tool": "Herramienta",
   "settings.connectors.externalAction.why": "Por qué se detuvo",

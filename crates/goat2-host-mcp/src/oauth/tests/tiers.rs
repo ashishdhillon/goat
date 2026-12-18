@@ -648,3 +648,63 @@ async fn a_batch_of_two_identical_calls_needs_two_separate_approvals() {
     assert_eq!(status, 403);
     assert_eq!(upstream_calls(&r), start + 1);
 }
+
+#[tokio::test]
+async fn auto_review_allow_never_sends_a_protected_action() {
+    let classifier = std::sync::Arc::new(CountingClassifier {
+        calls: AtomicUsize::new(0),
+        answer: json!({"verdict":"allow","confidence":0.99,"reason":"fine"}),
+    });
+    let r = rig(Some(classifier.clone())).await;
+    // The tool list now carries a neutral name whose verified metadata says it destroys data.
+    let tools = [
+        tool("list_messages", true),
+        tool("create_page", false),
+        tool("delete_page", false),
+        tool("run_shell_command", false),
+        ToolSurfaceDescriptor {
+            destructive_hint: Some(true),
+            ..tool("archive_page", false)
+        },
+    ];
+    let obs = r
+        .svc
+        .record_observed_tools("fake", &tools, &["127.0.0.1".into()])
+        .unwrap();
+    r.svc
+        .registry
+        .record_human_reconsent("fake", &obs.surface_hash)
+        .unwrap();
+    r.svc.mark_cached_tools_consented("fake", &obs.surface_hash);
+    // The person's own run, so Auto review asks the classifier, which says allow.
+    r.svc
+        .provenance
+        .record_run_start("thr-1", "run-1", true, false, false, false, false, false);
+    let before = upstream_calls(&r);
+    for (id, name) in [
+        (80, "delete_page"),
+        (81, "run_shell_command"),
+        (82, "archive_page"),
+    ] {
+        r.svc
+            .set_tool_tier("fake", name, Some(ToolApprovalTier::AutoReview))
+            .unwrap();
+        let (status, body) = post(&r, &call(id, name, json!({"id": "p1"}))).await;
+        assert_eq!(status, 403, "{name}: {body}");
+        assert_eq!(
+            body["approvals"][0]["reason"], "protected_action",
+            "{name}: {body}"
+        );
+    }
+    assert_eq!(
+        upstream_calls(&r),
+        before,
+        "nothing protected left the host"
+    );
+    // A plain write under the same tier still goes through on the classifier's allow.
+    r.svc
+        .set_tool_tier("fake", "create_page", Some(ToolApprovalTier::AutoReview))
+        .unwrap();
+    let (status, body) = post(&r, &call(83, "create_page", json!({"title": "Z"}))).await;
+    assert_eq!(status, 200, "{body}");
+}

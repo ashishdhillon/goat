@@ -146,6 +146,7 @@
   "settings.connectors.externalAction.reason.highRisk": "この高リスクの操作は、承認ごとに一度だけ実行できます。",
   "settings.connectors.externalAction.reason.needsApproval": "このツールは毎回承認を求める設定です。",
   "settings.connectors.externalAction.reason.other": "この操作は承認待ちで保留されています ({reason})。",
+  "settings.connectors.externalAction.reason.protectedAction": "このツールはデータの削除、秘密情報の公開、コマンドの実行、アクセス権の変更、GOAT 外への送信や支払いができるため、常に先に承認を求めます。",
   "settings.connectors.externalAction.target": "送信先",
   "settings.connectors.externalAction.tool": "ツール",
   "settings.connectors.externalAction.why": "保留された理由",

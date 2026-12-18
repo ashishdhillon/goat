@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { LogLine } from "./wire.ts";
 import { HostClient } from "./client.ts";
 import { demoWorld } from "./demoWorld.ts";
@@ -32,7 +32,7 @@ async function setup() {
   if (!thread) throw new Error("missing demo thread");
   thread.lines.push(opened("request-chat-1"));
   const client = new HostClient(fake, { outbox: memoryStorage(), cache: null, demo: "test" });
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  await vi.waitFor(() => expect(client.getSnapshot().connection).toBe("open"));
   return { fake, client };
 }
 

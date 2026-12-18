@@ -146,6 +146,7 @@
   "settings.connectors.externalAction.reason.highRisk": "此高风险操作每次批准只能运行一次。",
   "settings.connectors.externalAction.reason.needsApproval": "此工具设置为每次都需要你的批准。",
   "settings.connectors.externalAction.reason.other": "此操作已暂停等待批准（{reason}）。",
+  "settings.connectors.externalAction.reason.protectedAction": "此工具可以删除数据、暴露机密、运行命令、更改访问权限，或在 GOAT 之外发送或付款，因此始终会先请求批准。",
   "settings.connectors.externalAction.target": "目标",
   "settings.connectors.externalAction.tool": "工具",
   "settings.connectors.externalAction.why": "暂停原因",

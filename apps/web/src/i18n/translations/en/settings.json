@@ -146,6 +146,7 @@
   "settings.connectors.externalAction.reason.highRisk": "This high-risk action can run only once with your approval.",
   "settings.connectors.externalAction.reason.needsApproval": "This tool is set to ask for your approval every time.",
   "settings.connectors.externalAction.reason.other": "This action was held for approval ({reason}).",
+  "settings.connectors.externalAction.reason.protectedAction": "This tool can delete data, expose secrets, run commands, change access, or send or pay outside GOAT, so it always asks first.",
   "settings.connectors.externalAction.target": "Target",
   "settings.connectors.externalAction.tool": "Tool",
   "settings.connectors.externalAction.why": "Why this was held",

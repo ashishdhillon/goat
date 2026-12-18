@@ -34,6 +34,7 @@ function externalActionReason(t: WebT, reason: string): string {
   }
   if (reason === "external_send") return t("settings.connectors.externalAction.reason.externalSend");
   if (reason === "high_risk_one_shot") return t("settings.connectors.externalAction.reason.highRisk");
+  if (reason === "protected_action") return t("settings.connectors.externalAction.reason.protectedAction");
   return t("settings.connectors.externalAction.reason.other", { reason });
 }
 

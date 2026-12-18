@@ -146,6 +146,7 @@
   "settings.connectors.externalAction.reason.highRisk": "Diese riskante Aktion läuft mit deiner Freigabe nur einmal.",
   "settings.connectors.externalAction.reason.needsApproval": "Dieses Tool fragt jedes Mal nach deiner Freigabe.",
   "settings.connectors.externalAction.reason.other": "Diese Aktion wartet auf Freigabe ({reason}).",
+  "settings.connectors.externalAction.reason.protectedAction": "Dieses Tool kann Daten löschen, Geheimnisse offenlegen, Befehle ausführen, Zugriffe ändern oder außerhalb von GOAT senden oder bezahlen und fragt daher immer zuerst.",
   "settings.connectors.externalAction.target": "Ziel",
   "settings.connectors.externalAction.tool": "Tool",
   "settings.connectors.externalAction.why": "Warum das angehalten wurde",

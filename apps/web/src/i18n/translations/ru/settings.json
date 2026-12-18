@@ -146,6 +146,7 @@
   "settings.connectors.externalAction.reason.highRisk": "Это рискованное действие выполняется только один раз с вашего одобрения.",
   "settings.connectors.externalAction.reason.needsApproval": "Этот инструмент каждый раз запрашивает ваше одобрение.",
   "settings.connectors.externalAction.reason.other": "Это действие ожидает одобрения ({reason}).",
+  "settings.connectors.externalAction.reason.protectedAction": "Этот инструмент может удалять данные, раскрывать секреты, выполнять команды, менять доступ или отправлять и платить за пределами GOAT, поэтому всегда сначала спрашивает.",
   "settings.connectors.externalAction.target": "Получатель",
   "settings.connectors.externalAction.tool": "Инструмент",
   "settings.connectors.externalAction.why": "Почему это остановлено",
