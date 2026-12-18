@@ -465,7 +465,8 @@ pub fn host_action_class(
         ExternalSendClassification::GmailDraftToSend
         | ExternalSendClassification::ExternalMessageOrInvite => ExternalActionClass::ExternalSend,
         ExternalSendClassification::None
-            if ExternalSendLabeler::is_host_verified_readonly_name(tool_name) =>
+            if ExternalSendLabeler::is_host_verified_readonly_name(tool_name)
+                && protected_action(tool_name, None).is_none() =>
         {
             ExternalActionClass::ReadOnly
         }
@@ -557,7 +558,7 @@ pub fn effective_approval_tier(ctx: &ToolCallContext<'_>) -> Option<ToolApproval
     {
         return Some(ToolApprovalTier::AlwaysAllow);
     }
-    explicit.or_else(|| inherited_default(ctx.tiers, ctx.tool_name))
+    explicit.or_else(|| inherited_default(ctx.tiers, ctx.tool_name, ctx.destructive_hint))
 }
 
 /// The tier a tool has without any bot allow: its own, else the default write tier for a write.
@@ -568,11 +569,19 @@ pub fn inherited_tier(
 ) -> Option<ToolApprovalTier> {
     tiers
         .tier_for(connector_id, tool_name)
-        .or_else(|| inherited_default(tiers, tool_name))
+        .or_else(|| inherited_default(tiers, tool_name, None))
 }
 
-fn inherited_default(tiers: &ToolTierStore, tool_name: &str) -> Option<ToolApprovalTier> {
-    if ExternalSendLabeler::is_host_verified_readonly_name(tool_name) {
+/// The default write tier, for any tool that is not a plain read: a read-only name that is a
+/// protected action (a secret, or a verified destructive hint) counts as a write here.
+fn inherited_default(
+    tiers: &ToolTierStore,
+    tool_name: &str,
+    destructive_hint: Option<bool>,
+) -> Option<ToolApprovalTier> {
+    if ExternalSendLabeler::is_host_verified_readonly_name(tool_name)
+        && protected_action(tool_name, destructive_hint).is_none()
+    {
         None
     } else {
         tiers.default_write_tier()

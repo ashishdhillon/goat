@@ -465,6 +465,42 @@ fn protected_actions_are_never_auto_allowed() {
         &provenance,
     );
     assert_eq!(evaluate_tool_call(&c), ToolCallDecision::Allow);
+    // A read-only name is no plain read when its verified metadata says it destroys data, or
+    // when it reads a secret: the inherited default write tier applies, and so does the hold.
+    let mut c = ctx(
+        &tiers,
+        &allows,
+        &peek,
+        "list_pages",
+        None,
+        false,
+        Some(&allow),
+        &provenance,
+    );
+    assert_eq!(evaluate_tool_call(&c), ToolCallDecision::Allow);
+    c.destructive_hint = Some(true);
+    assert_eq!(
+        evaluate_tool_call(&c),
+        ToolCallDecision::NeedsApproval {
+            reason: "protected_action"
+        }
+    );
+    let c = ctx(
+        &tiers,
+        &allows,
+        &peek,
+        "get_secret",
+        None,
+        false,
+        Some(&allow),
+        &provenance,
+    );
+    assert_eq!(
+        evaluate_tool_call(&c),
+        ToolCallDecision::NeedsApproval {
+            reason: "protected_action"
+        }
+    );
     // The verified destructive hint makes any name protected.
     let mut c = ctx(
         &tiers,
@@ -508,6 +544,12 @@ fn always_allow_and_bot_allows_never_cover_protected_actions() {
             "{tool}"
         );
         assert!(!always_allow_name_ok("slack", None, None, tool), "{tool}");
+        // The picker and cards show it as a write, so they never offer Always allow.
+        assert_eq!(
+            host_action_class("slack", None, None, tool),
+            ExternalActionClass::Write,
+            "{tool}"
+        );
     }
     // Reading members or email is not a permission change or a send.
     for tool in ["list_members", "get_email", "list_shared_drives"] {
