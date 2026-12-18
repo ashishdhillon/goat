@@ -225,3 +225,11 @@ M13 the actor's same-run wiring off (host) each turned their tests red; files re
 guards: that path already worked at `4a6a73a062`.
 
 Ratchets after the change: `host-core-src-lines` 91,408 / 91,495, `rust-file-lines-over-1000` 134 / 134.
+
+v2 verification at `d1c57dea90` (Linux VM, `CARGO_INCREMENTAL=0`): `cargo test` on the six crates 2,886 passed, 0 failed,
+2 ignored; `cargo clippy --all-targets -- -D warnings` on the six crates, `cargo fmt --check`, `check-layers --manifests`,
+`pnpm check:ratchets`, `pnpm check:i18n`, `pnpm lint:oxlint`, `apps/web` typecheck and `git diff --check`: exit 0.
+Astra 6.3 (`high` / `default`) review of `4a6a73a062..d1c57dea90`: PASS (0 P0 / 0 P1). Fix-forward P2: the actor reads
+the whole thread log synchronously for the same-run check; the general-thread host test appends an item-less request
+instead of driving a live engine run. P3 carried over: GOAT 1's composer recheck of draft, pending responses and
+navigation after the async binding.
