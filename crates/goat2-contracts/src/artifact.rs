@@ -512,6 +512,15 @@ crate::open_enum! {
         CapabilityNotPublishable => "capability_not_publishable",
         /// No publish endpoint is configured on this machine; nothing was sent.
         PublishNotConfigured => "publish_not_configured",
+        SecretFindingsPresent => "secret_findings_present",
+        LocalPathApprovalRequired => "local_path_approval_required",
+        QuotaExceeded => "quota_exceeded",
+        ChallengeExpired => "challenge_expired",
+        ChallengeMismatch => "challenge_mismatch",
+        PersonOnly => "person_only",
+        PublishUnavailable => "publish_unavailable",
+        RemoteUnconfirmed => "remote_unconfirmed",
+        IdempotencyKeyReused => "idempotency_key_reused",
         NotFound => "not_found",
         AlreadyExists => "already_exists",
         Revoked => "revoked",
@@ -604,9 +613,6 @@ mod snapshot_tests {
             "revocation_unavailable"
         );
         let later: ArtifactSnapshotErrorCode = serde_json::from_str("\"quota_exceeded\"").unwrap();
-        assert_eq!(
-            later,
-            ArtifactSnapshotErrorCode::Unknown("quota_exceeded".into())
-        );
+        assert_eq!(later, ArtifactSnapshotErrorCode::QuotaExceeded);
     }
 }

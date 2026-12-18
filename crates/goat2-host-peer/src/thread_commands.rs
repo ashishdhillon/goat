@@ -287,6 +287,24 @@ mod tests {
     }
 
     #[test]
+    fn publish_and_widget_frames_are_not_forwarded() {
+        for kind in [
+            "list_published_apps",
+            "list_home_widgets",
+            "delete_home_widget_spec",
+            "run_home_widget_now",
+        ] {
+            let mut value = serde_json::json!({"type":kind,"reqId":"r","clientRequestId":"c"});
+            if kind == "delete_home_widget_spec" || kind == "run_home_widget_now" {
+                value["specId"] = "s".into();
+            }
+            let mut f = frame(value);
+            assert!(thread_command_machine(&f).is_none());
+            assert!(clear_thread_command_machine(&mut f).is_none());
+        }
+    }
+
+    #[test]
     fn a_local_frame_or_an_unforwarded_type_is_not_a_remote_thread_command() {
         let local = frame(
             serde_json::json!({"type": "rename_thread", "reqId": "r", "clientRequestId": "c", "threadId": "t", "title": "x"}),

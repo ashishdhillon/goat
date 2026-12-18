@@ -88,6 +88,8 @@ pub fn phone_frame_policy(frame: &ClientFrame) -> PhoneFramePolicy {
         // host's artifacts (list, versions, text, a render and its storage bridge) through the same
         // Pen session it reads threads with; another machine's artifacts it reads from that machine
         // itself (1-hop), never through this host. Local artifact changes require operate scope.
+        ClientFrame::ListHomeWidgets { .. } | ClientFrame::SubscribeHomeWidgets { .. } => PhoneFramePolicy::Scope("orchestration:read"),
+        ClientFrame::ScanArtifactForPublish { .. } | ClientFrame::PublishArtifactSnapshot { .. } | ClientFrame::UnpublishArtifactSnapshot { .. } | ClientFrame::ListPublishedApps { .. } | ClientFrame::UpdatePublishedAppVisibility { .. } | ClientFrame::OpenPublishedApp { .. } | ClientFrame::UpsertHomeWidgetSpec { .. } | ClientFrame::DeleteHomeWidgetSpec { .. } | ClientFrame::RunHomeWidgetNow { .. } => PhoneFramePolicy::LocalUiOnly,
         ClientFrame::SubscribeArtifacts { machine: None, .. }
         | ClientFrame::ArtifactList { machine: None, .. }
         | ClientFrame::ArtifactGet { machine: None, .. }

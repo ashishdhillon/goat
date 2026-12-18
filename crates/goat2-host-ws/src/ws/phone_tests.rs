@@ -1836,3 +1836,31 @@ fn a_phone_makes_a_new_folder_only_on_its_own_host_with_filesystem_write() {
         ]
     ));
 }
+
+#[test]
+fn b16_phone_policy_widget_reads_and_person_commands() {
+    for value in [
+        json!({"type":"list_home_widgets","reqId":"r","clientRequestId":"c"}),
+        json!({"type":"subscribe_home_widgets","subId":"s"}),
+    ] {
+        let frame: ClientFrame = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            phone_frame_policy(&frame),
+            PhoneFramePolicy::Scope("orchestration:read")
+        );
+    }
+    for value in [
+        json!({"type":"scan_artifact_for_publish","reqId":"r","clientRequestId":"c","artifactId":"a","version":1,"visibility":"anyone_with_link","ttlMs":900}),
+        json!({"type":"publish_artifact_snapshot","reqId":"r","clientRequestId":"c","approvalId":"a","challengeSha256":"h","approveLocalPaths":false,"publishRedactedCopy":true}),
+        json!({"type":"unpublish_artifact_snapshot","reqId":"r","clientRequestId":"c","snapshotId":"s"}),
+        json!({"type":"list_published_apps","reqId":"r","clientRequestId":"c"}),
+        json!({"type":"update_published_app_visibility","reqId":"r","clientRequestId":"c","snapshotId":"s","visibility":"private_owner_only"}),
+        json!({"type":"open_published_app","reqId":"r","clientRequestId":"c","snapshotId":"s"}),
+        json!({"type":"upsert_home_widget_spec","reqId":"r","clientRequestId":"c","spec":{"id":"host","title":"Host","template":"metric_grid","dataSource":{"type":"host_metrics"},"deepLinkRoute":"","hostCollectIntervalSecs":900,"updatedAtMs":1,"staleAfterMs":2,"builtIn":true,"enabled":true}}),
+        json!({"type":"delete_home_widget_spec","reqId":"r","clientRequestId":"c","specId":"s"}),
+        json!({"type":"run_home_widget_now","reqId":"r","clientRequestId":"c","specId":"s"}),
+    ] {
+        let frame: ClientFrame = serde_json::from_value(value).unwrap();
+        assert_eq!(phone_frame_policy(&frame), PhoneFramePolicy::LocalUiOnly);
+    }
+}

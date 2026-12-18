@@ -1,0 +1,6 @@
+{
+  "type": "unpublish_artifact_snapshot",
+  "reqId": "r",
+  "clientRequestId": "c",
+  "snapshotId": "pub_123"
+}

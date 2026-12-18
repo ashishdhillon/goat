@@ -1,0 +1,31 @@
+{
+  "approvalId": "a",
+  "ownerSessionId": "s",
+  "accountId": "a",
+  "artifactId": "art_123",
+  "versionId": "artv_123",
+  "sourceSha256": "a",
+  "publishedSha256": "b",
+  "externalManifestSha256": "c",
+  "visibility": "private_owner_only",
+  "expiresAtMs": 2,
+  "uploadDestination": "https://example.com",
+  "challengeSha256": "d",
+  "findings": [
+    {
+      "line": 1,
+      "kind": "secret",
+      "field": "body"
+    }
+  ],
+  "secretFindingsPresent": true,
+  "localPathPreview": [],
+  "publishedBytes": 100,
+  "quota": {
+    "apps": 1,
+    "appsMax": 50,
+    "bytes": 100,
+    "bytesMax": 52428800,
+    "snapshotMax": 2097152
+  }
+}

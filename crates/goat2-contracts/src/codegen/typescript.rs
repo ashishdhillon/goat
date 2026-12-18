@@ -8,6 +8,23 @@ pub fn render_typescript() -> Result<Files, String> {
     let cfg = ts_config(&dir);
     let result = (|| {
         export::<MemberRole>(&cfg)?;
+        export::<ArtifactPublishVisibility>(&cfg)?;
+        export::<PublishedSnapshotState>(&cfg)?;
+        export::<PublishFindingKind>(&cfg)?;
+        export::<PublishFindingField>(&cfg)?;
+        export::<PublishFinding>(&cfg)?;
+        export::<PublishQuotaView>(&cfg)?;
+        export::<ArtifactPublishReviewChallenge>(&cfg)?;
+        export::<PublishedAppSummary>(&cfg)?;
+        export::<PublishedAppsResult>(&cfg)?;
+        export::<PublishedAppOpenResult>(&cfg)?;
+        export::<HomeWidgetTemplate>(&cfg)?;
+        export::<HomeWidgetDataSource>(&cfg)?;
+        export::<HomeWidgetItemStatus>(&cfg)?;
+        export::<HomeWidgetItem>(&cfg)?;
+        export::<HomeWidgetSpec>(&cfg)?;
+        export::<HomeWidgetSnapshot>(&cfg)?;
+        export::<HomeWidgetsResult>(&cfg)?;
         export::<ArtifactRecord>(&cfg)?;
         export::<ArtifactVersionRecord>(&cfg)?;
         export::<ArtifactReference>(&cfg)?;

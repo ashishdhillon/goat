@@ -7,6 +7,7 @@ import type { AcpRegistrySearchResult } from "./AcpRegistrySearchResult.ts";
 import type { ArtifactDeletedValue } from "./ArtifactDeletedValue.ts";
 import type { ArtifactDetailValue } from "./ArtifactDetailValue.ts";
 import type { ArtifactListValue } from "./ArtifactListValue.ts";
+import type { ArtifactPublishReviewChallenge } from "./ArtifactPublishReviewChallenge.ts";
 import type { ArtifactRender } from "./ArtifactRender.ts";
 import type { ArtifactSavedValue } from "./ArtifactSavedValue.ts";
 import type { ArtifactTextValue } from "./ArtifactTextValue.ts";
@@ -57,6 +58,9 @@ import type { GlobalSkillsInventory } from "./GlobalSkillsInventory.ts";
 import type { GoalControlResult } from "./GoalControlResult.ts";
 import type { Goat1ImportReport } from "./Goat1ImportReport.ts";
 import type { HandoffTakeOverResult } from "./HandoffTakeOverResult.ts";
+import type { HomeWidgetSnapshot } from "./HomeWidgetSnapshot.ts";
+import type { HomeWidgetSpec } from "./HomeWidgetSpec.ts";
+import type { HomeWidgetsResult } from "./HomeWidgetsResult.ts";
 import type { InputId } from "./InputId.ts";
 import type { IssueCommentPage } from "./IssueCommentPage.ts";
 import type { IssueDetail } from "./IssueDetail.ts";
@@ -109,6 +113,9 @@ import type { ProjectSearchEntriesResult } from "./ProjectSearchEntriesResult.ts
 import type { ProviderAuthState } from "./ProviderAuthState.ts";
 import type { ProviderInstallState } from "./ProviderInstallState.ts";
 import type { PublishRepositoryResult } from "./PublishRepositoryResult.ts";
+import type { PublishedAppOpenResult } from "./PublishedAppOpenResult.ts";
+import type { PublishedAppSummary } from "./PublishedAppSummary.ts";
+import type { PublishedAppsResult } from "./PublishedAppsResult.ts";
 import type { PullRequestActionResult } from "./PullRequestActionResult.ts";
 import type { PullRequestActivity } from "./PullRequestActivity.ts";
 import type { PullRequestAssigneeCandidateList } from "./PullRequestAssigneeCandidateList.ts";
@@ -440,7 +447,7 @@ stopHeldTurnOutcome?: StopHeldTurnOutcome,
 /**
  * Result of `goal_control`: updated native thread goal and clear flag.
  */
-goalControl?: GoalControlResult,
+goalControl?: GoalControlResult, publishReview?: ArtifactPublishReviewChallenge, publishedApp?: PublishedAppSummary, publishedApps?: PublishedAppsResult, publishedAppOpen?: PublishedAppOpenResult, homeWidgets?: HomeWidgetsResult, homeWidgetSpec?: HomeWidgetSpec, homeWidgetSnapshot?: HomeWidgetSnapshot,
 /**
  * Result of `memory_list_files`.
  */

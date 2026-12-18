@@ -164,6 +164,14 @@
         }
       ]
     },
+    "ArtifactPublishVisibility": {
+      "enum": [
+        "private_owner_only",
+        "anyone_with_link",
+        "passcode_protected"
+      ],
+      "type": "string"
+    },
     "ArtifactRenderCapabilities": {
       "additionalProperties": false,
       "description": "The bridges a shell asks for when it renders an artifact. A bridge is granted only when the\nartifact declared the capability too (`ArtifactCapabilities`).",
@@ -3136,6 +3144,127 @@
       ],
       "type": "string"
     },
+    "HomeWidgetDataSource": {
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "const": "host_metrics",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "botId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "taskIds": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "routine_last_output",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "taskIds"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "scriptPath": {
+              "type": "string"
+            },
+            "type": {
+              "const": "local_check_script",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "scriptPath"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "HomeWidgetSpec": {
+      "properties": {
+        "builtIn": {
+          "type": "boolean"
+        },
+        "dataSource": {
+          "$ref": "#/$defs/HomeWidgetDataSource"
+        },
+        "deepLinkRoute": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "hostCollectIntervalSecs": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "staleAfterMs": {
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "template": {
+          "$ref": "#/$defs/HomeWidgetTemplate"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updatedAtMs": {
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "template",
+        "dataSource",
+        "deepLinkRoute",
+        "hostCollectIntervalSecs",
+        "updatedAtMs",
+        "staleAfterMs",
+        "builtIn",
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "HomeWidgetTemplate": {
+      "enum": [
+        "metric_grid",
+        "status_list",
+        "progress_card"
+      ],
+      "type": "string"
+    },
     "HostNotificationSettings": {
       "description": "Host-owned cross-surface notification policy persisted in `<dataDir>/settings.json`.",
       "properties": {
@@ -5934,6 +6063,10 @@
         "private",
         "public"
       ],
+      "type": "string"
+    },
+    "PublishedSnapshotId": {
+      "description": "A published snapshot (`pub_<32 hex>`, 128 random bits): the unguessable part of its link.",
       "type": "string"
     },
     "PullRequestAction": {
@@ -20040,6 +20173,361 @@
         "type",
         "reqId",
         "clientRequestId"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "artifactId": {
+          "$ref": "#/$defs/ArtifactId"
+        },
+        "clientRequestId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "reqId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "ttlMs": {
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": {
+          "const": "scan_artifact_for_publish",
+          "type": "string"
+        },
+        "version": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "visibility": {
+          "$ref": "#/$defs/ArtifactPublishVisibility"
+        }
+      },
+      "required": [
+        "type",
+        "reqId",
+        "clientRequestId",
+        "artifactId",
+        "version",
+        "visibility",
+        "ttlMs"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "approvalId": {
+          "type": "string"
+        },
+        "approveLocalPaths": {
+          "type": "boolean"
+        },
+        "challengeSha256": {
+          "type": "string"
+        },
+        "clientRequestId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "passcode": {
+          "maxLength": 128,
+          "minLength": 8,
+          "type": "string"
+        },
+        "publishRedactedCopy": {
+          "type": "boolean"
+        },
+        "reqId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "publish_artifact_snapshot",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "reqId",
+        "clientRequestId",
+        "approvalId",
+        "challengeSha256",
+        "approveLocalPaths",
+        "publishRedactedCopy"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "clientRequestId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "reqId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "snapshotId": {
+          "$ref": "#/$defs/PublishedSnapshotId"
+        },
+        "type": {
+          "const": "unpublish_artifact_snapshot",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "reqId",
+        "clientRequestId",
+        "snapshotId"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "artifactId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtifactId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "clientRequestId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "reqId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "list_published_apps",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "reqId",
+        "clientRequestId"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "clientRequestId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "passcode": {
+          "maxLength": 128,
+          "minLength": 8,
+          "type": "string"
+        },
+        "reqId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "snapshotId": {
+          "$ref": "#/$defs/PublishedSnapshotId"
+        },
+        "type": {
+          "const": "update_published_app_visibility",
+          "type": "string"
+        },
+        "visibility": {
+          "$ref": "#/$defs/ArtifactPublishVisibility"
+        }
+      },
+      "required": [
+        "type",
+        "reqId",
+        "clientRequestId",
+        "snapshotId",
+        "visibility"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "clientRequestId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "reqId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "snapshotId": {
+          "$ref": "#/$defs/PublishedSnapshotId"
+        },
+        "type": {
+          "const": "open_published_app",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "reqId",
+        "clientRequestId",
+        "snapshotId"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "clientRequestId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "reqId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "list_home_widgets",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "reqId",
+        "clientRequestId"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "clientRequestId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "reqId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "spec": {
+          "$ref": "#/$defs/HomeWidgetSpec"
+        },
+        "type": {
+          "const": "upsert_home_widget_spec",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "reqId",
+        "clientRequestId",
+        "spec"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "clientRequestId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "reqId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "specId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "delete_home_widget_spec",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "reqId",
+        "clientRequestId",
+        "specId"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "clientRequestId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "reqId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "specId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "run_home_widget_now",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "reqId",
+        "clientRequestId",
+        "specId"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "subId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "subscribe_home_widgets",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "subId"
       ],
       "type": "object"
     },

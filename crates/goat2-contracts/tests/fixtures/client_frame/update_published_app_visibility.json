@@ -1,0 +1,7 @@
+{
+  "type": "update_published_app_visibility",
+  "reqId": "r",
+  "clientRequestId": "c",
+  "snapshotId": "pub_123",
+  "visibility": "private_owner_only"
+}

@@ -450,6 +450,23 @@ fn decode(root: &str, value: Value) -> Result<Value, String> {
         "board_subscription" => roundtrip::<BoardSubscription>(value),
         "board_thread_board" => roundtrip::<BoardThreadBoard>(value),
         "board_thread_boards" => roundtrip::<BoardThreadBoards>(value),
+        "artifact_publish_visibility" => roundtrip::<ArtifactPublishVisibility>(value),
+        "published_snapshot_state" => roundtrip::<PublishedSnapshotState>(value),
+        "publish_finding_kind" => roundtrip::<PublishFindingKind>(value),
+        "publish_finding_field" => roundtrip::<PublishFindingField>(value),
+        "publish_finding" => roundtrip::<PublishFinding>(value),
+        "publish_quota_view" => roundtrip::<PublishQuotaView>(value),
+        "artifact_publish_review_challenge" => roundtrip::<ArtifactPublishReviewChallenge>(value),
+        "published_app_summary" => roundtrip::<PublishedAppSummary>(value),
+        "published_apps_result" => roundtrip::<PublishedAppsResult>(value),
+        "published_app_open_result" => roundtrip::<PublishedAppOpenResult>(value),
+        "home_widget_template" => roundtrip::<HomeWidgetTemplate>(value),
+        "home_widget_data_source" => roundtrip::<HomeWidgetDataSource>(value),
+        "home_widget_item_status" => roundtrip::<HomeWidgetItemStatus>(value),
+        "home_widget_item" => roundtrip::<HomeWidgetItem>(value),
+        "home_widget_spec" => roundtrip::<HomeWidgetSpec>(value),
+        "home_widget_snapshot" => roundtrip::<HomeWidgetSnapshot>(value),
+        "home_widgets_result" => roundtrip::<HomeWidgetsResult>(value),
         "bot_waits_snapshot" => roundtrip::<BotWaitsSnapshot>(value),
         "bot_wait_cancel_result" => roundtrip::<BotWaitCancelResult>(value),
         "team_routines_list_result" => roundtrip::<TeamRoutinesListResult>(value),
@@ -870,6 +887,23 @@ fn schema(root: &str) -> Value {
         "board_subscription" => s!(BoardSubscription),
         "board_thread_board" => s!(BoardThreadBoard),
         "board_thread_boards" => s!(BoardThreadBoards),
+        "artifact_publish_visibility" => s!(ArtifactPublishVisibility),
+        "published_snapshot_state" => s!(PublishedSnapshotState),
+        "publish_finding_kind" => s!(PublishFindingKind),
+        "publish_finding_field" => s!(PublishFindingField),
+        "publish_finding" => s!(PublishFinding),
+        "publish_quota_view" => s!(PublishQuotaView),
+        "artifact_publish_review_challenge" => s!(ArtifactPublishReviewChallenge),
+        "published_app_summary" => s!(PublishedAppSummary),
+        "published_apps_result" => s!(PublishedAppsResult),
+        "published_app_open_result" => s!(PublishedAppOpenResult),
+        "home_widget_template" => s!(HomeWidgetTemplate),
+        "home_widget_data_source" => s!(HomeWidgetDataSource),
+        "home_widget_item_status" => s!(HomeWidgetItemStatus),
+        "home_widget_item" => s!(HomeWidgetItem),
+        "home_widget_spec" => s!(HomeWidgetSpec),
+        "home_widget_snapshot" => s!(HomeWidgetSnapshot),
+        "home_widgets_result" => s!(HomeWidgetsResult),
         "bot_waits_snapshot" => s!(BotWaitsSnapshot),
         "bot_wait_cancel_result" => s!(BotWaitCancelResult),
         "team_routines_list_result" => s!(TeamRoutinesListResult),
@@ -2337,5 +2371,99 @@ fn persistence_is_explicit_and_stripped_only_for_new_threads() {
                 value: ProviderOptionSelectionValue::Text("default".into())
             }]
         );
+    }
+}
+
+#[test]
+fn b16_widget_snapshot_limits() {
+    use goat2_contracts::{HomeWidgetItem, HomeWidgetSnapshot, HomeWidgetTemplate};
+    let item = HomeWidgetItem {
+        label: "a".into(),
+        value: "b".into(),
+        status: None,
+        progress_permille: None,
+        sensitive: false,
+    };
+    let mut snapshot = HomeWidgetSnapshot {
+        spec_id: "host".into(),
+        title: "Host".into(),
+        template: HomeWidgetTemplate::MetricGrid,
+        items: vec![item.clone(); 6],
+        deep_link_route: "".into(),
+        collected_at_ms: 0,
+        stale_after_ms: 0,
+        error: None,
+    };
+    assert!(snapshot.validate().is_ok());
+    snapshot.items.push(item);
+    assert!(snapshot.validate().is_err());
+    snapshot.items.truncate(1);
+    snapshot.items[0].value = "x".repeat(8192);
+    assert!(snapshot.validate().is_err());
+}
+
+#[test]
+fn b16_widget_spec_and_progress_limits() {
+    use goat2_contracts::{
+        HomeWidgetDataSource, HomeWidgetItem, HomeWidgetSnapshot, HomeWidgetSpec,
+        HomeWidgetTemplate,
+    };
+    let mut spec = HomeWidgetSpec {
+        id: "host-overview".into(),
+        title: "Host".into(),
+        template: HomeWidgetTemplate::MetricGrid,
+        data_source: HomeWidgetDataSource::HostMetrics,
+        deep_link_route: "bots/a".into(),
+        host_collect_interval_secs: 900,
+        updated_at_ms: 0,
+        stale_after_ms: 0,
+        built_in: true,
+        enabled: true,
+    };
+    assert!(spec.validate().is_ok());
+    spec.id = "../bad".into();
+    assert!(spec.validate().is_err());
+    spec.id = "ok".into();
+    spec.deep_link_route = "bots/../bad".into();
+    assert!(spec.validate().is_err());
+    spec.deep_link_route.clear();
+    for interval in [899, 86401] {
+        spec.host_collect_interval_secs = interval;
+        assert!(spec.validate().is_err());
+    }
+    spec.host_collect_interval_secs = 86400;
+    assert!(spec.validate().is_ok());
+    let mut snapshot = HomeWidgetSnapshot {
+        spec_id: "host".into(),
+        title: "Host".into(),
+        template: HomeWidgetTemplate::MetricGrid,
+        items: vec![HomeWidgetItem {
+            label: "a".into(),
+            value: "b".into(),
+            status: None,
+            progress_permille: Some(1000),
+            sensitive: false,
+        }],
+        deep_link_route: String::new(),
+        collected_at_ms: 0,
+        stale_after_ms: 0,
+        error: None,
+    };
+    assert!(snapshot.validate().is_ok());
+    snapshot.items[0].progress_permille = Some(1001);
+    assert!(snapshot.validate().is_err());
+}
+
+#[test]
+fn b16_passcodes_are_bounded_and_debug_masked() {
+    let frame = serde_json::json!({"type":"publish_artifact_snapshot","reqId":"r","clientRequestId":"c","approvalId":"a","challengeSha256":"h","approveLocalPaths":false,"publishRedactedCopy":true,"passcode":"abcdefgh"});
+    let parsed: goat2_contracts::ClientFrame = serde_json::from_value(frame.clone()).unwrap();
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("abcdefgh"));
+    assert!(debug.contains("***"));
+    for code in ["short".to_string(), "x".repeat(129)] {
+        let mut bad = frame.clone();
+        bad["passcode"] = code.into();
+        assert!(serde_json::from_value::<goat2_contracts::ClientFrame>(bad).is_err());
     }
 }

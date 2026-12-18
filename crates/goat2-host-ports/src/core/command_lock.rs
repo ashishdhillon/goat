@@ -57,6 +57,18 @@ impl Drop for CommandGuard<'_> {
 /// Match variants without formatting or serializing their arguments.
 pub fn command_label(frame: &crate::api::Command) -> &'static str {
     match frame {
+        crate::api::Command::ScanArtifactForPublish { .. } => "ScanArtifactForPublish",
+        crate::api::Command::PublishArtifactSnapshot { .. } => "PublishArtifactSnapshot",
+        crate::api::Command::UnpublishArtifactSnapshot { .. } => "UnpublishArtifactSnapshot",
+        crate::api::Command::ListPublishedApps { .. } => "ListPublishedApps",
+        crate::api::Command::UpdatePublishedAppVisibility { .. } => "UpdatePublishedAppVisibility",
+        crate::api::Command::OpenPublishedApp { .. } => "OpenPublishedApp",
+        crate::api::Command::ListHomeWidgets { .. } => "ListHomeWidgets",
+        crate::api::Command::UpsertHomeWidgetSpec { .. } => "UpsertHomeWidgetSpec",
+        crate::api::Command::DeleteHomeWidgetSpec { .. } => "DeleteHomeWidgetSpec",
+        crate::api::Command::RunHomeWidgetNow { .. } => "RunHomeWidgetNow",
+        crate::api::Command::SubscribeHomeWidgets { .. } => "SubscribeHomeWidgets",
+
         crate::api::Command::GetMachineNewThreadOptions { .. } => "GetMachineNewThreadOptions",
         crate::api::Command::OpenMachine { .. } => "OpenMachine",
         crate::api::Command::RetryMachine { .. } => "RetryMachine",

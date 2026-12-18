@@ -5,6 +5,8 @@ macro_rules! host_frame_status {
     ($($variants:tt)*) => {
         host_frame_cards_threads! {
             $($variants)*
+            HomeWidgetSnapshotUpdated { sub_id: String, snapshot: crate::HomeWidgetSnapshot },
+            PublishedAppsChanged {},
             ProjectClones {
                 sub_id: String,
                 clones: Vec<crate::ProjectCloneSnapshot>,

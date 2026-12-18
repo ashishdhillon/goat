@@ -1,0 +1,14 @@
+{
+  "id": "host",
+  "title": "Host",
+  "template": "metric_grid",
+  "dataSource": {
+    "type": "host_metrics"
+  },
+  "deepLinkRoute": "",
+  "hostCollectIntervalSecs": 900,
+  "updatedAtMs": 1,
+  "staleAfterMs": 2,
+  "builtIn": true,
+  "enabled": true
+}

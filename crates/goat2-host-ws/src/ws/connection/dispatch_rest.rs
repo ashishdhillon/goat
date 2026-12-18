@@ -212,6 +212,8 @@ pub(super) async fn dispatch_rest(frame: ClientFrame, cx: FrameCx<'_>) {
             let host=app.host.clone(); let tx=tx.tagged(); let live=tx.live.clone(); let id=sub_id.clone();
             let policy=push_policy.clone(); let scope = super::super::feeds_status::StatusScope { push: app.options.push, local: phone.is_none(), thread_groups: app.options.orchestration.is_some() }; let handle=tokio::spawn(async move { host_status(host,rx,tx,id,scope,policy).await }); subs.insert(sub_id,Sub::new(handle,None,live));
         }
+        // wired in wp3 (B-16)
+        ClientFrame::SubscribeHomeWidgets { sub_id } => error(&tx, Some(sub_id), None, "widgets_unavailable", "widgets are unavailable"),
         ClientFrame::SubscribeArtifacts { sub_id, machine } => {
             subs.remove(&sub_id);
             if let Some(machine) = remote_thread::remote_machine(app.host.as_ref(), machine) {

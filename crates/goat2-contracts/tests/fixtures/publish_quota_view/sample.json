@@ -1,0 +1,7 @@
+{
+  "apps": 1,
+  "appsMax": 50,
+  "bytes": 100,
+  "bytesMax": 52428800,
+  "snapshotMax": 2097152
+}

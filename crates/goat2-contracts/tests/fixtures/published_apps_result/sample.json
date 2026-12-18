@@ -1,0 +1,25 @@
+{
+  "apps": [
+    {
+      "snapshotId": "pub_123",
+      "artifactId": "art_123",
+      "versionId": "artv_123",
+      "version": 1,
+      "title": "App",
+      "visibility": "anyone_with_link",
+      "state": "active",
+      "url": null,
+      "createdAtMs": 1,
+      "expiresAtMs": 2,
+      "publishedBytes": 100
+    }
+  ],
+  "quota": {
+    "apps": 1,
+    "appsMax": 50,
+    "bytes": 100,
+    "bytesMax": 52428800,
+    "snapshotMax": 2097152
+  },
+  "configured": true
+}

@@ -10,6 +10,12 @@ pub(crate) async fn ui_thread_control(
     mut frame: goat2_contracts::ClientFrame,
     from_phone: bool,
 ) -> crate::api::CommandReply {
+    if frame.is_publish_or_widget() {
+        let mut error =
+            crate::api::command_error(crate::api::Reason::NotAllowed, "person-only command");
+        error.reason = "person_only".into();
+        return Err(error);
+    }
     let surface_error = |result: SurfaceResult| match result {
         SurfaceResult::Error { error } => goat2_contracts::CommandError {
             code: error.code,

@@ -76,8 +76,18 @@ mod client_frame_queue_precompact;
 mod client_frame_board;
 mod client_frame_impl;
 
+macro_rules! client_frame_debug_field {
+    ($debug:ident, $field:ident) => {
+        if stringify!($field) == "passcode" {
+            $debug.field("passcode", &"***");
+        } else {
+            $debug.field(stringify!($field), $field);
+        }
+    };
+}
+
 macro_rules! client_frame_enum {
-    ($($variants:tt)*) => {
+    ($( $(#[$variant_attr:meta])* $variant:ident { $( $(#[$field_attr:meta])* $field:ident: $field_type:ty, )* }, )*) => {
         /// Frames a client sends: subscriptions, then commands. Every command carries `reqId` (matched by
         /// `command_result`) and `clientRequestId` (idempotency: the host applies one id once and replays
         /// its result, refusals included). One exception: a refusal that the host marks as a passing
@@ -91,14 +101,25 @@ macro_rules! client_frame_enum {
         /// envelopes small. JSON Schema counts code points rather than UTF-16 units; serde is
         /// authoritative.
         #[allow(clippy::large_enum_variant)] // discipline-allow: suppression-reason Keep the established UpdateSettings Rust API without breaking struct-variant callers.
-        #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
+        #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
         #[serde(
             tag = "type",
             rename_all = "snake_case",
             rename_all_fields = "camelCase"
         )]
         pub enum ClientFrame {
-            $($variants)*
+            $( $(#[$variant_attr])* $variant { $( $(#[$field_attr])* $field: $field_type, )* }, )*
+        }
+        impl std::fmt::Debug for ClientFrame {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                match self {
+                    $(Self::$variant { $($field),* } => {
+                        let mut debug = f.debug_struct(stringify!($variant));
+                        $(client_frame_debug_field!(debug, $field);)*
+                        debug.finish()
+                    },)*
+                }
+            }
         }
     };
 }

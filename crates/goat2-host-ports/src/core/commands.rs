@@ -277,6 +277,7 @@ pub fn execute_part(frame: &Command) -> u8 {
         | Command::SubscribeFleetUsage { .. }
         | Command::SubscribePhones { .. }
         | Command::SubscribeStorageCleanup { .. }
+        | Command::SubscribeHomeWidgets { .. }
         | Command::SubscribeArtifacts { .. }
         | Command::SubscribeProviders { .. }
         | Command::SubscribeInbox { .. }
@@ -416,7 +417,17 @@ pub fn execute_part(frame: &Command) -> u8 {
         | Command::MemoryRemoveFile { .. }
         | Command::MemorySemanticAction { .. }
         | Command::MemoryEffectivePrompt { .. } => 11,
-        Command::ListScheduledTasks { .. }
+        Command::ScanArtifactForPublish { .. }
+        | Command::PublishArtifactSnapshot { .. }
+        | Command::UnpublishArtifactSnapshot { .. }
+        | Command::ListPublishedApps { .. }
+        | Command::UpdatePublishedAppVisibility { .. }
+        | Command::OpenPublishedApp { .. }
+        | Command::ListHomeWidgets { .. }
+        | Command::UpsertHomeWidgetSpec { .. }
+        | Command::DeleteHomeWidgetSpec { .. }
+        | Command::RunHomeWidgetNow { .. }
+        | Command::ListScheduledTasks { .. }
         | Command::CreateScheduledTask { .. }
         | Command::UpdateScheduledTask { .. }
         | Command::DeleteScheduledTask { .. }

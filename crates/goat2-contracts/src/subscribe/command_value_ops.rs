@@ -7,6 +7,34 @@ macro_rules! command_value_ops {
     ($($fields:tt)*) => {
         command_value_struct! {
             $($fields)*
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            #[schemars(with = "crate::ArtifactPublishReviewChallenge")]
+            pub publish_review: Option<Box<crate::ArtifactPublishReviewChallenge>>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            #[schemars(with = "crate::PublishedAppSummary")]
+            pub published_app: Option<Box<crate::PublishedAppSummary>>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            #[schemars(with = "crate::PublishedAppsResult")]
+            pub published_apps: Option<Box<crate::PublishedAppsResult>>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            #[schemars(with = "crate::PublishedAppOpenResult")]
+            pub published_app_open: Option<Box<crate::PublishedAppOpenResult>>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            #[schemars(with = "crate::HomeWidgetsResult")]
+            pub home_widgets: Option<Box<crate::HomeWidgetsResult>>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            #[schemars(with = "crate::HomeWidgetSpec")]
+            pub home_widget_spec: Option<Box<crate::HomeWidgetSpec>>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            #[schemars(with = "crate::HomeWidgetSnapshot")]
+            pub home_widget_snapshot: Option<Box<crate::HomeWidgetSnapshot>>,
             /// Result of `memory_list_files`.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             #[ts(optional)]

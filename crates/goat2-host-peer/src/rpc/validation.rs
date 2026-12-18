@@ -415,3 +415,36 @@ pub(super) fn deserialize_ui_thread_control<'de, D: serde::Deserializer<'de>>(
     }
     serde_json::from_value(value).map_err(D::Error::custom)
 }
+
+#[cfg(test)]
+mod b16_tests {
+    use super::*;
+    #[derive(Deserialize)]
+    struct Request {
+        #[serde(deserialize_with = "deserialize_ui_thread_control")]
+        frame: goat2_contracts::ClientFrame,
+    }
+    #[test]
+    fn publish_and_widget_commands_are_refused() {
+        for kind in [
+            "scan_artifact_for_publish",
+            "publish_artifact_snapshot",
+            "unpublish_artifact_snapshot",
+            "list_published_apps",
+            "update_published_app_visibility",
+            "open_published_app",
+            "list_home_widgets",
+            "upsert_home_widget_spec",
+            "delete_home_widget_spec",
+            "run_home_widget_now",
+            "subscribe_home_widgets",
+        ] {
+            let input =
+                serde_json::json!({"frame":{"type":kind,"reqId":"r","clientRequestId":"c"}});
+            match serde_json::from_value::<Request>(input) {
+                Err(error) => assert!(error.to_string().contains("unsupported UI command")),
+                Ok(request) => panic!("unexpectedly accepted {:?}", request.frame),
+            }
+        }
+    }
+}

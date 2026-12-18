@@ -1,0 +1,10 @@
+{
+  "type": "publish_artifact_snapshot",
+  "reqId": "r",
+  "clientRequestId": "c",
+  "approvalId": "a",
+  "challengeSha256": "hash",
+  "approveLocalPaths": false,
+  "publishRedactedCopy": true,
+  "passcode": "12345678"
+}

@@ -3,10 +3,58 @@
 use super::*;
 
 impl ClientFrame {
+    /// Publish and widget operations are handled on the originating UI connection.
+    pub fn is_publish_or_widget(&self) -> bool {
+        matches!(
+            self,
+            Self::ScanArtifactForPublish { .. }
+                | Self::PublishArtifactSnapshot { .. }
+                | Self::UnpublishArtifactSnapshot { .. }
+                | Self::ListPublishedApps { .. }
+                | Self::UpdatePublishedAppVisibility { .. }
+                | Self::OpenPublishedApp { .. }
+                | Self::ListHomeWidgets { .. }
+                | Self::UpsertHomeWidgetSpec { .. }
+                | Self::DeleteHomeWidgetSpec { .. }
+                | Self::RunHomeWidgetNow { .. }
+                | Self::SubscribeHomeWidgets { .. }
+        )
+    }
+
     /// The command's `clientRequestId`, the idempotency key. `None` for subscription frames.
     pub fn client_request_id(&self) -> Option<&str> {
         match self {
-            Self::GetMachineNewThreadOptions {
+            Self::ScanArtifactForPublish {
+                client_request_id, ..
+            }
+            | Self::PublishArtifactSnapshot {
+                client_request_id, ..
+            }
+            | Self::UnpublishArtifactSnapshot {
+                client_request_id, ..
+            }
+            | Self::ListPublishedApps {
+                client_request_id, ..
+            }
+            | Self::UpdatePublishedAppVisibility {
+                client_request_id, ..
+            }
+            | Self::OpenPublishedApp {
+                client_request_id, ..
+            }
+            | Self::ListHomeWidgets {
+                client_request_id, ..
+            }
+            | Self::UpsertHomeWidgetSpec {
+                client_request_id, ..
+            }
+            | Self::DeleteHomeWidgetSpec {
+                client_request_id, ..
+            }
+            | Self::RunHomeWidgetNow {
+                client_request_id, ..
+            }
+            | Self::GetMachineNewThreadOptions {
                 client_request_id, ..
             }
             | Self::LocateThread {

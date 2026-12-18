@@ -65,6 +65,9 @@ pub(super) fn box_handle_merge_back_inner<'a>(
     conn_alive: Option<Arc<std::sync::atomic::AtomicBool>>,
     restrict_workspace: bool,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = CommandReply> + Send + 'a>> {
+    if let Some(error) = reject_person_only(&frame) {
+        return Box::pin(std::future::ready(Err(error)));
+    }
     if let Some(err) = reject_unrouted_remote_settings(host, &frame) {
         return Box::pin(std::future::ready(Err(err)));
     }
@@ -857,4 +860,33 @@ pub(super) fn box_remote_mcp_app_request<'a>(
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<CommandReply, Command>> + Send + 'a>>
 {
     Box::pin(remote_mcp_app_request(host, frame, from_run))
+}
+
+fn reject_person_only(frame: &Command) -> Option<CommandError> {
+    frame.is_publish_or_widget().then(|| {
+        let mut error = command_error(Reason::NotAllowed, "person-only command");
+        error.reason = "person_only".into();
+        error
+    })
+}
+
+#[cfg(test)]
+mod b16_tests {
+    use super::*;
+    #[test]
+    fn person_only_routing_rejects_publish_and_widget_commands() {
+        for kind in [
+            "list_published_apps",
+            "list_home_widgets",
+            "delete_home_widget_spec",
+            "run_home_widget_now",
+        ] {
+            let mut value = serde_json::json!({"type": kind, "reqId":"r", "clientRequestId":"c"});
+            if kind == "delete_home_widget_spec" || kind == "run_home_widget_now" {
+                value["specId"] = "s".into();
+            }
+            let frame: Command = serde_json::from_value(value).unwrap();
+            assert_eq!(reject_person_only(&frame).unwrap().reason, "person_only");
+        }
+    }
 }

@@ -1,0 +1,9 @@
+{
+  "type": "scan_artifact_for_publish",
+  "reqId": "r",
+  "clientRequestId": "c",
+  "artifactId": "art_123",
+  "version": 1,
+  "visibility": "anyone_with_link",
+  "ttlMs": 900000
+}

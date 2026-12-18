@@ -5,6 +5,139 @@ macro_rules! client_frame_remote_access {
     ($($variants:tt)*) => {
         client_frame_pull_request_writes! {
             $($variants)*
+            #[serde(deserialize_with = "closed_scan_artifact_for_publish")]
+            #[schemars(extend("additionalProperties" = false))]
+            ScanArtifactForPublish {
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                req_id: String,
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                client_request_id: String,
+                artifact_id: crate::ArtifactId,
+                version: u32,
+                visibility: crate::ArtifactPublishVisibility,
+                ttl_ms: u64,
+            },
+            #[serde(deserialize_with = "closed_publish_artifact_snapshot")]
+            #[schemars(extend("additionalProperties" = false))]
+            PublishArtifactSnapshot {
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                req_id: String,
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                client_request_id: String,
+                approval_id: String,
+                challenge_sha256: String,
+                approve_local_paths: bool,
+                publish_redacted_copy: bool,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                #[ts(optional)]
+                #[schemars(with = "String", length(min = 8, max = 128))]
+                passcode: Option<String>,
+            },
+            #[serde(deserialize_with = "closed_unpublish_artifact_snapshot")]
+            #[schemars(extend("additionalProperties" = false))]
+            UnpublishArtifactSnapshot {
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                req_id: String,
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                client_request_id: String,
+                snapshot_id: crate::PublishedSnapshotId,
+            },
+            #[serde(deserialize_with = "closed_list_published_apps")]
+            #[schemars(extend("additionalProperties" = false))]
+            ListPublishedApps {
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                req_id: String,
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                client_request_id: String,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                #[ts(optional)]
+                artifact_id: Option<crate::ArtifactId>,
+            },
+            #[serde(deserialize_with = "closed_update_published_app_visibility")]
+            #[schemars(extend("additionalProperties" = false))]
+            UpdatePublishedAppVisibility {
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                req_id: String,
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                client_request_id: String,
+                snapshot_id: crate::PublishedSnapshotId,
+                visibility: crate::ArtifactPublishVisibility,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                #[ts(optional)]
+                #[schemars(with = "String", length(min = 8, max = 128))]
+                passcode: Option<String>,
+            },
+            #[serde(deserialize_with = "closed_open_published_app")]
+            #[schemars(extend("additionalProperties" = false))]
+            OpenPublishedApp {
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                req_id: String,
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                client_request_id: String,
+                snapshot_id: crate::PublishedSnapshotId,
+            },
+            #[serde(deserialize_with = "closed_list_home_widgets")]
+            #[schemars(extend("additionalProperties" = false))]
+            ListHomeWidgets {
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                req_id: String,
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                client_request_id: String,
+            },
+            #[serde(deserialize_with = "closed_upsert_home_widget_spec")]
+            #[schemars(extend("additionalProperties" = false))]
+            UpsertHomeWidgetSpec {
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                req_id: String,
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                client_request_id: String,
+                spec: crate::HomeWidgetSpec,
+            },
+            #[serde(deserialize_with = "closed_delete_home_widget_spec")]
+            #[schemars(extend("additionalProperties" = false))]
+            DeleteHomeWidgetSpec {
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                req_id: String,
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                client_request_id: String,
+                spec_id: String,
+            },
+            #[serde(deserialize_with = "closed_run_home_widget_now")]
+            #[schemars(extend("additionalProperties" = false))]
+            RunHomeWidgetNow {
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                req_id: String,
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                client_request_id: String,
+                spec_id: String,
+            },
+            #[serde(deserialize_with = "closed_subscribe_home_widgets")]
+            #[schemars(extend("additionalProperties" = false))]
+            SubscribeHomeWidgets {
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                sub_id: String,
+            },
             /// List scheduled tasks on this host, optionally filtered by `projectId`.
             #[serde(deserialize_with = "closed_list_scheduled_tasks")]
             #[schemars(extend("additionalProperties" = false))]

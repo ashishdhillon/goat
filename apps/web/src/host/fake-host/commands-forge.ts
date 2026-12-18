@@ -620,6 +620,17 @@ export abstract class FakeHostForgeCommands extends FakeHostThreadCommands {
       case "pull_request_diff_file_contents":
       case "pull_request_linked_threads":
         return this.fail("not_available", "Forge and Git actions are not available in this demo.");
+      case "scan_artifact_for_publish":
+      case "publish_artifact_snapshot":
+      case "unpublish_artifact_snapshot":
+      case "list_published_apps":
+      case "update_published_app_visibility":
+      case "open_published_app":
+      case "list_home_widgets":
+      case "upsert_home_widget_spec":
+      case "delete_home_widget_spec":
+      case "run_home_widget_now":
+        return this.fail("not_available", "Publishing and widgets need a real host.");
       case "board_action":
         throw new Error("Board actions must be handled by the connection dispatcher");
       case "orchestration_change":

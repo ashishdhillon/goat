@@ -1,0 +1,18 @@
+{
+  "specId": "host",
+  "title": "Host",
+  "template": "metric_grid",
+  "items": [
+    {
+      "label": "CPU",
+      "value": "1",
+      "status": "ok",
+      "progressPermille": 1000,
+      "sensitive": false
+    }
+  ],
+  "deepLinkRoute": "",
+  "collectedAtMs": 1,
+  "staleAfterMs": 2,
+  "error": null
+}

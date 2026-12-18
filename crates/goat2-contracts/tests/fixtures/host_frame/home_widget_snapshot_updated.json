@@ -1,0 +1,14 @@
+{
+  "type": "home_widget_snapshot_updated",
+  "subId": "s",
+  "snapshot": {
+    "specId": "host",
+    "title": "Host",
+    "template": "metric_grid",
+    "items": [],
+    "deepLinkRoute": "",
+    "collectedAtMs": 1,
+    "staleAfterMs": 2,
+    "error": null
+  }
+}
