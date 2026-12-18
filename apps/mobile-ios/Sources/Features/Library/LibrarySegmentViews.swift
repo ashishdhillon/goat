@@ -57,7 +57,16 @@ struct LibrarySegmentContent: View {
         let all = model.machineProjects(machine)
         let rows = model.filteredProjects(machine)
         let query = model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !rows.isEmpty {
+        if model.isSwitchingProjects(to: machine) {
+            // RN `TransitionRows`: placeholder rows while the machine's projects arrive.
+            VStack(spacing: 0) {
+                ForEach(0..<3, id: \.self) { _ in
+                    LibraryListRow(symbol: "folder.fill", title: "Project name", lines: ["~/Developer/project · 0 threads"])
+                }
+            }
+            .redacted(reason: .placeholder)
+            .accessibilityHidden(true)
+        } else if !rows.isEmpty {
             VStack(spacing: 0) {
                 ForEach(rows) { project in
                     Button { onOpenProject(project) } label: {

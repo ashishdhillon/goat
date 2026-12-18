@@ -35,11 +35,25 @@ public enum ArtifactsClientError: Error, Sendable, Equatable, LocalizedError {
 
     public var errorDescription: String? { hostMessage }
 
+    /// RN reads host codes anywhere in a failure (`queryFailureMatches`, `isPinLimitError`, the restore
+    /// conflict check). A core error that is not already classified is matched by those codes.
     static func classify(_ error: any Error) -> ArtifactsClientError {
         if let known = error as? ArtifactsClientError { return known }
         let message = (error as? any LocalizedError)?.errorDescription ?? error.localizedDescription
+        let text = message.lowercased()
+        func has(_ codes: [String]) -> Bool { codes.contains { text.contains($0) } }
+        if has(deniedCodes) { return .denied(message: message) }
+        if has(["not_found", "artifact_not_found", "not-found", "version_not_found"]) { return .notFound(message: message) }
+        if has(["pinned_version_limit_exceeded"]) { return .pinLimit(message: message) }
+        if has(["version_conflict"]) { return .versionConflict(message: message) }
         return .host(message: message)
     }
+
+    /// RN `queryDenied` codes (`persistence/queryDenied.ts`).
+    static let deniedCodes = [
+        "environmentauthorizationerror", "access_denied", "forbidden", "unauthorized", "unauthenticated",
+        "authentication_required", "cli_unauthenticated", "cli-unauthenticated", "permission_denied", "not_authorized",
+    ]
 }
 
 /// The artifact calls the Library needs, scoped to one machine. RN call sites: `goat2.artifactList`

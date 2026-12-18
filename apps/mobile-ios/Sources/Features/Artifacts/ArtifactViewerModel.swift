@@ -68,6 +68,7 @@ public final class ArtifactViewerModel {
     private let client: any GoatArtifactsClientProtocol
     private var openGeneration: UInt64 = 0
     private var readGeneration: UInt64 = 0
+    private var startGeneration: UInt64 = 0
     private var selectedVersion: Int?
 
     public init(route: ArtifactViewerRoute, client: any GoatArtifactsClientProtocol) {
@@ -105,6 +106,8 @@ public final class ArtifactViewerModel {
 
     /// RN `Viewer` effect (`ArtifactViewerScreen.tsx:79-97`), then `openArtifact`.
     public func start(connected: Bool, connecting: Bool) async {
+        startGeneration &+= 1
+        let generation = startGeneration
         self.connected = connected
         self.connecting = connecting
         closedMessage = nil
@@ -120,11 +123,13 @@ public final class ArtifactViewerModel {
         gateStatus = .loading
         do {
             let detail = try await client.getArtifact(machineID: route.machineID, artifactID: route.artifactID)
+            guard generation == startGeneration else { return }
             artifact = detail.artifact
             await open(detail.artifact)
         } catch is CancellationError {
             return
         } catch {
+            guard generation == startGeneration else { return }
             gateStatus = .failed
         }
     }

@@ -185,6 +185,26 @@ final class HostMemoryBrowserModelTests: XCTestCase {
         XCTAssertEqual(model.reader, .idle, "A file no longer listed is not read again")
     }
 
+    func testADisconnectDuringAReconnectKeepsTheReaderPlace() async {
+        let client = ScriptedMemoryClient()
+        await client.setDocument("me/profile.md", "# Me")
+        let model = HostMemoryBrowserModel(client: client, machineID: "a", machineLabel: "a")
+        let connect = Task { await model.connectionChanged(connected: true, supported: true) }
+        await client.waitForListings(1)
+        await client.answerListing(0, with: HostMemorySnapshot(status: nil, files: files, available: true))
+        await connect.value
+        await model.openFile(path: "me/profile.md", title: nil)
+        await model.connectionChanged(connected: false, supported: true)
+
+        // Reconnect starts listing, then the link drops again before the listing answers (RN cleanup sets active = false).
+        let reconnect = Task { await model.connectionChanged(connected: true, supported: true) }
+        await client.waitForListings(2)
+        await model.connectionChanged(connected: false, supported: true)
+        await client.answerListing(1, with: HostMemorySnapshot(status: nil, files: files, available: true))
+        await reconnect.value
+        XCTAssertEqual(model.reader, .loading(path: "me/profile.md", title: nil), "The superseded reconnect must not close the reader")
+    }
+
     func testFolderBackHeaderHidesWhileSearching() {
         let model = HostMemoryBrowserModel(client: UnattachedLibraryClient(), machineID: "a", machineLabel: "a")
         model.activeFolder = "work"

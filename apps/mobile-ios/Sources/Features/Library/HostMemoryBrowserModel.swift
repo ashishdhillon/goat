@@ -28,6 +28,9 @@ public final class HostMemoryBrowserModel {
     private let client: any GoatLibraryClientProtocol
     private var requestGeneration: UInt64 = 0
     private var readGeneration: UInt64 = 0
+    /// Bumped by every connection change, like RN's effect cleanup (`active = false`): an older
+    /// reconnect that finishes late never touches the reader.
+    private var connectionGeneration: UInt64 = 0
     private var connected = false
     private var supported = true
 
@@ -69,6 +72,8 @@ public final class HostMemoryBrowserModel {
     /// RN connection effect (`HostMemoryBrowser.tsx:207-231`): offline or unsupported keeps the reader's
     /// place without reading; online lists again and reopens the same file only if it is still listed.
     public func connectionChanged(connected: Bool, supported: Bool) async {
+        connectionGeneration &+= 1
+        let generation = connectionGeneration
         self.connected = connected
         self.supported = supported
         let resume = readerPath
@@ -80,7 +85,7 @@ public final class HostMemoryBrowserModel {
             return
         }
         let files = await load()
-        guard let resume, resume == readerPath else { return }
+        guard generation == connectionGeneration, !Task.isCancelled, let resume, resume == readerPath else { return }
         if files?.contains(where: { $0.path == resume }) == true {
             await openFile(path: resume, title: nil)
         } else {

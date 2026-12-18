@@ -77,6 +77,15 @@ final class ArtifactsModelTests: XCTestCase {
         XCTAssertEqual(ArtifactsModel.selectVersion(versions(pinned: 0, total: 3), wanted: 9)?.version, 3)
     }
 
+    func testCoreErrorsAreClassifiedByRNCodes() {
+        XCTAssertEqual(ArtifactsClientError.classify(GoatCoreError.rpcFailure(message: "artifact_not_found: gone")), .notFound(message: "artifact_not_found: gone"))
+        XCTAssertEqual(ArtifactsClientError.classify(GoatCoreError.rpcFailure(message: "pinned_version_limit_exceeded")), .pinLimit(message: "pinned_version_limit_exceeded"))
+        XCTAssertEqual(ArtifactsClientError.classify(GoatCoreError.rpcFailure(message: "version_conflict at 3")), .versionConflict(message: "version_conflict at 3"))
+        XCTAssertEqual(ArtifactsClientError.classify(GoatCoreError.rpcFailure(message: "permission_denied")), .denied(message: "permission_denied"))
+        XCTAssertEqual(ArtifactsClientError.classify(GoatCoreError.rpcFailure(message: "disk full")), .host(message: "disk full"))
+        XCTAssertNil(ArtifactsClientError.unavailable.hostMessage)
+    }
+
     func testKindHelpersMatchRN() {
         XCTAssertEqual(ArtifactsModel.kindFilters.map(\.label), ["All", "HTML", "Markdown", "SVG", "Mermaid", "Chart", "Code"])
         XCTAssertEqual(ArtifactsModel.viewerMode(for: "svg"), .sandboxedHTML)

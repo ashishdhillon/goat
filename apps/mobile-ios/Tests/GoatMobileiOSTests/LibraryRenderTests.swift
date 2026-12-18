@@ -27,7 +27,7 @@ final class LibraryRenderTests: XCTestCase {
         for (themeName, palette, scheme) in [("light", GoatColorPalette.light, ColorScheme.light), ("dark", GoatColorPalette.dark, ColorScheme.dark)] {
             for shot in try await shots() {
                 let file = directory.appendingPathComponent("s5-\(shot.name)-\(themeName).png")
-                try render(
+                try await render(
                     shot.view.environment(\.goatPalette, palette).environment(\.colorScheme, scheme).background(palette.screen.color),
                     size: CGSize(width: 390, height: shot.height),
                     scheme: scheme,
@@ -135,7 +135,7 @@ final class LibraryRenderTests: XCTestCase {
     }
 
     #if canImport(UIKit)
-    private func render<V: View>(_ view: V, size: CGSize, scheme: ColorScheme, to url: URL) throws {
+    private func render<V: View>(_ view: V, size: CGSize, scheme: ColorScheme, to url: URL) async throws {
         let controller = UIHostingController(rootView: view)
         controller.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
         let window = UIWindow(frame: CGRect(origin: .zero, size: size))
@@ -144,9 +144,12 @@ final class LibraryRenderTests: XCTestCase {
         window.makeKeyAndVisible()
         controller.view.frame = window.bounds
         controller.view.layoutIfNeeded()
-        // Let the views' load tasks answer from the preview client and lay out before drawing.
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.2))
-        controller.view.layoutIfNeeded()
+        // Suspend (not block) the main actor so the views' load tasks can answer from the preview client.
+        for _ in 0..<12 {
+            try await Task.sleep(for: .milliseconds(100))
+            controller.view.setNeedsLayout()
+            controller.view.layoutIfNeeded()
+        }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
         format.opaque = true

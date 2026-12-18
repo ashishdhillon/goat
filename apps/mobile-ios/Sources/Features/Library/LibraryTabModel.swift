@@ -151,6 +151,13 @@ public final class LibraryTabModel {
         return projects
     }
 
+    /// True while a machine's projects have not answered yet; RN shows transition rows then
+    /// (`LibraryTabScreen.tsx:186-188,486`) instead of an empty state.
+    public func isSwitchingProjects(to machine: MachineSummary?) -> Bool {
+        guard let machine else { return false }
+        return projectsMachineID != machine.id
+    }
+
     /// Projects whose title or workspace root holds the query (`LibraryTabScreen.tsx:222-230`).
     public func filteredProjects(_ machine: MachineSummary?) -> [LibraryProject] {
         let all = machineProjects(machine)
