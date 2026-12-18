@@ -228,6 +228,27 @@ pub fn convert_notification_policy(
     }
 }
 
+/// [convert_schedule_trigger] for `schedule.update` against the task's stored schedule: an omitted
+/// `mcp_event` filter keeps the stored one (`null` clears it, a value replaces it).
+pub fn update_trigger(
+    trigger: &crate::mcp::schedule::ScheduleTriggerInput,
+    existing: &crate::scheduled_tasks::StoredSchedule,
+) -> (
+    crate::scheduled_tasks::StoredSchedule,
+    Option<String>,
+    Option<String>,
+) {
+    use crate::scheduled_tasks::StoredSchedule;
+    let (mut schedule, secret, secret_ref) = convert_schedule_trigger(trigger);
+    if trigger.filter.is_none()
+        && let StoredSchedule::McpEvent { filter: old, .. } = existing
+        && let StoredSchedule::McpEvent { filter: new, .. } = &mut schedule
+    {
+        *new = old.clone();
+    }
+    (schedule, secret, secret_ref)
+}
+
 pub fn convert_schedule_trigger(
     trigger: &crate::mcp::schedule::ScheduleTriggerInput,
 ) -> (

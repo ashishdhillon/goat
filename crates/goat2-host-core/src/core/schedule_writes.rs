@@ -9,7 +9,7 @@ use crate::core::Host;
 use crate::core::peer_exec::err;
 use goat2_host_ports::core::mcp_ops::{
     convert_notification_policy, convert_schedule_trigger, normalize_runtime_mode,
-    runtime_mode_rank, schedule_error_to_surface,
+    runtime_mode_rank, schedule_error_to_surface, update_trigger,
 };
 pub use goat2_host_ports::core::mcp_ops::{schedule_create_refusal, schedule_update_refusal};
 use goat2_host_ports::scheduled_tasks::derive_schedule_title;
@@ -377,18 +377,7 @@ impl Host {
         ) = match &args.schedule {
             None => (None, false, false, None, None),
             Some(trigger) => {
-                let (mut sched, secret, secret_ref) = convert_schedule_trigger(trigger);
-                // An omitted mcp_event filter keeps the stored one. Null clears it
-                // (convert already maps that to None); a value replaces it.
-                if trigger.kind == goat2_host_ports::mcp::schedule::ScheduleTriggerKind::McpEvent
-                    && trigger.filter.is_none()
-                    && let crate::scheduled_tasks::StoredSchedule::McpEvent { filter: old, .. } =
-                        &existing.schedule
-                    && let crate::scheduled_tasks::StoredSchedule::McpEvent { filter: new, .. } =
-                        &mut sched
-                {
-                    *new = old.clone();
-                }
+                let (sched, secret, secret_ref) = update_trigger(trigger, &existing.schedule);
                 let is_wh = matches!(
                     trigger.kind,
                     goat2_host_ports::mcp::schedule::ScheduleTriggerKind::Webhook

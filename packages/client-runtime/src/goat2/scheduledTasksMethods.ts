@@ -159,6 +159,10 @@ function mapRunStatus(raw: string): ScheduledTaskRun["status"] {
 }
 
 function mapSchedule(schedule: Goat2ScheduledTaskSchedule): V1ScheduledTaskSchedule {
+  if (schedule.type === "mcp_event") {
+    // The host leaves these out of the app task list; never show one as another kind.
+    throw new Error("This app cannot show MCP event routines yet.");
+  }
   if (schedule.type === "interval") {
     return {
       type: "interval",
@@ -231,6 +235,11 @@ function mapWebhookEndpoint(view: ScheduledTaskView): ScheduledTaskWebhookEndpoi
     ...(unavailableReason !== undefined ? { urlUnavailableReason: unavailableReason } : {}),
     hasSecret: view.webhookSignature !== null || view.webhookSignatureSecretRef !== null,
   };
+}
+
+/** Whether the app's routine screens can show this task's schedule kind. */
+export function isAppScheduleView(view: ScheduledTaskView): boolean {
+  return view.schedule.type !== "mcp_event";
 }
 
 export function adaptGoat2ScheduledTaskView(view: ScheduledTaskView): ScheduledTaskType {
@@ -311,7 +320,11 @@ export function listGoat2ScheduledTasks(
         );
       }
       return Effect.try({
-        try: () => decodeScheduledTaskList({ tasks: views.map(adaptGoat2ScheduledTaskView) }),
+        try: () =>
+          decodeScheduledTaskList({
+            // The host already leaves mcp_event routines out; skip one if it arrives anyway.
+            tasks: views.filter(isAppScheduleView).map(adaptGoat2ScheduledTaskView),
+          }),
         catch: (cause) =>
           new ScheduledTaskError({
             message: wireDetail(cause, "Could not decode scheduled tasks."),

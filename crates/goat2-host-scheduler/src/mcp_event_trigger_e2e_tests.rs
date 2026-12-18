@@ -444,3 +444,45 @@ async fn scheduler_port_start_background_consumes_the_global_bus() {
         .await;
     fixture.shutdown().await;
 }
+
+#[tokio::test]
+async fn event_stamped_during_the_last_run_but_read_late_does_not_fire_again() {
+    let fixture = Fixture::start(0).await;
+    let routine = fixture.routine(
+        "Late spool event",
+        "Fire once per change, not again for a line read late.",
+        true,
+        mcp_schedule("late", StoredMcpEventKind::Notification, None),
+    );
+    let sentinel = fixture.sentinel("sentinel-late");
+    let first = fixture
+        .bus
+        .publish(event("late", McpEventKind::Notification));
+    let task = fixture
+        .wait_for_succeeded_runs(&routine.scheduled_task_id, 1)
+        .await;
+    let finished = super::last_firing_finished_ms(&task).expect("settled run has completedAt");
+    assert!(finished >= first.at_ms);
+
+    // A line the spool tail reads only now, stamped while the first run was still going.
+    let mut late = event("late", McpEventKind::Notification);
+    late.payload = json!({"late": true});
+    late.at_ms = Some(finished - 1);
+    fixture.bus.publish(late);
+    fixture
+        .bus
+        .publish(event("sentinel-late", McpEventKind::ResourcesUpdated));
+    fixture
+        .wait_for_succeeded_runs(&sentinel.scheduled_task_id, 1)
+        .await;
+    assert_eq!(fixture.run_count(&routine.scheduled_task_id), 1);
+
+    // A fresh event after the run finished still fires.
+    let mut fresh = event("late", McpEventKind::Notification);
+    fresh.payload = json!({"fresh": true});
+    fixture.bus.publish(fresh);
+    fixture
+        .wait_for_succeeded_runs(&routine.scheduled_task_id, 2)
+        .await;
+    fixture.shutdown().await;
+}

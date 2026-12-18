@@ -164,6 +164,8 @@ fn filter_limits_and_predicate_rules_are_enforced() {
         pred(" state", Exists, None),
         pred("a..b", Exists, None),
         pred("state", Equals, None),
+        pred("state", Equals, Some(json!(null))),
+        pred("state", NotEquals, Some(json!(null))),
         pred("state", Equals, Some(json!({"a": 1}))),
         pred("state", StartsWith, Some(json!(""))),
         pred("state", StartsWith, Some(json!(1))),
@@ -207,7 +209,8 @@ fn mcp_event_schedules_have_no_timer() {
         ),
         None
     );
-    assert_eq!(store::catch_up_grace_ms(&schedule, 1_796_153_400_000), None);
+    // Only a manual run makes it due; the ticker may still dispatch that one after a restart.
+    assert!(store::catch_up_grace_ms(&schedule, 1_796_153_400_000).is_some());
     assert!(
         StoredSchedule::Webhook {
             signature: None,
@@ -242,4 +245,80 @@ fn created_mcp_event_task_is_never_due_and_gets_no_webhook_token() {
     assert_eq!(record.webhook_token, None);
     let store = service.store().lock().unwrap();
     assert_eq!(store.earliest_next_run_ms().unwrap(), None);
+}
+
+#[test]
+fn update_keeps_an_omitted_filter_clears_null_and_replaces_a_value() {
+    use crate::core::mcp_ops::update_trigger;
+    use crate::mcp::schedule::ScheduleTriggerInput;
+    let stored_filter = StoredMcpEventFilter {
+        method: Some("notifications/resources/updated".into()),
+        ..Default::default()
+    };
+    let existing = mcp("github", Some(stored_filter.clone()));
+    let input = |extra: serde_json::Value| -> ScheduleTriggerInput {
+        let mut v =
+            json!({"type": "mcp_event", "server": "github", "eventKind": "resources_updated"});
+        for (k, val) in extra.as_object().unwrap() {
+            v[k] = val.clone();
+        }
+        serde_json::from_value(v).unwrap()
+    };
+    let (kept, _, _) = update_trigger(&input(json!({})), &existing);
+    assert_eq!(kept, mcp("github", Some(stored_filter)));
+    let (cleared, _, _) = update_trigger(&input(json!({"filter": null})), &existing);
+    assert_eq!(cleared, mcp("github", None));
+    let (replaced, _, _) = update_trigger(
+        &input(json!({"filter": {"uriPrefix": "repo://"}})),
+        &existing,
+    );
+    assert_eq!(
+        replaced,
+        mcp(
+            "github",
+            Some(StoredMcpEventFilter {
+                uri_prefix: Some("repo://".into()),
+                ..Default::default()
+            })
+        )
+    );
+    // From another kind there is nothing to keep.
+    let (fresh, _, _) = update_trigger(
+        &input(json!({})),
+        &StoredSchedule::Interval { every_ms: 60_000 },
+    );
+    assert_eq!(fresh, mcp("github", None));
+}
+
+#[test]
+fn app_listing_leaves_mcp_event_routines_to_agents() {
+    let service = ScheduledTaskService::in_memory(None).unwrap();
+    let create = |title: &str, schedule: StoredSchedule| {
+        service
+            .create_task(CreateTaskRequest {
+                project_id: "proj".into(),
+                title: title.into(),
+                prompt: "Look".into(),
+                schedule,
+                ..Default::default()
+            })
+            .unwrap()
+            .scheduled_task_id
+    };
+    let event = create("event", mcp("github", None));
+    let interval = create("interval", StoredSchedule::Interval { every_ms: 60_000 });
+    let app: Vec<_> = service
+        .list_app_tasks(None)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.scheduled_task_id)
+        .collect();
+    assert_eq!(app, vec![interval.clone()]);
+    let all: Vec<_> = service
+        .list_tasks(None)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.scheduled_task_id)
+        .collect();
+    assert_eq!(all, vec![event, interval]);
 }

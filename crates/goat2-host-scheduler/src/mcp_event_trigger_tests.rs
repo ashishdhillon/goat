@@ -325,7 +325,7 @@ fn framed_prompt_marks_untrusted_data_and_defuses_sigils() {
         }),
     );
     ev.method = Some("notifications/message".to_owned());
-    let framed = frame_event_prompt("Triage the event.", &ev, "n1");
+    let framed = frame_event_prompt("Triage the event.", &ev, "n1").unwrap();
     assert!(framed.starts_with("Triage the event.\n\n<mcp-event-n1>\n"));
     assert!(framed.ends_with("\n</mcp-event-n1>"));
     assert_eq!(framed.matches("</mcp-event-n1>").count(), 1, "{framed}");
@@ -347,8 +347,98 @@ fn framed_prompt_marks_untrusted_data_and_defuses_sigils() {
 fn oversized_payload_is_replaced_by_its_size() {
     let big = "x".repeat(MAX_FRAMED_EVENT_BYTES * 2);
     let ev = event("s", McpEventKind::Notification, json!({ "blob": big }));
-    let framed = frame_event_prompt("p", &ev, "n");
+    let framed = frame_event_prompt("p", &ev, "n").unwrap();
     assert!(framed.len() < MAX_FRAMED_EVENT_BYTES);
     assert!(framed.contains("\"truncated\":true"));
     assert!(framed.contains("originalBytes"));
+}
+
+fn stored_routine(schedule: StoredSchedule) -> goat2_host_ports::scheduled_tasks::TaskRecord {
+    use goat2_host_ports::scheduled_tasks::{CreateTaskRequest, ScheduledTaskService};
+    let service = ScheduledTaskService::in_memory(None).unwrap();
+    let view = service
+        .create_task(CreateTaskRequest {
+            project_id: "proj".into(),
+            title: "On event".into(),
+            prompt: "Look".into(),
+            enabled: true,
+            schedule,
+            ..Default::default()
+        })
+        .unwrap();
+    service.get_task(&view.scheduled_task_id).unwrap().unwrap()
+}
+
+fn finished_run(completed_at_ms: i64) -> goat2_host_ports::scheduled_tasks::LastRunRecord {
+    use goat2_host_ports::scheduled_tasks::format_rfc3339_ms;
+    goat2_host_ports::scheduled_tasks::LastRunRecord {
+        firing_id: "fire_1".into(),
+        run_id: Some("run_1".into()),
+        thread_id: Some("thr_1".into()),
+        status: "completed".into(),
+        dispatch_status: "accepted".into(),
+        requested_at: format_rfc3339_ms(completed_at_ms - 30_000),
+        dispatched_at: Some(format_rfc3339_ms(completed_at_ms - 29_000)),
+        completed_at: Some(format_rfc3339_ms(completed_at_ms)),
+        error: None,
+        notification_suppressed: None,
+        nothing_to_do: None,
+    }
+}
+
+#[test]
+fn routine_gate_skips_runs_in_progress_and_events_older_than_the_last_firing() {
+    use goat2_host_ports::scheduled_tasks::LastRunStatus;
+    let finished = 1_796_153_400_000_i64;
+    let mut task = stored_routine(schedule("github", StoredMcpEventKind::Notification, None));
+    let mut ev = event("github", McpEventKind::Notification, json!({}));
+    ev.at_ms = finished - 5_000;
+    assert_eq!(current_task_gate(&task, &ev), Ok(()));
+
+    task.last_run_status = LastRunStatus::Running;
+    assert_eq!(
+        current_task_gate(&task, &ev),
+        Err(Some(SkipReason::RunInFlight))
+    );
+
+    task.last_run_status = LastRunStatus::Succeeded;
+    task.last_run = Some(finished_run(finished));
+    assert_eq!(last_firing_finished_ms(&task), Some(finished));
+    // Stamped while the last run was going (a spool line read late): never fires it again.
+    assert_eq!(
+        current_task_gate(&task, &ev),
+        Err(Some(SkipReason::PredatesLastFiring))
+    );
+    ev.at_ms = finished;
+    assert_eq!(current_task_gate(&task, &ev), Ok(()));
+    ev.at_ms = finished + 1;
+    assert_eq!(current_task_gate(&task, &ev), Ok(()));
+
+    task.enabled = false;
+    assert_eq!(current_task_gate(&task, &ev), Err(None));
+    task.enabled = true;
+    task.schedule = schedule("gitlab", StoredMcpEventKind::Notification, None);
+    assert_eq!(current_task_gate(&task, &ev), Err(None));
+}
+
+#[test]
+fn team_routine_prompts_are_never_framed() {
+    let ev = event("github", McpEventKind::Notification, json!({"x": 1}));
+    for prompt in [
+        "team-routine:nightly-triage",
+        "  team-routine:nightly-triage  ",
+        "goat-team-routine/v1\nid = \"t\"\n",
+    ] {
+        assert!(is_team_routine_prompt(prompt), "{prompt:?}");
+        assert_eq!(prompt_for_event(prompt, &ev, "n").unwrap(), prompt);
+    }
+    let framed = prompt_for_event("Summarize the team-routine: notes", &ev, "n").unwrap();
+    assert!(framed.contains("<mcp-event-n>"));
+    assert!(!is_team_routine_prompt("Summarize the team-routine: notes"));
+}
+
+#[test]
+fn neutralizer_pattern_compiles() {
+    assert!(regex::Regex::new(NEUTRALIZE_PATTERN).is_ok());
+    assert_eq!(neutralize("a@b").unwrap(), "a@\u{2060}b");
 }

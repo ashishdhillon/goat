@@ -7,6 +7,7 @@ import * as Stream from "effect/Stream";
 import { Goat2PenConnectionTarget, type PreparedConnection } from "../connection/model.ts";
 import {
   adaptGoat2ScheduledTaskView,
+  isAppScheduleView,
   listGoat2ScheduledTasks,
   runGoat2ScheduledTaskNow,
   setGoat2ScheduledTaskEnabled,
@@ -145,6 +146,32 @@ describe("GOAT 2 scheduled task methods", () => {
     expect(webhook.schedule.type).toBe("webhook");
     expect(webhook.webhook?.url).toBe("https://relay.example.test/hooks/task-hook");
     expect(webhook.webhook?.hasSecret).toBe(true);
+  });
+
+  it("skips mcp_event routines in lists and never adapts one as another kind", async () => {
+    const mcpEvent: ScheduledTaskView = {
+      ...INTERVAL_VIEW,
+      scheduledTaskId: "task-mcp",
+      schedule: { type: "mcp_event", server: "github", eventKind: "resources_updated" },
+    };
+    expect(isAppScheduleView(mcpEvent)).toBe(false);
+    expect(isAppScheduleView(SAMPLE_VIEW)).toBe(true);
+    expect(() => adaptGoat2ScheduledTaskView(mcpEvent)).toThrow();
+    const host = makeHostDouble({
+      command: (frame) =>
+        frame.type === "list_scheduled_tasks"
+          ? { type: "command_result", ok: true, value: { scheduledTasks: [SAMPLE_VIEW, mcpEvent] } }
+          : { type: "command_result", ok: true },
+    });
+    const listed = await run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const wire = yield* makeGoat2Wire(host.socket);
+          return yield* listGoat2ScheduledTasks(wire, {});
+        }),
+      ),
+    );
+    expect(listed.tasks.map((task) => task.id)).toEqual(["task-morning"]);
   });
 
   it("lists routines, sends enabled-only updates, and runs now while publishing live stream updates", async () => {

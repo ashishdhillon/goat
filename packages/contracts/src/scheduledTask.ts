@@ -239,21 +239,15 @@ function isMcpEventPayloadPath(path: string): boolean {
 
 const McpEventPayloadPath = Schema.String.check(Schema.makeFilter(isMcpEventPayloadPath));
 
-const McpEventJsonScalar = Schema.Union([
-  Schema.String,
-  Schema.Number,
-  Schema.Boolean,
-  Schema.Null,
-]);
-
-const McpEventInValue = Schema.Union([Schema.String, Schema.Number, Schema.Boolean]);
+/** No `null`: the host refuses it (a stored null reads back as no value); use `exists`. */
+const McpEventScalar = Schema.Union([Schema.String, Schema.Number, Schema.Boolean]);
 
 /** Payload predicates. Paths are dot paths from the event payload root, not webhook paths. */
 export const ScheduledTaskMcpEventPayloadFilter = Schema.Union([
   Schema.Struct({
     path: McpEventPayloadPath,
     op: Schema.Literals(["equals", "notEquals"]),
-    value: McpEventJsonScalar,
+    value: McpEventScalar,
   }),
   Schema.Struct({
     path: McpEventPayloadPath,
@@ -263,7 +257,7 @@ export const ScheduledTaskMcpEventPayloadFilter = Schema.Union([
   Schema.Struct({
     path: McpEventPayloadPath,
     op: Schema.Literal("in"),
-    value: Schema.Array(McpEventInValue).check(
+    value: Schema.Array(McpEventScalar).check(
       Schema.isMinLength(1),
       Schema.isMaxLength(MCP_EVENT_FILTER_IN_MAX),
     ),
@@ -295,7 +289,11 @@ export const ScheduledTaskMcpEventFilter = Schema.Struct({
 });
 export type ScheduledTaskMcpEventFilter = typeof ScheduledTaskMcpEventFilter.Type;
 
-const ScheduledTaskMcpEventSchedule = Schema.Struct({
+/**
+ * Not part of {@link ScheduledTaskSchedule} yet: the host leaves `mcp_event` routines out of the
+ * app task list until the routine screens can show them (agents use MCP `schedule.list`).
+ */
+export const ScheduledTaskMcpEventSchedule = Schema.Struct({
   type: Schema.Literal("mcp_event"),
   server: McpEventServerName,
   eventKind: ScheduledTaskMcpEventKind,
@@ -309,7 +307,6 @@ export const ScheduledTaskSchedule = Schema.Union([
   ScheduledTaskIntervalSchedule,
   ScheduledTaskFixedTimeSchedule,
   ScheduledTaskWebhookSchedule,
-  ScheduledTaskMcpEventSchedule,
 ]);
 export type ScheduledTaskSchedule = typeof ScheduledTaskSchedule.Type;
 

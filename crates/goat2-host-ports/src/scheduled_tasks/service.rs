@@ -286,6 +286,17 @@ impl ScheduledTaskService {
         Ok(rows.iter().map(TaskRecord::to_view).collect())
     }
 
+    /// The tasks app clients list over WebSocket (`list_scheduled_tasks`): every kind but
+    /// `mcp_event`. B-15 ships behind this switch: the web, mobile and desktop routine screens
+    /// cannot show that kind yet, and an older client fails to decode a whole list holding an
+    /// unknown schedule kind. Agents list every kind through MCP `schedule.list`
+    /// ([Self::list_tasks]). Drop the filter once the routine screens support the kind.
+    pub fn list_app_tasks(&self, project_id: Option<&str>) -> Result<Vec<TaskView>, ScheduleError> {
+        let mut tasks = self.list_tasks(project_id)?;
+        tasks.retain(|task| !task.schedule.is_mcp_event());
+        Ok(tasks)
+    }
+
     /// Fetch the full persisted `TaskRecord` by ID.
     pub fn get_task(&self, id: &str) -> Result<Option<TaskRecord>, ScheduleError> {
         let store = self.store.lock().unwrap_or_else(|p| p.into_inner());

@@ -51,7 +51,10 @@ pub fn catch_up_grace_ms(schedule: &StoredSchedule, due_at_ms: i64) -> Option<i6
             let gap = following_ms.saturating_sub(due_at_ms);
             Some((gap / 2).clamp(MIN_INTERVAL_MS as i64, MAX_FIXED_TIME_GRACE_MS))
         }
-        StoredSchedule::Webhook { .. } | StoredSchedule::McpEvent { .. } => None,
+        StoredSchedule::Webhook { .. } => None,
+        // Only a manual run (`schedule_immediate_run`) makes an MCP event routine due; let the
+        // ticker still dispatch it after a restart within the fixed-time window.
+        StoredSchedule::McpEvent { .. } => Some(MAX_FIXED_TIME_GRACE_MS),
     }
 }
 
@@ -391,6 +394,34 @@ impl ScheduleStore {
             .optional()
             .map_err(db_err)?;
         row.transpose()
+    }
+
+    /// Every task whose row decodes, oldest first. Unlike [Self::list_tasks], an unreadable row
+    /// is skipped (logged with its id) instead of failing the whole listing, so one corrupt row
+    /// cannot stop the event-triggered routines.
+    pub fn list_readable_tasks(&self) -> Result<Vec<TaskRecord>, ScheduleError> {
+        let sql = format!(
+            "SELECT {SELECT_TASK_COLUMNS} FROM scheduled_tasks
+             ORDER BY created_at_ms ASC, id ASC"
+        );
+        let mut stmt = self.conn.prepare(&sql).map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |r| {
+                let id: Option<String> = r.get(0).ok();
+                Ok((id, row_to_task_raw(r)))
+            })
+            .map_err(db_err)?;
+        let mut out = Vec::new();
+        for row in rows {
+            match row {
+                Ok((_, Ok(task))) => out.push(task),
+                Ok((id, Err(err))) => {
+                    tracing::warn!(task_id = id.as_deref().unwrap_or("?"), %err, "skipping unreadable scheduled task row");
+                }
+                Err(err) => tracing::warn!(%err, "skipping unreadable scheduled task row"),
+            }
+        }
+        Ok(out)
     }
 
     pub fn list_tasks(&self, project_id: Option<&str>) -> Result<Vec<TaskRecord>, ScheduleError> {
@@ -1512,5 +1543,57 @@ mod tests {
                 "{corrupt_id} should record quarantine error, got {err:?}"
             );
         }
+    }
+
+    #[test]
+    fn readable_listing_skips_a_corrupt_row_that_fails_the_full_listing() {
+        let mut store = ScheduleStore::open_in_memory().unwrap();
+        let t0 = 1_796_153_400_000_i64;
+        store
+            .insert_task(&sample_due_task("sched_corrupt", t0))
+            .unwrap();
+        store
+            .insert_task(&sample_due_task("sched_ok", t0 + 1))
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE scheduled_tasks SET schedule_json = '{not valid json' WHERE id = 'sched_corrupt'",
+                [],
+            )
+            .unwrap();
+        assert!(store.list_tasks(None).is_err());
+        let ids: Vec<_> = store
+            .list_readable_tasks()
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(ids, vec!["sched_ok".to_owned()]);
+    }
+
+    #[test]
+    fn a_manually_queued_mcp_event_run_is_claimed_once_and_leaves_no_timer() {
+        let mut store = ScheduleStore::open_in_memory().unwrap();
+        let t0 = 1_796_153_400_000_i64;
+        let mut task = sample_due_task("sched_mcp", t0);
+        task.schedule = StoredSchedule::McpEvent {
+            server: "github".into(),
+            event_kind: super::super::StoredMcpEventKind::Notification,
+            filter: None,
+        };
+        task.next_run_at_ms = None;
+        store.insert_task(&task).unwrap();
+        assert!(store.claim_due_tasks(t0).unwrap().is_empty());
+        // What `goat2 schedule run` does.
+        assert!(store.schedule_immediate_run("sched_mcp", t0).unwrap());
+        let claimed = store.claim_due_tasks(t0 + 1_000).unwrap();
+        assert_eq!(claimed.len(), 1);
+        assert_eq!(claimed[0].next_run_at_ms, None);
+        assert_eq!(
+            store.get_task("sched_mcp").unwrap().unwrap().next_run_at_ms,
+            None
+        );
+        assert!(store.claim_due_tasks(t0 + 2_000).unwrap().is_empty());
     }
 }
