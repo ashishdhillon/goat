@@ -467,13 +467,21 @@ mod tests {
                 true,
                 json!({"scheduledTaskId": "s", "schedule": {"type": "webhook"}}),
             ),
-            (
-                "schedule.create",
-                true,
-                json!({"projectId": "p1", "prompt": "x", "freshSession": true, "schedule": {"type": "interval", "everyMs": 3600000}}),
-            ),
         ] {
             assert!(ok(path, write, args.clone()).is_err(), "{path} {args}");
+        }
+        // B-14: a fresh session per run is served on every machine, so it may be asked of a peer.
+        for (path, args) in [
+            (
+                "schedule.create",
+                json!({"projectId": "p1", "prompt": "x", "freshSession": true, "schedule": {"type": "interval", "everyMs": 3600000}}),
+            ),
+            (
+                "schedule.update",
+                json!({"scheduledTaskId": "s", "freshSession": true}),
+            ),
+        ] {
+            assert!(ok(path, true, args.clone()).is_ok(), "{path} {args}");
         }
         // pull_request.list names its machine with `machine`; a forge search stays on this machine.
         assert!(
