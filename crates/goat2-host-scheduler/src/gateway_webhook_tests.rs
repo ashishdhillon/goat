@@ -568,4 +568,106 @@ mod tests {
             held: false,
         }
     }
+
+    /// B-01 red-first: a routine saved with no signature is reachable at its URL-token path
+    /// right away (no manual gateway registration), and a wrong token reveals nothing (404).
+    #[tokio::test]
+    async fn token_mode_routine_is_live_at_its_url_without_manual_registration() {
+        use crate::scheduled_tasks::{CreateTaskRequest, StoredNotificationPolicy, StoredSchedule};
+        use std::time::{Duration, Instant};
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) = crate::store::LaneAStore::open(dir.path()).unwrap();
+        let host = crate::core::Host::open(
+            crate::core::HostOptions::new(
+                dir.path().to_path_buf(),
+                1,
+                "test-token".into(),
+                dir.path().display().to_string(),
+            ),
+            Arc::new(store),
+            Arc::new(crate::engine::fake::FakeEngine::new(
+                crate::engine::fake::FakeScript::default(),
+            )),
+            crate::stall::StallRecorder::open(dir.path()).unwrap(),
+        )
+        .unwrap();
+        host.set_mcp_url("http://127.0.0.1:1/mcp".into());
+        host.start(&[]).await.unwrap();
+        let task = host
+            .scheduled_tasks()
+            .create_task(CreateTaskRequest {
+                project_id: "default".into(),
+                title: "Token hook".into(),
+                prompt: "Handle {{body.action}}".into(),
+                enabled: true,
+                schedule: StoredSchedule::Webhook {
+                    signature: None,
+                    max_delivery_age_minutes: None,
+                    dedupe: None,
+                    filters: None,
+                    allow_checks_without_pull_request: None,
+                },
+                notification_policy: StoredNotificationPolicy::AllRuns,
+                ..Default::default()
+            })
+            .unwrap();
+        let token = host
+            .scheduled_tasks()
+            .get_task(&task.scheduled_task_id)
+            .unwrap()
+            .unwrap()
+            .webhook_token
+            .expect("a webhook routine has a URL token");
+        let (router, gateway) = crate::gateway::production(&host, "test-token".into()).unwrap();
+        host.scheduled_tasks().start_webhook_consumer(&host, gateway);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .await
+            .unwrap();
+        });
+        let client = reqwest::Client::new();
+        let base = format!("http://{addr}");
+        let id = &task.scheduled_task_id;
+        let post = |url: String, body: &'static str| {
+            client
+                .post(url)
+                .header("content-type", "application/json")
+                .body(body)
+                .send()
+        };
+        assert_eq!(
+            post(format!("{base}/v1/hooks/{id}/not-the-token"), r#"{"action":"x"}"#)
+                .await
+                .unwrap()
+                .status(),
+            404,
+            "a wrong URL token answers like an unknown hook"
+        );
+        assert_eq!(
+            post(format!("{base}/v1/hooks/{id}/{token}"), r#"{"action":"opened"}"#)
+                .await
+                .unwrap()
+                .status(),
+            200,
+            "the routine's own URL is live without manual gateway registration"
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let rows = host
+                .scheduled_tasks()
+                .list_deliveries(id, None)
+                .unwrap();
+            if rows.iter().any(|r| r.firing_accepted == Some(true)) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "token-mode delivery not admitted"); // discipline-allow: test-wall-clock bounded poll on a real consumer loop, same as the signed-hook test above
+            tokio::time::sleep(Duration::from_millis(25)).await; // discipline-allow: test-fixed-sleep bounded poll interval, same as the signed-hook test above
+        }
+        server.abort();
+    }
 }
