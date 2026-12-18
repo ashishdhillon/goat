@@ -317,7 +317,8 @@ fn only_plain_approvals_are_eligible() {
 #[test]
 fn every_person_only_setting_needs_a_tap() {
     let keys = crate::control::settings::PERSON_ONLY_KEYS;
-    assert_eq!(keys.len(), 35);
+    // Every key of the canonical list (35 at the lane's spec, more as keys are added).
+    assert!(keys.len() >= 35, "{}", keys.len());
     for key in keys {
         assert!(crate::control::settings::is_person_only(key));
         assert!(

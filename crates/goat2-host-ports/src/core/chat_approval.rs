@@ -73,33 +73,19 @@ fn names_explicit_card_path(token: &str) -> bool {
         .any(|path| lower == *path || tool == *path || dotted == path.replace('_', "."))
 }
 
-/// Whether the person declined any request earlier in `request`'s run (read from the thread's
+/// Whether the person declined an approval earlier in `request`'s run (read from the thread's
 /// log). Once they said no in a run, every later card of that run needs a tap, whatever its title,
-/// so an agent cannot re-ask under new words and collect a typed "yes".
+/// so an agent cannot re-ask under new words and collect a typed "yes". The same scan the
+/// full-access operational gates use for their Decline carry-over
+/// ([crate::grants::run_declined_any_approval]).
 pub fn declined_earlier_in_run<'a>(
     events: impl IntoIterator<Item = &'a LogEvent>,
     request: &RequestOpened,
 ) -> bool {
-    let Some(run) = request.run_id.as_ref() else {
-        return false;
-    };
-    let mut in_run = std::collections::HashSet::new();
-    for event in events {
-        match event {
-            LogEvent::RequestOpened(opened) if opened.run_id.as_ref() == Some(run) => {
-                in_run.insert(opened.request_id.clone());
-            }
-            LogEvent::RequestResolved(resolved)
-                if resolved.outcome == RequestOutcome::Decline
-                    && resolved.request_id != request.request_id
-                    && in_run.contains(&resolved.request_id) =>
-            {
-                return true;
-            }
-            _ => {}
-        }
-    }
-    false
+    request
+        .run_id
+        .as_ref()
+        .is_some_and(|run| crate::grants::run_declined_any_approval(events, run))
 }
 
 /// Trim, strip trailing "." and "!", lowercase.
