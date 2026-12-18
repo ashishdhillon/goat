@@ -44,10 +44,12 @@ if (includeSharedNativeLibs) {
         "goat-pen-core",
         "goat-agent-notifications-core",
         "goat-widget-expiry-core",
+        "goat-android-updater-core",
     )
     expectedModules.forEach { moduleName ->
         val moduleDir = File(sharedLibsRoot, moduleName)
-        if (moduleDir.isDirectory) {
+        val buildGradle = File(moduleDir, "build.gradle.kts")
+        if (moduleDir.isDirectory && buildGradle.isFile) {
             include(":$moduleName")
             project(":$moduleName").projectDir = moduleDir
         }

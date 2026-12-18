@@ -1,6 +1,8 @@
 package si.goat.mobile.features.diagnostics
 
 import si.goat.mobile.core.ConnectionRouteKind
+import si.goat.mobile.core.FfiBoundaryMetricsSnapshot
+import si.goat.mobile.core.FfiMetricsProvider
 import si.goat.mobile.features.settings.M4CCutoverGateProvider
 import si.goat.mobile.features.settings.M4CCutoverGateStatus
 import si.goat.mobile.features.settings.M4CResult
@@ -55,6 +57,7 @@ class PreviewDiagnosticsService(
         lastClearedLabel = "2d ago",
     ),
     private val isOffline: Boolean = false,
+    private val ffiMetricsProvider: FfiMetricsProvider? = null,
 ) : DiagnosticsService {
     private val lock = Any()
     private var storage: DiagnosticsStorageBreakdown = initialStorage
@@ -117,6 +120,14 @@ class PreviewDiagnosticsService(
                 recentLogs = entries,
                 generatedAtLabel = "2026-12-19 03:24 UTC",
                 isOffline = isOffline,
+                ffiMetrics = ffiMetricsProvider?.currentFfiMetrics() ?: FfiBoundaryMetricsSnapshot(
+                    rustInternalEventsTotal = 1480L,
+                    ffiCallsTotal = 19L,
+                    ffiBytesOutTotal = 12_480L,
+                    wakeSignalsTotal = 14L,
+                    coalescedBatchesTotal = 11L,
+                    offscreenSuppressedEventsTotal = 620L,
+                ),
             )
         }
         return M4CResult.Success(snap)
@@ -178,6 +189,14 @@ class PreviewDiagnosticsService(
             appendLine("volatile_cache_bytes: ${snapshot.storage.totalVolatileBytes}")
             appendLine("durable_metadata_count: ${snapshot.storage.durableMetadataCount}")
             appendLine("paired_credentials_count: ${snapshot.storage.pairedMachineCredentialsCount}")
+            snapshot.ffiMetrics?.let { m ->
+                appendLine("ffi_rust_internal_events: ${m.rustInternalEventsTotal}")
+                appendLine("ffi_calls_total: ${m.ffiCallsTotal}")
+                appendLine("ffi_bytes_out_total: ${m.ffiBytesOutTotal}")
+                appendLine("ffi_wake_signals_total: ${m.wakeSignalsTotal}")
+                appendLine("ffi_coalesced_batches_total: ${m.coalescedBatchesTotal}")
+                appendLine("ffi_offscreen_suppressed_events: ${m.offscreenSuppressedEventsTotal}")
+            }
             append("recent_logs:")
             snapshot.recentLogs.forEach { entry ->
                 append("\n  [${entry.timestampLabel}] [${entry.subsystem}] [${entry.level.label}] ${entry.message}")

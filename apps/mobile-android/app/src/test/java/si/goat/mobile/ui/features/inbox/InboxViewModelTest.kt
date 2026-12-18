@@ -11,6 +11,8 @@ import org.junit.Test
 import si.goat.mobile.core.InboxBucket
 import si.goat.mobile.core.InlineDecisionState
 import si.goat.mobile.core.PreviewGoatCoreClient
+import si.goat.mobile.cutover.BiometricApprovalAuthorizer
+import si.goat.mobile.cutover.BiometricApprovalOutcome
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class InboxViewModelTest {
@@ -19,7 +21,14 @@ class InboxViewModelTest {
     fun priorityBucketsApproveAnswerSnoozeUnsnoozeAndMarkReadSyncBadgeAndThreadCards() =
         runTest(UnconfinedTestDispatcher()) {
             val client = PreviewGoatCoreClient()
-            val vm = InboxViewModel(coreClient = client, scope = backgroundScope)
+            val authorizingBio = object : BiometricApprovalAuthorizer {
+                override suspend fun authorize(reason: String) = BiometricApprovalOutcome.Authorized
+            }
+            val vm = InboxViewModel(
+                coreClient = client,
+                scope = backgroundScope,
+                biometricAuthorizer = authorizingBio,
+            )
 
             // Initial buckets ordered NEEDS_YOU -> RUNNING -> UNREAD_DONE -> SNOOZED
             assertEquals(

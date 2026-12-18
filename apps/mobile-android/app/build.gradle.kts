@@ -25,6 +25,14 @@ val hasReleaseSigning = releaseKeystorePath != null &&
     releaseKeyAlias != null &&
     releaseKeyPassword != null
 
+val includeSharedNativeLibs = providers
+    .gradleProperty("goatIncludeSharedNativeLibs")
+    .map(String::toBoolean)
+    .orElse(false)
+    .get()
+
+val generatedUniFfiKotlinDir = layout.projectDirectory.dir("src/generated/kotlin").asFile
+
 android {
     namespace = "si.goat.mobile"
     compileSdk = 35
@@ -39,6 +47,15 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
+        }
+        buildConfigField("boolean", "GOAT_HAS_SHARED_NATIVE_LIBS", includeSharedNativeLibs.toString())
+    }
+
+    sourceSets {
+        getByName("main") {
+            if (generatedUniFfiKotlinDir.isDirectory) {
+                java.srcDir(generatedUniFfiKotlinDir)
+            }
         }
     }
 
@@ -150,10 +167,28 @@ dependencies {
     implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.security.crypto)
+    implementation(libs.androidx.biometric)
     implementation(libs.kotlinx.coroutines.android)
 
     // Pinned 16 KB page-aligned JNA runtime required for UniFFI Rust bindings (M1-INT).
     implementation("net.java.dev.jna:jna:${libs.versions.jna.get()}@aar")
+
+    if (includeSharedNativeLibs) {
+        val sharedRuntimeModules = listOf(
+            ":goat-platform-core",
+            ":goat-pen-core",
+            ":goat-thread-feed-core",
+            ":goat-review-diff-core",
+            ":goat-terminal-core",
+            ":goat-agent-notifications-core",
+            ":goat-highlights-core",
+        )
+        sharedRuntimeModules.forEach { modulePath ->
+            if (rootProject.findProject(modulePath) != null) {
+                implementation(project(modulePath))
+            }
+        }
+    }
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

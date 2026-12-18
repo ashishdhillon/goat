@@ -12,6 +12,7 @@ import org.robolectric.annotation.Config
 import si.goat.mobile.GoatNativeApplication
 import si.goat.mobile.MainActivity
 import si.goat.mobile.core.CoreConnectionState
+import si.goat.mobile.core.CutoverGatedGoatCoreClient
 import si.goat.mobile.core.NotificationPrivacyMode
 import si.goat.mobile.core.UnboundGoatCoreClient
 
@@ -27,7 +28,8 @@ class WorkspaceActivityRobolectricTest {
         val app = ApplicationProvider.getApplicationContext<GoatNativeApplication>()
 
         assertNotNull(activity.window.decorView)
-        assertTrue(app.coreClient is UnboundGoatCoreClient)
+        assertTrue(app.coreClient is CutoverGatedGoatCoreClient)
+        assertTrue((app.coreClient as CutoverGatedGoatCoreClient).underlyingClient is UnboundGoatCoreClient)
         assertTrue(app.coreClient.workspace.value.connectionState is CoreConnectionState.Unbound)
         assertEquals(
             NotificationPrivacyMode.SAFE_GENERIC,

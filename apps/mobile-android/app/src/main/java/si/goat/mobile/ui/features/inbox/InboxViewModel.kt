@@ -11,10 +11,14 @@ import kotlinx.coroutines.launch
 import si.goat.mobile.core.CoreActionResult
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.core.InboxBucket
+import si.goat.mobile.cutover.BiometricApprovalAuthorizer
+import si.goat.mobile.cutover.BiometricApprovalOutcome
+import si.goat.mobile.cutover.FailClosedBiometricApprovalAuthorizer
 
 class InboxViewModel(
     private val coreClient: GoatCoreClient,
     private val scope: CoroutineScope,
+    private val biometricAuthorizer: BiometricApprovalAuthorizer = FailClosedBiometricApprovalAuthorizer(),
 ) {
     private data class LocalInboxState(
         val selectedBucketFilter: InboxBucket? = null,
@@ -64,6 +68,34 @@ class InboxViewModel(
 
     fun respondApproval(itemId: String, approve: Boolean) {
         scope.launch {
+            val initialItem = coreClient.workspace.value.inboxItems.firstOrNull { it.id == itemId }
+            if (initialItem != null && initialItem.resolvedLabel != null) {
+                local.update { it.copy(feedbackMessage = "Approval was already resolved (${initialItem.resolvedLabel}).") }
+                return@launch
+            }
+            if (approve) {
+                val reason = initialItem?.let { "Approve ${it.title}" } ?: "Approve request"
+                when (val outcome = biometricAuthorizer.authorize(reason)) {
+                    BiometricApprovalOutcome.Authorized -> Unit
+                    is BiometricApprovalOutcome.Denied -> {
+                        local.update { it.copy(feedbackMessage = outcome.reason) }
+                        return@launch
+                    }
+                }
+                // Re-validate against the live workspace snapshot after biometric prompt finishes
+                // so a concurrent denial or resolution on another device is never overwritten.
+                val latestItem = coreClient.workspace.value.inboxItems.firstOrNull { it.id == itemId }
+                if (latestItem == null || !latestItem.requiresAction || latestItem.resolvedLabel != null) {
+                    local.update {
+                        it.copy(
+                            feedbackMessage = latestItem?.resolvedLabel?.let { label ->
+                                "Approval state changed during verification ($label)."
+                            } ?: "Approval request is no longer pending.",
+                        )
+                    }
+                    return@launch
+                }
+            }
             handleResult(coreClient.respondToInboxItem(itemId, approve))
         }
     }

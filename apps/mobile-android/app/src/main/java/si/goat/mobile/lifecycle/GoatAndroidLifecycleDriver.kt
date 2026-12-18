@@ -186,12 +186,14 @@ class GoatAndroidLifecycleDriver(
     // DefaultLifecycleObserver (ProcessLifecycleOwner)
 
     override fun onStart(owner: LifecycleOwner) {
+        notifySharedNativeSuspension("willEnterForeground")
         dispatchLifecycle("willEnterForeground", { ProcessAppState.INACTIVE }) {
             it.willEnterForeground()
         }
     }
 
     override fun onResume(owner: LifecycleOwner) {
+        notifySharedNativeSuspension("didBecomeActive")
         dispatchLifecycle("didBecomeActive", { ProcessAppState.ACTIVE }) {
             it.didBecomeActive()
         }
@@ -200,6 +202,7 @@ class GoatAndroidLifecycleDriver(
     override fun onPause(owner: LifecycleOwner) {
         // Split-Screen / DeX triggers ON_PAUSE while the UI remains visible: transition to INACTIVE
         // without triggering SQLite WAL close (which belongs strictly to ON_STOP).
+        notifySharedNativeSuspension("willResignActive")
         dispatchLifecycle(
             what = "willResignActive",
             nextState = { current ->
@@ -210,8 +213,23 @@ class GoatAndroidLifecycleDriver(
 
     override fun onStop(owner: LifecycleOwner) {
         // Genuine process backgrounding: flush SQLite WAL and close handles cleanly.
+        notifySharedNativeSuspension("didEnterBackground")
         dispatchLifecycle("didEnterBackground", { ProcessAppState.BACKGROUND }) {
             it.didEnterBackground()
+        }
+    }
+
+    /**
+     * Bridges process lifecycle events into M2-A `si.goat.mobile.platform.NativeSuspension.shared`
+     * whenever `-PgoatIncludeSharedNativeLibs=true` links `:goat-platform-core`, matching
+     * `ProcessLifecycleSuspensionDriver` without breaking standalone JVM unit-test builds.
+     */
+    private fun notifySharedNativeSuspension(methodName: String) {
+        runCatching {
+            val clazz = Class.forName("si.goat.mobile.platform.NativeSuspension")
+            val companion = clazz.getField("Companion").get(null)
+            val shared = companion.javaClass.getMethod("getShared").invoke(companion)
+            clazz.getMethod(methodName).invoke(shared)
         }
     }
 

@@ -1,6 +1,7 @@
 package si.goat.mobile.ui.features.library
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -8,6 +9,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicLong
 import si.goat.mobile.CutoverMigrationState
 import si.goat.mobile.core.AppThemeMode
 import si.goat.mobile.core.CoreActionResult
@@ -29,6 +33,11 @@ class LibraryViewModel(
     )
 
     private val local = MutableStateFlow(LocalLibraryState())
+    private val preferenceWriteMutex = Mutex()
+    private val themeGeneration = AtomicLong(0L)
+    private val dynamicColorGeneration = AtomicLong(0L)
+    private val privacyGeneration = AtomicLong(0L)
+    private var privacyJob: Job? = null
 
     val uiState: StateFlow<LibraryUiState> = combine(
         coreClient.workspace,
@@ -91,20 +100,33 @@ class LibraryViewModel(
     }
 
     fun setThemeMode(mode: AppThemeMode) {
+        val generation = themeGeneration.incrementAndGet()
         scope.launch {
-            handleResult(coreClient.updateAppTheme(mode))
+            preferenceWriteMutex.withLock {
+                if (themeGeneration.get() != generation) return@withLock
+                handleResult(coreClient.updateAppTheme(mode))
+            }
         }
     }
 
     fun setDynamicColor(enabled: Boolean) {
+        val generation = dynamicColorGeneration.incrementAndGet()
         scope.launch {
-            handleResult(coreClient.setDynamicColorEnabled(enabled))
+            preferenceWriteMutex.withLock {
+                if (dynamicColorGeneration.get() != generation) return@withLock
+                handleResult(coreClient.setDynamicColorEnabled(enabled))
+            }
         }
     }
 
     fun setNotificationPrivacy(mode: NotificationPrivacyMode) {
-        scope.launch {
-            handleResult(coreClient.setNotificationPrivacy(mode))
+        val generation = privacyGeneration.incrementAndGet()
+        privacyJob?.cancel()
+        privacyJob = scope.launch {
+            preferenceWriteMutex.withLock {
+                if (privacyGeneration.get() != generation) return@withLock
+                handleResult(coreClient.setNotificationPrivacy(mode))
+            }
         }
     }
 

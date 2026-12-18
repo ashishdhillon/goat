@@ -1,6 +1,7 @@
 package si.goat.mobile
 
 import android.app.Application
+import android.os.Build
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -10,9 +11,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import si.goat.mobile.core.CutoverGatedGoatCoreClient
+import si.goat.mobile.core.FfiMetricsProvider
 import si.goat.mobile.core.GoatCoreClient
+import si.goat.mobile.core.LiveGoatCoreClient
+import si.goat.mobile.core.NativeClientRuntimeConfig
 import si.goat.mobile.core.PenChannel
 import si.goat.mobile.core.UnboundGoatCoreClient
+import si.goat.mobile.core.UniFFINativeClientBridge
 import si.goat.mobile.cutover.AndroidEncryptedSecretStore
 import si.goat.mobile.cutover.AndroidKeyStoreLookup
 import si.goat.mobile.cutover.KeyStoreLookup
@@ -20,6 +26,7 @@ import si.goat.mobile.cutover.LegacyExpoSecureStoreMigrator
 import si.goat.mobile.cutover.MigrationReport
 import si.goat.mobile.cutover.SecureSecretStore
 import si.goat.mobile.lifecycle.GoatAndroidLifecycleDriver
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -54,12 +61,6 @@ sealed interface CutoverMigrationState {
 class GoatNativeApplication : Application() {
     val lifecycleDriver: GoatAndroidLifecycleDriver = GoatAndroidLifecycleDriver()
 
-    val coreClient: GoatCoreClient by lazy {
-        UnboundGoatCoreClient(
-            penChannel = PenChannel.fromBuildConfig(),
-        )
-    }
-
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val migrationRunning = AtomicBoolean(false)
 
@@ -69,26 +70,66 @@ class GoatNativeApplication : Application() {
     val cutoverMigrationState: StateFlow<CutoverMigrationState> =
         _cutoverMigrationState.asStateFlow()
 
+    private val rawCoreClient: GoatCoreClient by lazy {
+        val channel = PenChannel.fromBuildConfig()
+        val liveClient = createLiveClientIfAvailable(channel)
+        if (liveClient != null) {
+            lifecycleDriver.registerLifecycleParticipant(liveClient)
+            lifecycleDriver.registerMemoryParticipant(liveClient)
+            liveClient
+        } else {
+            UnboundGoatCoreClient(penChannel = channel)
+        }
+    }
+
+    /**
+     * All app-level core operations pass through [CutoverGatedGoatCoreClient] (matching iOS SSOT
+     * `CutoverGatedGoatCoreClient.swift`) so legacy credential migration settles before host reads.
+     */
+    val coreClient: GoatCoreClient by lazy {
+        CutoverGatedGoatCoreClient(
+            underlying = rawCoreClient,
+            cutoverStateFlow = cutoverMigrationState,
+            awaitCutoverSettlement = { awaitCutoverMigration() },
+        )
+    }
+
+    val ffiMetricsProvider: FfiMetricsProvider?
+        get() = rawCoreClient as? FfiMetricsProvider
+
     override fun onCreate() {
         super.onCreate()
         lifecycleDriver.attach(this)
         scheduleLegacySecureStoreMigration()
     }
 
+    private fun createLiveClientIfAvailable(channel: PenChannel): LiveGoatCoreClient? {
+        if (!UniFFINativeClientBridge.isAvailable()) return null
+        val cacheDir = File(noBackupFilesDir, "goat2-native-cache").apply { mkdirs() }
+        val config = NativeClientRuntimeConfig(
+            conversationDbPath = File(cacheDir, "conversations.sqlite").absolutePath,
+            shellDbPath = File(cacheDir, "shell-store.sqlite").absolutePath,
+            deviceId = "android-${BuildConfig.APPLICATION_ID}",
+            deviceName = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android",
+            penChannel = channel.wireName,
+        )
+        val bridge = UniFFINativeClientBridge.tryOpen(config).getOrNull() ?: return null
+        return LiveGoatCoreClient(
+            bridge = bridge,
+            penChannel = channel,
+            scope = appScope,
+        )
+    }
+
     /**
      * Suspends until startup cutover migration settles to a terminal state
-     * (`NoLegacyData`, `Completed`, or `Failed`), gating future `M1-A`/`M1-INT` secret reads.
+     * (`NoLegacyData`, `Completed`, `Incomplete`, or `Failed`), gating `M1-A`/`M1-INT` secret reads.
      */
     suspend fun awaitCutoverMigration(): CutoverMigrationState =
         cutoverMigrationState.first { state ->
             state !is CutoverMigrationState.Pending && state !is CutoverMigrationState.Running
         }
 
-    /**
-     * Runs one-time idempotent cutover migration from `expo-secure-store` (`SecureStore.xml`) into
-     * `EncryptedSharedPreferences` strictly off the main thread, publishing an explicit sanitized
-     * [CutoverMigrationState] with retry support.
-     */
     fun retryLegacySecureStoreMigration(
         dispatcher: CoroutineDispatcher = Dispatchers.IO,
         secretStoreFactory: () -> SecureSecretStore = { AndroidEncryptedSecretStore.open(this) },

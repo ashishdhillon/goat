@@ -26,8 +26,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.CallMerge
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Terminal
@@ -65,8 +68,11 @@ import kotlinx.coroutines.launch
 import si.goat.mobile.R
 import si.goat.mobile.core.DiffScope
 import si.goat.mobile.core.GoatCoreClient
+import si.goat.mobile.cutover.BiometricApprovalAuthorizer
+import si.goat.mobile.cutover.FailClosedBiometricApprovalAuthorizer
 import si.goat.mobile.features.diffviewer.DiffViewerScreen
 import si.goat.mobile.features.filesbrowser.FilesBrowserScreen
+import si.goat.mobile.features.gitwrite.M4BRoute
 import si.goat.mobile.features.pullrequests.PullRequestsScreen
 import si.goat.mobile.features.terminal.TerminalScreen
 import si.goat.mobile.ui.components.GoatFeedbackBanner
@@ -95,6 +101,8 @@ fun ThreadDetailScreen(
     onNavigateBack: (() -> Unit)?,
     draftStore: ThreadDraftStore? = null,
     isPreviewDemoActive: Boolean = false,
+    biometricAuthorizer: BiometricApprovalAuthorizer = remember { FailClosedBiometricApprovalAuthorizer() },
+    onOpenM4BRoute: ((M4BRoute) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = GoatTheme.colors
@@ -105,12 +113,13 @@ fun ThreadDetailScreen(
     DisposableEffect(vmScope) {
         onDispose { vmScope.cancel() }
     }
-    val viewModel = remember(coreClient, threadId, vmScope, draftStore) {
+    val viewModel = remember(coreClient, threadId, vmScope, draftStore, biometricAuthorizer) {
         ThreadViewModel(
             threadId = threadId,
             coreClient = coreClient,
             scope = vmScope,
             draftStore = draftStore,
+            biometricAuthorizer = biometricAuthorizer,
         )
     }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -218,6 +227,7 @@ fun ThreadDetailScreen(
             onOpenFiles = { activeDevSheet = ThreadDevSurfaceSheet.FILES },
             onOpenTerminal = { activeDevSheet = ThreadDevSurfaceSheet.TERMINAL },
             onOpenPullRequests = { activeDevSheet = ThreadDevSurfaceSheet.PULL_REQUESTS },
+            onOpenM4BRoute = onOpenM4BRoute,
         )
 
         HorizontalDivider(thickness = GoatTokens.BorderWidth, color = colors.divider)
@@ -396,6 +406,7 @@ private fun ThreadDevSurfaceToolbarStrip(
     onOpenFiles: () -> Unit,
     onOpenTerminal: () -> Unit,
     onOpenPullRequests: () -> Unit,
+    onOpenM4BRoute: ((M4BRoute) -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -409,6 +420,11 @@ private fun ThreadDevSurfaceToolbarStrip(
         DevToolPillButton("Files", Icons.Rounded.Folder, onOpenFiles)
         DevToolPillButton("Terminal", Icons.Rounded.Terminal, onOpenTerminal)
         DevToolPillButton("PRs", Icons.Rounded.CallMerge, onOpenPullRequests)
+        if (onOpenM4BRoute != null) {
+            DevToolPillButton("Git", Icons.Rounded.AccountTree) { onOpenM4BRoute(M4BRoute.GIT_WRITE) }
+            DevToolPillButton("Notes", Icons.Rounded.Description) { onOpenM4BRoute(M4BRoute.NOTES) }
+            DevToolPillButton("Live View", Icons.Rounded.DesktopWindows) { onOpenM4BRoute(M4BRoute.LIVE_VIEW) }
+        }
     }
 }
 

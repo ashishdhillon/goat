@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import si.goat.mobile.core.ConnectionRouteKind
+import si.goat.mobile.core.FfiBoundaryMetricsSnapshot
 import si.goat.mobile.ui.components.GoatSemanticBadge
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
@@ -90,6 +91,38 @@ internal fun DiagnosticsRuntimeCard(snapshot: DiagnosticsBundleSnapshot) {
             DiagnosticsDetailRow("Application ID", snapshot.runtime.applicationId)
             DiagnosticsDetailRow("Cutover Gate", snapshot.cutoverPhaseLabel)
             DiagnosticsDetailRow("SQLite Quiesce", snapshot.runtime.sqliteSuspensionSummary)
+        }
+    }
+}
+
+@Composable
+internal fun DiagnosticsFfiTelemetryCard(metrics: FfiBoundaryMetricsSnapshot) {
+    val colors = GoatTheme.colors
+    Surface(
+        shape = RoundedCornerShape(GoatTokens.CardRadius),
+        color = colors.card,
+        border = BorderStroke(GoatTokens.BorderWidth, colors.border),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("M1-INT Megazord FFI Telemetry", style = MaterialTheme.typography.titleMedium, color = colors.foreground)
+                Text("Lock-Free", style = MaterialTheme.typography.labelSmall, color = colors.statusOnline)
+            }
+            HorizontalDivider(thickness = GoatTokens.BorderWidth, color = colors.divider)
+            DiagnosticsDetailRow("Rust internal events", metrics.rustInternalEventsTotal.toString())
+            DiagnosticsDetailRow("FFI calls total", metrics.ffiCallsTotal.toString())
+            DiagnosticsDetailRow("FFI bytes out", DiagnosticsStorageBreakdown.formatBytes(metrics.ffiBytesOutTotal))
+            DiagnosticsDetailRow("Wake signals", metrics.wakeSignalsTotal.toString())
+            DiagnosticsDetailRow("Coalesced batches", metrics.coalescedBatchesTotal.toString())
+            DiagnosticsDetailRow("Offscreen suppressed", metrics.offscreenSuppressedEventsTotal.toString())
         }
     }
 }

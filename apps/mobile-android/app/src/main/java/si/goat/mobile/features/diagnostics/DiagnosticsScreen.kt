@@ -173,6 +173,11 @@ fun DiagnosticsScreen(
                     item(key = "runtime") {
                         DiagnosticsRuntimeCard(snapshot = snapshot)
                     }
+                    snapshot.ffiMetrics?.let { metrics ->
+                        item(key = "ffi-telemetry") {
+                            DiagnosticsFfiTelemetryCard(metrics = metrics)
+                        }
+                    }
                     item(key = "cache") {
                         DiagnosticsCacheHealthCard(
                             storage = snapshot.storage,

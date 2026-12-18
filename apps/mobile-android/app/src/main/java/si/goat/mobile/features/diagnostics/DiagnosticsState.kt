@@ -2,6 +2,7 @@ package si.goat.mobile.features.diagnostics
 
 import java.util.Locale
 import si.goat.mobile.core.ConnectionRouteKind
+import si.goat.mobile.core.FfiBoundaryMetricsSnapshot
 
 enum class DiagnosticsHealthLevel(val label: String) {
     HEALTHY("Healthy"),
@@ -115,6 +116,7 @@ data class DiagnosticsBundleSnapshot(
     val recentLogs: List<DiagnosticsLogEntry>,
     val generatedAtLabel: String,
     val isOffline: Boolean = false,
+    val ffiMetrics: FfiBoundaryMetricsSnapshot? = null,
 ) {
     fun sanitized(): DiagnosticsBundleSnapshot = copy(
         runtime = runtime.sanitized(),

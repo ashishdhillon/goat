@@ -15,12 +15,17 @@ import si.goat.mobile.core.ComposerSelection
 import si.goat.mobile.core.ComposerSuggestion
 import si.goat.mobile.core.CoreActionResult
 import si.goat.mobile.core.GoatCoreClient
+import si.goat.mobile.core.InlineDecisionState
+import si.goat.mobile.cutover.BiometricApprovalAuthorizer
+import si.goat.mobile.cutover.BiometricApprovalOutcome
+import si.goat.mobile.cutover.FailClosedBiometricApprovalAuthorizer
 
 class ThreadViewModel(
     private val threadId: String,
     private val coreClient: GoatCoreClient,
     private val scope: CoroutineScope,
     draftStore: ThreadDraftStore? = null,
+    private val biometricAuthorizer: BiometricApprovalAuthorizer = FailClosedBiometricApprovalAuthorizer(),
 ) {
     private val store: ThreadDraftStore = draftStore ?: ThreadDraftStore()
 
@@ -182,6 +187,38 @@ class ThreadViewModel(
 
     fun respondToApproval(approvalId: String, approve: Boolean) {
         launchGuarded("Could not submit approval decision.") {
+            val currentApproval = coreClient.observeThread(threadId).value
+                ?.items
+                ?.firstOrNull { it.approval?.approvalId == approvalId }
+                ?.approval
+            if (currentApproval != null && currentApproval.decisionState != InlineDecisionState.PENDING) {
+                chrome.update {
+                    it.copy(feedbackMessage = "Approval already resolved (${currentApproval.decisionState.name.lowercase()}).")
+                }
+                return@launchGuarded
+            }
+            if (approve) {
+                val reason = currentApproval?.let { "Approve ${it.title}: ${it.command}" }
+                    ?: "Approve inline command"
+                when (val outcome = biometricAuthorizer.authorize(reason)) {
+                    BiometricApprovalOutcome.Authorized -> Unit
+                    is BiometricApprovalOutcome.Denied -> {
+                        chrome.update { it.copy(feedbackMessage = outcome.reason) }
+                        return@launchGuarded
+                    }
+                }
+                // Re-validate live thread snapshot post-auth so concurrent denial is never overwritten.
+                val latestApproval = coreClient.observeThread(threadId).value
+                    ?.items
+                    ?.firstOrNull { it.approval?.approvalId == approvalId }
+                    ?.approval
+                if (latestApproval == null || latestApproval.decisionState != InlineDecisionState.PENDING) {
+                    chrome.update {
+                        it.copy(feedbackMessage = "Approval state changed while verifying. Decision aborted.")
+                    }
+                    return@launchGuarded
+                }
+            }
             handleActionResult(coreClient.respondToInlineApproval(threadId, approvalId, approve))
         }
     }

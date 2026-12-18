@@ -26,6 +26,8 @@ import kotlinx.coroutines.cancel
 import si.goat.mobile.R
 import si.goat.mobile.core.CoreConnectionState
 import si.goat.mobile.core.GoatCoreClient
+import si.goat.mobile.cutover.BiometricApprovalAuthorizer
+import si.goat.mobile.cutover.FailClosedBiometricApprovalAuthorizer
 import si.goat.mobile.ui.components.GoatFeedbackBanner
 import si.goat.mobile.ui.components.GoatStateCard
 import si.goat.mobile.ui.theme.GoatTheme
@@ -35,6 +37,7 @@ fun InboxScreen(
     coreClient: GoatCoreClient,
     onOpenPairing: () -> Unit,
     onOpenThread: (String) -> Unit,
+    biometricAuthorizer: BiometricApprovalAuthorizer = remember { FailClosedBiometricApprovalAuthorizer() },
     modifier: Modifier = Modifier,
 ) {
     val vmScope = remember(coreClient) {
@@ -43,8 +46,12 @@ fun InboxScreen(
     DisposableEffect(vmScope) {
         onDispose { vmScope.cancel() }
     }
-    val viewModel = remember(coreClient, vmScope) {
-        InboxViewModel(coreClient = coreClient, scope = vmScope)
+    val viewModel = remember(coreClient, vmScope, biometricAuthorizer) {
+        InboxViewModel(
+            coreClient = coreClient,
+            scope = vmScope,
+            biometricAuthorizer = biometricAuthorizer,
+        )
     }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = GoatTheme.colors

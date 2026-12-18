@@ -30,6 +30,8 @@ import si.goat.mobile.core.PreviewGoatCoreClient
 import si.goat.mobile.core.SuggestionTrigger
 import si.goat.mobile.core.ThreadDetailSnapshot
 import si.goat.mobile.core.UnboundGoatCoreClient
+import si.goat.mobile.cutover.BiometricApprovalAuthorizer
+import si.goat.mobile.cutover.BiometricApprovalOutcome
 import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -264,10 +266,14 @@ class ThreadViewModelAndParserTest {
     fun composerTriggersInlineDecisionsSyncInboxAndOutboxPreservesOriginalSelection() =
         runTest(UnconfinedTestDispatcher()) {
             val client = PreviewGoatCoreClient()
+            val authorizingBio = object : BiometricApprovalAuthorizer {
+                override suspend fun authorize(reason: String) = BiometricApprovalOutcome.Authorized
+            }
             val vm = ThreadViewModel(
                 threadId = "thread-m3b",
                 coreClient = client,
                 scope = backgroundScope,
+                biometricAuthorizer = authorizingBio,
             )
 
             // @mention and /slash triggers
