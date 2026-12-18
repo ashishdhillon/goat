@@ -1,0 +1,241 @@
+import SwiftUI
+
+struct UsageTokensPane: View {
+    @Environment(\.goatPalette) private var palette
+    @Bindable var viewModel: UsageViewModel
+
+    var body: some View {
+        List {
+            Section {
+                controls
+                    .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                    .listRowBackground(Color.clear)
+            }
+            switch viewModel.tokensPhase {
+            case .loading(let message), .message(let message):
+                Section {
+                    Text(message)
+                        .font(GoatTokens.Typography.body)
+                        .foregroundStyle(palette.foregroundMuted.color)
+                        .frame(maxWidth: .infinity)
+                        .multilineTextAlignment(.center)
+                        .padding(.vertical, 48)
+                }
+            case .diagnostics(let lines):
+                Section {
+                    ForEach(lines, id: \.self) { line in
+                        Text(line)
+                            .font(GoatTokens.Typography.body)
+                            .foregroundStyle(palette.foregroundMuted.color)
+                            .frame(maxWidth: .infinity)
+                            .multilineTextAlignment(.center)
+                    }
+                }
+            case .content:
+                content
+            }
+        }
+        #if os(iOS)
+        .listStyle(.insetGrouped)
+        #else
+        .listStyle(.inset)
+        #endif
+        .scrollContentBackground(.hidden)
+        .background(palette.screen.color)
+        .refreshable { await viewModel.refresh() }
+    }
+
+    private var controls: some View {
+        VStack(spacing: 12) {
+            Picker("Range", selection: Binding(get: { viewModel.range }, set: { viewModel.selectRange($0) })) {
+                ForEach(UsageRange.allCases) { range in
+                    Text(range.shortLabel)
+                        .tag(range)
+                        .accessibilityLabel(range.accessibilityLabel)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityLabel("Range")
+
+            Picker("Metric", selection: Binding(get: { viewModel.metric }, set: { viewModel.selectMetric($0) })) {
+                ForEach(UsageChartMetric.allCases) { metric in
+                    Text(metric.label).tag(metric)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityLabel("Metric")
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if !viewModel.snapshot.duplicateSources.isEmpty {
+            Section {
+                Text("Counted once across environments sharing a transcript directory: \(viewModel.snapshot.duplicateSources.joined(separator: ", "))")
+                    .font(GoatTokens.Typography.caption)
+                    .foregroundStyle(palette.foregroundMuted.color)
+            }
+        }
+        if !viewModel.snapshot.sourceMessages.isEmpty {
+            Section {
+                ForEach(viewModel.snapshot.sourceMessages, id: \.self) { message in
+                    Text(message)
+                        .font(GoatTokens.Typography.caption)
+                        .foregroundStyle(palette.foregroundMuted.color)
+                }
+            }
+        }
+        Section {
+            UsageChartCard(viewModel: viewModel)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+        }
+        UsageProvidersSection(viewModel: viewModel)
+        UsageTotalsSection(viewModel: viewModel)
+        UsageModelsSection(viewModel: viewModel)
+    }
+}
+
+struct UsageProvidersSection: View {
+    @Environment(\.goatPalette) private var palette
+    var viewModel: UsageViewModel
+
+    var body: some View {
+        let rows = providerRows(viewModel.merged.providers, metric: viewModel.metric)
+        if rows.isEmpty {
+            EmptyView()
+        } else {
+            Section("Providers") {
+                ForEach(rows) { row in
+                    let share = providerShare(row, providers: rows, metric: viewModel.metric)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(row.provider.label)
+                                .foregroundStyle(palette.foreground.color)
+                            Spacer()
+                            Text(viewModel.metric == .cost
+                                ? UsageFormatting.formatUsd(row.costUsd)
+                                : UsageFormatting.formatTokens(row.totalTokens))
+                                .foregroundStyle(palette.foreground.color)
+                                .monospacedDigit()
+                        }
+                        Text(viewModel.metric == .cost
+                            ? "\(UsageFormatting.formatPercent(share)) of cost · \(UsageFormatting.formatTokens(row.totalTokens)) tokens"
+                            : "\(UsageFormatting.formatPercent(share)) of tokens · \(UsageFormatting.formatUsd(row.costUsd))")
+                            .font(GoatTokens.Typography.caption)
+                            .foregroundStyle(palette.foregroundMuted.color)
+                    }
+                    .padding(.vertical, 10)
+                }
+            }
+        }
+    }
+}
+
+struct UsageTotalsSection: View {
+    @Environment(\.goatPalette) private var palette
+    var viewModel: UsageViewModel
+
+    var body: some View {
+        let totals = viewModel.merged.totals
+        let active = viewModel.range == .oneDay ? viewModel.merged.activeHourCount : viewModel.merged.activeDayCount
+        let average = active == 0 ? 0 : Double(totals.totalTokens) / Double(active)
+        let observed = totals.uncachedInputTokens + totals.cachedInputTokens
+        let cachedShare = observed == 0 ? 0 : Double(totals.cachedInputTokens) / Double(observed)
+        let perPeriod = viewModel.range == .oneDay
+            ? "\(UsageFormatting.formatTokens(average)) per active hour"
+            : "\(UsageFormatting.formatTokens(average)) per active day"
+        let savingsDetail = totals.costUsd > 0
+            ? "\(String(format: "%.1f", totals.cacheSavingsUsd / totals.costUsd))x the raw cost"
+            : "vs full input rates"
+        Section("Totals") {
+            totalsGrid([
+                ("Processed tokens", UsageFormatting.formatTokens(totals.totalTokens), perPeriod),
+                ("Cache savings", UsageFormatting.formatUsd(totals.cacheSavingsUsd), savingsDetail),
+                ("Cached input", UsageFormatting.formatTokens(totals.cachedInputTokens), "\(UsageFormatting.formatPercent(cachedShare)) of observed input"),
+                ("Uncached input", UsageFormatting.formatTokens(totals.uncachedInputTokens), "\(UsageFormatting.formatTokens(totals.cacheCreationTokens)) cache writes"),
+                ("Output", UsageFormatting.formatTokens(totals.outputTokens), "incl. \(UsageFormatting.formatTokens(totals.reasoningTokens)) reasoning"),
+                ("Unpriced", UsageFormatting.formatPercent(totals.unpricedShare), "of records, excluded from cost"),
+            ])
+        }
+    }
+
+    private func totalsGrid(_ rows: [(String, String, String)]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(rows, id: \.0) { row in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.0)
+                        .font(GoatTokens.Typography.caption)
+                        .foregroundStyle(palette.foregroundMuted.color)
+                    Text(row.1)
+                        .foregroundStyle(palette.foreground.color)
+                        .monospacedDigit()
+                    Text(row.2)
+                        .font(GoatTokens.Typography.caption)
+                        .foregroundStyle(palette.foregroundMuted.color)
+                }
+            }
+        }
+    }
+}
+
+struct UsageModelsSection: View {
+    @Environment(\.goatPalette) private var palette
+    var viewModel: UsageViewModel
+
+    var body: some View {
+        let models = viewModel.merged.models.sorted { lhs, rhs in
+            let left = viewModel.metric == .cost ? (lhs.costUsd ?? -1) : Double(lhs.totalTokens)
+            let right = viewModel.metric == .cost ? (rhs.costUsd ?? -1) : Double(rhs.totalTokens)
+            return left > right
+        }
+        if models.isEmpty {
+            EmptyView()
+        } else {
+            Section("By model") {
+                ForEach(models) { model in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(model.model)
+                                .foregroundStyle(palette.foreground.color)
+                            Text(modelDetail(model, models: models))
+                                .font(GoatTokens.Typography.caption)
+                                .foregroundStyle(palette.foregroundMuted.color)
+                        }
+                        Spacer()
+                        Text(primary(model))
+                            .foregroundStyle(palette.foreground.color)
+                            .monospacedDigit()
+                    }
+                }
+            }
+        }
+    }
+
+    private func modelDetail(_ model: UsageModelRow, models: [UsageModelRow]) -> String {
+        let tokenTotal = models.reduce(0) { $0 + $1.totalTokens }
+        let costTotal = models.reduce(0.0) { $0 + ($1.costUsd ?? 0) }
+        let tokenShare = tokenTotal == 0 ? 0 : Double(model.totalTokens) / Double(tokenTotal)
+        let costShare = costTotal == 0 ? 0 : (model.costUsd ?? 0) / costTotal
+        if viewModel.metric == .tokens {
+            if model.costUsd == nil {
+                return "\(UsageFormatting.formatPercent(tokenShare)) of tokens · no known rates"
+            }
+            return "\(UsageFormatting.formatPercent(tokenShare)) of tokens · \(UsageFormatting.formatUsd(model.costUsd ?? 0))"
+        }
+        if model.costUsd == nil {
+            return "no known rates · \(UsageFormatting.formatTokens(model.totalTokens)) tokens"
+        }
+        return "\(UsageFormatting.formatPercent(costShare)) of cost · \(UsageFormatting.formatTokens(model.totalTokens)) tokens"
+    }
+
+    private func primary(_ model: UsageModelRow) -> String {
+        if viewModel.metric == .tokens {
+            return UsageFormatting.formatTokens(model.totalTokens)
+        }
+        if let cost = model.costUsd {
+            return UsageFormatting.formatUsd(cost)
+        }
+        return "Unpriced"
+    }
+}

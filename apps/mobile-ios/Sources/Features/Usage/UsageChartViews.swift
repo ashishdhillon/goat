@@ -1,0 +1,271 @@
+import Charts
+import SwiftUI
+
+struct UsageChartCard: View {
+    @Environment(\.goatPalette) private var palette
+    @Bindable var viewModel: UsageViewModel
+
+    var body: some View {
+        let series = chartSeries
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(viewModel.metric == .cost ? "Raw token cost" : "Processed tokens")
+                        .font(GoatTokens.Typography.caption)
+                        .foregroundStyle(palette.foregroundMuted.color)
+                    Text(headline)
+                        .font(.system(size: 34, weight: .bold))
+                        .foregroundStyle(palette.foreground.color)
+                        .monospacedDigit()
+                    Text(subhead)
+                        .font(GoatTokens.Typography.caption)
+                        .foregroundStyle(palette.foregroundMuted.color)
+                }
+                Spacer()
+                Picker("Chart", selection: Binding(
+                    get: { viewModel.displayedChartKind },
+                    set: { viewModel.selectChartKind($0) }
+                )) {
+                    ForEach(viewModel.chartKindOptions) { kind in
+                        Text(kind.label).tag(kind)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: viewModel.chartKindOptions.count > 2 ? 210 : 140)
+                .accessibilityLabel("Chart")
+            }
+
+            if viewModel.displayedChartKind == .heatmap, let heatmap = series.heatmap {
+                UsageHeatmapGrid(heatmap: heatmap, metric: viewModel.metric, selectedDayKey: viewModel.selectedDayKey) { key in
+                    viewModel.tapDay(key)
+                }
+            } else if series.columns.contains(where: { $0.total > 0 }) {
+                UsageColumnChart(
+                    columns: series.columns,
+                    kind: viewModel.displayedChartKind == .line ? .line : .bar,
+                    metric: viewModel.metric,
+                    selectedDayKey: viewModel.selectedDayKey,
+                    onTap: { viewModel.tapDay($0) }
+                )
+                HStack {
+                    Text(series.columns.first?.label ?? "")
+                    Spacer()
+                    Text(series.columns.last?.label ?? "")
+                }
+                .font(GoatTokens.Typography.caption)
+                .foregroundStyle(palette.foregroundMuted.color)
+            } else {
+                Text("No activity in this window.")
+                    .font(GoatTokens.Typography.body)
+                    .foregroundStyle(palette.foregroundMuted.color)
+                    .frame(maxWidth: .infinity, minHeight: 160)
+            }
+        }
+        .padding(GoatTokens.Layout.cardPadding)
+        .background(palette.card.color)
+        .clipShape(RoundedRectangle(cornerRadius: GoatTokens.Radius.card, style: .continuous))
+    }
+
+    private var headline: String {
+        if viewModel.metric == .cost {
+            return UsageFormatting.formatUsd(viewModel.merged.totals.costUsd) + "*"
+        }
+        return UsageFormatting.formatTokens(viewModel.merged.totals.totalTokens)
+    }
+
+    private var subhead: String {
+        if viewModel.metric == .cost {
+            return "* if billed at full API rate"
+        }
+        let count = viewModel.merged.totals.sessions
+        let noun = count == 1 ? "session" : "sessions"
+        return "Across \(UsageFormatting.formatCount(count)) \(noun)"
+    }
+
+    private var chartSeries: (columns: [UsageChartColumn], heatmap: UsageHeatmap?) {
+        let merged = viewModel.merged
+        let window = viewModel.window
+        let useHourly = viewModel.range == .oneDay && (hourlyCoversDays(hourly: merged.hourly, daily: merged.daily) || merged.daily.isEmpty)
+        let columns: [UsageChartColumn]
+        if useHourly {
+            let buckets = merged.hourly
+            columns = buildChartColumns(keys: buckets.map(\.key), buckets: buckets, metric: viewModel.metric)
+        } else {
+            let days = trimLeadingIdleDays(
+                enumerateUsageDays(sinceDay: window.sinceDay, untilDay: window.untilDay),
+                daily: merged.daily,
+                trim: viewModel.range == .all
+            )
+            columns = buildChartColumns(keys: days, buckets: merged.daily, metric: viewModel.metric)
+        }
+        let heatmap = viewModel.displayedChartKind == .heatmap
+            ? buildUsageHeatmap(range: viewModel.range, metric: viewModel.metric, daily: merged.daily, now: viewModel.now, timeZone: viewModel.timeZone)
+            : nil
+        return (columns, heatmap)
+    }
+}
+
+struct UsageColumnChart: View {
+    @Environment(\.goatPalette) private var palette
+    var columns: [UsageChartColumn]
+    var kind: UsageChartKind
+    var metric: UsageChartMetric
+    var selectedDayKey: String?
+    var onTap: (String) -> Void
+
+    var body: some View {
+        Chart(columns) { column in
+            if kind == .line {
+                LineMark(
+                    x: .value("When", column.label),
+                    y: .value(metric.label, column.total)
+                )
+                .foregroundStyle(palette.foreground.color)
+                .interpolationMethod(.linear)
+            } else {
+                ForEach(column.segments) { segment in
+                    BarMark(
+                        x: .value("When", column.label),
+                        y: .value(metric.label, segment.value)
+                    )
+                    .foregroundStyle(providerInk(segment.provider))
+                }
+            }
+        }
+        .chartOverlay { proxy in
+            GeometryReader { geometry in
+                Rectangle()
+                    .fill(Color.clear)
+                    .contentShape(Rectangle())
+                    .onTapGesture { location in
+                        guard let frame = proxy.plotFrame else { return }
+                        let plot = geometry[frame]
+                        guard plot.width > 0, !columns.isEmpty else { return }
+                        let relative = min(max(0, (location.x - plot.minX) / plot.width), 0.999)
+                        let index = Int(relative * CGFloat(columns.count))
+                        guard columns.indices.contains(index) else { return }
+                        onTap(columns[index].key)
+                    }
+            }
+        }
+        .frame(height: 180)
+        .opacity(1)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(metric == .cost ? "Raw token cost" : "Processed tokens")
+    }
+
+    private func providerInk(_ provider: UsageProviderKind) -> Color {
+        let index = UsageProviderKind.displayOrder.firstIndex(of: provider) ?? 0
+        let inks = [
+            palette.foreground.color,
+            palette.attention.color,
+            palette.foregroundMuted.color,
+            palette.iconMuted.color,
+            palette.focus.color,
+            palette.prMerged.color,
+            palette.statusOnline.color,
+            palette.warning.color,
+            palette.prOpen.color,
+        ]
+        return inks[index % inks.count].opacity(selectedDayKey == nil ? 1 : 1)
+    }
+}
+
+struct UsageHeatmapGrid: View {
+    @Environment(\.goatPalette) private var palette
+    var heatmap: UsageHeatmap
+    var metric: UsageChartMetric
+    var selectedDayKey: String?
+    var onTap: (String) -> Void
+
+    private var layout: HeatmapLayout { heatmapLayout(weeks: heatmap.weeks) }
+    private let gradeOpacity: [Double] = [0.07, 0.25, 0.45, 0.7, 1]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 4) {
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: 14)
+                    ForEach(0..<7, id: \.self) { row in
+                        Text(row % 2 == 1 ? weekday(row) : "")
+                            .font(.system(size: 9))
+                            .foregroundStyle(palette.foregroundMuted.color)
+                            .frame(width: CGFloat(heatmapLabelWidth), height: CGFloat(layout.step), alignment: .leading)
+                    }
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: CGFloat(layout.gap)) {
+                        ForEach(0..<heatmap.weeks, id: \.self) { week in
+                            VStack(spacing: CGFloat(layout.gap)) {
+                                ForEach(days(in: week)) { day in
+                                    Button {
+                                        guard day.inRange else { return }
+                                        onTap(day.date)
+                                    } label: {
+                                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                            .fill(day.inRange ? palette.foreground.color.opacity(gradeOpacity[min(day.grade, 4)]) : Color.clear)
+                                            .frame(width: CGFloat(layout.cell), height: CGFloat(layout.cell))
+                                            .overlay {
+                                                if selectedDayKey == day.date {
+                                                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                                        .stroke(palette.foreground.color, lineWidth: 1)
+                                                }
+                                            }
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(!day.inRange)
+                                    .accessibilityLabel(day.inRange ? "\(day.date): \(value(day))" : "")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if let picked = heatmap.days.first(where: { $0.date == selectedDayKey && $0.inRange }) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(picked.date)
+                        .font(GoatTokens.Typography.caption)
+                        .foregroundStyle(palette.foreground.color)
+                    Text("\(UsageFormatting.formatTokens(picked.totalTokens)) tokens · \(UsageFormatting.formatUsd(picked.costUsd)) · \(sessionCount(picked.sessions))")
+                        .font(GoatTokens.Typography.caption)
+                        .foregroundStyle(palette.foregroundMuted.color)
+                }
+            }
+            HStack {
+                Text(heatmap.activeDays == 1 ? "1 active day" : "\(heatmap.activeDays) active days")
+                    .font(GoatTokens.Typography.caption)
+                    .foregroundStyle(palette.foregroundMuted.color)
+                Spacer()
+                Text("Less")
+                    .font(.system(size: 9))
+                    .foregroundStyle(palette.foregroundMuted.color)
+                ForEach(0..<5, id: \.self) { grade in
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(palette.foreground.color.opacity(gradeOpacity[grade]))
+                        .frame(width: 11, height: 11)
+                }
+                Text("More")
+                    .font(.system(size: 9))
+                    .foregroundStyle(palette.foregroundMuted.color)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("usage-token-heatmap")
+    }
+
+    private func days(in week: Int) -> [UsageHeatmapDay] {
+        heatmap.days.filter { $0.week == week }.sorted { $0.weekday < $1.weekday }
+    }
+
+    private func weekday(_ row: Int) -> String {
+        ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][row]
+    }
+
+    private func value(_ day: UsageHeatmapDay) -> String {
+        metric == .cost ? UsageFormatting.formatUsd(day.costUsd) : "\(UsageFormatting.formatTokens(day.totalTokens)) tokens"
+    }
+
+    private func sessionCount(_ count: Int) -> String {
+        count == 1 ? "1 session" : "\(count) sessions"
+    }
+}

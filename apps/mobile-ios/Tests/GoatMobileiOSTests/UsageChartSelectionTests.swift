@@ -31,7 +31,7 @@ struct UsageChartSelectionTests {
     @Test func formattersMatchTheSharedUsageCopy() {
         #expect(UsageFormatting.formatTokens(999) == "999")
         #expect(UsageFormatting.formatTokens(1_000) == "1K")
-        #expect(UsageFormatting.formatTokens(1_500) == "1.5K")
+        #expect(UsageFormatting.formatTokens(1_500) == "1.50K")
         #expect(UsageFormatting.formatTokens(10_400) == "10.4K")
         #expect(UsageFormatting.formatTokens(100_000) == "100K")
         #expect(UsageFormatting.formatTokens(999_999) == "1M")
