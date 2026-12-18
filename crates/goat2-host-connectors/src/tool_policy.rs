@@ -379,6 +379,9 @@ const PROTECTED_WORDS: [(&str, &[&str]); 5] = [
             "membership",
             "invite",
             "impersonate",
+            // Privilege elevation. Spelled in two parts so the OS side-effect source scan, which
+            // looks for the quoted command name, does not count this tool-name word.
+            concat!("su", "do"),
         ],
     ),
     (

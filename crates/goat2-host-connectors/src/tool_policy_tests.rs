@@ -629,3 +629,57 @@ fn a_corrupt_tier_file_fails_closed() {
         Some("store_corrupt")
     );
 }
+
+/// Privilege elevation is a permission change: a classifier allow never sends it, under the
+/// tool's own Auto review tier or the inherited default write tier.
+#[test]
+fn privilege_elevation_is_never_auto_allowed() {
+    let (_dir, tiers, allows, _grants) = stores();
+    let provenance = TurnProvenance::default();
+    let peek = D5Peek::Unconstrained;
+    let allow = AutoReviewOutcome::Allow;
+    let held = ToolCallDecision::NeedsApproval {
+        reason: "protected_action",
+    };
+    for tool in ["sudo", "enable_sudo", "sudoMode"] {
+        assert_eq!(protected_action(tool, None), Some("permission"), "{tool}");
+        tiers
+            .set_tier(
+                "slack",
+                tool,
+                Some(ToolApprovalTier::AutoReview),
+                None,
+                None,
+                1,
+            )
+            .unwrap();
+        let c = ctx(
+            &tiers,
+            &allows,
+            &peek,
+            tool,
+            None,
+            false,
+            Some(&allow),
+            &provenance,
+        );
+        assert_eq!(evaluate_tool_call(&c), held, "explicit {tool}");
+        tiers.set_tier("slack", tool, None, None, None, 1).unwrap();
+    }
+    tiers
+        .set_default_write_tier(Some(ToolApprovalTier::AutoReview))
+        .unwrap();
+    for tool in ["sudo", "enable_sudo", "sudoMode"] {
+        let c = ctx(
+            &tiers,
+            &allows,
+            &peek,
+            tool,
+            None,
+            false,
+            Some(&allow),
+            &provenance,
+        );
+        assert_eq!(evaluate_tool_call(&c), held, "inherited {tool}");
+    }
+}
