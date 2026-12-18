@@ -32,7 +32,8 @@ mod inbox_precheck_tests {
         };
         let args: ThreadLaunchArgs = serde_json::from_value(serde_json::json!({
             "title": "child", "host": "peer", "reportDelivery": "inbox"
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(precheck_thread_launch(&caller, &args).is_ok());
     }
 }
