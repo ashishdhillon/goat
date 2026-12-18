@@ -693,6 +693,16 @@ impl std::fmt::Debug for WebhookRequestLog {
 /// An owner-made test request for webhook routine `task_id` (`body` defaults to `{}`), marked
 /// `x-goat-test: 1`. The WebSocket `test_webhook_task` and CLI `schedule run` queue it in the
 /// gateway outbox, so it goes through the same intake as a real request.
+/// Delivery id prefixes of owner-made requests ([owner_test_webhook], replay): their sender was
+/// never verified, so their deliveries record `signatureVerified: false`.
+pub const OWNER_TEST_PREFIX: &str = "whtest-";
+pub const OWNER_REPLAY_PREFIX: &str = "whreplay-";
+
+/// Whether delivery `id` is an owner-made test or replay request.
+pub fn is_owner_webhook(id: &str) -> bool {
+    id.starts_with(OWNER_TEST_PREFIX) || id.starts_with(OWNER_REPLAY_PREFIX)
+}
+
 pub fn owner_test_webhook(
     task_id: &str,
     body: Option<String>,
@@ -702,7 +712,7 @@ pub fn owner_test_webhook(
     headers.insert("content-type".to_owned(), "application/json".to_owned());
     headers.insert("x-goat-test".to_owned(), "1".to_owned());
     goat2_host_gateway::gateway::store::PendingWebhook {
-        delivery_id: format!("whtest-{}", uuid::Uuid::new_v4().simple()),
+        delivery_id: format!("{OWNER_TEST_PREFIX}{}", uuid::Uuid::new_v4().simple()),
         webhook_id: task_id.to_owned(),
         body: body.unwrap_or_else(|| "{}".to_owned()).into_bytes(),
         headers,

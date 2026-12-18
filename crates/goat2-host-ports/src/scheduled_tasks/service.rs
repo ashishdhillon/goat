@@ -25,7 +25,7 @@ use crate::scheduled_tasks::run_log::{active_run_matches, scheduled_ancestry};
 use crate::scheduled_tasks::store::ScheduleStore;
 use crate::scheduled_tasks::{
     CreateTaskRequest, DEFAULT_DELIVERIES_LIMIT, NewWebhookDelivery, ScheduleClock, ScheduleError,
-    StoredSchedule, StoredTiming, TaskRecord, TaskView, UpdateTaskRequest, WebhookDeliveryRecord,
+    StoredTiming, TaskRecord, TaskView, UpdateTaskRequest, WebhookDeliveryRecord,
     WebhookDeliveryView, WebhookEndpointSync, compute_next_run_for, system_clock,
 };
 use goat2_host_gateway::gateway::store::PendingWebhook;
@@ -302,8 +302,10 @@ impl ScheduledTaskService {
     /// [Self::sync_webhook_endpoints] for bulk lifecycle writes (bot pause, restore, delete) that
     /// must not fail after commit: a failure is logged and the next boot reconciles it.
     fn sync_webhook_endpoints_logged(&self, ids: &[String]) {
-        if let Err(err) = self.sync_webhook_endpoints(ids, None) {
-            tracing::warn!(%err, "webhook endpoint sync after a bulk routine change failed");
+        for id in ids {
+            if let Err(err) = self.sync_webhook_endpoints(std::slice::from_ref(id), None) {
+                tracing::warn!(task_id = %id, %err, "webhook endpoint sync after a bulk routine change failed");
+            }
         }
     }
 
@@ -456,7 +458,11 @@ impl ScheduledTaskService {
                 let mut headers = request.headers;
                 headers.insert("x-goat-replay-of".to_owned(), original.to_owned());
                 PendingWebhook {
-                    delivery_id: format!("whreplay-{}", uuid::Uuid::new_v4().simple()),
+                    delivery_id: format!(
+                        "{}{}",
+                        super::OWNER_REPLAY_PREFIX,
+                        uuid::Uuid::new_v4().simple()
+                    ),
                     webhook_id: task.id.clone(),
                     body: request.body.into_bytes(),
                     headers,
@@ -469,22 +475,6 @@ impl ScheduledTaskService {
         };
         sync.enqueue(&pending).map_err(ScheduleError::Internal)?;
         Ok(pending.delivery_id)
-    }
-
-    /// Turn capture mode off after it kept its one sample.
-    pub fn disarm_webhook_capture(&self, id: &str) -> Result<(), ScheduleError> {
-        let mut store = self.store.lock().unwrap_or_else(|p| p.into_inner());
-        let Some(mut task) = store.get_task(id)? else {
-            return Ok(());
-        };
-        if let StoredSchedule::Webhook { capture_mode, .. } = &mut task.schedule
-            && *capture_mode == Some(true)
-        {
-            *capture_mode = None;
-            task.updated_at_ms = (self.clock)();
-            store.update_task(&task)?;
-        }
-        Ok(())
     }
 
     /// One recorded delivery of a task with its stored request.

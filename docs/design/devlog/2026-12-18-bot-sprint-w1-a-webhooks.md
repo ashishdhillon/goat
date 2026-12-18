@@ -46,8 +46,10 @@ The lane made these without explicit guidance. Each one is visible in code and t
    or `X-Webhook-Secret`). A signature selects one HMAC mode (`hmac` by default, `github`,
    `slack`, `standard_webhooks`), and HMAC modes ignore the path token. A wrong, missing or
    conflicting token and an unknown hook all answer 404, as in GOAT 1. HMAC failures keep 401.
-2. Capture mode keeps one request (outcome `captured`, no run, no model call) and then switches
-   itself off.
+2. Capture mode keeps the first fresh request received after it was armed (outcome `captured`,
+   no run, no model call) and then switches itself off in the same database transaction. A request
+   queued before arming, or one already admitted before a restart, runs normally. "Armed" is the
+   task's last write, so an unrelated edit after arming moves that point forward.
 3. Test and replay are owner actions. They skip the sender's credential check and go through the
    same durable outbox and intake as a real request. Replay refuses a body that was not stored
    whole (over 64 KiB or not UTF-8).
@@ -140,3 +142,4 @@ NOT RUN: CI, which runs on the PR with `ci:rust-test`, `ci:rust-full` and `ci:we
 4. The stored GOAT 1 `dedupe.replayKey` and `coalesceKey` templates are kept but not applied.
    Deduplication uses the delivery id headers.
 
+\n

@@ -17,7 +17,7 @@ pub async fn execute(data_dir: &Path, command: &ScheduleCommand) -> CliOutcome {
         ScheduleCommand::List => execute_list(data_dir),
         ScheduleCommand::Status => execute_status(data_dir).await,
         ScheduleCommand::Run { id } => execute_run(data_dir, id).await,
-        ScheduleCommand::Delete { id } => execute_delete(data_dir, id),
+        ScheduleCommand::Delete { id } => execute_delete(data_dir, id).await,
     }
 }
 
@@ -229,7 +229,26 @@ fn queue_webhook_test(data_dir: &Path, id: &str) -> CliOutcome {
     }
 }
 
-fn execute_delete(data_dir: &Path, id: &str) -> CliOutcome {
+/// Deletes through the running host when there is one, so its webhook gateway drops a deleted
+/// routine's endpoint at once; with no host running, deletes in the database (the next start
+/// reconciles the gateway).
+async fn execute_delete(data_dir: &Path, id: &str) -> CliOutcome {
+    if let Ok(mut client) = HostClient::connect(data_dir).await {
+        let req_id = format!("cli-schedule-delete-{}", uuid::Uuid::new_v4().simple());
+        let frame = goat2_contracts::ClientFrame::DeleteScheduledTask {
+            req_id: req_id.clone(),
+            client_request_id: req_id.clone(),
+            scheduled_task_id: id.to_owned(),
+        };
+        let result = client
+            .send_command(&req_id, &frame, std::time::Duration::from_secs(30))
+            .await;
+        client.close().await;
+        return match result {
+            Ok(_) => CliOutcome::Applied(json!({ "taskId": id, "deleted": true })),
+            Err(err) => err,
+        };
+    }
     if !data_dir.join(SCHEDULED_TASKS_DB_FILE).exists() {
         return CliOutcome::error(
             "scheduled_task_not_found",

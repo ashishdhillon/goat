@@ -247,6 +247,8 @@ pub(super) async fn execute_12(host: &Host, frame: Command) -> Executed {
             let webhook_secret = schedule
                 .as_ref()
                 .and_then(crate::scheduled_tasks::ws_webhooks::secret);
+            let (preserve_webhook_filters, preserve_webhook_dedupe) =
+                crate::scheduled_tasks::ws_webhooks::preserve_flags(schedule.as_ref());
             let stored_schedule = schedule.map(crate::scheduled_tasks::StoredSchedule::from);
             if let Some(tid) = bound_thread_id.as_ref().and_then(|o| o.as_deref()) {
                 if let Err(msg) = validate_nonblank_bounded("boundThreadId", tid, MAX_ID_UTF16) {
@@ -290,6 +292,8 @@ pub(super) async fn execute_12(host: &Host, frame: Command) -> Executed {
                 schedule: stored_schedule,
                 notification_policy: notification_policy.map(Into::into),
                 webhook_secret: webhook_secret.map(Some),
+                preserve_webhook_filters,
+                preserve_webhook_dedupe,
                 ..Default::default()
             };
             let view = svc
