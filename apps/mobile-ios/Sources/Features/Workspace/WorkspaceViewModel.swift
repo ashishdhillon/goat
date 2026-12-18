@@ -89,7 +89,6 @@ public final class WorkspaceViewModel {
     public var selectedTab: WorkspaceTab = .threads
     public var selectedThreadID: String?
     public var selectedThreadMachineID: String?
-    public var pendingThreadsFilterScope: ThreadsFilterScope?
     public var pendingBotsComposeNonce: UInt64 = 0
     public var pendingThreadsComposeNonce: UInt64 = 0
     public private(set) var hasPendingBotsComposeRequest: Bool = false
@@ -498,11 +497,6 @@ public final class WorkspaceViewModel {
             selectedThreadMachineID = inferred.map(canonicalMachineID(for:))
         }
         selectedThreadID = id
-    }
-
-    public func openArchivedThreads() {
-        pendingThreadsFilterScope = .archived
-        selectedTab = .threads
     }
 
     /// Dispatches the signature Muse Dock Row 1 composer pill action for the active tab (`Message GOAT` / `New thread`).

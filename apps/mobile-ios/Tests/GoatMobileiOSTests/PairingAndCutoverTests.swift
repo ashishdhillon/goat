@@ -281,10 +281,12 @@ final class PairingAndCutoverTests: XCTestCase {
             identity: .preview,
             biometricAuthorizer: StubBiometricAuthorizer(outcome: .authorized)
         )
-        let threadsVM = ThreadsViewModel()
+        let threadsVM = ThreadListFixtures.viewModel()
 
         await workspace.refresh()
-        await threadsVM.executeSearch(using: client)
+        if let snapshot = workspace.snapshot {
+            await threadsVM.loadOlderThreads(snapshot: snapshot, client: client)
+        }
         workspace.openThread(id: "thr-ios-scaffold")
 
         // Unknown decision fails closed in WorkspaceViewModel
@@ -299,8 +301,7 @@ final class PairingAndCutoverTests: XCTestCase {
 
         let validMachineIDs = Set(workspace.snapshot?.machines.map(\.id) ?? [])
         threadsVM.invalidateForMachineChange(validMachineIDs: validMachineIDs)
-        await threadsVM.executeSearch(using: client)
-        XCTAssertFalse(threadsVM.pagedItems.contains(where: { $0.machineID == "mac-studio" }))
+        XCTAssertFalse(threadsVM.allThreads(snapshot: workspace.snapshot).contains(where: { $0.machineID == "mac-studio" }))
 
         // Attempting to load removed mac-studio thread under macbookpro2 fails cleanly (never leaks stale data)
         let crossMachineVM = workspace.detailViewModel(for: "thr-ios-scaffold")

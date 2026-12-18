@@ -89,11 +89,11 @@ final class Wave10ARNExactCloneTests: XCTestCase {
 
     func testThreadsTabUsesFlatBorderlessRowsAndCollapsibleHeaderSearch() throws {
         let tabSource = try readSource("Features/Threads/ThreadsTabView.swift")
-        let compSource = try readSource("Features/Threads/ThreadsComponents.swift")
+        let compSource = try readSource("Features/Threads/ThreadRowView.swift")
 
         XCTAssertTrue(tabSource.contains("WorkspaceCompactBrandTitle"), "Threads header must display RN CompactBrandTitle")
         XCTAssertTrue(tabSource.contains("viewModel.isSearchPresented ? \"xmark\" : \"magnifyingglass\""), "Threads trailing button must toggle magnifyingglass / xmark")
-        XCTAssertTrue(tabSource.contains("WorkspaceSearchField(\"Search threads\""), "Threads search opens inline WorkspaceSearchField only when tapped")
+        XCTAssertTrue(tabSource.contains("ThreadsSearchField(text:"), "Threads search opens the inline search field only when tapped")
         XCTAssertFalse(tabSource.contains("Divider()"), "Threads tab must NOT render a full-width header divider")
 
         XCTAssertFalse(compSource.contains("GoatSearchField("), "Threads filter bar must NOT permanently show a giant search box")
@@ -325,25 +325,24 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         let workspace = WorkspaceViewModel(client: client, identity: .preview)
         await workspace.refresh()
 
-        let threadsVM = ThreadsViewModel()
+        let threadsVM = ThreadListFixtures.viewModel()
         XCTAssertFalse(threadsVM.isSearchPresented)
-        threadsVM.toggleSearch()
+        threadsVM.openSearch(topRowID: "row:thr-ios-scaffold")
         XCTAssertTrue(threadsVM.isSearchPresented)
         threadsVM.searchQuery = "Keychain"
-        threadsVM.toggleSearch()
+        XCTAssertEqual(threadsVM.cancelSearch(), "row:thr-ios-scaffold", "Cancel returns the pre-search row")
         XCTAssertFalse(threadsVM.isSearchPresented)
         XCTAssertEqual(threadsVM.searchQuery, "", "Closing search must clear active query")
 
         let allThreads = workspace.snapshot?.threads ?? []
-        let projects = threadsVM.availableProjects(from: allThreads)
-        XCTAssertEqual(projects, ["goat", "pen-node"])
-        threadsVM.selectedProjectName = "pen-node"
-        let penThreads = threadsVM.filteredThreads(from: allThreads)
-        XCTAssertTrue(penThreads.allSatisfy { $0.projectName == "pen-node" })
-        XCTAssertTrue(threadsVM.hasActiveFilters)
-        threadsVM.clearAllFilters()
+        XCTAssertEqual(threadsVM.projectOptions(from: allThreads), ["goat", "pen-node"])
+        threadsVM.selectProject("pen-node")
+        let penRows = threadsVM.layout(threads: allThreads, selectedThreadID: nil).rows
+        XCTAssertTrue(penRows.allSatisfy { $0.thread.projectName == "pen-node" || $0.thread.runState == .running || $0.thread.runState == .needsApproval })
+        XCTAssertTrue(threadsVM.showsResetFilters)
+        threadsVM.resetFilters()
         XCTAssertNil(threadsVM.selectedProjectName)
-        XCTAssertFalse(threadsVM.hasActiveFilters)
+        XCTAssertFalse(threadsVM.showsResetFilters)
 
         // Muse dock composer trigger increments only the active tab's nonce
         workspace.selectedTab = .bots

@@ -158,14 +158,12 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
     // MARK: - P0-4: Honest header primary action buttons
 
     @MainActor
-    func testP0_4_ThreadsAndBotsPrimaryHeaderActionsComposeOrQuickLaunchAndFallbackOnlyWhenEmpty() async {
+    func testP0_4_BotsPrimaryHeaderActionQuickLaunchesAndFallsBackOnlyWhenEmpty() async {
         let client = PreviewGoatCoreClient()
         let workspace = WorkspaceViewModel(client: client, identity: .preview)
-        let threadsVM = ThreadsViewModel()
         let botsVM = BotsViewModel()
 
         // Before snapshot loads (no hosts/bots) -> fallback to pairing.
-        XCTAssertEqual(threadsVM.resolvePrimaryHeaderAction(snapshot: nil), .pairMachine)
         XCTAssertEqual(botsVM.resolvePrimaryHeaderAction(snapshot: nil), .pairMachine)
 
         // Loaded snapshot with active machine & bots -> Threads composes, Bots quick-launches primary bot.
@@ -181,30 +179,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             XCTFail("Expected Bots header + to quick-launch primary bot when host and bots exist")
         }
 
-        switch threadsVM.resolvePrimaryHeaderAction(snapshot: snapshot) {
-        case .composeNewThread(let defaultBot, let availableBots):
-            XCTAssertEqual(defaultBot.id, "bot-main")
-            XCTAssertEqual(availableBots.count, snapshot.bots.count)
-            threadsVM.beginNewThreadCompose(defaultBot: defaultBot)
-            XCTAssertTrue(threadsVM.isNewThreadSheetPresented)
-
-            threadsVM.composePromptText = "   "
-            let emptyAttempt = await threadsVM.submitNewThread(using: client)
-            XCTAssertNil(emptyAttempt)
-            if case .failed(let msg) = threadsVM.composeState {
-                XCTAssertTrue(msg.contains("prompt"))
-            } else {
-                XCTFail("Expected validation failure on empty prompt")
-            }
-
-            threadsVM.composePromptText = "Audit iOS core tabs"
-            let created = await threadsVM.submitNewThread(using: client)
-            XCTAssertNotNil(created)
-            XCTAssertFalse(threadsVM.isNewThreadSheetPresented)
-        case .pairMachine:
-            XCTFail("Expected Threads header compose to open new thread composer when host and bots exist")
-        }
-
         // Snapshot with no active machine or no bots -> fallback to pairing.
         let emptyBotsSnapshot = WorkspaceSnapshot(
             accountInitials: "J",
@@ -215,7 +189,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             inboxItems: [],
             librarySections: []
         )
-        XCTAssertEqual(threadsVM.resolvePrimaryHeaderAction(snapshot: emptyBotsSnapshot), .pairMachine)
         XCTAssertEqual(botsVM.resolvePrimaryHeaderAction(snapshot: emptyBotsSnapshot), .pairMachine)
     }
 
@@ -270,11 +243,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
         XCTAssertNil(LibrarySectionDestination.resolve(sectionID: "notes"))
         XCTAssertNil(LibrarySectionDestination.resolve(sectionID: "artifacts"))
 
-        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
-        workspace.selectedTab = .library
-        workspace.openArchivedThreads()
-        XCTAssertEqual(workspace.selectedTab, .threads)
-        XCTAssertEqual(workspace.pendingThreadsFilterScope, .archived)
     }
 
     func testP0_7_LibraryTabDoesNotRenderDeadChevronRowsForUnhandledSections() throws {
@@ -361,15 +329,11 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
     }
 
     func testP1_1_And_P1_2_NoChromaticRunningFailedCompletedOrIdleNoise() throws {
-        let threadsComponents = try readSource("Features/Threads/ThreadsComponents.swift")
-        let threadRowCardSection = threadsComponents
-            .components(separatedBy: "public struct ThreadRowCard")
-            .dropFirst()
-            .first?
-            .components(separatedBy: "public struct NewThreadComposeSheetView")
-            .first ?? threadsComponents
-        XCTAssertFalse(threadRowCardSection.contains("palette.statusOnline"), "Thread rows must not use green statusOnline")
-        XCTAssertFalse(threadRowCardSection.contains("palette.danger"), "Failed thread rows must stay neutral ink, never red")
+        let threadRow = try readSource("Features/Threads/ThreadRowView.swift")
+        XCTAssertFalse(threadRow.contains("palette.statusOnline"), "Thread rows must not use green statusOnline")
+        // Only RN's destructive swipe (Stop) is tinted danger; a failed row's status stays neutral ink.
+        XCTAssertEqual(threadRow.components(separatedBy: "palette.danger").count - 1, 1, "Failed thread rows must stay neutral ink, never red")
+        XCTAssertTrue(threadRow.contains("primary.destructive ? palette.danger.color"))
 
         let botsComponents = try readSource("Features/Bots/BotsComponents.swift")
         XCTAssertFalse(botsComponents.contains("palette.statusOnline"), "Working bots must not use green statusOnline")
@@ -432,7 +396,7 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             "Inbox bucket filter bar must render unconditionally to keep invariant silhouette (PHIL-04)"
         )
 
-        let threadsComponents = try readSource("Features/Threads/ThreadsComponents.swift")
+        let threadsComponents = try readSource("Features/Threads/ThreadsFilterRow.swift")
         XCTAssertFalse(threadsComponents.contains("if !machines.isEmpty"), "Threads host filter slot must remain invariant (PHIL-04)")
         XCTAssertFalse(threadsComponents.contains("GoatFilterChip"), "Threads filter bar must use unified Menu grammar (PHIL-05)")
 
@@ -480,27 +444,8 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
     @MainActor
     func testCGateR1_CancelAndReopenDuringInFlightLaunchDoesNotClobberNewDraftOrNavigateStaleThread() async {
         let client = PausableLaunchClient()
-        let threadsVM = ThreadsViewModel()
         let botsVM = BotsViewModel()
         let bot = PreviewGoatCoreFixtures.sampleBots[0]
-
-        // 1. ThreadsViewModel race: launch -> cancel + reopen -> type new draft -> stale response returns
-        threadsVM.beginNewThreadCompose(defaultBot: bot)
-        threadsVM.composePromptText = "Stale first prompt"
-        let staleThreadTask = Task { @MainActor in
-            await threadsVM.submitNewThread(using: client)
-        }
-        await client.waitUntilLaunchPaused()
-
-        threadsVM.cancelNewThreadCompose()
-        threadsVM.beginNewThreadCompose(defaultBot: bot)
-        threadsVM.composePromptText = "Fresh second draft"
-
-        client.resumePausedLaunch()
-        let staleThreadResult = await staleThreadTask.value
-        XCTAssertNil(staleThreadResult, "Cancelled launch must not return a stale thread to navigate to")
-        XCTAssertTrue(threadsVM.isNewThreadSheetPresented, "Reopened compose sheet must remain open")
-        XCTAssertEqual(threadsVM.composePromptText, "Fresh second draft", "Stale launch must not wipe newer draft")
 
         // 2. BotsViewModel race: quick launch -> cancel + reopen -> type new draft -> stale response returns
         botsVM.beginQuickLaunch(for: bot)
@@ -816,10 +761,7 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
         )
 
         // End-to-end: launch new thread on host where id != name -> refresh -> open -> load detail cleanly.
-        let threadsVM = ThreadsViewModel()
-        threadsVM.beginNewThreadCompose(defaultBot: botB)
-        threadsVM.composePromptText = "Verify host B launch"
-        guard let created = await threadsVM.submitNewThread(using: client) else {
+        guard let created = try? await client.launchBotPrompt(botID: botB.id, prompt: "Verify host B launch", modelID: nil) else {
             return XCTFail("Expected created thread")
         }
         XCTAssertEqual(created.machineID, "env-host-b")

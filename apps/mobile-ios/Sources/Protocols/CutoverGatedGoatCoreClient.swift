@@ -12,6 +12,16 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         self.cutoverGate = cutoverGate
     }
 
+    /// Runs `body` on the wrapped client once the cutover gate allows `operation`, so a feature's own
+    /// client protocol (for example the Threads tab's `ThreadListActionsClient`) forwards through the gate.
+    public func gated<T: Sendable>(
+        _ operation: String,
+        _ body: @Sendable (any GoatCoreClientProtocol) async throws -> T
+    ) async throws -> T {
+        try await ensureCutoverAllowed(operation: operation)
+        return try await body(underlying)
+    }
+
     private func ensureCutoverAllowed(operation: String) async throws {
         let (bootstrapState, uiState) = await cutoverGate.awaitMigration(waitForUnlock: false)
         guard bootstrapState.allowsClientStartup else {
