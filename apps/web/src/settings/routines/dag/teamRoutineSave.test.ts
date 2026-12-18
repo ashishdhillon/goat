@@ -126,5 +126,9 @@ describe("saveTeamRoutineFlow", () => {
     expect(saveTeamRoutine).toHaveBeenCalledTimes(1);
     expect(onCreateScheduledRoutine).toHaveBeenCalledTimes(2);
     expect(onCreateScheduledRoutine.mock.calls[1]?.[0]).toEqual(onCreateScheduledRoutine.mock.calls[0]?.[0]);
+    expect(onCreateScheduledRoutine.mock.calls[0]?.[0].clientRequestId).toEqual(expect.any(String));
+    expect(onCreateScheduledRoutine.mock.calls[1]?.[0].clientRequestId).toBe(
+      onCreateScheduledRoutine.mock.calls[0]?.[0].clientRequestId,
+    );
   });
 });

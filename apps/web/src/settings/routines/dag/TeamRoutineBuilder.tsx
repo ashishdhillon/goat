@@ -84,6 +84,7 @@ export function TeamRoutineBuilder({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryScheduling, setRetryScheduling] = useState<(() => Promise<RoutinesMutationResult<RoutineEntry>>) | null>(null);
+  const definitionDisabled = saving || retryScheduling !== null;
   const selected = steps.find((step) => step.key === selectedKey) ?? steps[0] ?? null;
   const items: readonly DagCanvasItem[] = steps.map((step) => ({ key: String(step.key), step: builderStepToView(step) }));
 
@@ -240,37 +241,37 @@ export function TeamRoutineBuilder({
       <form {...imeForm} noValidate onSubmit={(event) => void submit(event)} className="dag-builder-form">
         <div className="dag-builder-fields">
           <label className="dag-field" htmlFor={`${idPrefix}-name`}>{t("settings.routines.team.builderNameLabel")}
-            <input id={`${idPrefix}-name`} value={name} disabled={saving} onChange={(event) => setName(event.target.value)} style={INPUT_STYLE} />
+            <input id={`${idPrefix}-name`} value={name} disabled={definitionDisabled} onChange={(event) => setName(event.target.value)} style={INPUT_STYLE} />
           </label>
           <label className="dag-field" htmlFor={`${idPrefix}-schedule`}>{t("settings.routines.scheduleTypeFieldLabel")}
-            <select id={`${idPrefix}-schedule`} className="goat2-select" value={scheduleType} disabled={saving} onChange={(event) => setScheduleType(event.target.value as typeof scheduleType)} style={SELECT_STYLE}>
+            <select id={`${idPrefix}-schedule`} className="goat2-select" value={scheduleType} disabled={definitionDisabled} onChange={(event) => setScheduleType(event.target.value as typeof scheduleType)} style={SELECT_STYLE}>
               <option value="interval">{t("settings.routines.scheduleTypes.interval")}</option>
               <option value="fixed_time">{t("settings.routines.scheduleTypes.fixedTime")}</option>
             </select>
           </label>
           {scheduleType === "interval" ? (
             <label className="dag-field" htmlFor={`${idPrefix}-interval`}>{t("settings.routines.intervalMinutesLabel")}
-              <input id={`${idPrefix}-interval`} type="number" min="1" value={intervalMinutes} disabled={saving} onChange={(event) => setIntervalMinutes(event.target.value)} style={INPUT_STYLE} />
+              <input id={`${idPrefix}-interval`} type="number" min="1" value={intervalMinutes} disabled={definitionDisabled} onChange={(event) => setIntervalMinutes(event.target.value)} style={INPUT_STYLE} />
             </label>
           ) : (
             <label className="dag-field" htmlFor={`${idPrefix}-time`}>{t("settings.routines.timeOfDayLabel")}
-              <input id={`${idPrefix}-time`} type="time" value={timeOfDay} disabled={saving} onChange={(event) => setTimeOfDay(event.target.value)} style={INPUT_STYLE} />
+              <input id={`${idPrefix}-time`} type="time" value={timeOfDay} disabled={definitionDisabled} onChange={(event) => setTimeOfDay(event.target.value)} style={INPUT_STYLE} />
             </label>
           )}
           <label className="dag-field" htmlFor={`${idPrefix}-parallel`}>{t("settings.routines.team.builderParallelLabel")}
-            <input id={`${idPrefix}-parallel`} type="number" min="1" max="4" value={maxParallelSteps} disabled={saving} onChange={(event) => setMaxParallelSteps(event.target.value)} style={INPUT_STYLE} />
+            <input id={`${idPrefix}-parallel`} type="number" min="1" max="4" value={maxParallelSteps} disabled={definitionDisabled} onChange={(event) => setMaxParallelSteps(event.target.value)} style={INPUT_STYLE} />
           </label>
         </div>
         <div className="dag-inspector-header">
           <h3 className="dag-inspector-title">{t("settings.routines.team.builderStepsHeading")}</h3>
-          <button type="button" disabled={saving || steps.length >= 16} onClick={addStep} style={{ ...SECONDARY_BUTTON, ...disabledStyle(saving || steps.length >= 16) }}>
+          <button type="button" disabled={definitionDisabled || steps.length >= 16} onClick={addStep} style={{ ...SECONDARY_BUTTON, ...disabledStyle(definitionDisabled || steps.length >= 16) }}>
             {t("settings.routines.team.builderAddStep")}
           </button>
         </div>
         {confirmDeleteKey !== null ? (
           <div className="dag-delete-confirm" role="region" aria-label={t("settings.routines.team.dag.deleteStepConfirm")}>
             <span>{t("settings.routines.team.dag.deleteStepConfirm")}</span>
-            <button type="button" onClick={() => removeStep(confirmDeleteKey)} style={SECONDARY_BUTTON}>{t("settings.routines.team.builderRemoveStep")}</button>
+            <button type="button" disabled={definitionDisabled} onClick={() => removeStep(confirmDeleteKey)} style={SECONDARY_BUTTON}>{t("settings.routines.team.builderRemoveStep")}</button>
             <button type="button" onClick={() => setConfirmDeleteKey(null)} style={SECONDARY_BUTTON}>{t("settings.routines.cancelButton")}</button>
           </div>
         ) : null}
@@ -281,7 +282,7 @@ export function TeamRoutineBuilder({
               bots={bots}
               selectedKey={String(selectedKey)}
               onSelect={(key) => setSelectedKey(Number(key))}
-              onRemove={(key) => setConfirmDeleteKey(Number(key))}
+              {...(definitionDisabled ? {} : { onRemove: (key: string) => setConfirmDeleteKey(Number(key)) })}
             />
           </div>
           {selected ? (
@@ -290,7 +291,7 @@ export function TeamRoutineBuilder({
               steps={steps}
               bots={bots}
               allowApproval={v2Enabled}
-              disabled={saving}
+              disabled={definitionDisabled}
               onChange={(patch) => updateStep(selected.key, patch)}
               onChangeId={(id) => changeStepId(selected.key, id)}
               onToggleDependency={(id) => toggleDependency(selected.key, id)}
