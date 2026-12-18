@@ -52,7 +52,24 @@ final class PairingInputClassifierTests: XCTestCase {
         XCTAssertEqual(classify("https://example.com/docs"), .unrecognized(.nonPairingURL))
         XCTAssertEqual(classify("goat2://pair?foo=1"), .unrecognized(.missingPenParam))
         XCTAssertEqual(classify("WIFI:S:home;T:WPA;P:secret;;"), .unrecognized(.notGoatQR))
-        XCTAssertEqual(classify("goat2-approve:mesh/v1?x=1"), .unrecognized(.notGoatQR), "approval QRs are 12C's; the pairing classifier never pairs them")
+        XCTAssertEqual(classify("goat2-approve:mesh/v1?x=1"), .unrecognized(.approvalQR), "approval QRs are 12C's; the pairing classifier never pairs them")
+    }
+
+    // qrApproval.ts:42-43,363-377: approval shapes win over any link embedded in them.
+    func testApprovalShapedStringsNeverYieldPenOrHubLinks() {
+        XCTAssertEqual(classify("goat2-approve:mesh/v1?x=goat2://pair?pen=\(penToken)"), .unrecognized(.approvalQR))
+        XCTAssertEqual(classify("GOAT2-APPROVE:web/v1?u=https://hub.example.com/#token=abc"), .unrecognized(.approvalQR))
+        XCTAssertEqual(classify("goat2://approve?next=https://hub.example.com/#token=abc"), .unrecognized(.approvalQR))
+        XCTAssertEqual(classify("goat2-dev://x/--/mesh-join?a=1"), .unrecognized(.approvalQR))
+        XCTAssertEqual(PairingCopy.rejectedInput(.unrecognized(.approvalQR)), "This approval QR code is invalid or was rejected for security reasons. Show a fresh QR code and scan again.")
+    }
+
+    // WHATWG URLSearchParams reads "+" as a space; URL serialization drops default ports (pairing.ts:52-97).
+    func testFormDecodingAndDefaultPorts() {
+        XCTAssertEqual(PairingAddress.parse("https://hub.example.com/#token=a+b").code, "a b")
+        XCTAssertEqual(PairingAddress.parse("https://hub.example.com:443/#token=x").host, "https://hub.example.com")
+        XCTAssertEqual(PairingAddress.build(host: "https://hub.example.com:443", code: "abc"), "https://hub.example.com/#token=abc")
+        XCTAssertEqual(PairingAddress.build(host: "hub.example.com", code: "a b"), "https://hub.example.com/#token=a+b")
     }
 
     func testRejectedInputCopyIsFixedAndNeverEchoesInput() {

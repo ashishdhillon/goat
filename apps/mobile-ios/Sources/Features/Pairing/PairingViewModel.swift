@@ -393,6 +393,11 @@ public final class PairingViewModel: Identifiable {
             startPenPairing(.payload(payload))
             return
         }
+        if case .unrecognized(.approvalQR) = classified {
+            diagnosis = nil
+            pairingConnectionError = PairingCopy.approvalInvalid
+            return
+        }
         if case .sasCode = classified, codeInput.pairingTrimmed.isEmpty {
             diagnosis = nil
             pairingConnectionError = PairingCopy.rejectedInput(classified)
@@ -477,6 +482,9 @@ public final class PairingViewModel: Identifiable {
     }
 
     func askHubRemoval(_ prompt: HubRemovalPrompt) async -> Bool {
+        // A newer prompt ends an older one as Keep, so no waiter is left hanging.
+        hubRemovalContinuation?.resume(returning: false)
+        hubRemovalContinuation = nil
         hubRemovalPrompt = prompt
         return await withCheckedContinuation { hubRemovalContinuation = $0 }
     }

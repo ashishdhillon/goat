@@ -11,10 +11,21 @@ extension PairingViewModel {
     /// and a stale attempt never changes what the screen shows.
     func startPenPairing(_ input: PenInput, confirmedMachine machine: String? = nil) {
         let invite: String
+        var input = input
         switch input {
         case .payload(let payload):
             guard !payload.pairingTrimmed.isEmpty else { return }
-            invite = payload.pairingTrimmed
+            // Every path that dials classifies again here, as RN startPenPairing does (ConnectionsNewRouteScreen.tsx:372-384).
+            switch PairingInputClassifier.classify(payload, currentChannel: currentChannel) {
+            case .penLink(_, _, let mismatch?):
+                showPenError(PairingCopy.channelMismatch(mismatch))
+                return
+            case .penLink(let normalized, _, nil):
+                input = .payload(normalized)
+                invite = normalized
+            default:
+                return
+            }
         case .resume(let nodeId):
             invite = nodeId
         }

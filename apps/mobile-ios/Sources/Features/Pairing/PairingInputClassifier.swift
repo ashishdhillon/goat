@@ -12,6 +12,9 @@ public struct PenChannelMismatch: Sendable, Equatable {
 }
 
 public enum UnrecognizedPairingReason: String, Sendable, Equatable {
+    /// A \`goat2-approve:\` QR or an external approval deep link. Lane 12C's classifier decides what it is;
+    /// pairing never extracts a link from it (RN qrApproval.ts:681-704 runs before every other step).
+    case approvalQR
     case notGoatQR
     case missingPenParam
     case nonPairingURL
@@ -53,6 +56,14 @@ public enum PairingInputClassifier {
         return penSchemes.contains(scheme)
     }
 
+    /// RN \`isBlockedExternalApprovalDeepLink\` shape (qrApproval.ts:42-43,363-377): any \`goat2-approve:\` URI or a
+    /// \`goat2*://approve|mesh-join|web-login\` deep link. Shape only; the payload is lane 12C's to parse.
+    public static func isApprovalShaped(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.lowercased().hasPrefix("goat2-approve:") { return true }
+        return Regex.match("^goat2[a-z0-9+.-]*://+(?:[^/?#]*/--/)?(?:approve|mesh-join|web-login)", trimmed, caseInsensitive: true) != nil
+    }
+
     public static func penChannel(forScheme scheme: String) -> PenBuildChannel? {
         let normalized = scheme.lowercased()
         guard penSchemes.contains(normalized) else { return nil }
@@ -62,6 +73,9 @@ public enum PairingInputClassifier {
     public static func classify(_ raw: String, currentChannel: PenBuildChannel?) -> ClassifiedPairingInput {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return .empty }
+
+        // 0. Approval QR shapes never reach Pen or hub extraction.
+        if isApprovalShaped(trimmed) { return .unrecognized(.approvalQR) }
 
         // 1. Bare 6-digit verification code.
         if Regex.match(bareSas, trimmed, caseInsensitive: false) != nil {
@@ -125,7 +139,7 @@ public enum PairingInputClassifier {
         let cleaned = stripOuterDelimiters(candidate)
         guard !cleaned.isEmpty, let url = PairingAddress.components(cleaned), let scheme = url.scheme?.lowercased() else { return nil }
         if hubWrapperSchemes.contains(scheme) {
-            let wrapped = url.queryItems?.first(where: { $0.name == pairingURLParam })?.value?
+            let wrapped = PairingAddress.formValue(pairingURLParam, in: url.percentEncodedQuery)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return wrapped.isEmpty ? nil : hubLink(wrapped)
         }
@@ -157,6 +171,7 @@ public enum PairingAddress {
         let withScheme = h.contains("://") ? h : "\(isIPLiteral(h) ? "http" : "https")://\(h)"
         guard var url = components(withScheme), url.host != nil else { return "\(h)#token=\(c)" }
         url.query = nil
+        dropDefaultPort(&url)
         if url.path.isEmpty { url.path = "/" }
         url.percentEncodedFragment = "token=\(formEncode(c))"
         return url.string ?? "\(h)#token=\(c)"
@@ -167,10 +182,9 @@ public enum PairingAddress {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return ("", "") }
         guard let url = components(trimmed), url.scheme != nil else { return (trimmed, "") }
-        let fragmentItems = fragmentQueryItems(url)
-        let hashToken = fragmentItems.first(where: { $0.name == "token" })?.value?.trimmingCharacters(in: .whitespaces) ?? ""
-        let queryToken = url.queryItems?.first(where: { $0.name == "token" })?.value?.trimmingCharacters(in: .whitespaces) ?? ""
-        let hostedHost = url.queryItems?.first(where: { $0.name == "host" })?.value?.trimmingCharacters(in: .whitespaces) ?? ""
+        let hashToken = formValue("token", in: url.percentEncodedFragment)?.trimmingCharacters(in: .whitespaces) ?? ""
+        let queryToken = formValue("token", in: url.percentEncodedQuery)?.trimmingCharacters(in: .whitespaces) ?? ""
+        let hostedHost = formValue("host", in: url.percentEncodedQuery)?.trimmingCharacters(in: .whitespaces) ?? ""
         let token = hashToken.isEmpty ? queryToken : hashToken
         if !hostedHost.isEmpty && !token.isEmpty {
             return (hostedHost.hasSuffix("/") ? String(hostedHost.dropLast()) : hostedHost, token)
@@ -179,6 +193,7 @@ public enum PairingAddress {
         origin.query = nil
         origin.fragment = nil
         origin.path = ""
+        dropDefaultPort(&origin)
         let host = origin.string ?? trimmed
         return (host.hasSuffix("/") ? String(host.dropLast()) : host, token)
     }
@@ -189,11 +204,26 @@ public enum PairingAddress {
         return URLComponents(string: raw)
     }
 
-    static func fragmentQueryItems(_ url: URLComponents) -> [URLQueryItem] {
-        guard let fragment = url.percentEncodedFragment, !fragment.isEmpty else { return [] }
-        var holder = URLComponents()
-        holder.percentEncodedQuery = fragment
-        return holder.queryItems ?? []
+    /// First value of \`name\` in an application/x-www-form-urlencoded string, as \`URLSearchParams.get\` reads it
+    /// (\`+\` is a space).
+    static func formValue(_ name: String, in encoded: String?) -> String? {
+        guard let encoded, !encoded.isEmpty else { return nil }
+        for pair in encoded.split(separator: "&", omittingEmptySubsequences: true) {
+            let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            let decode: (Substring) -> String = { part in
+                String(part).replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? String(part)
+            }
+            if decode(parts[0]) == name { return parts.count > 1 ? decode(parts[1]) : "" }
+        }
+        return nil
+    }
+
+    /// WHATWG URL serialization omits the scheme's default port.
+    static func dropDefaultPort(_ url: inout URLComponents) {
+        switch (url.scheme?.lowercased(), url.port) {
+        case ("https", 443), ("http", 80): url.port = nil
+        default: break
+        }
     }
 
     static func isIPLiteral(_ host: String) -> Bool {
@@ -208,8 +238,7 @@ public enum PairingAddress {
 
     /// application/x-www-form-urlencoded, as `URLSearchParams.toString()` writes it.
     static func formEncode(_ value: String) -> String {
-        var allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789*-._ ")
-        allowed.remove(charactersIn: "")
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789*-._ ")
         let encoded = value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
         return encoded.replacingOccurrences(of: " ", with: "+")
     }

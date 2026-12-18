@@ -54,7 +54,10 @@ public struct AddEnvironmentView: View {
         .task {
             if !viewModel.pairingReady { await viewModel.load() }
         }
-        .onDisappear { viewModel.teardown() }
+        .onDisappear {
+            // 12C's approval sheet covers this screen without ending the pairing attempt.
+            if !viewModel.approvalSheetOpen { viewModel.teardown() }
+        }
         .presentationDetents(presentation == .formSheet ? [.fraction(0.72), .large] : [.large])
         .presentationDragIndicator(presentation == .formSheet ? .visible : .hidden)
     }
@@ -158,7 +161,8 @@ struct AddEnvironmentAlerts: ViewModifier {
                 viewModel.hubRemovalPrompt?.title ?? "",
                 isPresented: Binding(
                     get: { viewModel.hubRemovalPrompt != nil },
-                    set: { if !$0 && viewModel.hubRemovalPrompt != nil { viewModel.answerHubRemoval(remove: false) } }
+                    // The buttons answer; closing the alert itself never records a choice.
+                    set: { _ in }
                 ),
                 presenting: viewModel.hubRemovalPrompt
             ) { prompt in

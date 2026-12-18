@@ -10,6 +10,7 @@ public struct WorkspaceShellView: View {
     @State private var destinationAfterDismiss: AccountMenuDestination?
     @State private var fleetUI = FleetUIStore()
     @State private var usesSplitLayout = false
+    @State private var pairAfterMachinesDismiss = false
 
     public init(viewModel: WorkspaceViewModel) {
         self.viewModel = viewModel
@@ -46,7 +47,13 @@ public struct WorkspaceShellView: View {
             }
             .environment(\.goatPalette, palette)
         }
-        .sheet(isPresented: $viewModel.isMachinePickerPresented) {
+        .sheet(isPresented: $viewModel.isMachinePickerPresented, onDismiss: {
+            // Pair machine closes Machines first, then opens Add Environment (FleetSwitcherSheet.tsx:135-138).
+            if pairAfterMachinesDismiss {
+                pairAfterMachinesDismiss = false
+                viewModel.presentPairing()
+            }
+        }) {
             // Machines sheet (lane S1b). Library lists no "All machines" row (LibraryTabScreen.tsx:711).
             let allowAll = viewModel.selectedTab != .library
             FleetSwitcherSheetView(
@@ -67,7 +74,7 @@ public struct WorkspaceShellView: View {
                     }
                 },
                 onTogglePin: { fleetUI.togglePin($0) },
-                onPairMachine: { viewModel.presentPairing() }
+                onPairMachine: { pairAfterMachinesDismiss = true }
             )
             .environment(\.goatPalette, palette)
         }

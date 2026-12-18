@@ -59,6 +59,8 @@ public enum PairingCopy {
             return "Clipboard is empty. Copy a pairing link from GOAT Desktop first."
         case .sasCode:
             return "That looks like a 6-digit verification code. Scan the QR code or paste the pairing link first. The 6-digit code appears after connecting."
+        case .unrecognized(.approvalQR):
+            return approvalInvalid
         case .unrecognized(.missingPenParam):
             return "This GOAT pairing link is incomplete. Copy the full link or show a new QR code on GOAT Desktop."
         case .unrecognized(.nonPairingURL):

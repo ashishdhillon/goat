@@ -127,6 +127,7 @@ struct QRCapturePreviewRepresentable: UIViewRepresentable {
         }
 
         func stopAndTearDown() {
+            setTorch(false)
             lock.withLock {
                 isActive = false
             }

@@ -158,6 +158,51 @@ final class PairingFlowTests: XCTestCase {
         XCTAssertEqual(vm.penError, "This pairing code is for GOAT 2 Dev, not GOAT 2. Open GOAT 2 on your computer, or scan with GOAT 2 Dev on this phone.")
     }
 
+    // Security review: approval shapes never dial or hub-pair while 12C's classifier is not wired.
+    func testApprovalShapedInputNeverDialsOrPairsThroughAnyField() async {
+        let pen = SpyPenPairingService()
+        let client = SpyPairingClient()
+        let vm = await makeVM(pen: pen, client: client)
+        await vm.handleScan("goat2-approve:mesh/v1?x=\(penLink)")
+        XCTAssertEqual(vm.penError, PairingCopy.approvalInvalid)
+        await vm.handleScan("goat2-approve:web/v1?u=https://hub.example.com/#token=abc")
+        vm.penLinkChanged("goat2-approve:mesh/v1?x=\(penLink)")
+        vm.hostChanged("goat2-approve:mesh/v1?x=\(penLink)")
+        await vm.submitHub()
+        XCTAssertEqual(vm.pairingConnectionError, PairingCopy.approvalInvalid)
+        await vm.activePenTask?.value
+        XCTAssertEqual(pen.pairCalls, [])
+        XCTAssertEqual(client.pairCalls, [])
+    }
+
+    // ConnectionsNewRouteScreen.tsx:372-384,624-630,774-777: the Address field and Connect refuse another channel too.
+    func testChannelMismatchFromAddressFieldAndConnectNeverDials() async {
+        let devLink = "goat2-dev://pair?pen=" + String(repeating: "D", count: 120)
+        let pen = SpyPenPairingService()
+        let vm = await makeVM(pen: pen)
+        vm.hostChanged(devLink)
+        XCTAssertEqual(vm.penError, PairingCopy.channelMismatch(PenChannelMismatch(expectedChannel: .release, scannedChannel: .dev, scannedScheme: "goat2-dev")))
+        vm.penLinkChanged("")
+        vm.hostChanged("x")
+        vm.hostChanged(devLink)
+        await vm.submitHub()
+        await vm.activePenTask?.value
+        XCTAssertEqual(pen.pairCalls, [])
+    }
+
+    func testANewerHubRemovalPromptEndsTheOlderOneAsKeep() async {
+        let vm = await makeVM()
+        let first = Task { await vm.askHubRemoval(HubRemovalPrompt(label: "a", notice: "n")) }
+        while vm.hubRemovalPrompt == nil { await Task.yield() }
+        let second = Task { await vm.askHubRemoval(HubRemovalPrompt(label: "b", notice: "n")) }
+        while vm.hubRemovalPrompt?.label != "b" { await Task.yield() }
+        let firstAnswer = await first.value
+        XCTAssertFalse(firstAnswer)
+        vm.answerHubRemoval(remove: true)
+        let secondAnswer = await second.value
+        XCTAssertTrue(secondAnswer)
+    }
+
     func testPenLinkNeverUsesHubPairing() async {
         let client = SpyPairingClient()
         let pen = SpyPenPairingService(script: [], final: .paired(machineNodeId: "n1"))
