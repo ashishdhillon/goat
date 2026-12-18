@@ -362,9 +362,13 @@ pub struct ToolCallContext<'a> {
     pub auto_review: Option<&'a AutoReviewOutcome>,
 }
 
+/// Precedence: an explicit Blocked wins for everyone; then a bot's own read-only allow (the
+/// person's narrower choice for that bot, made on a card); then the tool's tier; then, for a write,
+/// the default write tier.
 pub fn effective_approval_tier(ctx: &ToolCallContext<'_>) -> Option<ToolApprovalTier> {
-    if let Some(tier) = ctx.tiers.tier_for(ctx.connector_id, ctx.tool_name) {
-        return Some(tier);
+    let explicit = ctx.tiers.tier_for(ctx.connector_id, ctx.tool_name);
+    if explicit == Some(ToolApprovalTier::Blocked) {
+        return explicit;
     }
     if let Some(bot_id) = ctx.bot_id
         && ctx
@@ -379,10 +383,26 @@ pub fn effective_approval_tier(ctx: &ToolCallContext<'_>) -> Option<ToolApproval
     {
         return Some(ToolApprovalTier::AlwaysAllow);
     }
-    if !ExternalSendLabeler::is_host_verified_readonly_name(ctx.tool_name) {
-        return ctx.tiers.default_write_tier();
+    explicit.or_else(|| inherited_default(ctx.tiers, ctx.tool_name))
+}
+
+/// The tier a tool has without any bot allow: its own, else the default write tier for a write.
+pub fn inherited_tier(
+    tiers: &ToolTierStore,
+    connector_id: &str,
+    tool_name: &str,
+) -> Option<ToolApprovalTier> {
+    tiers
+        .tier_for(connector_id, tool_name)
+        .or_else(|| inherited_default(tiers, tool_name))
+}
+
+fn inherited_default(tiers: &ToolTierStore, tool_name: &str) -> Option<ToolApprovalTier> {
+    if ExternalSendLabeler::is_host_verified_readonly_name(tool_name) {
+        None
+    } else {
+        tiers.default_write_tier()
     }
-    None
 }
 
 pub fn evaluate_tool_call(ctx: &ToolCallContext<'_>) -> ToolCallDecision {

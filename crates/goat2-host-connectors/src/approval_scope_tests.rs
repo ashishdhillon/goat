@@ -376,23 +376,25 @@ fn tier_route_rules() {
 }
 
 #[test]
-fn a_tool_with_its_own_tier_offers_only_once() {
+fn offered_scopes_follow_the_effective_policy() {
+    use goat2_contracts::ToolApprovalTier as T;
     let dir = tempfile::tempdir().unwrap();
     let svc = ConnectorService::open(dir.path()).unwrap();
-    svc.set_tool_tier(
-        "notion",
-        "list_pages",
-        Some(goat2_contracts::ToolApprovalTier::NeedsApproval),
-    )
-    .unwrap();
+    // Ask every time on a read tool: the bot's own allow is offered (it beats Ask for that bot).
+    svc.set_tool_tier("notion", "list_pages", Some(T::NeedsApproval))
+        .unwrap();
     let (_, _, _, scopes, _) = parts(&card(&svc, "notion", "list_pages", Some("bot_1"), None));
-    assert_eq!(scopes, vec![ApprovalDecisionScope::Once]);
-    svc.set_tool_tier(
-        "slack",
-        "post_message",
-        Some(goat2_contracts::ToolApprovalTier::NeedsApproval),
-    )
-    .unwrap();
+    assert_eq!(
+        scopes,
+        vec![
+            ApprovalDecisionScope::Once,
+            ApprovalDecisionScope::AlwaysForThisBotReadOnly
+        ]
+    );
+    // An external send under its own tier, or under the default write tier: a standing grant
+    // would not be honoured, so it is not offered.
+    svc.set_tool_tier("slack", "post_message", Some(T::NeedsApproval))
+        .unwrap();
     let (_, _, _, scopes, _) = parts(&card(
         &svc,
         "slack",
@@ -401,6 +403,88 @@ fn a_tool_with_its_own_tier_offers_only_once() {
         Some("#eng"),
     ));
     assert_eq!(scopes, vec![ApprovalDecisionScope::Once]);
+    svc.set_tool_tier("slack", "post_message", None).unwrap();
+    svc.tool_tiers
+        .set_default_write_tier(Some(T::NeedsApproval))
+        .unwrap();
+    let (_, _, _, scopes, _) = parts(&card(
+        &svc,
+        "slack",
+        "post_message",
+        Some("bot_1"),
+        Some("#eng"),
+    ));
+    assert_eq!(scopes, vec![ApprovalDecisionScope::Once]);
+    svc.tool_tiers.set_default_write_tier(None).unwrap();
+    let (_, _, _, scopes, _) = parts(&card(
+        &svc,
+        "slack",
+        "post_message",
+        Some("bot_1"),
+        Some("#eng"),
+    ));
+    assert_eq!(
+        scopes,
+        vec![
+            ApprovalDecisionScope::Once,
+            ApprovalDecisionScope::StandingGrantExact
+        ]
+    );
+}
+
+#[test]
+fn a_bot_allow_beats_ask_but_never_block() {
+    use crate::policy::D5Peek;
+    use crate::provenance::TurnProvenance;
+    use crate::tool_policy::{ToolCallContext, effective_approval_tier};
+    use goat2_contracts::ToolApprovalTier as T;
+    let dir = tempfile::tempdir().unwrap();
+    let svc = ConnectorService::open(dir.path()).unwrap();
+    svc.bot_read_only_allows
+        .add(
+            goat2_contracts::BotReadOnlyAllowRecord {
+                bot_id: "bot_1".into(),
+                connector_id: "notion".into(),
+                account_id: "work".into(),
+                tool_name: "list_pages".into(),
+            },
+            None,
+            None,
+        )
+        .unwrap();
+    let peek = D5Peek::Unconstrained;
+    let provenance = TurnProvenance::default();
+    let ctx = |bot: Option<&'static str>| ToolCallContext {
+        connector_id: "notion",
+        upstream_url: None,
+        catalog_preset_id: None,
+        account_id: "work",
+        bot_id: bot,
+        tool_name: "list_pages",
+        peek: &peek,
+        matching_receipt: false,
+        tiers: &svc.tool_tiers,
+        allows: &svc.bot_read_only_allows,
+        provenance: &provenance,
+        auto_review: None,
+    };
+    svc.set_tool_tier("notion", "list_pages", Some(T::NeedsApproval))
+        .unwrap();
+    assert_eq!(
+        effective_approval_tier(&ctx(Some("bot_1"))),
+        Some(T::AlwaysAllow)
+    );
+    assert_eq!(
+        effective_approval_tier(&ctx(Some("bot_2"))),
+        Some(T::NeedsApproval)
+    );
+    assert_eq!(effective_approval_tier(&ctx(None)), Some(T::NeedsApproval));
+    svc.set_tool_tier("notion", "list_pages", Some(T::Blocked))
+        .unwrap();
+    assert_eq!(
+        effective_approval_tier(&ctx(Some("bot_1"))),
+        Some(T::Blocked)
+    );
 }
 
 /// Replaces a store file with a directory, so its next write fails (rename onto a directory).

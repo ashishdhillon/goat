@@ -1,5 +1,4 @@
 // Lane W2-B12: the fake host's check for send_chat_approval (the real host's rules, shortened).
-import type { RequestOutcome } from "@goat2/contracts-rs";
 import { classifyChatApproval } from "../../requests/chatApproval.ts";
 import type { FakeThread } from "./types.ts";
 
@@ -13,7 +12,7 @@ export function fakeChatApproval(
   t: FakeThread | undefined,
   frame: { readonly text: string; readonly chatApprovalBinding: { readonly requestId: string } },
   openIds: (t: FakeThread) => Set<string>,
-): { readonly requestId: string; readonly outcome: RequestOutcome } | { readonly error: Refused } {
+): { readonly requestId: string; readonly outcome: "accept" | "decline" } | { readonly error: Refused } {
   if (!t) return refused("invalid_request", "thread_not_found", "No such thread.");
   const outcome = classifyChatApproval(frame.text);
   if (!outcome) return refused("invalid_request", "invalid_params", "Type an exact approval or denial word.");

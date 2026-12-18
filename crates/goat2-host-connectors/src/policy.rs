@@ -277,6 +277,9 @@ pub struct ValueBoundReceipt {
     /// Set for receipts issued from an external-action card. Old files load as None.
     #[serde(default)]
     pub request_id: Option<goat2_contracts::RequestId>,
+    /// The thread whose held call the card approved: only that thread's gateway calls spend it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
 }
 
 /// Errors returned by `StandingGrantStore`.
@@ -462,6 +465,7 @@ impl StandingGrantStore {
             policy_version,
             expires_at_ms: now_ms.saturating_add(ONE_TIME_RECEIPT_TTL_MS),
             request_id: None,
+            thread_id: None,
         };
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         guard
@@ -507,10 +511,11 @@ impl StandingGrantStore {
     }
 
     /// Every valid, unconsumed receipt issued from an external-action card (request id set) for
-    /// exactly this call, oldest expiry first.
-    #[allow(clippy::too_many_arguments)] // -- 4-tuple binding + payload hash + policy version + clock
+    /// exactly this call from `thread_id`, oldest expiry first.
+    #[allow(clippy::too_many_arguments)] // -- thread + 4-tuple binding + payload hash + policy version + clock
     pub fn find_request_bound_receipts(
         &self,
+        thread_id: &str,
         account_id: &str,
         connector_id: &str,
         action: &str,
@@ -524,6 +529,7 @@ impl StandingGrantStore {
             .values()
             .filter(|r| {
                 r.request_id.is_some()
+                    && r.thread_id.as_deref() == Some(thread_id)
                     && receipt_tuple_ok(
                         r,
                         account_id,
@@ -656,6 +662,33 @@ impl StandingGrantStore {
         policy_version: u64,
         now_ms: i64,
     ) -> Result<ValueBoundReceipt, PolicyStoreError> {
+        self.issue_request_bound_receipt_in_thread(
+            None,
+            request_id,
+            account_id,
+            connector_id,
+            action,
+            recipient_or_target,
+            effective_payload_hash,
+            policy_version,
+            now_ms,
+        )
+    }
+
+    /// [Self::issue_request_bound_receipt] that only calls from `thread_id` may spend.
+    #[allow(clippy::too_many_arguments)] // -- thread + request id + 4-tuple + payload hash + policy version + clock
+    pub fn issue_request_bound_receipt_in_thread(
+        &self,
+        thread_id: Option<&str>,
+        request_id: goat2_contracts::RequestId,
+        account_id: &str,
+        connector_id: &str,
+        action: &str,
+        recipient_or_target: &str,
+        effective_payload_hash: &str,
+        policy_version: u64,
+        now_ms: i64,
+    ) -> Result<ValueBoundReceipt, PolicyStoreError> {
         let receipt = ValueBoundReceipt {
             receipt_id: format!("rcpt_{}", uuid::Uuid::new_v4().simple()),
             account_id: account_id.to_owned(),
@@ -666,6 +699,7 @@ impl StandingGrantStore {
             policy_version,
             expires_at_ms: now_ms.saturating_add(ONE_TIME_RECEIPT_TTL_MS),
             request_id: Some(request_id),
+            thread_id: thread_id.map(str::to_owned),
         };
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         guard
@@ -696,7 +730,7 @@ impl StandingGrantStore {
     #[allow(clippy::too_many_arguments)] // -- 4-tuple + request id + payload hash + policy version + clock
     pub fn add_grant_with_request_bound_receipt(
         &self,
-        request_id: goat2_contracts::RequestId,
+        (request_id, thread_id): (goat2_contracts::RequestId, Option<&str>),
         account_id: &str,
         connector_id: &str,
         action: &str,
@@ -723,6 +757,7 @@ impl StandingGrantStore {
             policy_version,
             expires_at_ms: now_ms.saturating_add(ONE_TIME_RECEIPT_TTL_MS),
             request_id: Some(request_id),
+            thread_id: thread_id.map(str::to_owned),
         };
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         guard.grants.push(rec.clone());

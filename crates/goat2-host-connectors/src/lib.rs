@@ -306,11 +306,17 @@ impl ConnectorService {
             class,
             recipient_or_target,
         );
-        // A tool with its own tier keeps asking whatever an "always" choice would store (the
-        // person's tier wins), so such a card offers only this one call.
-        if self.tool_tiers.tier_for(connector_id, tool_name).is_some() {
-            allowed_scopes.retain(goat2_contracts::ApprovalDecisionScope::is_once);
-        }
+        // Offer only what the effective policy would honour on the next call: a bot's read-only
+        // allow beats Ask/Auto review (never Blocked); a standing grant counts only under the D5
+        // defaults (no own tier, no default write tier).
+        let inherited = tool_policy::inherited_tier(&self.tool_tiers, connector_id, tool_name);
+        allowed_scopes.retain(|scope| match scope {
+            goat2_contracts::ApprovalDecisionScope::Once => true,
+            goat2_contracts::ApprovalDecisionScope::AlwaysForThisBotReadOnly => {
+                inherited != Some(goat2_contracts::ToolApprovalTier::Blocked)
+            }
+            goat2_contracts::ApprovalDecisionScope::StandingGrantExact => inherited.is_none(),
+        });
         let preview = ConnectorApprovalPreview::ExternalAction {
             approval_id: format!("cap_{}", uuid::Uuid::new_v4().simple()),
             approval_hash: effective_payload_hash.to_owned(),
@@ -379,7 +385,8 @@ impl ConnectorService {
     fn commit_external_action_approval(
         &self,
         scope: goat2_contracts::ApprovalDecisionScope,
-        request_id: &goat2_contracts::RequestId,
+        // The card's request id and the thread whose call it held: only that thread spends it.
+        (request_id, thread_id): (&goat2_contracts::RequestId, Option<&str>),
         connector_id: &str,
         account_id: &str,
         tool_name: &str,
@@ -395,7 +402,8 @@ impl ConnectorService {
             // One write: the single-use receipt only.
             goat2_contracts::ApprovalDecisionScope::Once => self
                 .standing_grants
-                .issue_request_bound_receipt(
+                .issue_request_bound_receipt_in_thread(
+                    thread_id,
                     request_id.clone(),
                     account_id,
                     connector_id,
@@ -415,7 +423,8 @@ impl ConnectorService {
                 };
                 let receipt = self
                     .standing_grants
-                    .issue_request_bound_receipt(
+                    .issue_request_bound_receipt_in_thread(
+                        thread_id,
                         request_id.clone(),
                         account_id,
                         connector_id,
@@ -451,7 +460,7 @@ impl ConnectorService {
                 }
                 self.standing_grants
                     .add_grant_with_request_bound_receipt(
-                        request_id.clone(),
+                        (request_id.clone(), thread_id),
                         account_id,
                         connector_id,
                         tool_name,
@@ -810,12 +819,13 @@ impl ConnectorService {
                             effective_payload_hash,
                             policy_version,
                             bot_id,
+                            origin,
                             ..
                         },
                         true,
                     ) => self.commit_external_action_approval(
                         scope,
-                        request_id,
+                        (request_id, origin.as_ref().map(|o| o.thread_id.as_str())),
                         connector_id,
                         account_id,
                         tool_name,

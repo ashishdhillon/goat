@@ -115,8 +115,8 @@ pub(super) async fn check(
     origin: goat2_contracts::ApprovalOrigin,
     policy_version: u64,
     caller_receipt_id: Option<&str>,
-    // The card's request id the caller names (`x-goat-approval-request`); only that card's
-    // receipt may then be spent.
+    // The card request ids the caller names (`x-goat-approval-request`, comma-separated, one per
+    // held call of a batch); only those cards' receipts may then be spent.
     caller_request_id: Option<&str>,
     now_ms: i64,
 ) -> Result<TierCheck, Response> {
@@ -158,14 +158,25 @@ pub(super) async fn check(
         // A card receipt for exactly this call (never one already reserved for an identical item).
         let card_receipt = svc
             .standing_grants
-            .find_request_bound_receipts(account_id, server, tool, &action, policy_version, now_ms)
+            .find_request_bound_receipts(
+                thread_id,
+                account_id,
+                server,
+                tool,
+                &action,
+                policy_version,
+                now_ms,
+            )
             .into_iter()
             .find(|r| {
                 !claimed.contains(&r.receipt_id)
-                    && caller_request_id.is_none_or(|want| {
-                        r.request_id
-                            .as_ref()
-                            .is_some_and(|got| got.as_str() == want)
+                    && caller_request_id.is_none_or(|named| {
+                        r.request_id.as_ref().is_some_and(|got| {
+                            named
+                                .split(',')
+                                .map(str::trim)
+                                .any(|want| want == got.as_str())
+                        })
                     })
             });
         let mut ctx = ToolCallContext {

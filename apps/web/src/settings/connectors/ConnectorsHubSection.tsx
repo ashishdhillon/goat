@@ -658,7 +658,7 @@ export function ConnectorsHubSection({
                 remoteMachineId={remoteMachineId}
                 readOnlyRemote={readOnlyRemote}
                 busyKey={snap.busyKey}
-                tools={snap.data?.connectorTools[connector.id] ?? []}
+                tools={snap.data?.connectorTools?.[connector.id] ?? []}
                 toolTiers={snap.data?.toolTiers ?? []}
                 botReadOnlyAllows={snap.data?.botReadOnlyAllows ?? []}
                 defaultWriteTier={snap.data?.defaultWriteTier}

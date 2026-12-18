@@ -1647,9 +1647,12 @@ impl Upstream<'_> {
     }
 
     /// Sends a request [Self::prepare] built.
-    async fn dispatch(&self, req: reqwest::RequestBuilder) -> Result<reqwest::Response, Response> {
+    async fn dispatch(
+        &self,
+        (client, req): (reqwest::Client, reqwest::Request),
+    ) -> Result<reqwest::Response, Response> {
         let server = &self.grant.server;
-        req.send().await.map_err(|_| {
+        client.execute(req).await.map_err(|_| {
             refusal(
                 StatusCode::BAD_GATEWAY,
                 "mcp_gateway_upstream_unreachable",
@@ -1658,8 +1661,12 @@ impl Upstream<'_> {
         })
     }
 
-    /// Checks the address and builds the request, sending nothing.
-    async fn prepare(&self, token: Option<&str>) -> Result<reqwest::RequestBuilder, Response> {
+    /// Checks the address and builds the concrete request, sending nothing: every error a send
+    /// could raise before it leaves the host surfaces here, before any receipt is spent.
+    async fn prepare(
+        &self,
+        token: Option<&str>,
+    ) -> Result<(reqwest::Client, reqwest::Request), Response> {
         let server = &self.grant.server;
         let unsafe_upstream = || {
             refusal(
@@ -1693,7 +1700,8 @@ impl Upstream<'_> {
         if let Some(token) = token {
             req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
         }
-        Ok(req)
+        let req = req.build().map_err(|_| unsafe_upstream())?;
+        Ok((client, req))
     }
 }
 

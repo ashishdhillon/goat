@@ -396,7 +396,7 @@ export function ThreadColumn({ card, cards, onStarted, onOpenThreadKey, onDelete
     // roster or Hub), nothing goes out.
     const pinned = hubSend.resolve(target);
     if (!pinned) return false;
-    const chat = await answerFromChat({ client, threadId: target.id, remote: Boolean(target.machine), text, hasExtras: Boolean(options?.attachments?.length || options?.contextRecords?.length), openRequests: thread.openRequests, inFlight: chatApprovalInFlight, confirm: () => hubSend.confirm(target, pinned), setError });
+    const chat = await answerFromChat({ client, threadId: target.id, remote: Boolean(target.machine), text, hasExtras: Boolean(options?.attachments?.length || options?.contextRecords?.length), openRequests: thread.openRequests, inFlight: chatApprovalInFlight, confirm: () => hubSend.confirm(target, pinned) !== null, setError });
     if (chat !== "fallback") return chat === "sent";
     if (!(await dock.beforeSend(text))) return false;
     if (modelChangePending(target.id)) return false;

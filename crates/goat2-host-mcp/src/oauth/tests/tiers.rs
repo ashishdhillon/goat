@@ -377,3 +377,127 @@ async fn an_escalated_external_send_goes_through_once_a_person_approves_it() {
     let (status, body) = post(&r, &send).await;
     assert_eq!(status, 200, "{body}");
 }
+
+struct BotScope;
+
+impl McpOAuthScope for BotScope {
+    fn allows(&self, _thread_id: &str, _server: &str) -> bool {
+        true
+    }
+    fn bot_id(&self, thread_id: &str) -> Option<String> {
+        (thread_id == "thr-1").then(|| "bot-1".to_owned())
+    }
+}
+
+#[tokio::test]
+async fn a_card_receipt_is_spent_only_by_the_thread_whose_call_it_held() {
+    let r = rig(None).await;
+    r.svc
+        .set_tool_tier("fake", "create_page", Some(ToolApprovalTier::NeedsApproval))
+        .unwrap();
+    let page = call(40, "create_page", json!({"title": "Plan"}));
+    let (status, held) = post(&r, &page).await;
+    assert_eq!(status, 403, "{held}");
+    approve(&r, &held, ApprovalDecisionScope::Once);
+    // Another thread's token, same server, same exact call: still held.
+    let other = r.e.broker.mint_gateway_token(
+        "thr-2",
+        "fake",
+        &format!("{}/mcp", base(&r.e.fake)),
+        &Default::default(),
+    );
+    let resp = r
+        .client
+        .post(&r.url)
+        .header(header::AUTHORIZATION, format!("Bearer {other}"))
+        .json(&page)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 403);
+    // The thread it was held for spends it.
+    let (status, body) = post(&r, &page).await;
+    assert_eq!(status, 200, "{body}");
+}
+
+#[tokio::test]
+async fn a_held_batch_names_each_card_it_was_approved_with() {
+    let r = rig(None).await;
+    r.svc
+        .set_tool_tier("fake", "create_page", Some(ToolApprovalTier::NeedsApproval))
+        .unwrap();
+    let batch = json!([
+        call(50, "create_page", json!({"title": "A"})),
+        call(51, "create_page", json!({"title": "B"})),
+    ]);
+    let (status, held) = post(&r, &batch).await;
+    assert_eq!(status, 403, "{held}");
+    let cards = held["approvals"].as_array().unwrap().clone();
+    assert_eq!(cards.len(), 2);
+    for card in &cards {
+        approve(&r, card, ApprovalDecisionScope::Once);
+    }
+    let ids: Vec<&str> = cards
+        .iter()
+        .map(|c| c["requestId"].as_str().unwrap())
+        .collect();
+    let send = |named: String| {
+        r.client
+            .post(&r.url)
+            .header(header::AUTHORIZATION, format!("Bearer {}", r.token))
+            .header("x-goat-approval-request", named)
+            .json(&batch)
+            .send()
+    };
+    // Naming only one card holds the whole batch and spends nothing.
+    assert_eq!(
+        send(ids[0].to_owned()).await.unwrap().status().as_u16(),
+        403
+    );
+    // Naming both sends it once.
+    assert_eq!(send(ids.join(", ")).await.unwrap().status().as_u16(), 200);
+    assert_eq!(send(ids.join(", ")).await.unwrap().status().as_u16(), 403);
+}
+
+#[tokio::test]
+async fn always_for_this_bot_is_reachable_and_sticks_for_that_bot_only() {
+    let r = rig(None).await;
+    r.e.broker.set_scope(std::sync::Arc::new(BotScope));
+    r.svc
+        .set_tool_tier(
+            "fake",
+            "list_messages",
+            Some(ToolApprovalTier::NeedsApproval),
+        )
+        .unwrap();
+    let (status, held) = post(&r, &call(60, "list_messages", json!({"q": "a"}))).await;
+    assert_eq!(status, 403, "{held}");
+    let pending = r.svc.approvals.list_pending(ConnectorService::now_ms());
+    assert!(pending.iter().any(|p| matches!(
+        p,
+        ConnectorApprovalPreview::ExternalAction { allowed_scopes, bot_id: Some(bot), .. }
+            if bot == "bot-1" && allowed_scopes.contains(&ApprovalDecisionScope::AlwaysForThisBotReadOnly)
+    )));
+    approve(&r, &held, ApprovalDecisionScope::AlwaysForThisBotReadOnly);
+    // This call and later ones with other arguments run for this bot without a card.
+    let (status, body) = post(&r, &call(61, "list_messages", json!({"q": "a"}))).await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = post(&r, &call(62, "list_messages", json!({"q": "b"}))).await;
+    assert_eq!(status, 200, "{body}");
+    // A thread of no bot still asks.
+    let other = r.e.broker.mint_gateway_token(
+        "thr-2",
+        "fake",
+        &format!("{}/mcp", base(&r.e.fake)),
+        &Default::default(),
+    );
+    let resp = r
+        .client
+        .post(&r.url)
+        .header(header::AUTHORIZATION, format!("Bearer {other}"))
+        .json(&call(63, "list_messages", json!({"q": "b"})))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 403);
+}
