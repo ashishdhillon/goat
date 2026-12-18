@@ -301,6 +301,15 @@ fn a_decline_earlier_in_the_run_leaves_every_later_card_for_a_tap() {
     assert!(!declined_earlier_in_run(cancelled.iter(), &later));
     let no_run = engine_approval("req_c", None, "Run the formatter");
     assert!(!declined_earlier_in_run(declined.iter(), &no_run));
+    // The engine's in-turn approvals are opened with no origin (the actor's engine events):
+    // their Decline carries over too.
+    let mut implicit = engine_approval("req_a", Some("run_1"), "Run the formatter");
+    implicit.origin = None;
+    let implicit_declined = [
+        LogEvent::RequestOpened(implicit),
+        resolved("req_a", RequestOutcome::Decline),
+    ];
+    assert!(declined_earlier_in_run(implicit_declined.iter(), &later));
     assert_eq!(
         typed(
             "yes",

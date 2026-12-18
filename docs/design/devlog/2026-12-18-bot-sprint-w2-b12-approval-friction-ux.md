@@ -233,3 +233,37 @@ Astra 6.3 (`high` / `default`) review of `4a6a73a062..d1c57dea90`: PASS (0 P0 / 
 the whole thread log synchronously for the same-run check; the general-thread host test appends an item-less request
 instead of driving a live engine run. P3 carried over: GOAT 1's composer recheck of draft, pending responses and
 navigation after the async binding.
+
+## v3: merge of `origin/goat2` and follow-ups
+
+The lane coordinator asked for one merge of `origin/goat2` (no rebase) once #6413 and #6428 landed. Merged
+`60ff046810` (includes `1f7c9dba6a` #6413 and `4728dbba17` #6428) in `437322bbd7`:
+
+- `ConnectorApprovalCard.tsx`: Wave 6A's card is the only bordered layer. The external-action card's details and
+  arguments now sit in one borderless `data-connector-approval-tray` with a hairline before the arguments, as
+  draft-to-send does. Both sides' tests kept in `ConnectorsHubSection.test.tsx`.
+- `goat2-contracts` `ROOTS` 408 -> 411 (both sides added roots); `packages/contracts-rs` regenerated with
+  `GOAT2_CONTRACTS_BLESS=1`; drift check and all contracts tests pass.
+
+Follow-ups: `b516c88dfd` made `declined_earlier_in_run` call #6413's `grants::run_declined_any_approval` and made the
+person-only test cover every canonical key (upstream #6344 added a 36th). The v3 review found the delegation a
+regression (P1): #6413's helper counts only requests with an explicit `engine` origin, while the engine's in-turn
+approvals are opened with no origin (`goat2-host-core/src/core/actor/engine_events.rs`). The B-12 scan is restored
+as a superset (any request opened in the run, any origin) with a test of that producer shape; red check M14: with
+only #6413's helper the same-run test fails. #6413's own Decline carry-over has the same gap for origin-less engine
+requests (reported to the lane coordinator).
+`283062e7cf` moves the request-bound receipt methods to `policy/request_bound.rs` and the peek tests to
+`policy_peek_tests.rs`, so `policy.rs` (828 lines) no longer counts toward `rust-file-lines-over-1000` (134 / 134).
+
+Verification at `283062e7cf` (Linux VM, `CARGO_INCREMENTAL=0`, `CARGO_BUILD_JOBS=4`):
+
+- `cargo test --no-fail-fast` on the six crates: 2,908 passed, 6 failed, 2 ignored. The 6 are `goat2-host-mcp` MCP
+  catalog tests (`ssh.host_add` description budget, `thread.launch` describe size, `screen.run` schema, three
+  registry validations); the same 6 fail on a clean checkout of `60ff046810`. The branch changes no catalog file.
+- `cargo clippy --all-targets -- -D warnings` (six crates), `cargo fmt --check`, `check-layers --manifests`,
+  `pnpm check:i18n`, `pnpm lint:oxlint`, `apps/web` typecheck, `git diff --check`: exit 0. Targeted Vitest
+  (chat approval, composer, fake host, Connectors Hub, tier picker, store): 49 passed.
+- `pnpm check:ratchets` exits 1 on upstream's own state. `perf-guards` flags two new upstream sites
+  (`goat2-client-cache/src/sibling_store.rs:126`, `apps/mobile/src/native/projectChipIconStore.ts:77`); a clean
+  `60ff046810` fails the same way. `host-core-src-lines` is 91,638 / 91,495 on clean `60ff046810` and 91,560 on
+  this branch (the branch is 78 lines under upstream); `rust-file-lines-over-1000` 134 / 134.
