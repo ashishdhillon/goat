@@ -5,6 +5,7 @@ import type {
   TeamRoutineStepView,
 } from "@goat2/contracts-rs";
 import { webT } from "../../../i18n/index.ts";
+import { newId } from "../../../host/client.ts";
 import { serializeInlineTeamRoutinePrompt } from "../teamRoutinesClient.ts";
 import {
   normalizeWeekdays,
@@ -82,6 +83,7 @@ export async function saveTeamRoutineFlow({
     return onCreateScheduledRoutine({
       title: name,
       prompt,
+      clientRequestId: newId(),
       enabled: true,
       schedule,
       notificationPolicy: "all_runs",
@@ -106,6 +108,7 @@ export async function saveTeamRoutineFlow({
     title: name,
     prompt: `team-routine:v2/${id}`,
     teamRoutineV2Ref: id,
+    clientRequestId: newId(),
     enabled: true,
     schedule,
     notificationPolicy: "all_runs",

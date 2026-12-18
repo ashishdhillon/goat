@@ -295,6 +295,72 @@ describe("createHostRoutinesStore", () => {
     }));
   });
 
+  it("passes the save's logical request key to schedule creation", async () => {
+    const created = makeTaskView({ scheduledTaskId: "task-v2", prompt: "team-routine:v2/release" });
+    const { client, command } = makeClient(async () => ({ ok: true, value: { scheduledTask: created } }));
+    await createHostRoutinesStore(client).createRoutine({
+      title: "Release",
+      prompt: "team-routine:v2/release",
+      teamRoutineV2Ref: "release",
+      clientRequestId: "save-release-schedule",
+      enabled: true,
+      schedule: { type: "interval", everyMs: 60_000 },
+      notificationPolicy: "all_runs",
+    });
+    expect(command).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "create_scheduled_task" }),
+      "save-release-schedule",
+    );
+  });
+
+  it("reconciles an ambiguous v2 create without creating a duplicate schedule", async () => {
+    const existing = makeTaskView({
+      scheduledTaskId: "task-v2",
+      prompt: "team-routine:v2/release",
+      teamRoutineV2Ref: "release",
+    });
+    const { client, command } = makeClient(async (body) => {
+      if (body.type === "create_scheduled_task") {
+        return { ok: false, error: { code: "unknown_outcome", reason: "no_answer", message: "Lost answer", retryable: false } };
+      }
+      if (body.type === "list_scheduled_tasks") return { ok: true, value: { scheduledTasks: [existing] } };
+      throw new Error("Unexpected command");
+    });
+    const result = await createHostRoutinesStore(client).createRoutine({
+      title: "Release",
+      prompt: "team-routine:v2/release",
+      teamRoutineV2Ref: "release",
+      clientRequestId: "save-release-schedule",
+      enabled: true,
+      schedule: { type: "interval", everyMs: 60_000 },
+      notificationPolicy: "all_runs",
+    });
+    expect(result).toMatchObject({ ok: true, routine: { id: "task-v2" } });
+    expect(command.mock.calls.filter(([body]) => body.type === "create_scheduled_task")).toHaveLength(1);
+    expect(command).toHaveBeenCalledWith({ type: "list_scheduled_tasks" });
+  });
+
+  it("reconciles an ambiguous inline v1 create by its exact prompt", async () => {
+    const prompt = "goat-team-routine/v1\n{\"id\":\"release\"}";
+    const existing = makeTaskView({ scheduledTaskId: "task-v1", prompt });
+    const { client, command } = makeClient(async (body) => {
+      if (body.type === "create_scheduled_task") {
+        return { ok: false, error: { code: "unknown_outcome", reason: "no_answer", message: "Lost answer", retryable: false } };
+      }
+      if (body.type === "list_scheduled_tasks") return { ok: true, value: { scheduledTasks: [existing] } };
+      throw new Error("Unexpected command");
+    });
+    const result = await createHostRoutinesStore(client).createRoutine({
+      title: "Release",
+      prompt,
+      enabled: true,
+      schedule: { type: "interval", everyMs: 60_000 },
+      notificationPolicy: "all_runs",
+    });
+    expect(result).toMatchObject({ ok: true, routine: { id: "task-v1" } });
+    expect(command.mock.calls.filter(([body]) => body.type === "create_scheduled_task")).toHaveLength(1);
+  });
+
   it("toggles routine enabled state via update_scheduled_task and scheduledTaskId", async () => {
     const updated = makeTaskView({ scheduledTaskId: "task-1", enabled: false });
     const value: CommandValue = { scheduledTask: updated };

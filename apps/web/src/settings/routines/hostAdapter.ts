@@ -148,6 +148,7 @@ function parseRoutineEntry(raw: unknown): RoutineEntry | null {
     (createdBy === "agent" ? asString(raw.boundThreadId) ?? asString(raw.threadId) : null);
   const createdByThreadTitle =
     asString(raw.createdByThreadTitle) ?? asString(createdByActor?.threadTitle);
+  const teamRoutineV2Ref = asString(raw.teamRoutineV2Ref);
 
   return {
     id,
@@ -167,6 +168,7 @@ function parseRoutineEntry(raw: unknown): RoutineEntry | null {
     createdByThreadId,
     createdByThreadTitle,
     createdAt: asString(raw.createdAt) ?? new Date(0).toISOString(),
+    ...(teamRoutineV2Ref ? { teamRoutineV2Ref } : {}),
     boundThreadId: asString(raw.boundThreadId)?.trim() ?? null,
     gateScript: asString(raw.gateScript),
     gateTimeoutMs:
@@ -256,8 +258,38 @@ function mutationErrorCode(
 function sendRoutineCommand(
   client: HostClient,
   payload: CommandBody,
+  clientRequestId?: string,
 ): Promise<CommandResult> {
-  return client.command(payload);
+  return clientRequestId ? client.command(payload, clientRequestId) : client.command(payload);
+}
+
+function isUnknownOutcome(result: CommandResult): boolean {
+  return !result.ok && (result.error?.code === "unknown_outcome" || result.error?.reason === "unknown_outcome");
+}
+
+/** A lost create answer may still have applied. Reuse the host's list before the caller offers another create. */
+async function reconcileAmbiguousCreate(
+  client: HostClient,
+  input: CreateRoutineInput,
+): Promise<RoutineEntry | null> {
+  try {
+    const result = await sendRoutineCommand(client, { type: "list_scheduled_tasks" });
+    if (!result.ok) return null;
+    const value = asCommandPayload(result.value);
+    const tasks = value && Array.isArray(value.scheduledTasks) ? value.scheduledTasks : [];
+    for (const raw of tasks) {
+      const routine = parseRoutineEntry(raw);
+      if (!routine) continue;
+      if (input.teamRoutineV2Ref) {
+        if (routine.teamRoutineV2Ref === input.teamRoutineV2Ref || routine.prompt === input.prompt) return routine;
+      } else if (routine.prompt === input.prompt) {
+        return routine;
+      }
+    }
+  } catch {
+    // Preserve the original ambiguous failure when reconciliation cannot answer either.
+  }
+  return null;
 }
 
 /**
@@ -325,8 +357,12 @@ export function createHostRoutinesStore(client: HostClient | null): RoutinesStor
         ...(boundThreadId ? { boundThreadId } : {}),
         ...(gateScript ? { gateScript } : {}),
         ...(gateScript && gateTimeoutMs !== undefined ? { gateTimeoutMs } : {}),
-      });
+      }, input.clientRequestId);
       if (!result.ok) {
+        if (isUnknownOutcome(result)) {
+          const existing = await reconcileAmbiguousCreate(client, input);
+          if (existing) return { ok: true, routine: existing };
+        }
         return {
           ok: false,
           message: result.error?.message ?? webT("settings.routines.error.createFailed"),

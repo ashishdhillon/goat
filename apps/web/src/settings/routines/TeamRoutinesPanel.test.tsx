@@ -502,6 +502,13 @@ describe("TeamRoutinesPanel", () => {
     expect(onCreate).toHaveBeenCalledTimes(1);
     expect(catalog.listTeamRoutines).toHaveBeenCalledTimes(2);
     expect(container.textContent).toContain("The routine definition was saved, but its schedule was not created.");
+    expect(field("Routine name").disabled).toBe(true);
+    expect(container.querySelector<HTMLSelectElement>('select[id$="-schedule"]')?.disabled).toBe(true);
+    expect(field("Run every (minutes)").disabled).toBe(true);
+    expect(field("Max parallel steps").disabled).toBe(true);
+    expect(field("Step ID").disabled).toBe(true);
+    expect(container.querySelector<HTMLTextAreaElement>(".dag-inspector textarea")?.disabled).toBe(true);
+    expect(button("Add step").disabled).toBe(true);
 
     await submitBuilder();
     expect(saveTeamRoutine).toHaveBeenCalledTimes(1);

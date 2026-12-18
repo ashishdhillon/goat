@@ -52,6 +52,8 @@ export interface RoutineEntry {
   readonly createdByThreadId: string | null;
   readonly createdByThreadTitle: string | null;
   readonly createdAt: string;
+  /** Durable v2 definition referenced by this schedule, when it is a team routine. */
+  readonly teamRoutineV2Ref?: string;
   /**
    * The thread every run posts into (ScheduledTaskView.boundThreadId), or null when each run starts a new thread.
    * A bot owns a routine when this is its sessionThreadId (GOAT 1 botRoutines.ts: task.threadId === botThreadId).
@@ -74,6 +76,8 @@ export interface CreateRoutineInput {
   readonly boundThreadId?: string | null;
   /** Durable v2 team routine referenced by prompt team-routine:v2/<id>. */
   readonly teamRoutineV2Ref?: string;
+  /** Logical schedule-creation key, reused when one save retries an ambiguous create. */
+  readonly clientRequestId?: string;
   /** Optional 0-token shell pre-check command. */
   readonly gateScript?: string | null;
   /** Optional timeout (ms, 100..=120_000) for the pre-check command. */
