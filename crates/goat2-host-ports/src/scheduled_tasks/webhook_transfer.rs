@@ -260,20 +260,6 @@ pub fn import_webhook_task(
     tx.commit().map_err(db_err)
 }
 
-/// Admissions of a webhook task the consumer has taken but not finished (`pending`). A source transfer exports only
-/// once this is 0 under its gateway fence, so no delivery is in flight on the source while the target copies it.
-pub fn pending_webhook_admissions(data_dir: &Path, task_id: &str) -> Result<usize, ScheduleError> {
-    let conn = open(data_dir)?;
-    let n: i64 = conn
-        .query_row(
-            "SELECT count(*) FROM webhook_admissions WHERE task_id = ?1 AND state = 'pending'",
-            params![task_id],
-            |row| row.get(0),
-        )
-        .map_err(db_err)?;
-    Ok(usize::try_from(n).unwrap_or(usize::MAX))
-}
-
 /// Enable an imported webhook task before its gateway outbox rows become visible to the consumer. Idempotent.
 pub fn activate_imported_webhook_task(data_dir: &Path, task_id: &str) -> Result<(), ScheduleError> {
     let conn = open(data_dir)?;
