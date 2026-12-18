@@ -225,6 +225,28 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
         android: null,
         ios: { supportedFamilies: ["systemSmall", "systemMedium", "accessoryRectangular"] },
       },
+      {
+        name: "BotDashboard",
+        displayName: "GOAT dashboard",
+        description: "Host and bot status from your connected GOAT 2 environments.",
+        ios: {
+          supportedFamilies: [
+            "systemSmall",
+            "systemMedium",
+            "systemLarge",
+            "accessoryRectangular",
+          ],
+        },
+        android: {
+          minWidth: 250,
+          minHeight: 110,
+          targetCellWidth: 4,
+          targetCellHeight: 2,
+          resizeMode: "both",
+          // Supports the 4x2 default and vertical resizing through 4x3.
+          initialLayout: "./src/widgets/BotDashboardWidget.android.tsx",
+        },
+      },
     ],
   },
 ];

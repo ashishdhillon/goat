@@ -13,6 +13,7 @@ import {
   subscriptionUsageSnapshotsEqual,
 } from "./subscriptionUsageSnapshot";
 import { createWidgetTheme } from "./widgetTheme";
+import { BotDashboardCoordinator } from "./BotDashboardCoordinator";
 
 // Isolate quota changes from the much busier thread/config presentation stream without JSON.stringify churn.
 const snapshotAtom = Atom.make((get) =>
@@ -56,5 +57,12 @@ export function SubscriptionUsageCoordinator() {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Android stores resolved colors; System appearance changes must republish them.
     androidAppearance,
   ]);
-  return null;
+  return (
+    <BotDashboardCoordinator
+      themeMode={themeMode}
+      themeVariablesByAppearance={themeVariablesByAppearance}
+      androidAppearance={androidAppearance}
+      appearanceReady={appearanceReady}
+    />
+  );
 }
