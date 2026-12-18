@@ -79,6 +79,16 @@ a restart. An unreadable journal fails closed without rotating.
 and a shared task-id validator live in `goat2-host-ports`; host-core is net zero lines. Frontend layers: GenUI is
 imported through its barrel, the secret sheet lives in the settings feature, and no allowlist entry was added.
 
+After merging `origin/goat2` `9eb862cf8a` (merge commit, no rebase, no conflicts) `pnpm check:ratchets` is red
+for reasons this lane does not touch, and the same on `origin/goat2` alone:
+- `perf-guards`: a new `sqlite-wal-missing-pragmas` site in `crates/goat2-client-cache/src/sibling_store.rs`, a
+  new `mobile-unbounded-keepalive-atom` site in `apps/mobile/src/native/projectChipIconStore.ts`, and two stale
+  allowlist entries (`ProjectChipIconImages.tsx`, `packages/client-runtime/src/goat2/shellProjection.ts`).
+- `host-core-src-lines`: 91,506 against a cap of 91,495 with this lane's three host-core files reverted to the
+  base; with them the count is 91,505 (this lane is -1).
+
+Every other step (MCP catalog, feature index, unwired seams, the other 55 ratchets) passes. Neither ceiling was raised.
+
 ## Delegation
 - GenUI renderer: Kimi 3.1 (k3.1-pro, high).
 - Mobile routines UI: assigned to Grok 4.7; its provider refused with HTTP 402 (usage balance exhausted), so the same
@@ -108,7 +118,15 @@ UTF-16 check.
 - Round 4 on `61154a3d18`: FAIL, 1 P1. The routine lookup and kind check ran before the ownership check, so a
   missing or non-webhook target recorded another refusal under the request id. Fixed in `b07e25404c`: ownership is
   checked before validation and lookup, and a journal-read failure is answered unrecorded too.
-- Round 5 on `b07e25404c`: see the PR.
+- Round 5 on `b07e25404c`: FAIL, 1 P1. A temporary bot-write freeze (`brain_fenced`) refused the retry of a
+  bot-bound rotation that had already swapped, and the refusal was recorded under the request id, so the retry
+  still failed after the thaw. Fixed in `65c371203b`: no rotation refusal is recorded in the receipt store or the
+  in-memory dedupe (each refusal means nothing rotated); freeze enforcement is unchanged.
+- Round 6 on `65c371203b`: PASS, 0 P0/P1. The freeze/thaw regression, all 4 `bot_writes` tests, 9
+  `pending_rotations` tests and 2 `ws_webhook` integration tests passed on a rebuild from the pinned source.
+  P2 (fix forward, not blocking): after a successful swap whose receipt write fails, the same process can replay the
+  cached `unknown_outcome` until eviction or restart; the journal survives, so crash recovery and the once-only
+  secret still hold.
 - Accepted as is: the shipped viewer read policy that follows workspace-relative symlinks to non-secret files.
 
 ## Simulator evidence
