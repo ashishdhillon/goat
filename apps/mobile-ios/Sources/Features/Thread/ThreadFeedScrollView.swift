@@ -59,7 +59,7 @@ public struct ThreadFeedScrollView: View {
         // otherwise a growing reply stays pinned to the bottom.
         .defaultScrollAnchor(disclosureSettling ? .top : .bottom, for: .sizeChanges)
         .scrollPosition(id: $scrolledRowID, anchor: .bottom)
-        .scrollDismissesKeyboard(.interactively)
+        // RN sets no scroll-dismiss mode on the feed (`ThreadFeed.tsx:844`, audit row U3-32).
         .onScrollGeometryChange(for: Bool.self) { geometry in
             let bottomOffset = geometry.contentOffset.y + geometry.containerSize.height
             return bottomOffset >= max(0, geometry.contentSize.height - 48)
