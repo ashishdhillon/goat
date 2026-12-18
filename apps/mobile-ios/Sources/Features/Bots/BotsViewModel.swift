@@ -18,8 +18,15 @@ public final class BotsViewModel {
     public var selectedModelID: String?
     public private(set) var quickLaunchState: BotQuickLaunchState = .idle
     private var quickLaunchGeneration: UInt64 = 0
+    public let pinStore: any BotPinStore
+    public var computerID: String
+    public private(set) var showAllUnpinned = false
+    public private(set) var recoveryVisible = false
 
-    public init() {}
+    public init(pinStore: any BotPinStore = UserDefaultsBotPinStore(), computerID: String = "") {
+        self.pinStore = pinStore
+        self.computerID = computerID
+    }
 
     public func filteredBots(from bots: [BotRosterItem]) -> [BotRosterItem] {
         let ownershipFiltered = ownedAgentsOnly ? bots.filter(\.isOwnedAgent) : bots
@@ -151,5 +158,29 @@ public final class BotsViewModel {
             quickLaunchState = .failed(error.localizedDescription)
             return nil
         }
+    }
+
+    public func sections(for bots: [BotRosterItem]) -> BotRosterSections {
+        BotRosterSections.resolve(
+            entries: BotRosterEntry.entries(from: bots),
+            customPinnedIds: pinStore.pinnedIDs(for: computerID),
+            showAll: showAllUnpinned
+        )
+    }
+
+    public func pin(botID: String, in bots: [BotRosterItem]) {
+        _ = (botID, bots)
+    }
+
+    public func unpin(botID: String, in bots: [BotRosterItem]) {
+        _ = (botID, bots)
+    }
+
+    public func toggleShowAll() {
+        showAllUnpinned.toggle()
+    }
+
+    public func armRecovery(delaySeconds: Int?, using scheduler: any BotsRecoveryScheduling) {
+        _ = (delaySeconds, scheduler)
     }
 }
