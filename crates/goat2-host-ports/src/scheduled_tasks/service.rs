@@ -42,6 +42,12 @@ pub struct ScheduledTaskService {
     scheduled_descendants: Arc<Mutex<HashSet<ThreadId>>>,
     /// The ingress gateway's view of webhook routines, installed by the host.
     webhook_sync: std::sync::OnceLock<Arc<dyn WebhookEndpointSync>>,
+    /// Data folder (legacy email trigger rule files); None for in-memory services.
+    data_dir: Option<std::path::PathBuf>,
+    /// Wakes the app event drain loop when a batch was queued.
+    app_event_wake: Arc<Notify>,
+    /// The host's catalog of app event connections, installed by the host.
+    app_event_catalog: std::sync::OnceLock<Arc<dyn super::app_events::AppEventCatalogSource>>,
     #[cfg(any(test, feature = "test-support"))]
     tick_claim_attempts: Arc<AtomicU64>,
 }
@@ -142,6 +148,9 @@ impl ScheduledTaskService {
             active_runs: Arc::new(Mutex::new(HashMap::new())),
             scheduled_descendants: Arc::new(Mutex::new(HashSet::new())),
             webhook_sync: std::sync::OnceLock::new(),
+            data_dir: Some(data_dir.to_path_buf()),
+            app_event_wake: Arc::new(Notify::new()),
+            app_event_catalog: std::sync::OnceLock::new(),
             #[cfg(any(test, feature = "test-support"))]
             tick_claim_attempts: Arc::new(AtomicU64::new(0)),
         }))
@@ -160,9 +169,36 @@ impl ScheduledTaskService {
             active_runs: Arc::new(Mutex::new(HashMap::new())),
             scheduled_descendants: Arc::new(Mutex::new(HashSet::new())),
             webhook_sync: std::sync::OnceLock::new(),
+            data_dir: None,
+            app_event_wake: Arc::new(Notify::new()),
+            app_event_catalog: std::sync::OnceLock::new(),
             #[cfg(any(test, feature = "test-support"))]
             tick_claim_attempts: Arc::new(AtomicU64::new(0)),
         }))
+    }
+
+    /// Data folder of a persistent service.
+    pub fn data_dir(&self) -> Option<&Path> {
+        self.data_dir.as_deref()
+    }
+
+    /// Wakes the app event drain loop.
+    pub fn app_event_wake(&self) -> &Arc<Notify> {
+        &self.app_event_wake
+    }
+
+    /// Installs the host's app event catalog once.
+    pub fn install_app_event_catalog(
+        &self,
+        source: Arc<dyn super::app_events::AppEventCatalogSource>,
+    ) {
+        let _ = self.app_event_catalog.set(source);
+    }
+
+    pub fn app_event_catalog_source(
+        &self,
+    ) -> Option<&Arc<dyn super::app_events::AppEventCatalogSource>> {
+        self.app_event_catalog.get()
     }
 
     /// Whether the background ticker loop is currently running.
@@ -528,7 +564,7 @@ impl ScheduledTaskService {
                 )));
             }
             task.timing = timing;
-            if task.enabled && !task.schedule.is_webhook() {
+            if task.enabled && !task.schedule.is_event_driven() {
                 task.next_run_at_ms =
                     compute_next_run_for(&task.id, &task.schedule, &task.timing, now_ms);
             }
@@ -650,7 +686,7 @@ impl ScheduledTaskService {
                     continue;
                 }
                 task.enabled = true;
-                task.next_run_at_ms = if task.schedule.is_webhook() {
+                task.next_run_at_ms = if task.schedule.is_event_driven() {
                     None
                 } else {
                     compute_next_run_for(&task.id, &task.schedule, &task.timing, now_ms)
@@ -760,6 +796,11 @@ impl ScheduledTaskService {
         if task.schedule.is_webhook() {
             return Err(ScheduleError::InvalidRequest(
                 "webhook-triggered scheduled tasks cannot be run manually".to_owned(),
+            ));
+        }
+        if task.schedule.is_app_event() {
+            return Err(ScheduleError::InvalidRequest(
+                "app event routines cannot be run manually; send a test event instead".to_owned(),
             ));
         }
         Ok(task)

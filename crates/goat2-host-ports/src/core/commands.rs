@@ -424,7 +424,10 @@ pub fn execute_part(frame: &Command) -> u8 {
         | Command::ListWebhookDeliveries { .. }
         | Command::TestWebhookTask { .. }
         | Command::ReplayWebhookDelivery { .. }
-        | Command::RotateWebhookToken { .. } => 12,
+        | Command::RotateWebhookToken { .. }
+        | Command::ListAppEventCatalog { .. }
+        | Command::TestAppEventTask { .. }
+        | Command::ListAppEventAttempts { .. } => 12,
         Command::SshHostPrepare { .. }
         | Command::SshHostsList { .. }
         | Command::SshConnect { .. }

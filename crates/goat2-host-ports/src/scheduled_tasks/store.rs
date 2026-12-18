@@ -37,6 +37,9 @@ fn effective_schedule(schedule: &StoredSchedule) -> StoredSchedule {
     }
 }
 
+mod app_event_store;
+pub use app_event_store::{AppEventBatch, AttemptRecord, QueuedAppEvent};
+
 /// Compute the half-period catch-up grace window for a due scheduled task.
 /// Overdue firings beyond this window have `next_run_at_ms` advanced forward silently without
 /// dispatching so sleeping/restarted hosts never stampede stale scheduled runs.
@@ -52,7 +55,7 @@ pub fn catch_up_grace_ms(schedule: &StoredSchedule, due_at_ms: i64) -> Option<i6
             let gap = following_ms.saturating_sub(due_at_ms);
             Some((gap / 2).clamp(MIN_INTERVAL_MS as i64, MAX_FIXED_TIME_GRACE_MS))
         }
-        StoredSchedule::Webhook { .. } => None,
+        StoredSchedule::Webhook { .. } | StoredSchedule::AppEvent { .. } => None,
     }
 }
 
@@ -125,6 +128,49 @@ CREATE TABLE IF NOT EXISTS webhook_admissions (
 );
 CREATE TABLE IF NOT EXISTS webhook_orphan_failures (
     delivery_id TEXT PRIMARY KEY NOT NULL, task_id TEXT NOT NULL, error TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS app_event_dedup (
+    task_id TEXT NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
+    dedup_key TEXT NOT NULL,
+    created_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (task_id, dedup_key)
+);
+CREATE TABLE IF NOT EXISTS app_event_queue (
+    id TEXT PRIMARY KEY NOT NULL,
+    task_id TEXT NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
+    conversation_key TEXT,
+    state TEXT NOT NULL,
+    first_at_ms INTEGER NOT NULL,
+    due_at_ms INTEGER NOT NULL,
+    event_count INTEGER NOT NULL,
+    chars INTEGER NOT NULL,
+    events_json TEXT NOT NULL,
+    claim_epoch TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_app_event_queue_state_due ON app_event_queue(state, due_at_ms);
+CREATE TABLE IF NOT EXISTS app_event_attempts (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    task_id TEXT NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    received_at_ms INTEGER NOT NULL,
+    outcome TEXT NOT NULL,
+    reason TEXT,
+    firing_id TEXT,
+    summary TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_app_event_attempts_task ON app_event_attempts(task_id, seq DESC);
+CREATE TABLE IF NOT EXISTS app_event_cursors (
+    source_key TEXT PRIMARY KEY NOT NULL,
+    cursor TEXT NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS app_event_threads (
+    task_id TEXT NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
+    conversation_key TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    PRIMARY KEY (task_id, conversation_key)
 );
 ";
 

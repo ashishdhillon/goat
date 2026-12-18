@@ -797,6 +797,10 @@ pub fn phone_frame_policy(frame: &ClientFrame) -> PhoneFramePolicy {
         | ClientFrame::TestWebhookTask { .. }
         | ClientFrame::ReplayWebhookDelivery { .. }
         | ClientFrame::RotateWebhookToken { .. }
+        // - App event routine catalog (connections), test events and attempt history
+        | ClientFrame::ListAppEventCatalog { .. }
+        | ClientFrame::TestAppEventTask { .. }
+        | ClientFrame::ListAppEventAttempts { .. }
         // - Permanent bot deletion stays local-UI-only (reversible archive_bot / restore_bot allowed)
         | ClientFrame::DeleteBot { .. }
         // - SSH host bootstrap, fleet updates, project clones, OpenCodex sync, manual PR links

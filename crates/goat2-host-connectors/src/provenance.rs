@@ -37,6 +37,8 @@ pub enum TurnProvenanceSource {
     RoutineTrigger,
     WebhookTrigger,
     EmailTrigger,
+    /// An app event routine run: chat, email, repository, sidecar or connector event text.
+    AppEvent,
     WebContent,
     ExternalToolOutput,
     SubagentRelay,
@@ -518,5 +520,19 @@ impl HumanConnectorApprovalStore {
             guard.remove(connector_id);
         }
         ok
+    }
+}
+
+#[cfg(test)]
+mod app_event_provenance_tests {
+    use super::*;
+
+    #[test]
+    fn app_event_provenance_is_untrusted() {
+        assert!(TurnProvenanceSource::AppEvent.is_untrusted());
+        let tracker = RunProvenanceTracker::default();
+        tracker.record_source("thr", "run", TurnProvenanceSource::AppEvent);
+        let json = serde_json::to_string(&TurnProvenanceSource::AppEvent).unwrap();
+        assert_eq!(json, r#""app_event""#);
     }
 }

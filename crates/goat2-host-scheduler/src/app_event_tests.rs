@@ -1,0 +1,477 @@
+//! B-05: app event routines through the host: gateway email and GitHub deliveries, the drain
+//! loop, the pre-run permission check, crash reconciliation and GitHub polling cursors.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use goat2_contracts::{
+    AppEventAttemptOutcome as O, AppEventCatalogItem, AppEventProvider, AppEventSourceConfig,
+    AppEventTransport, LogEvent, ThreadId,
+};
+use goat2_host_ports::scheduled_tasks::app_events::AppEventCatalogSource;
+
+use crate::api::WsHost as _;
+use crate::gateway::store::PendingWebhook;
+use crate::runner::ServiceRunnerTestExt as _;
+use crate::scheduled_tasks::{CreateTaskRequest, StoredNotificationPolicy, StoredSchedule};
+
+async fn host_in(dir: &std::path::Path) -> crate::core::Host {
+    let (store, _) = crate::store::LaneAStore::open(dir).unwrap();
+    let host = crate::core::Host::open(
+        crate::core::HostOptions::new(
+            dir.to_path_buf(),
+            1,
+            "test-token".into(),
+            dir.display().to_string(),
+        ),
+        Arc::new(store),
+        Arc::new(crate::engine::fake::FakeEngine::new(
+            crate::engine::fake::FakeScript::default(),
+        )),
+        crate::stall::StallRecorder::open(dir).unwrap(),
+    )
+    .unwrap();
+    host.set_mcp_url("http://127.0.0.1:1/mcp".into());
+    host.start(&[]).await.unwrap();
+    host
+}
+
+async fn user_thread(host: &crate::core::Host, key: &str) -> ThreadId {
+    host.command(goat2_contracts::ClientFrame::StartThread {
+        context_records: None,
+        interaction_mode: None,
+        attachments: None,
+        machine: None,
+        req_id: format!("req-{key}"),
+        client_request_id: format!("cid-{key}"),
+        kind: goat2_contracts::ThreadKind::User,
+        title: Some("Routine target".into()),
+        bot_id: None,
+        parent: None,
+        side_chat_of: None,
+        model_selection: Some(goat2_contracts::ModelSelection {
+            instance_id: "codex".into(),
+            model: "gpt-6-astra".into(),
+            options: None,
+        }),
+        runtime_mode: Some(goat2_contracts::RuntimeMode::FullAccess),
+        cwd: Some("/tmp".into()),
+        text: None,
+        mode: None,
+        workspace_strategy: None,
+        project_id: None,
+    })
+    .await
+    .unwrap()
+    .thread_id
+    .unwrap()
+}
+
+struct FakeCatalog {
+    verified: bool,
+    items: Vec<AppEventCatalogItem>,
+}
+
+impl AppEventCatalogSource for FakeCatalog {
+    fn catalog(&self) -> Vec<AppEventCatalogItem> {
+        self.items.clone()
+    }
+    fn endpoint_signature_verified(&self, _webhook_id: &str) -> bool {
+        self.verified
+    }
+}
+
+fn catalog_item(provider: AppEventProvider, id: &str) -> AppEventCatalogItem {
+    AppEventCatalogItem {
+        provider,
+        connection_id: id.into(),
+        account_id: None,
+        label: id.into(),
+        event_types: vec!["*".into()],
+        transport: AppEventTransport::Push,
+        available: true,
+        unavailable_reason: None,
+    }
+}
+
+fn install(host: &crate::core::Host, verified: bool, items: Vec<AppEventCatalogItem>) {
+    host.scheduled_tasks()
+        .install_app_event_catalog(Arc::new(FakeCatalog { verified, items }));
+}
+
+async fn create(
+    host: &crate::core::Host,
+    provider: AppEventProvider,
+    connection: &str,
+    config: AppEventSourceConfig,
+) -> String {
+    let thread = user_thread(host, connection).await;
+    host.scheduled_tasks()
+        .create_task(CreateTaskRequest {
+            project_id: "default".into(),
+            title: "App event routine".into(),
+            prompt: "Triage the event".into(),
+            enabled: true,
+            schedule: StoredSchedule::AppEvent {
+                provider,
+                connection_id: connection.into(),
+                account_id: None,
+                event_type: "*".into(),
+                config,
+                filters: None,
+                coalesce_window_seconds: None,
+                same_conversation: false,
+            },
+            notification_policy: StoredNotificationPolicy::AllRuns,
+            bound_thread_id: Some(thread.as_str().to_owned()),
+            ..Default::default()
+        })
+        .unwrap()
+        .scheduled_task_id
+}
+
+fn email_delivery(id: &str, endpoint: &str, sender: &str, auth_verified: bool) -> PendingWebhook {
+    let body = serde_json::json!({
+        "messageId": format!("<{id}@mail.example>"), "from": sender, "to": ["bot@example.com"],
+        "subject": "Server down", "textBody": "The API returns 502.", "authVerified": auth_verified
+    });
+    PendingWebhook {
+        delivery_id: id.into(),
+        webhook_id: endpoint.into(),
+        body: body.to_string().into_bytes(),
+        headers: BTreeMap::from([
+            ("content-type".to_owned(), "application/json".to_owned()),
+            ("x-goat-trigger".to_owned(), "email".to_owned()),
+        ]),
+        path: format!("/v1/hooks/{endpoint}"),
+        query: String::new(),
+        received_at_ms: 1_000,
+    }
+}
+
+fn strict_email() -> AppEventSourceConfig {
+    AppEventSourceConfig {
+        allowed_senders: Some(vec!["@example.com".into()]),
+        require_verified_auth: Some(true),
+        ..Default::default()
+    }
+}
+
+fn attempts(host: &crate::core::Host, id: &str) -> Vec<(O, Option<String>)> {
+    host.scheduled_tasks()
+        .store()
+        .lock()
+        .unwrap()
+        .list_app_event_attempts(id, 200)
+        .unwrap()
+        .into_iter()
+        .map(|a| (a.outcome, a.reason))
+        .collect()
+}
+
+fn firings(host: &crate::core::Host, id: &str) -> Vec<(String, Option<String>)> {
+    let task = host.scheduled_tasks().get_task(id).unwrap().unwrap();
+    task.recent_runs
+        .iter()
+        .map(|r| (r.firing_id.clone(), r.thread_id.clone()))
+        .collect()
+}
+
+/// Red first: before B-05 a delivery to an endpoint that is not a webhook routine was refused as
+/// an orphan, so no email routine ever ran.
+#[tokio::test]
+async fn an_email_delivery_to_a_relay_endpoint_runs_the_app_event_routine_inside_a_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = host_in(dir.path()).await;
+    install(
+        &host,
+        true,
+        vec![catalog_item(AppEventProvider::Email, "relay-1")],
+    );
+    let id = create(&host, AppEventProvider::Email, "relay-1", strict_email()).await;
+    let runner = host.scheduled_tasks().runner();
+    runner
+        .accept_webhook(
+            &host,
+            &email_delivery("d1", "relay-1", "ops@example.com", true),
+        )
+        .await
+        .unwrap();
+    assert_eq!(attempts(&host, &id), [(O::Started, None)]);
+    runner.drain_once(&host, "epoch-1").await;
+    let runs = firings(&host, &id);
+    assert_eq!(runs.len(), 1, "one run for one email");
+    assert!(runs[0].0.starts_with("appev-"));
+    let task = host.scheduled_tasks().get_task(&id).unwrap().unwrap();
+    assert_eq!(
+        task.recent_runs[0].dispatch_status, "accepted",
+        "{:?}",
+        task.recent_runs
+    );
+    let thread = ThreadId::new(runs[0].1.clone().expect("run thread"));
+    let lines = host.store().read_after(&thread, 0).unwrap();
+    let text = lines
+        .iter()
+        .find_map(|l| match &l.event {
+            LogEvent::InputAccepted(input) if input.client_request_id == runs[0].0 => {
+                Some(input.text.clone())
+            }
+            _ => None,
+        })
+        .expect("framed input admitted");
+    assert!(text.starts_with("Triage the event"));
+    assert!(text.contains("[UNTRUSTED_APP_EVENT nonce="));
+    assert!(text.contains("The API returns 502."));
+    // The same email again is a duplicate and starts nothing.
+    let mut again = email_delivery("d1", "relay-1", "ops@example.com", true);
+    again.delivery_id = "d1-redelivered".into();
+    runner.accept_webhook(&host, &again).await.unwrap();
+    assert_eq!(attempts(&host, &id)[0].0, O::Duplicate);
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_unsigned_endpoint_cannot_assert_sender_verification_in_the_body() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = host_in(dir.path()).await;
+    install(
+        &host,
+        false,
+        vec![catalog_item(AppEventProvider::Email, "relay-1")],
+    );
+    let id = create(&host, AppEventProvider::Email, "relay-1", strict_email()).await;
+    host.scheduled_tasks()
+        .runner()
+        .accept_webhook(
+            &host,
+            &email_delivery("d2", "relay-1", "ops@example.com", true),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        attempts(&host, &id),
+        [(O::Rejected, Some("unverified_auth".into()))]
+    );
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_routine_turned_off_before_its_batch_runs_is_rejected_without_a_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = host_in(dir.path()).await;
+    install(
+        &host,
+        true,
+        vec![catalog_item(AppEventProvider::Email, "relay-1")],
+    );
+    let id = create(&host, AppEventProvider::Email, "relay-1", strict_email()).await;
+    let runner = host.scheduled_tasks().runner();
+    runner
+        .accept_webhook(
+            &host,
+            &email_delivery("d3", "relay-1", "ops@example.com", true),
+        )
+        .await
+        .unwrap();
+    let mut task = host.scheduled_tasks().get_task(&id).unwrap().unwrap();
+    task.enabled = false;
+    host.scheduled_tasks()
+        .store()
+        .lock()
+        .unwrap()
+        .update_task(&task)
+        .unwrap();
+    runner.drain_once(&host, "epoch-1").await;
+    assert!(firings(&host, &id).is_empty());
+    assert_eq!(
+        attempts(&host, &id)[0],
+        (O::Rejected, Some("permission_revoked_before_run".into()))
+    );
+
+    // A connection the host no longer offers is refused the same way.
+    let other = create(&host, AppEventProvider::Email, "relay-gone", strict_email()).await;
+    runner
+        .accept_webhook(
+            &host,
+            &email_delivery("d4", "relay-gone", "ops@example.com", true),
+        )
+        .await
+        .unwrap();
+    runner.drain_once(&host, "epoch-1").await;
+    assert!(firings(&host, &other).is_empty());
+    assert_eq!(
+        attempts(&host, &other)[0].1.as_deref(),
+        Some("permission_revoked_before_run")
+    );
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_batch_left_by_a_stopped_process_runs_once_and_never_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = host_in(dir.path()).await;
+    install(
+        &host,
+        true,
+        vec![catalog_item(AppEventProvider::Email, "relay-1")],
+    );
+    let id = create(&host, AppEventProvider::Email, "relay-1", strict_email()).await;
+    let runner = host.scheduled_tasks().runner();
+    runner
+        .accept_webhook(
+            &host,
+            &email_delivery("d5", "relay-1", "ops@example.com", true),
+        )
+        .await
+        .unwrap();
+    // The previous process claimed the batch and stopped before running it.
+    let svc = host.scheduled_tasks();
+    assert_eq!(
+        svc.store()
+            .lock()
+            .unwrap()
+            .claim_due_app_event_batches(i64::MAX, "old", 16)
+            .unwrap()
+            .len(),
+        1
+    );
+    let orphans = svc
+        .store()
+        .lock()
+        .unwrap()
+        .take_orphaned_app_event_batches("new")
+        .unwrap();
+    assert_eq!(orphans.len(), 1);
+    let batch = orphans[0].clone();
+    runner.reconcile_batch(&host, batch.clone()).await;
+    assert_eq!(firings(&host, &id).len(), 1);
+    // Reconciling the same batch again finds the recorded firing and does not run it again.
+    runner.reconcile_batch(&host, batch).await;
+    assert_eq!(firings(&host, &id).len(), 1);
+    host.shutdown().await;
+}
+
+#[test]
+fn github_push_deliveries_carry_event_repository_and_branch_and_raw_mail_is_never_verified() {
+    let push = PendingWebhook {
+        delivery_id: "g1".into(),
+        webhook_id: "gh-1".into(),
+        body: serde_json::json!({
+            "ref": "refs/heads/main", "repository": {"full_name": "acme/api"},
+            "sender": {"login": "octo"}, "head_commit": {"message": "Fix login"}
+        })
+        .to_string()
+        .into_bytes(),
+        headers: BTreeMap::from([
+            ("x-github-event".to_owned(), "push".to_owned()),
+            ("x-github-delivery".to_owned(), "abc-123".to_owned()),
+        ]),
+        path: String::new(),
+        query: String::new(),
+        received_at_ms: 5,
+    };
+    let ev = crate::app_events::gateway_envelope(&push, true).unwrap();
+    assert_eq!(ev.provider, AppEventProvider::Github);
+    assert_eq!(ev.event_type, "push");
+    assert_eq!(ev.dedup_key, "github:gh-1:abc-123");
+    assert_eq!(ev.payload["repository"], "acme/api");
+    assert_eq!(ev.payload["branch"], "main");
+    assert!(ev.text.contains("Fix login"));
+
+    let raw = PendingWebhook {
+        delivery_id: "m1".into(),
+        webhook_id: "relay-1".into(),
+        body: b"From: ops@example.com\r\nTo: bot@example.com\r\nSubject: hi\r\n\r\nbody".to_vec(),
+        headers: BTreeMap::from([("content-type".to_owned(), "message/rfc822".to_owned())]),
+        path: String::new(),
+        query: String::new(),
+        received_at_ms: 5,
+    };
+    let ev = crate::app_events::gateway_envelope(&raw, true).unwrap();
+    assert_eq!(ev.payload["authVerified"], false);
+}
+
+#[tokio::test]
+async fn admin_endpoints_without_app_event_listeners_still_fail_as_orphans() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = host_in(dir.path()).await;
+    let runner = host.scheduled_tasks().runner();
+    assert!(
+        !runner
+            .accept_app_event_delivery(&email_delivery("d6", "nobody", "ops@example.com", true))
+            .unwrap()
+    );
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn polled_github_items_advance_a_composite_cursor_and_an_overflow_moves_on() {
+    use crate::app_events::{ItemCursor, PolledItem};
+    let dir = tempfile::tempdir().unwrap();
+    let host = host_in(dir.path()).await;
+    let config = AppEventSourceConfig {
+        repositories: Some(vec!["acme/api".into()]),
+        transport: Some(AppEventTransport::Poll),
+        ..Default::default()
+    };
+    let id = create(&host, AppEventProvider::Github, "github:github.com", config).await;
+    let runner = host.scheduled_tasks().runner();
+    let at = "2026-12-18T00:00:00Z".to_owned();
+    let items: Vec<PolledItem> = (1..=3)
+        .map(|n| PolledItem {
+            kind: "pull_request",
+            number: n,
+            updated_at: at.clone(),
+            title: format!("PR {n}"),
+            state: "open".into(),
+            author: "octo".into(),
+            url: format!("https://github.com/acme/api/pull/{n}"),
+        })
+        .collect();
+    let ids = [id.clone()];
+    let cursor = runner.admit_polled(
+        "github:github.com",
+        "acme/api",
+        &items[..2],
+        None,
+        false,
+        &ids,
+    );
+    assert_eq!(
+        cursor,
+        Some(ItemCursor {
+            updated_at: at.clone(),
+            number: 2
+        })
+    );
+    // Equal timestamps are read again; only the item past the cursor is new.
+    let cursor = runner.admit_polled("github:github.com", "acme/api", &items, cursor, false, &ids);
+    assert_eq!(
+        cursor,
+        Some(ItemCursor {
+            updated_at: at.clone(),
+            number: 3
+        })
+    );
+    assert_eq!(
+        attempts(&host, &id)
+            .iter()
+            .filter(|a| a.0 == O::Started)
+            .count(),
+        3
+    );
+    // A truncated page with nothing new moves the watermark one second on and says so.
+    let moved = runner.admit_polled("github:github.com", "acme/api", &items, cursor, true, &ids);
+    assert_eq!(
+        moved,
+        Some(ItemCursor {
+            updated_at: "2026-12-18T00:00:01Z".into(),
+            number: 0
+        })
+    );
+    assert_eq!(
+        attempts(&host, &id)[0],
+        (O::Skipped, Some("github_page_overflow".into()))
+    );
+    host.shutdown().await;
+}

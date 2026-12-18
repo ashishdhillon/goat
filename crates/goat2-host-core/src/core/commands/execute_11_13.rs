@@ -56,6 +56,7 @@ pub(super) fn validate_ws_schedule(
         ScheduledTaskSchedule::Webhook { signature, .. } => {
             crate::scheduled_tasks::ws_webhooks::validate_signature(signature.as_ref())
         }
+        s => crate::scheduled_tasks::ws_app_events::validate_schedule(s),
     }
 }
 
@@ -345,7 +346,10 @@ pub(super) async fn execute_12(host: &Host, frame: Command) -> Executed {
         frame @ (Command::ListWebhookDeliveries { .. }
         | Command::TestWebhookTask { .. }
         | Command::ReplayWebhookDelivery { .. }
-        | Command::RotateWebhookToken { .. }) => {
+        | Command::RotateWebhookToken { .. }
+        | Command::ListAppEventCatalog { .. }
+        | Command::TestAppEventTask { .. }
+        | Command::ListAppEventAttempts { .. }) => {
             crate::scheduled_tasks::ws_webhooks::execute(svc, frame)
                 .map_err(|e| Refused::from(schedule_command_error(e)))
         }

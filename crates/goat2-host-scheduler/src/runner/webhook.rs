@@ -10,6 +10,14 @@ impl Runner {
         host: &Host,
         gateway: Arc<crate::gateway::store::GatewayStore>,
     ) {
+        if self.app_event_catalog_source().is_none() {
+            self.install_app_event_catalog(Arc::new(crate::app_events::HostAppEventCatalog::new(
+                host,
+            )));
+        }
+        if let Some(source) = self.app_event_catalog_source() {
+            source.attach_gateway(Arc::clone(&gateway));
+        }
         let service = self.clone();
         let host_clone = host.clone();
         let handle = tokio::spawn(async move {
@@ -48,7 +56,15 @@ impl Runner {
         host: &Host,
         delivery: &crate::gateway::store::PendingWebhook,
     ) -> Result<(), ScheduleError> {
-        let Some(mut task) = self.get_task(&delivery.webhook_id)? else {
+        let task = self.get_task(&delivery.webhook_id)?;
+        // An endpoint that is not a webhook routine may feed email or GitHub app event routines
+        // (their connectionId is this endpoint id).
+        if !task.as_ref().is_some_and(|t| t.schedule.is_webhook())
+            && self.accept_app_event_delivery(delivery)?
+        {
+            return Ok(());
+        }
+        let Some(mut task) = task else {
             self.store()
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())

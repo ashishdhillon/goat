@@ -201,6 +201,7 @@ impl Runner {
             Arc::new(runner).ticker_loop(host_clone).await;
         });
         host.track(&handle);
+        self.start_app_events(host);
     }
 }
 
