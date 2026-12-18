@@ -15,7 +15,8 @@ public final class SystemPairingCameraAccess: PairingCameraAccess {
 
     public var isCameraAvailable: Bool {
         #if canImport(AVFoundation) && os(iOS)
-        return AVCaptureDevice.default(for: .video) != nil
+        // Without NSCameraUsageDescription iOS terminates the app on access, so the card offers paste instead.
+        return LiveQRScannerView.hasCameraUsageDescription() && AVCaptureDevice.default(for: .video) != nil
         #else
         return false
         #endif
