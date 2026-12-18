@@ -21,6 +21,8 @@ goat2-engine-api.workspace = true
 goat2-host-kit.workspace = true
 goat2-host-secrets.workspace = true
 goat2-secret-redaction.workspace = true
+# The isolated webhook listener (B-02): its own router and listener, apart from the host control router.
+axum.workspace = true
 base64.workspace = true
 hmac.workspace = true
 rand.workspace = true
@@ -30,6 +32,7 @@ serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tracing.workspace = true
 url.workspace = true
 uuid.workspace = true
 

@@ -3,9 +3,9 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use goat2_host_gateway::gateway::share_links::ClockFn;
-use goat2_host_gateway::gateway::store::GatewayStore;
-use goat2_host_gateway::gateway::webhooks::{
+use crate::gateway::share_links::ClockFn;
+use crate::gateway::store::GatewayStore;
+use crate::gateway::webhooks::{
     MAX_PAYLOAD_BYTES_CAP, WebhookEndpoint, WebhookIngressGateway, WebhookSecret,
     compute_github_signature,
 };

@@ -491,6 +491,20 @@ fn verify_activation_proof(
     }
 }
 
+/// Webhook ingress start after host recovery, in the order the quarantine needs: recover every transfer journal
+/// first, then open the optional isolated listener (`GOAT2_WEBHOOK_LISTEN_ADDR`), and only then start the runner's
+/// outbox consumer, so no consumer pass runs while a journal is still being reconciled.
+pub fn start_webhook_ingress(host: &crate::core::Host, gateway: std::sync::Arc<GatewayStore>) {
+    recover_at_boot(&host.options().data_dir, &gateway);
+    if let Some(listener) = goat2_host_core::gateway::isolated_webhook_listener::spawn_from_env(
+        gateway.clone(),
+        host.approval_values().clone(),
+    ) {
+        host.track(&listener);
+    }
+    host.start_scheduler_webhook_consumer(gateway);
+}
+
 /// Production boot entry point. The relay adapter is deliberately unavailable in Stage 1: pre-activation journals
 /// roll back locally, while quarantined journals stay invisible and deferred rather than guessing remote state.
 pub fn recover_at_boot(data_dir: &Path, gateway: &GatewayStore) {

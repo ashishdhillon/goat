@@ -1,9 +1,14 @@
-//! Optional webhook ingress listener bound apart from the host control router.
+//! Optional webhook ingress listener bound apart from the host control router (B-02 Stage 1).
 //!
 //! GOAT2_WEBHOOK_LISTEN_ADDR serves only POST /v1/hooks/{webhook_id} and GET /healthz,
 //! so a machine can publish webhook ingress without /api/*, share links, websocket RPC, or
 //! admin routes. Unset means no listener. A bad address is logged without the value and does
 //! not stop the host.
+//!
+//! It lives in this crate (and reaches the host as `goat2_host_core::gateway::isolated_webhook_listener` through
+//! the facade's `pub use goat2_host_gateway::gateway::*`) because goat2-host-core only shrinks
+//! (`host-core-src-lines` ratchet, PART_HOT W4). It needs no `Host`: the caller passes the shared store and the
+//! host's approval values and tracks the returned task.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -11,20 +16,20 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::gateway::edge::{edge_ack_for, edge_error_code, edge_response};
+use crate::gateway::store::GatewayStore;
+use crate::gateway::webhooks::{
+    InboundWebhookRequest, MAX_PAYLOAD_BYTES_CAP, WebhookGatewayError, WebhookIngressGateway,
+};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Extension, Path as HookId, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, RequestExt, Router};
 use goat2_contracts::WebhookIngressDecision;
-use goat2_host_gateway::gateway::edge::{edge_ack_for, edge_error_code, edge_response};
-use goat2_host_gateway::gateway::store::GatewayStore;
-use goat2_host_gateway::gateway::webhooks::{
-    InboundWebhookRequest, MAX_PAYLOAD_BYTES_CAP, WebhookGatewayError, WebhookIngressGateway,
-};
 use serde_json::json;
 
-use crate::core::Host;
+use crate::secrets::approval_values::ApprovalValues;
 
 /// Exact GET /healthz body. Key order is fixed so callers can match the bytes.
 pub const LISTENER_HEALTH_BODY: &str = r#"{"service":"goat2-webhook-listener","ready":true}"#;
@@ -90,34 +95,42 @@ pub fn isolated_webhook_router(
         .with_state(state)
 }
 
-/// Start the listener when GOAT2_WEBHOOK_LISTEN_ADDR is set. Never returns an error to the host.
-pub fn spawn_from_env(host: &Host, store: Arc<GatewayStore>) {
+/// Start the listener when GOAT2_WEBHOOK_LISTEN_ADDR is set and return its task for the host to track. Never
+/// returns an error to the host: an unset, invalid or unbindable address only logs (value-free) and returns None.
+pub fn spawn_from_env(
+    store: Arc<GatewayStore>,
+    approval_values: Arc<ApprovalValues>,
+) -> Option<tokio::task::JoinHandle<()>> {
     let raw = match std::env::var("GOAT2_WEBHOOK_LISTEN_ADDR") {
         Ok(raw) => raw,
-        Err(std::env::VarError::NotPresent) => return,
+        Err(std::env::VarError::NotPresent) => return None,
         Err(std::env::VarError::NotUnicode(_)) => {
             tracing::warn!(
                 "isolated webhook listener address is not unicode; listener not started"
             );
-            return;
+            return None;
         }
     };
     let parsed = match parse_webhook_listen_addr(&raw) {
         Ok(parsed) => parsed,
         Err(_) => {
             tracing::warn!("isolated webhook listener address is invalid; listener not started");
-            return;
+            return None;
         }
     };
-    spawn_listener(host, store, parsed);
+    spawn_listener(store, approval_values, parsed)
 }
 
-fn spawn_listener(host: &Host, store: Arc<GatewayStore>, parsed: WebhookListenAddr) {
+fn spawn_listener(
+    store: Arc<GatewayStore>,
+    approval_values: Arc<ApprovalValues>,
+    parsed: WebhookListenAddr,
+) -> Option<tokio::task::JoinHandle<()>> {
     let gateway = match WebhookIngressGateway::with_store(Arc::new(system_clock_ms), store) {
-        Ok(gateway) => gateway.with_approval_values(host.inner.secrets.approval_values().clone()),
+        Ok(gateway) => gateway.with_approval_values(approval_values),
         Err(_) => {
             tracing::warn!("isolated webhook listener gateway init failed");
-            return;
+            return None;
         }
     };
     let router = isolated_webhook_router(Arc::new(gateway), MAX_PAYLOAD_BYTES_CAP as usize);
@@ -130,7 +143,7 @@ fn spawn_listener(host: &Host, store: Arc<GatewayStore>, parsed: WebhookListenAd
                         error_kind = %err.kind(),
                         "isolated webhook listener bind failed"
                     );
-                    return;
+                    return None;
                 }
             };
             let handle = tokio::spawn(async move {
@@ -146,7 +159,7 @@ fn spawn_listener(host: &Host, store: Arc<GatewayStore>, parsed: WebhookListenAd
                     );
                 }
             });
-            host.track(&handle);
+            Some(handle)
         }
         #[cfg(unix)]
         WebhookListenAddr::Unix(path) => {
@@ -157,7 +170,7 @@ fn spawn_listener(host: &Host, store: Arc<GatewayStore>, parsed: WebhookListenAd
                         error_kind = %err.kind(),
                         "isolated webhook listener bind failed"
                     );
-                    return;
+                    return None;
                 }
             };
             let handle = tokio::spawn(async move {
@@ -168,7 +181,7 @@ fn spawn_listener(host: &Host, store: Arc<GatewayStore>, parsed: WebhookListenAd
                     );
                 }
             });
-            host.track(&handle);
+            Some(handle)
         }
     }
 }

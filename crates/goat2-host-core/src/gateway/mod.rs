@@ -3,8 +3,6 @@
 // Moved to goat2-host-gateway (PART_HOT Wave 1b): share_links, store, webhooks and the private
 // outbox live there, and `crate::gateway::...` and `goat2_host::gateway::...` keep resolving.
 // This file stays in the facade because `production` and its routes take a whole `Host`.
-pub mod isolated_webhook_listener;
-
 pub use goat2_host_gateway::gateway::*;
 
 use crate::core::Host;
