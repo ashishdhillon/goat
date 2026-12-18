@@ -1,10 +1,19 @@
-# GOAT Artifacts: public publishing (design, not built)
+# GOAT Artifacts: public publishing
 
 Status: design recorded by lane ART-UX (owner direction 2026-12-08, item 2b). Nothing in the product publishes
 yet: no button, flag, endpoint or MCP path exists, and none may be added before this design is built end to end
 (AGENTS.md: no built-but-unwired stubs). Private viewing of one's own artifacts on the hosted web is a different,
 shipped path ([artifacts-p1d.md](./artifacts-p1d.md) section 6): it reads the owning machine live through the Pen
 relay and keeps nothing anywhere else.
+
+Update 2026-12-19 (backlog B-16, lane W3-B16): built end to end behind the existing off-by-default switch. Publishing
+is available only when `GOAT2_ARTIFACTS_PUBLISH_ENDPOINT` (an https Worker URL) and `GOAT2_ARTIFACTS_PUBLISH_TOKEN` are
+set; otherwise the Publish control is disabled with the reason. The sandbox Worker is `workers/published-apps` (deploy and
+token minting are owner operations, see its README). Decisions taken in section 7: a separate sandbox domain with the
+Visualize CSP, owner-only links opened through a one-time owner link that sets a short-lived cookie, passcode links with
+scrypt and lockout, and quotas of 50 apps, 2 MiB per snapshot and 50 MiB per account. Person-only frames are served by
+`goat2-host-ws` on the local UI connection; agents get the read-only `artifact.publish_status` tool. Details:
+[devlog](./devlog/2026-12-18-bot-sprint-w3-b16-webapp-publish-widgets.md).
 
 Update 2026-12-10: the host-side core of a publish (redaction review, immutable snapshot, fail-closed revocation, an
 off-by-default endpoint switch with no network client) is a library in `goat2-host-assets`
