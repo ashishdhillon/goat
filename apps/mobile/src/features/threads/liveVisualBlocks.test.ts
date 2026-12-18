@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  fencedCodeBlock,
+  GENUI_MESSAGE_BUDGET,
+  genUiBudgetAfter,
   MAX_GENUI_CARDS_PER_MESSAGE,
   MAX_GENUI_SOURCE_BYTES_PER_MESSAGE,
   splitLiveVisualBlocks,
@@ -64,5 +67,34 @@ describe("GenUI live visual splitting", () => {
     expect(splitLiveVisualBlocks(fence(multibyte))).toEqual([
       { kind: "markdown", markdown: fence(multibyte), sourceOffset: 0 },
     ]);
+  });
+});
+
+describe("GenUI budget across pieces and safe fallback fences (review r1)", () => {
+  const card = (n: number) =>
+    "```genui\n" + JSON.stringify({ version: 1, cardId: "c" + n, root: { type: "text", id: "t", text: "x" } }) + "\n```\n";
+  const eight = Array.from({ length: 8 }, (_, n) => card(n)).join("\n");
+
+  it("hands a later piece only what the earlier pieces left", () => {
+    const afterFirst = genUiBudgetAfter(eight, GENUI_MESSAGE_BUDGET);
+    expect(afterFirst.cards).toBe(0);
+    const second = splitLiveVisualBlocks(eight, false, afterFirst);
+    expect(second.filter((segment) => segment.kind === "genui")).toHaveLength(0);
+    const first = splitLiveVisualBlocks(eight, false, GENUI_MESSAGE_BUDGET);
+    expect(first.filter((segment) => segment.kind === "genui")).toHaveLength(8);
+  });
+
+  it("builds a fallback fence the card source cannot close", () => {
+    const source = 'x\n```\n![tracker](https://example.invalid/p.png)\n````` y';
+    const block = fencedCodeBlock("genui", source);
+    const lines = block.split("\n");
+    const fence = lines[0]!.replace("genui", "");
+    expect(fence).toBe("`".repeat(6));
+    expect(lines.at(-1)).toBe(fence);
+    // No inner line can close it: every inner backtick run is shorter than the fence.
+    for (const line of lines.slice(1, -1)) {
+      expect(line.trim() === fence).toBe(false);
+    }
+    expect(fencedCodeBlock("ge`nui\n", "a")).toBe("```genui\na\n```");
   });
 });

@@ -486,6 +486,16 @@ pub fn is_team_routine_prompt(prompt: &str) -> bool {
     trimmed.starts_with("goat-team-routine/v1\n") || trimmed.starts_with("team-routine:")
 }
 
+/// What a phone or temporary web socket sees instead of an inline team-routine body.
+pub const TEAM_ROUTINE_REDACTED_PROMPT: &str = "[team routine definition available on desktop]";
+
+/// Whether a prompt a phone sends must stay local-UI only: a team routine (which acquires
+/// full-access authority and runs nested gate commands) or the redaction placeholder itself
+/// (which would overwrite the stored definition).
+pub fn is_local_ui_only_prompt(prompt: &str) -> bool {
+    is_team_routine_prompt(prompt) || prompt.trim() == TEAM_ROUTINE_REDACTED_PROMPT
+}
+
 /// Strips desktop-only `gate_script`, `gate_timeout_ms`, and inline team-routine bodies (which
 /// may contain routine- or step-level gate commands) from any scheduled task views in a
 /// [goat2_contracts::CommandValue] before sending to a phone or temporary-web socket.
@@ -494,7 +504,7 @@ pub fn strip_nonlocal_scheduled_task_fields(value: &mut goat2_contracts::Command
         task.gate_script = None;
         task.gate_timeout_ms = None;
         if task.prompt.trim_start().starts_with("goat-team-routine/v1") {
-            task.prompt = "[team routine definition available on desktop]".to_owned();
+            task.prompt = TEAM_ROUTINE_REDACTED_PROMPT.to_owned();
         }
     }
     if let Some(tasks) = value.scheduled_tasks.as_mut() {
@@ -507,6 +517,9 @@ pub fn strip_nonlocal_scheduled_task_fields(value: &mut goat2_contracts::Command
     }
     if let Some(run) = value.scheduled_task_run.as_deref_mut() {
         strip_task(&mut run.task);
+    }
+    if let Some(rotation) = value.scheduled_task_webhook_rotation.as_deref_mut() {
+        strip_task(&mut rotation.task);
     }
 }
 

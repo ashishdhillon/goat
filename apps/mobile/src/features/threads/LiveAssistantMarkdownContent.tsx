@@ -22,6 +22,7 @@ import type {
 import { useAssistantMessageText } from "../../state/entities";
 import type { MarkdownLinkHandlers, MarkdownStyleSet } from "./AssistantMarkdownBlocks";
 import { AssistantMarkdownContent } from "./AssistantMarkdownContent";
+import { GENUI_MESSAGE_BUDGET, genUiBudgetAfter, type GenUiBudget } from "./liveVisualBlocks";
 import { splitStreamingMarkdown } from "./streamingMarkdownChunks";
 
 const WIDE_MARKDOWN_BLOCK_OPTIONS = {
@@ -36,6 +37,23 @@ export const STREAMING_MARKDOWN_CHUNKS_ENABLED =
 const NO_DEFINITIONS: ReadonlyArray<string> = [];
 const NO_CHUNKS: ReadonlyArray<string> = [];
 const MAX_CACHED_CHUNK_DEFINITIONS = 64;
+// A settled chunk's GenUI spend, by chunk and the budget it started with (both fixed once settled).
+const chunkGenUiBudgets = new Map<string, GenUiBudget>();
+const MAX_CACHED_CHUNK_BUDGETS = 64;
+
+function budgetAfterChunk(chunk: string, budget: GenUiBudget): GenUiBudget {
+  const key = `${budget.cards}:${budget.bytes}:${chunk}`;
+  const cached = chunkGenUiBudgets.get(key);
+  if (cached) return cached;
+  const after = genUiBudgetAfter(chunk, budget);
+  chunkGenUiBudgets.set(key, after);
+  if (chunkGenUiBudgets.size > MAX_CACHED_CHUNK_BUDGETS) {
+    const oldest = chunkGenUiBudgets.keys().next().value;
+    if (oldest !== undefined) chunkGenUiBudgets.delete(oldest);
+  }
+  return after;
+}
+
 const chunkDefinitions = new Map<string, ReadonlyArray<string>>();
 
 // A settled chunk never changes, so its definitions are read once.
@@ -110,6 +128,13 @@ export const LiveAssistantMarkdownContent = memo(function LiveAssistantMarkdownC
     skills: props.skills,
   };
   const chunked = chunks !== null && chunks.settled.length > 0;
+  // One message budget across the chunks, in order: each chunk gets what the earlier ones left.
+  const chunkBudgets: GenUiBudget[] = [];
+  let remaining = GENUI_MESSAGE_BUDGET;
+  for (const chunk of chunked ? chunks.settled : NO_CHUNKS) {
+    chunkBudgets.push(remaining);
+    remaining = budgetAfterChunk(chunk, remaining);
+  }
   // One tree shape in every state, so the tail keeps its native view as chunks settle and when streaming ends.
   return (
     <View className={hasWideBlock ? "w-full" : undefined}>
@@ -119,6 +144,8 @@ export const LiveAssistantMarkdownContent = memo(function LiveAssistantMarkdownC
           markdown={chunk}
           streaming={false}
           definitions={definitions}
+          genUiCards={chunkBudgets[index]?.cards}
+          genUiBytes={chunkBudgets[index]?.bytes}
           {...shared}
         />
       ))}
@@ -127,6 +154,8 @@ export const LiveAssistantMarkdownContent = memo(function LiveAssistantMarkdownC
         markdown={chunked ? chunks.tail : renderedText}
         streaming={props.streaming}
         definitions={chunked ? definitions : undefined}
+        genUiCards={chunked ? remaining.cards : undefined}
+        genUiBytes={chunked ? remaining.bytes : undefined}
         {...shared}
       />
     </View>

@@ -2741,6 +2741,7 @@
   "8b6b959acc8fb3e7": "{folder} · exited",
   "8b724804e55e48e6": "Checkout path",
   "8ba11b39806b1e24": "You can reopen it later.",
+  "8bb0c637b6401dc0": "Runs with the bound thread's model and folder, or this machine's default model in the project folder.",
   "8bb80ec8f404f035": "Device setup did not finish. Retry to continue. If you reload, use Replace key on the device row to recover, or Remove to clean up.",
   "8bbce76956707392": "Permission denied creating the folder.",
   "8bcfa3d1ec20c938": "{count} sessions pending",

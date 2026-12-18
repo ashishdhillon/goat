@@ -126,6 +126,7 @@ fn retry_after_an_orphan_entry_rotates_once() {
             new_secret_digest: digest_webhook_secret("never-stored"),
             old_secret_digest: old.clone(),
             created_at_ms: now_ms(),
+            swapped: false,
         }],
     )
     .unwrap();
@@ -193,4 +194,33 @@ fn debug_output_never_shows_the_secret_or_digests() {
     let scrubbed = out.scrubbed();
     assert_eq!(scrubbed.webhook_secret_once, None);
     assert!(scrubbed.secret_already_revealed);
+}
+
+/// Review r1 P1-3: request A rotated and stopped before its receipt; request B then rotates the
+/// same routine. A's retry must still answer without a secret and must not undo B's secret.
+#[test]
+fn a_later_rotation_keeps_an_earlier_unreceipted_swap_from_minting_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = service(dir.path());
+    let id = webhook_task(&svc);
+    rotate_webhook_token(dir.path(), &svc, "req-a", &id).unwrap(); // A: swapped, no finish()
+    let b = rotate_webhook_token(dir.path(), &svc, "req-b", &id).unwrap();
+    let b_secret = b.webhook_secret_once.expect("B mints");
+    let after_b = svc.get_task(&id).unwrap().unwrap().webhook_secret_digest;
+    assert_eq!(after_b, Some(digest_webhook_secret(&b_secret)));
+    let kept = pending(dir.path()).unwrap();
+    assert!(
+        kept.iter()
+            .any(|e| e.client_request_id == "req-a" && e.swapped),
+        "A's entry stays, marked swapped"
+    );
+
+    let retry_a = rotate_webhook_token(dir.path(), &svc, "req-a", &id).unwrap();
+    assert_eq!(retry_a.webhook_secret_once, None);
+    assert!(retry_a.secret_already_revealed);
+    assert_eq!(
+        svc.get_task(&id).unwrap().unwrap().webhook_secret_digest,
+        after_b,
+        "A's retry never replaces B's secret"
+    );
 }

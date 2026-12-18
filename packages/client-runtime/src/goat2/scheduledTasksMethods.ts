@@ -533,7 +533,7 @@ function mutationError(taskId: ScheduledTaskId | undefined, fallback: string) {
  * update today, and the host's refusal text is what the person sees.
  */
 export function toGoat2ScheduleInput(
-  schedule: ScheduledTaskUpsertInput["schedule"],
+  schedule: ScheduledTaskUpsertInput["schedule"] | ScheduledTaskType["schedule"],
 ): Goat2ScheduledTaskSchedule {
   if (schedule.type === "interval") {
     return { type: "interval", everyMs: schedule.everyMs };
@@ -549,6 +549,42 @@ export function toGoat2ScheduleInput(
 }
 
 /**
+ * What a phone sees instead of an inline team-routine body (Rust
+ * `goat2_host_ports::scheduled_tasks::edit::TEAM_ROUTINE_REDACTED_PROMPT`). Never sent back as a prompt.
+ */
+const TEAM_ROUTINE_REDACTED_PROMPT = "[team routine definition available on desktop]";
+
+/**
+ * The fields of an edit that differ from the routine as this phone last saw it. A phone's view of a
+ * team routine carries a placeholder prompt, so an edit that sent every field would overwrite the
+ * definition; an unchanged field is left out (absent keeps the stored value on the host).
+ */
+function changedUpdateFields(
+  input: ScheduledTaskUpsertInput,
+  current: ScheduledTaskType | undefined,
+  schedule: Goat2ScheduledTaskSchedule,
+) {
+  const sameSchedule =
+    current !== undefined &&
+    JSON.stringify(toGoat2ScheduleInput(current.schedule)) === JSON.stringify(schedule);
+  const promptChanged =
+    input.prompt !== TEAM_ROUTINE_REDACTED_PROMPT &&
+    (current === undefined || input.prompt !== current.prompt);
+  return {
+    ...(current === undefined || input.title !== current.title ? { title: input.title } : {}),
+    ...(promptChanged ? { prompt: input.prompt } : {}),
+    ...(sameSchedule ? {} : { schedule }),
+    ...(current === undefined || input.enabled !== current.enabled
+      ? { enabled: input.enabled }
+      : {}),
+    ...(input.notificationPolicy !== undefined &&
+    (current === undefined || input.notificationPolicy !== current.notificationPolicy)
+      ? { notificationPolicy: input.notificationPolicy }
+      : {}),
+  };
+}
+
+/**
  * Create (no id) or edit (id) a routine on a GOAT 2 host from a paired phone: create_scheduled_task
  * or update_scheduled_task. The host admits these for owner phones holding orchestration:operate and
  * settings:write (HostStatus.mobileRoutineCrud). Gate scripts and fresh sessions are never sent from
@@ -561,14 +597,18 @@ export function upsertGoat2ScheduledTask(
   const schedule = toGoat2ScheduleInput(input.schedule);
   const notification =
     input.notificationPolicy !== undefined ? { notificationPolicy: input.notificationPolicy } : {};
-  const bound =
-    input.unbindThread === true || input.threadId === null
-      ? input.id !== undefined
-        ? { boundThreadId: null }
-        : {}
-      : input.threadId !== undefined
-        ? { boundThreadId: input.threadId }
-        : {};
+  const current =
+    input.id === undefined
+      ? undefined
+      : latestTasksByWire.get(wire)?.find((task) => task.id === input.id);
+  const unbind = input.unbindThread === true || input.threadId === null;
+  const bound = unbind
+    ? input.id !== undefined && (current === undefined || current.threadId !== null)
+      ? { boundThreadId: null }
+      : {}
+    : input.threadId !== undefined && input.threadId !== current?.threadId
+      ? { boundThreadId: input.threadId }
+      : {};
   const command =
     input.id === undefined
       ? wire.command({
@@ -584,11 +624,7 @@ export function upsertGoat2ScheduledTask(
       : wire.command({
           type: "update_scheduled_task",
           scheduledTaskId: input.id,
-          title: input.title,
-          prompt: input.prompt,
-          schedule,
-          enabled: input.enabled,
-          ...notification,
+          ...changedUpdateFields(input, current, schedule),
           ...bound,
         });
   return command.pipe(

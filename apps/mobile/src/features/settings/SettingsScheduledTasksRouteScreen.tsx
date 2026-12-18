@@ -792,6 +792,7 @@ export function TaskForm({
           onPickModel={() => navigation.navigate("SettingsScheduledTaskModel")}
           onPickBranch={() => navigation.navigate("SettingsScheduledTaskBranch")}
           baseBranch={baseLoading ? null : worktreeBase}
+          fixedRunContext={goat2Phone === true}
         />
 
         <SettingsSection title={gt("Schedule")}>

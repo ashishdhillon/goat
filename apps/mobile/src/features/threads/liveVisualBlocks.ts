@@ -41,6 +41,48 @@ export type LiveVisualBlockSegment =
 export const MAX_GENUI_CARDS_PER_MESSAGE = 8;
 export const MAX_GENUI_SOURCE_BYTES_PER_MESSAGE = 262_144;
 
+/** GenUI cards (and UTF-8 source bytes) a message may still render; the rest stay code blocks. */
+export interface GenUiBudget {
+  readonly cards: number;
+  readonly bytes: number;
+}
+
+/** A whole message's GenUI budget. */
+export const GENUI_MESSAGE_BUDGET: GenUiBudget = {
+  cards: MAX_GENUI_CARDS_PER_MESSAGE,
+  bytes: MAX_GENUI_SOURCE_BYTES_PER_MESSAGE,
+};
+
+function utf8Bytes(text: string): number {
+  return new TextEncoder().encode(text).byteLength;
+}
+
+/**
+ * The budget left after `markdown`'s cards. A message split into pieces (artifact templates,
+ * details folds, streaming chunks) hands each later piece only what the earlier ones left.
+ */
+export function genUiBudgetAfter(markdown: string, budget: GenUiBudget): GenUiBudget {
+  let { cards, bytes } = budget;
+  for (const segment of splitLiveVisualBlocks(markdown, false, budget)) {
+    if (segment.kind !== "genui") continue;
+    cards -= 1;
+    bytes -= utf8Bytes(segment.code);
+  }
+  return { cards, bytes };
+}
+
+/**
+ * A fenced code block that `code` cannot close early: the fence is longer than any backtick run
+ * inside it, so nothing after a run of backticks in the source renders as Markdown (links, images).
+ */
+export function fencedCodeBlock(language: string, code: string): string {
+  let longest = 0;
+  for (const run of code.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  const info = language.replace(/[`\r\n]/g, "");
+  return `${fence}${info}\n${code}\n${fence}`;
+}
+
 const LIVE_VISUAL_QUICK_CHECK = /live-html|chart-json|genui|interactive-card/i;
 const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/;
 
@@ -78,6 +120,7 @@ function isClosingFenceLine(line: string, fenceChar: "`" | "~", minLen: number):
 export function splitLiveVisualBlocks(
   markdown: string,
   streaming = false,
+  budget: GenUiBudget = GENUI_MESSAGE_BUDGET,
 ): ReadonlyArray<LiveVisualBlockSegment> {
   if (!LIVE_VISUAL_QUICK_CHECK.test(markdown)) {
     return [{ kind: "markdown", markdown, sourceOffset: 0 }];
@@ -166,10 +209,9 @@ export function splitLiveVisualBlocks(
 
     const body = markdown.slice(bodyStart, bodyEnd).replace(/\r?\n$/, "");
     if (lang === "genui" || lang === "interactive-card") {
-      const sourceBytes = new TextEncoder().encode(body).byteLength;
+      const sourceBytes = utf8Bytes(body);
       const capped =
-        genUiCardCount >= MAX_GENUI_CARDS_PER_MESSAGE ||
-        genUiSourceBytes + sourceBytes > MAX_GENUI_SOURCE_BYTES_PER_MESSAGE;
+        genUiCardCount >= budget.cards || genUiSourceBytes + sourceBytes > budget.bytes;
       if (capped) {
         segments.push({
           kind: "markdown",

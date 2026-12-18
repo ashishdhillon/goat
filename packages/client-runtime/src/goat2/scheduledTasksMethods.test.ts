@@ -9,6 +9,7 @@ import {
   adaptGoat2ScheduledTaskView,
   listGoat2ScheduledTasks,
   rotateGoat2ScheduledTaskWebhookToken,
+  upsertGoat2ScheduledTask,
   runGoat2ScheduledTaskNow,
   setGoat2ScheduledTaskEnabled,
   subscribeGoat2ScheduledTasks,
@@ -414,6 +415,56 @@ describe("GOAT 2 scheduled task methods", () => {
     const snapshot = outcome.afterRotate[0]!;
     expect(JSON.stringify(snapshot)).not.toContain("one-time-secret-value");
     expect(snapshot.tasks.map((task) => task.id)).not.toContain("task-new");
+  });
+
+  it("renames a team routine without sending its placeholder prompt or unchanged fields", async () => {
+    const placeholder = "[team routine definition available on desktop]";
+    const teamView = { ...SAMPLE_VIEW, prompt: placeholder };
+    const host = makeHostDouble({
+      command: (frame) => {
+        if (frame.type === "list_scheduled_tasks") {
+          return { type: "command_result", ok: true, value: { scheduledTasks: [teamView] } };
+        }
+        if (frame.type === "update_scheduled_task") {
+          return {
+            type: "command_result",
+            ok: true,
+            value: { scheduledTask: { ...teamView, title: frame.title ?? teamView.title } },
+          };
+        }
+        return { type: "command_result", ok: true };
+      },
+    });
+    await run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const wire = yield* makeGoat2Wire(host.socket);
+          const listed = yield* listGoat2ScheduledTasks(wire, {});
+          const task = listed.tasks[0]!;
+          yield* upsertGoat2ScheduledTask(wire, {
+            id: task.id,
+            title: "Renamed on the phone",
+            prompt: task.prompt,
+            enabled: task.enabled,
+            schedule: task.schedule,
+            projectId: task.projectId,
+            threadId: task.threadId,
+            workspaceStrategy: task.workspaceStrategy,
+            modelSelection: task.modelSelection,
+            runtimeMode: task.runtimeMode,
+            interactionMode: task.interactionMode,
+            ...(task.notificationPolicy !== undefined
+              ? { notificationPolicy: task.notificationPolicy }
+              : {}),
+          } as never);
+        }),
+      ),
+    );
+    const update = host.sent.find((frame) => frame.type === "update_scheduled_task");
+    expect(update).toMatchObject({ scheduledTaskId: "task-morning", title: "Renamed on the phone" });
+    for (const key of ["prompt", "schedule", "enabled", "boundThreadId", "notificationPolicy"]) {
+      expect(update).not.toHaveProperty(key);
+    }
   });
 
   it("answers a repeated rotation without a secret", async () => {

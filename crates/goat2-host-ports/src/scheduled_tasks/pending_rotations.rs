@@ -47,6 +47,10 @@ pub struct PendingRotation {
     #[serde(default)]
     pub old_secret_digest: Option<String>,
     pub created_at_ms: i64,
+    /// Set when a later rotation of the same routine found this one's secret stored: this request
+    /// did rotate, so its retry must never mint again even though the routine moved on since.
+    #[serde(default)]
+    pub swapped: bool,
 }
 
 impl std::fmt::Debug for PendingRotation {
@@ -70,7 +74,9 @@ pub enum Recovery {
 
 /// Classify a journal entry against the routine's current id and secret digest.
 pub fn classify(entry: &PendingRotation, task_id: &str, current_digest: Option<&str>) -> Recovery {
-    if entry.task_id == task_id && current_digest == Some(entry.new_secret_digest.as_str()) {
+    if entry.task_id == task_id
+        && (entry.swapped || current_digest == Some(entry.new_secret_digest.as_str()))
+    {
         Recovery::AlreadyRotated
     } else {
         Recovery::Orphan
@@ -185,12 +191,23 @@ pub fn rotate_webhook_token(
     let token = goat2_host_kit::util::new_token();
     let digest = digest_webhook_secret(&secret);
     let now = now_ms();
-    // A fresh rotation replaces every earlier entry of this request and of this routine: those
-    // never reached their receipt, and the routine is about to hold neither of their secrets.
-    entries.retain(|e| {
-        e.client_request_id != client_request_id
-            && e.task_id != task_id
-            && now.saturating_sub(e.created_at_ms) <= MAX_AGE_MS
+    // This request's own entry is an orphan here (Case A). Another request's entry for this routine
+    // whose secret the routine holds did rotate before its receipt landed: keep it, marked swapped,
+    // so its retry answers without a secret. Other entries for this routine never rotated: drop them.
+    let current = task.webhook_secret_digest.as_deref();
+    entries.retain_mut(|e| {
+        if e.client_request_id == client_request_id
+            || now.saturating_sub(e.created_at_ms) > MAX_AGE_MS
+        {
+            return false;
+        }
+        if e.task_id != task_id {
+            return true;
+        }
+        if current == Some(e.new_secret_digest.as_str()) {
+            e.swapped = true;
+        }
+        e.swapped
     });
     entries.push(PendingRotation {
         client_request_id: client_request_id.to_owned(),
@@ -198,6 +215,7 @@ pub fn rotate_webhook_token(
         new_secret_digest: digest.clone(),
         old_secret_digest: task.webhook_secret_digest.clone(),
         created_at_ms: now,
+        swapped: false,
     });
     if entries.len() > MAX_ENTRIES {
         let excess = entries.len() - MAX_ENTRIES;
@@ -347,7 +365,10 @@ impl SecretOnce {
         }
         let data_dir = data_dir.to_path_buf();
         let _ = tokio::task::spawn_blocking(move || finish(&data_dir, &client_request_id)).await;
-        Ok(live.unwrap_or_else(|| reply.expect("checked ok above")))
+        match live {
+            Some(live) => Ok(live),
+            None => reply,
+        }
     }
 }
 

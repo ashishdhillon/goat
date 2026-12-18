@@ -492,3 +492,107 @@ fn routine_writes_need_an_owner_phone_with_operate_and_settings_write() {
         );
     }
 }
+
+/// Review r1 P1-1/P1-2/P1-5: a team-routine prompt (it acquires full access and runs nested gates)
+/// and the phone's redaction placeholder for one stay local-UI only, and the phone-bound redaction
+/// also covers a webhook rotation's task.
+#[test]
+fn phone_routine_writes_never_carry_team_routines_and_rotation_replies_are_redacted() {
+    use goat2_contracts::PhoneTrustLevel::Owner;
+    let both = ["orchestration:operate", "settings:write"];
+    let placeholder = goat2_host_ports::scheduled_tasks::edit::TEAM_ROUTINE_REDACTED_PROMPT;
+    for prompt in [
+        "goat-team-routine/v1\n{\"id\":\"ops\",\"steps\":[]}".to_owned(),
+        "team-routine:ops".to_owned(),
+        placeholder.to_owned(),
+        format!("  {placeholder}  "),
+    ] {
+        let create = ClientFrame::CreateScheduledTask {
+            req_id: "r".into(),
+            client_request_id: "c".into(),
+            project_id: None,
+            title: None,
+            prompt: prompt.clone(),
+            schedule: goat2_contracts::ScheduledTaskSchedule::Interval { every_ms: 60_000 },
+            notification_policy: None,
+            enabled: None,
+            bound_thread_id: None,
+            fresh_session: None,
+            gate_script: None,
+            gate_timeout_ms: None,
+        };
+        let update = ClientFrame::UpdateScheduledTask {
+            req_id: "r".into(),
+            client_request_id: "c".into(),
+            scheduled_task_id: "sched_1".into(),
+            title: Some("Renamed".into()),
+            prompt: Some(prompt.clone()),
+            schedule: None,
+            notification_policy: None,
+            enabled: None,
+            bound_thread_id: None,
+            fresh_session: None,
+            gate_script: None,
+            gate_timeout_ms: None,
+        };
+        for frame in [create, update] {
+            assert_eq!(
+                phone_frame_policy(&frame),
+                PhoneFramePolicy::LocalUiOnly,
+                "{prompt}"
+            );
+            assert!(
+                !phone_frame_allowed_for_grant(&frame, Owner, &both),
+                "{prompt}"
+            );
+        }
+    }
+
+    let task = goat2_contracts::ScheduledTaskView {
+        routine_mode: None,
+        scheduled_task_id: "sched_hook".into(),
+        title: "Hook".into(),
+        prompt: "goat-team-routine/v1\n{\"gateScript\":\"ROTATION_GATE_CANARY_5531\"}".into(),
+        enabled: true,
+        project_id: "default".into(),
+        bound_thread_id: None,
+        fresh_session: false,
+        schedule: goat2_contracts::ScheduledTaskSchedule::Interval { every_ms: 600_000 },
+        notification_policy: goat2_contracts::ScheduledTaskNotificationPolicy::AllRuns,
+        next_run_at: None,
+        last_run_status: goat2_contracts::ScheduledTaskLastRunStatus::Never,
+        last_run: None,
+        recent_runs: Vec::new(),
+        recent_runs_incomplete: false,
+        last_run_error: None,
+        run_count: 0,
+        last_run_at: None,
+        webhook_url: None,
+        webhook_url_unavailable_reason: None,
+        webhook_signature: Some("set".into()),
+        webhook_signature_secret_ref: None,
+        gate_script: Some("ROTATION_TOP_GATE_CANARY_8810".into()),
+        gate_timeout_ms: Some(5_000),
+    };
+    let mut value = goat2_contracts::CommandValue {
+        scheduled_task_webhook_rotation: Some(Box::new(
+            goat2_contracts::RotateWebhookTokenResult {
+                task,
+                webhook_secret_once: None,
+                secret_already_revealed: true,
+            },
+        )),
+        ..goat2_contracts::CommandValue::default()
+    };
+    goat2_host_ports::scheduled_tasks::edit::strip_nonlocal_scheduled_task_fields(&mut value);
+    let serialized = serde_json::to_string(&value).unwrap();
+    assert!(!serialized.contains("ROTATION_GATE_CANARY_5531"));
+    assert!(!serialized.contains("ROTATION_TOP_GATE_CANARY_8810"));
+    let rotated = &value
+        .scheduled_task_webhook_rotation
+        .as_deref()
+        .unwrap()
+        .task;
+    assert_eq!(rotated.prompt, placeholder);
+    assert_eq!(rotated.gate_timeout_ms, None);
+}

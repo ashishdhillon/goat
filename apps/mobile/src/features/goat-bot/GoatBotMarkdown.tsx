@@ -24,7 +24,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentThreadShells } from "../../state/threads";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
-import { splitLiveVisualBlocks } from "../threads/liveVisualBlocks";
+import { fencedCodeBlock, splitLiveVisualBlocks } from "../threads/liveVisualBlocks";
 import { showGoatBotLinkActions } from "./goatBotLinkActions";
 import { openGoatBotFileLink } from "./goatBotFileLinks";
 import { hasGoatBotInlineMedia } from "./goatBotLiveVisuals";
@@ -126,7 +126,7 @@ export const GoatBotMarkdown = memo(function GoatBotMarkdown(props: GoatBotMarkd
           const fallback = (
             <GoatBotMarkdownProse
               {...props}
-              text={`\`\`\`${segment.language}\n${segment.code}\n\`\`\``}
+              text={fencedCodeBlock(segment.language, segment.code)}
             />
           );
           return (

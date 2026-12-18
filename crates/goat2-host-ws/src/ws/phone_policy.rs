@@ -24,6 +24,8 @@ pub enum PhoneFramePolicy {
 /// this machine runs unattended (`settings:write`), as GOAT 1 gates routine edits.
 pub const ROUTINE_WRITE_SCOPES: &[&str] = &["orchestration:operate", "settings:write"];
 
+use goat2_host_ports::scheduled_tasks::edit::is_local_ui_only_prompt;
+
 /// Exhaustive frame -> required scope / policy mapping for every [ClientFrame] variant.
 ///
 /// Intentionally has NO wildcard arm so any newly added [ClientFrame] requires an explicit
@@ -381,8 +383,9 @@ pub fn phone_frame_policy(frame: &ClientFrame) -> PhoneFramePolicy {
         // Pause and resume keep the operate scope alone (Verdict 49). Any other edit needs an owner
         // phone with ROUTINE_WRITE_SCOPES (W2-B09, HostStatus.mobileRoutineCrud). A gate script is a
         // shell command this machine runs unattended, so gate_script and gate_timeout_ms stay
-        // local-UI only, including null (clearing one). Destructure every field explicitly (no `..`)
-        // so any newly added field requires an explicit security decision before compiling.
+        // local-UI only, including null (clearing one), and so does a team-routine prompt (it acquires
+        // full access and runs nested gates) or the phone's redaction placeholder for one. Destructure
+        // every field explicitly (no `..`) so any newly added field needs a security decision.
         ClientFrame::UpdateScheduledTask {
             req_id: _,
             client_request_id: _,
@@ -397,7 +400,10 @@ pub fn phone_frame_policy(frame: &ClientFrame) -> PhoneFramePolicy {
             gate_script,
             gate_timeout_ms,
         } => {
-            if gate_script.is_some() || gate_timeout_ms.is_some() {
+            if gate_script.is_some()
+                || gate_timeout_ms.is_some()
+                || prompt.as_deref().is_some_and(is_local_ui_only_prompt)
+            {
                 PhoneFramePolicy::LocalUiOnly
             } else if enabled.is_some()
                 && title.is_none()
@@ -419,7 +425,7 @@ pub fn phone_frame_policy(frame: &ClientFrame) -> PhoneFramePolicy {
             client_request_id: _,
             project_id: _,
             title: _,
-            prompt: _,
+            prompt,
             schedule: _,
             notification_policy: _,
             enabled: _,
@@ -428,7 +434,7 @@ pub fn phone_frame_policy(frame: &ClientFrame) -> PhoneFramePolicy {
             gate_script,
             gate_timeout_ms,
         } => {
-            if gate_script.is_some() || gate_timeout_ms.is_some() {
+            if gate_script.is_some() || gate_timeout_ms.is_some() || is_local_ui_only_prompt(prompt) {
                 PhoneFramePolicy::LocalUiOnly
             } else {
                 PhoneFramePolicy::OwnerScopes(ROUTINE_WRITE_SCOPES)
