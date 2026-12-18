@@ -792,6 +792,11 @@ pub fn phone_frame_policy(frame: &ClientFrame) -> PhoneFramePolicy {
         // - Verdict 49: scheduled task creation and permanent deletion stay desktop-only
         | ClientFrame::CreateScheduledTask { .. }
         | ClientFrame::DeleteScheduledTask { .. }
+        // - Webhook routine request history (payloads), test, replay and URL token rotation
+        | ClientFrame::ListWebhookDeliveries { .. }
+        | ClientFrame::TestWebhookTask { .. }
+        | ClientFrame::ReplayWebhookDelivery { .. }
+        | ClientFrame::RotateWebhookToken { .. }
         // - Permanent bot deletion stays local-UI-only (reversible archive_bot / restore_bot allowed)
         | ClientFrame::DeleteBot { .. }
         // - SSH host bootstrap, fleet updates, project clones, OpenCodex sync, manual PR links

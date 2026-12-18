@@ -167,17 +167,14 @@ async fn execute_run(data_dir: &Path, id: &str) -> CliOutcome {
         Err(err) => return map_schedule_error(err),
     };
 
-    if task.schedule.is_webhook() {
-        return CliOutcome::error(
-            "invalid_request",
-            "webhook scheduled tasks cannot be triggered directly via schedule run",
-        );
-    }
     if !task.enabled {
         return CliOutcome::error(
             "schedule_disabled",
             format!("scheduled task '{}' is disabled", scrub_text(id, &[])),
         );
+    }
+    if task.schedule.is_webhook() {
+        return queue_webhook_test(data_dir, id);
     }
 
     let now_ms = chrono::Utc::now().timestamp_millis();
@@ -201,6 +198,35 @@ async fn execute_run(data_dir: &Path, id: &str) -> CliOutcome {
         "status": "queued_for_dispatch",
         "nextRunAt": format_rfc3339_ms(now_ms),
     }))
+}
+
+/// `schedule run` on a webhook routine: queue an owner test request (`{}`) in the gateway
+/// outbox; the running host's webhook intake picks it up like a real request.
+fn queue_webhook_test(data_dir: &Path, id: &str) -> CliOutcome {
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let secrets = match crate::secrets::FileSecretStore::open(data_dir.join("secrets")) {
+        Ok(secrets) => secrets,
+        Err(err) => return CliOutcome::error("schedule_store_error", err.kind().to_owned()),
+    };
+    let gateway = match goat2_host_gateway::gateway::store::GatewayStore::open_with_secrets(
+        data_dir.join("gateway.sqlite"),
+        secrets,
+    ) {
+        Ok(gateway) => gateway,
+        Err(err) => return CliOutcome::error("schedule_store_error", err.kind().to_owned()),
+    };
+    let pending = crate::scheduled_tasks::owner_test_webhook(id, None, now_ms);
+    let now = u64::try_from(now_ms).unwrap_or(0);
+    match gateway.enqueue_webhook(&pending, &[], now, now) {
+        Ok(true) => CliOutcome::Applied(json!({
+            "taskId": id,
+            "triggered": true,
+            "status": "queued_webhook_test",
+            "deliveryId": pending.delivery_id,
+        })),
+        Ok(false) => CliOutcome::error("conflict", "the test request is already queued"),
+        Err(err) => CliOutcome::error("schedule_store_error", err.kind().to_owned()),
+    }
 }
 
 fn execute_delete(data_dir: &Path, id: &str) -> CliOutcome {

@@ -2750,6 +2750,7 @@ async fn schedule_cmd_list_status_and_delete_against_real_store() {
                 dedupe: None,
                 filters: None,
                 allow_checks_without_pull_request: None,
+                capture_mode: None,
             },
             None,
             LastRunStatus::Never,
