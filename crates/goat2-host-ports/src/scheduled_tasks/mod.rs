@@ -17,6 +17,7 @@ pub mod store;
 pub mod time;
 pub mod timing;
 pub mod webhook_template;
+pub mod webhook_transfer;
 
 use std::sync::Arc;
 

@@ -18,6 +18,7 @@ use crate::control_plane::{ClusterPeerConfig, ControlPlaneHandle};
 use crate::core::Host;
 
 pub mod archive;
+pub mod webhook_transfer;
 pub(crate) mod barrier;
 pub(crate) mod board_wake;
 mod connectors;

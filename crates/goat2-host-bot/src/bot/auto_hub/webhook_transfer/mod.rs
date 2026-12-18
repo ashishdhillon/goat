@@ -1,0 +1,586 @@
+//! Opt-in portable public-webhook transfer between an old Hub and a new Hub.
+//!
+//! The default remains machine-local. A transfer needs explicit `portable_webhooks` consent and a webhook task
+//! without a gate script. The signing secret exists in plaintext only in the source gateway snapshot and in the
+//! target's short-lived activation value. Bundles carry it sealed, and journals carry no bundle or secret at all.
+
+mod bundle;
+mod crypto;
+mod journal;
+mod recovery;
+
+use std::path::{Path, PathBuf};
+
+use goat2_contracts::public_webhook::{
+    OldHubWebhookLeaseRevoked, PublicWebhookBindingState, WebhookBindUpdate,
+};
+use goat2_host_core::gateway::store::GatewayStore;
+use goat2_host_core::gateway::transfer::StagedWebhookImport;
+use goat2_host_core::gateway::webhooks::WebhookSecret;
+use goat2_host_ports::scheduled_tasks::webhook_transfer::{
+    activate_imported_webhook_task, import_webhook_task, retire_transferred_webhook_task,
+    snapshot_webhook_task,
+};
+use goat2_pen_proto::identity::{self, PenIdentity};
+
+pub use bundle::{
+    ActivationProof, MAX_PORTABLE_WEBHOOK_BUNDLE_BYTES, PortableWebhookBundle,
+    WebhookSchemeTransfer,
+};
+pub use journal::{TransferJournal, TransferJournalState, validate_transfer_id};
+pub use recovery::{RecoveryIssue, RecoveryReport};
+
+/// One relay binding as observed by the Hub. `expired` is the relay's expired-epoch fence for a departed old Hub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelayBinding {
+    pub hub_epoch: u64,
+    pub active_hub_node_id: Option<String>,
+    pub state: PublicWebhookBindingState,
+    pub expired: bool,
+}
+
+/// Relay operations needed by Stage 1. The production adapter reports unavailable until the relay listener lands.
+pub trait WebhookRelayControl {
+    fn hold(&self, webhook_id: &str, old_hub: &RelayBinding) -> Result<(), TransferError>;
+    fn binding(&self, webhook_id: &str) -> Result<RelayBinding, TransferError>;
+    fn publish_bind_update(&self, update: &WebhookBindUpdate) -> Result<(), TransferError>;
+}
+
+/// This node's Ed25519 identity.
+pub trait NodeSigner {
+    fn node_id(&self) -> Result<String, TransferError>;
+    /// Base64url without padding.
+    fn sign(&self, message: &[u8]) -> Result<String, TransferError>;
+}
+
+/// Peer public keys and this node's X25519 private key, supplied by the authenticated mesh in production.
+pub trait PeerKeys {
+    fn x25519_public(&self, node_id: &str) -> Result<[u8; 32], TransferError>;
+    fn ed25519_public(&self, node_id: &str) -> Result<[u8; 32], TransferError>;
+    fn own_x25519_secret(&self) -> Result<[u8; 32], TransferError>;
+}
+
+/// Value-free transfer failures. Secrets, ciphertext and bundle contents are never included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferError {
+    PortableWebhooksDisabled,
+    GateScriptLocalOnly,
+    RelayUnavailable,
+    RelayState,
+    InvalidProof,
+    InvalidBundle,
+    InvalidTransferId,
+    TaskAlreadyExists,
+    TaskNotFound,
+    Gateway,
+    ScheduledTasks,
+    IdentityUnavailable,
+    PeerKeyUnavailable,
+    Crypto,
+    Io,
+    Journal,
+    InvalidState,
+}
+
+impl std::fmt::Display for TransferError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            Self::PortableWebhooksDisabled => "portable_webhooks is disabled",
+            Self::GateScriptLocalOnly => "gate-script tasks are machine-local",
+            Self::RelayUnavailable => "relay_unavailable",
+            Self::RelayState => "relay binding does not permit this transfer",
+            Self::InvalidProof => "invalid old-Hub lease proof",
+            Self::InvalidBundle => "invalid portable webhook bundle",
+            Self::InvalidTransferId => "invalid webhook transfer id",
+            Self::TaskAlreadyExists => "webhook task already exists on the target",
+            Self::TaskNotFound => "webhook task not found",
+            Self::Gateway => "webhook gateway store failed",
+            Self::ScheduledTasks => "scheduled task store failed",
+            Self::IdentityUnavailable => "local node identity unavailable",
+            Self::PeerKeyUnavailable => "peer key unavailable",
+            Self::Crypto => "webhook secret sealing failed",
+            Self::Io => "webhook transfer I/O failed",
+            Self::Journal => "webhook transfer journal failed",
+            Self::InvalidState => "invalid webhook transfer state",
+        };
+        f.write_str(text)
+    }
+}
+
+impl std::error::Error for TransferError {}
+
+/// Source-side request. `portable_webhooks` must be explicitly true for every call.
+#[derive(Debug, Clone)]
+pub struct PortableTransferRequest {
+    pub transfer_id: String,
+    pub task_id: String,
+    pub target_hub_node_id: String,
+    pub old_hub_epoch: u64,
+    pub now_ms: u64,
+    pub portable_webhooks: bool,
+}
+
+/// Hold ingress, snapshot both WAL databases and seal the six-part bundle to the target peer.
+pub fn export_portable_webhook(
+    source_data_dir: &Path,
+    gateway: &GatewayStore,
+    request: &PortableTransferRequest,
+    relay: &dyn WebhookRelayControl,
+    signer: &dyn NodeSigner,
+    keys: &dyn PeerKeys,
+) -> Result<PortableWebhookBundle, TransferError> {
+    validate_transfer_id(&request.transfer_id)?;
+    if !request.portable_webhooks {
+        return Err(TransferError::PortableWebhooksDisabled);
+    }
+    if request.old_hub_epoch == 0 {
+        return Err(TransferError::InvalidBundle);
+    }
+    let task = snapshot_webhook_task(source_data_dir, &request.task_id)
+        .map_err(|_| TransferError::ScheduledTasks)?
+        .ok_or(TransferError::TaskNotFound)?;
+    if task.task.gate_script.is_some() {
+        return Err(TransferError::GateScriptLocalOnly);
+    }
+    let source_node_id = signer.node_id()?;
+    let initial_gateway = gateway
+        .snapshot_webhook(&request.task_id, request.now_ms)
+        .map_err(|_| TransferError::Gateway)?
+        .ok_or(TransferError::TaskNotFound)?;
+    if initial_gateway.endpoint.config.webhook_id != task.task.id {
+        return Err(TransferError::InvalidBundle);
+    }
+    let target_public = keys.x25519_public(&request.target_hub_node_id)?;
+    let binding = relay.binding(&request.task_id)?;
+    if binding.hub_epoch != request.old_hub_epoch
+        || binding.active_hub_node_id.as_deref() != Some(source_node_id.as_str())
+        || binding.expired
+    {
+        return Err(TransferError::RelayState);
+    }
+    relay.hold(&request.task_id, &binding)?;
+
+    // The hold precedes these final reads, so no new relay delivery can race the exported outbox.
+    let task = snapshot_webhook_task(source_data_dir, &request.task_id)
+        .map_err(|_| TransferError::ScheduledTasks)?
+        .ok_or(TransferError::TaskNotFound)?;
+    let gateway_snapshot = gateway
+        .snapshot_webhook(&request.task_id, request.now_ms)
+        .map_err(|_| TransferError::Gateway)?
+        .ok_or(TransferError::TaskNotFound)?;
+    let sealed_secret = crypto::seal_webhook_secret(
+        &gateway_snapshot.endpoint.secret,
+        &request.transfer_id,
+        &request.target_hub_node_id,
+        &target_public,
+    )?;
+    let sig = signer.sign(&OldHubWebhookLeaseRevoked::signing_bytes(
+        request.old_hub_epoch,
+        &source_node_id,
+        request.now_ms,
+    ))?;
+    let bundle = PortableWebhookBundle {
+        version: 1,
+        transfer_id: request.transfer_id.clone(),
+        old_hub_node_id: source_node_id,
+        target_hub_node_id: request.target_hub_node_id.clone(),
+        old_hub_epoch: request.old_hub_epoch,
+        task,
+        config: gateway_snapshot.endpoint.config.clone(),
+        scheme: gateway_snapshot.endpoint.scheme.into(),
+        timestamp_in_signed_payload: gateway_snapshot.endpoint.timestamp_in_signed_payload,
+        sealed_secret,
+        replay_nonces: gateway_snapshot.replay_nonces,
+        outbox: gateway_snapshot.outbox,
+        proof: ActivationProof::LeaseRevoked(OldHubWebhookLeaseRevoked {
+            hub_epoch: request.old_hub_epoch,
+            node_id: signer.node_id()?,
+            revoked_at_ms: request.now_ms,
+            sig,
+        }),
+    };
+    bundle.validate()?;
+    Ok(bundle)
+}
+
+/// Validate and quarantine a target import. Task storage commits first, gateway staging second, with a journal
+/// transition after each. Refusals before `Staged` write no journal and stage no rows.
+pub fn stage_portable_webhook(
+    target_data_dir: &Path,
+    gateway: &GatewayStore,
+    bundle: &PortableWebhookBundle,
+    portable_webhooks: bool,
+    relay: &dyn WebhookRelayControl,
+    signer: &dyn NodeSigner,
+    keys: &dyn PeerKeys,
+) -> Result<TransferJournal, TransferError> {
+    if !portable_webhooks {
+        return Err(TransferError::PortableWebhooksDisabled);
+    }
+    bundle.validate()?;
+    if bundle.task.task.gate_script.is_some() {
+        return Err(TransferError::GateScriptLocalOnly);
+    }
+    if signer.node_id()? != bundle.target_hub_node_id
+        || bundle.sealed_secret.recipient_node_id != bundle.target_hub_node_id
+    {
+        return Err(TransferError::InvalidBundle);
+    }
+    let journal_path = TransferJournal::path(target_data_dir, &bundle.transfer_id)?;
+    let existing_journal = if journal_path.exists() {
+        Some(TransferJournal::load(target_data_dir, &bundle.transfer_id)?)
+    } else {
+        None
+    };
+    if let Some(existing) = &existing_journal {
+        if existing.webhook_id != bundle.task.task.id
+            || existing.old_hub_node_id != bundle.old_hub_node_id
+            || existing.target_hub_node_id != bundle.target_hub_node_id
+            || existing.old_hub_epoch != bundle.old_hub_epoch
+            || existing.task_created_at_ms != bundle.task.task.created_at_ms
+        {
+            return Err(TransferError::InvalidState);
+        }
+        match existing.state {
+            TransferJournalState::Activated
+            | TransferJournalState::GatewayQuarantined
+            | TransferJournalState::Activating => return Ok(existing.clone()),
+            TransferJournalState::RolledBack => return Err(TransferError::InvalidState),
+            TransferJournalState::Staged | TransferJournalState::TasksImported => {}
+        }
+    } else {
+        if snapshot_webhook_task(target_data_dir, &bundle.task.task.id)
+            .map_err(|_| TransferError::ScheduledTasks)?
+            .is_some()
+        {
+            return Err(TransferError::TaskAlreadyExists);
+        }
+        if gateway
+            .load_webhook_endpoint(&bundle.config.webhook_id)
+            .map_err(|_| TransferError::Gateway)?
+            .is_some()
+        {
+            return Err(TransferError::TaskAlreadyExists);
+        }
+    }
+    verify_activation_proof(bundle, relay, keys)?;
+    let mut journal = TransferJournal::new(bundle);
+    journal.save(target_data_dir)?;
+    if let Err(error) = import_webhook_task(target_data_dir, &bundle.task) {
+        let mapped = match error {
+            goat2_host_ports::scheduled_tasks::ScheduleError::Conflict(_) => {
+                TransferError::TaskAlreadyExists
+            }
+            _ => TransferError::ScheduledTasks,
+        };
+        if mapped == TransferError::TaskAlreadyExists {
+            // The import transaction wrote nothing. Mark this without deleting the pre-existing generation.
+            journal.state = TransferJournalState::RolledBack;
+            journal.save(target_data_dir)?;
+        }
+        return Err(mapped);
+    }
+    journal.state = TransferJournalState::TasksImported;
+    journal.save(target_data_dir)?;
+    let staged = StagedWebhookImport {
+        config: bundle.config.clone(),
+        scheme: bundle.scheme.into(),
+        timestamp_in_signed_payload: bundle.timestamp_in_signed_payload,
+        sealed_secret: bundle.sealed_secret.clone(),
+        replay_nonces: bundle.replay_nonces.clone(),
+        outbox: bundle.outbox.clone(),
+    };
+    gateway
+        .stage_webhook_transfer(
+            &bundle.transfer_id,
+            &staged,
+            bundle.task.task.updated_at_ms.max(0) as u64,
+        )
+        .map_err(|_| TransferError::Gateway)?;
+    journal.state = TransferJournalState::GatewayQuarantined;
+    journal.save(target_data_dir)?;
+    Ok(journal)
+}
+
+/// Activate a quarantined transfer. Every store operation and journal transition is safe to replay.
+pub fn activate_portable_webhook(
+    target_data_dir: &Path,
+    gateway: &GatewayStore,
+    transfer_id: &str,
+    relay: &dyn WebhookRelayControl,
+    signer: &dyn NodeSigner,
+    keys: &dyn PeerKeys,
+    now_ms: u64,
+) -> Result<TransferJournal, TransferError> {
+    let mut journal = TransferJournal::load(target_data_dir, transfer_id)?;
+    if journal.state == TransferJournalState::Activated {
+        return Ok(journal);
+    }
+    if !matches!(
+        journal.state,
+        TransferJournalState::GatewayQuarantined | TransferJournalState::Activating
+    ) {
+        return Err(TransferError::InvalidState);
+    }
+    // Query first: an already published remote epoch is never rolled back or published again.
+    let binding = relay.binding(&journal.webhook_id)?;
+    let remote_active_here = binding.hub_epoch == journal.old_hub_epoch + 1
+        && binding.active_hub_node_id.as_deref() == Some(journal.target_hub_node_id.as_str());
+    if !remote_active_here {
+        let old_source_held = binding.hub_epoch == journal.old_hub_epoch
+            && binding.active_hub_node_id.as_deref() == Some(journal.old_hub_node_id.as_str())
+            && binding.state == PublicWebhookBindingState::Migrating;
+        let expired_fence = journal.expired_epoch_fence
+            && binding.hub_epoch == journal.old_hub_epoch
+            && binding.active_hub_node_id.is_none()
+            && binding.expired;
+        if !old_source_held && !expired_fence {
+            return Err(TransferError::RelayState);
+        }
+        journal.state = TransferJournalState::Activating;
+        journal.save(target_data_dir)?;
+    }
+    finish_activation(
+        target_data_dir,
+        gateway,
+        journal,
+        relay,
+        signer,
+        keys,
+        now_ms,
+        !remote_active_here,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_activation(
+    target_data_dir: &Path,
+    gateway: &GatewayStore,
+    mut journal: TransferJournal,
+    relay: &dyn WebhookRelayControl,
+    signer: &dyn NodeSigner,
+    keys: &dyn PeerKeys,
+    now_ms: u64,
+    publish: bool,
+) -> Result<TransferJournal, TransferError> {
+    let staged = gateway
+        .staged_webhook_transfer(&journal.transfer_id)
+        .map_err(|_| TransferError::Gateway)?;
+    if !staged.is_empty() {
+        if staged.len() != 1 || staged[0].config.webhook_id != journal.webhook_id {
+            return Err(TransferError::InvalidState);
+        }
+        let secret = open_staged_secret(&staged[0].sealed_secret, &journal, keys)?;
+        gateway
+            .activate_staged_webhook(&journal.transfer_id, &journal.webhook_id, &secret)
+            .map_err(|_| TransferError::Gateway)?;
+    } else if gateway
+        .load_webhook_endpoint(&journal.webhook_id)
+        .map_err(|_| TransferError::Gateway)?
+        .is_none()
+    {
+        return Err(TransferError::InvalidState);
+    }
+    if publish {
+        let new_epoch = journal.old_hub_epoch + 1;
+        let sig = signer.sign(&WebhookBindUpdate::signing_bytes(
+            &journal.webhook_id,
+            new_epoch,
+            &journal.target_hub_node_id,
+            now_ms,
+        ))?;
+        relay.publish_bind_update(&WebhookBindUpdate {
+            webhook_id: journal.webhook_id.clone(),
+            hub_epoch: new_epoch,
+            hub_node_id: journal.target_hub_node_id.clone(),
+            issued_at_ms: now_ms,
+            sig,
+        })?;
+    }
+    gateway
+        .promote_webhook_outbox_staging(&journal.transfer_id)
+        .map_err(|_| TransferError::Gateway)?;
+    activate_imported_webhook_task(target_data_dir, &journal.webhook_id)
+        .map_err(|_| TransferError::ScheduledTasks)?;
+    journal.state = TransferJournalState::Activated;
+    journal.save(target_data_dir)?;
+    Ok(journal)
+}
+
+fn open_staged_secret(
+    sealed: &goat2_contracts::public_webhook::SealedWebhookSecret,
+    journal: &TransferJournal,
+    keys: &dyn PeerKeys,
+) -> Result<WebhookSecret, TransferError> {
+    crypto::open_webhook_secret(
+        sealed,
+        &journal.transfer_id,
+        &journal.target_hub_node_id,
+        &keys.own_x25519_secret()?,
+    )
+}
+
+/// Delete the source's gateway and scheduled-task copies only after the target journal is `Activated`.
+pub fn retire_source_after_activation(
+    source_data_dir: &Path,
+    source_gateway: &GatewayStore,
+    target_journal: &TransferJournal,
+) -> Result<(), TransferError> {
+    if target_journal.state != TransferJournalState::Activated {
+        return Err(TransferError::InvalidState);
+    }
+    source_gateway
+        .retire_transferred_webhook(&target_journal.webhook_id)
+        .map_err(|_| TransferError::Gateway)?;
+    retire_transferred_webhook_task(
+        source_data_dir,
+        &target_journal.webhook_id,
+        target_journal.task_created_at_ms,
+    )
+    .map_err(|_| TransferError::ScheduledTasks)
+}
+
+fn verify_activation_proof(
+    bundle: &PortableWebhookBundle,
+    relay: &dyn WebhookRelayControl,
+    keys: &dyn PeerKeys,
+) -> Result<(), TransferError> {
+    let binding = relay.binding(&bundle.config.webhook_id)?;
+    match &bundle.proof {
+        ActivationProof::LeaseRevoked(proof) => {
+            if proof.hub_epoch != bundle.old_hub_epoch
+                || proof.node_id != bundle.old_hub_node_id
+                || binding.hub_epoch != bundle.old_hub_epoch
+                || binding.active_hub_node_id.as_deref() != Some(bundle.old_hub_node_id.as_str())
+                || binding.state != PublicWebhookBindingState::Migrating
+            {
+                return Err(TransferError::InvalidProof);
+            }
+            // Ed25519 signatures are 64 bytes, or 86 unpadded base64url characters.
+            if proof.sig.len() != 86 {
+                return Err(TransferError::InvalidProof);
+            }
+            let public = keys.ed25519_public(&proof.node_id)?;
+            let sig = base64::Engine::decode(
+                &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+                &proof.sig,
+            )
+            .map_err(|_| TransferError::InvalidProof)?;
+            identity::verify_ed25519(
+                &public,
+                &OldHubWebhookLeaseRevoked::signing_bytes(
+                    proof.hub_epoch,
+                    &proof.node_id,
+                    proof.revoked_at_ms,
+                ),
+                &sig,
+            )
+            .map_err(|_| TransferError::InvalidProof)
+        }
+        ActivationProof::ExpiredEpochFence { hub_epoch } => {
+            if *hub_epoch == bundle.old_hub_epoch
+                && binding.hub_epoch == bundle.old_hub_epoch
+                && binding.active_hub_node_id.is_none()
+                && binding.expired
+            {
+                Ok(())
+            } else {
+                Err(TransferError::InvalidProof)
+            }
+        }
+    }
+}
+
+/// Production boot entry point. The relay adapter is deliberately unavailable in Stage 1: pre-activation journals
+/// roll back locally, while quarantined journals stay invisible and deferred rather than guessing remote state.
+pub fn recover_at_boot(data_dir: &Path, gateway: &GatewayStore) {
+    let relay = Stage2RelayUnavailable;
+    let identity = ProductionNodeIdentity {
+        identity_path: data_dir
+            .join("pen")
+            .join(goat2_pen_proto::node_identity::FILE),
+    };
+    match recovery::recover_with(
+        data_dir,
+        gateway,
+        &relay,
+        &identity,
+        &identity,
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_millis() as u64),
+    ) {
+        Ok(report) => {
+            for issue in &report.issues {
+                tracing::warn!(transfer_id = %issue.transfer_id, error = %issue.error, "webhook transfer recovery deferred");
+            }
+            if report.activated + report.rolled_back + report.deferred > 0 {
+                tracing::info!(
+                    activated = report.activated,
+                    rolled_back = report.rolled_back,
+                    deferred = report.deferred,
+                    "webhook transfer journals recovered"
+                );
+            }
+        }
+        Err(error) => tracing::warn!(%error, "webhook transfer journal scan failed"),
+    }
+}
+
+struct Stage2RelayUnavailable;
+
+impl WebhookRelayControl for Stage2RelayUnavailable {
+    fn hold(&self, _webhook_id: &str, _old_hub: &RelayBinding) -> Result<(), TransferError> {
+        Err(TransferError::RelayUnavailable)
+    }
+    fn binding(&self, _webhook_id: &str) -> Result<RelayBinding, TransferError> {
+        Err(TransferError::RelayUnavailable)
+    }
+    fn publish_bind_update(&self, _update: &WebhookBindUpdate) -> Result<(), TransferError> {
+        Err(TransferError::RelayUnavailable)
+    }
+}
+
+struct ProductionNodeIdentity {
+    identity_path: PathBuf,
+}
+
+impl ProductionNodeIdentity {
+    fn load(&self) -> Result<PenIdentity, TransferError> {
+        let bytes =
+            std::fs::read(&self.identity_path).map_err(|_| TransferError::IdentityUnavailable)?;
+        goat2_pen_proto::node_identity::decode(&bytes)
+            .map_err(|_| TransferError::IdentityUnavailable)
+    }
+}
+
+impl NodeSigner for ProductionNodeIdentity {
+    fn node_id(&self) -> Result<String, TransferError> {
+        Ok(self.load()?.node_id())
+    }
+    fn sign(&self, message: &[u8]) -> Result<String, TransferError> {
+        let signature = self
+            .load()?
+            .sign_ed25519(message)
+            .map_err(|_| TransferError::IdentityUnavailable)?;
+        Ok(base64::Engine::encode(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+            signature,
+        ))
+    }
+}
+
+impl PeerKeys for ProductionNodeIdentity {
+    fn x25519_public(&self, _node_id: &str) -> Result<[u8; 32], TransferError> {
+        Err(TransferError::PeerKeyUnavailable)
+    }
+    fn ed25519_public(&self, _node_id: &str) -> Result<[u8; 32], TransferError> {
+        Err(TransferError::PeerKeyUnavailable)
+    }
+    fn own_x25519_secret(&self) -> Result<[u8; 32], TransferError> {
+        Ok(*self.load()?.noise_priv())
+    }
+}
+
+#[cfg(test)]
+mod tests;
