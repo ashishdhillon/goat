@@ -96,6 +96,11 @@ export interface ProjectedThread {
    * item, because the engine item and the host request can use different ids.
    */
   readonly openRequestIds: ReadonlySet<string>;
+  /**
+   * Requests a person answered in the scanned log (`request.resolved` outcome `answered`), keyed like `openRequestIds`.
+   * A question here keeps the message before it out of the work fold (#6296).
+   */
+  readonly answeredRequestIds: ReadonlySet<string>;
   /** Active-branch topology & sibling switcher metadata (EMPTY_BRANCH_PROJECTION on linear threads). */
   readonly branches: ThreadBranchProjection;
 }
@@ -319,11 +324,14 @@ export function composeGoat2History(sources: ReadonlyArray<Pick<Goat2ThreadInput
   addresses: Map<string, HistoryAddress>;
   runs: Map<string, { sourceThreadId: string; originalRunId: string }>;
   decorationKeys: Map<string, string>;
+  /** Every source's answered request ids (#6296). Items keep their own request id, so a question inherited by a fork matches. */
+  answeredRequestIds: Set<string>;
 } {
   const visibleTurnItems: OrchestrationV2ProjectedTurnItem[] = [];
   const addresses = new Map<string, HistoryAddress>();
   const runs = new Map<string, { sourceThreadId: string; originalRunId: string }>();
   const decorationKeys = new Map<string, string>();
+  const answeredRequestIds = new Set<string>();
   for (const source of sources) {
     const bySeq = new Map<number, LogLine>();
     for (const line of source.contextLines ?? []) bySeq.set(line.seq, line);
@@ -331,6 +339,15 @@ export function composeGoat2History(sources: ReadonlyArray<Pick<Goat2ThreadInput
     const lines = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
     const projected = source.projected ?? projectGoat2Lines(source.threadId, lines);
     const qualify = (id: string) => qualifyHistoryId(source.threadId, id);
+    // A request id stays as the item's own; a `runId/itemId` key takes the qualified run and item the composed item has.
+    for (const id of projected.answeredRequestIds) {
+      answeredRequestIds.add(id);
+      const slash = id.indexOf("/");
+      if (slash > 0) {
+        const runId = id.slice(0, slash);
+        answeredRequestIds.add(`${qualify(runId)}/${qualifyHistoryItemId(source.threadId, id.slice(slash + 1), runId)}`);
+      }
+    }
     const owners = new ItemIdOwners();
     const originalItems = new Map<string, { itemId: string; runId: string | null; messageId?: string }>();
     for (const line of lines) {
@@ -356,7 +373,7 @@ export function composeGoat2History(sources: ReadonlyArray<Pick<Goat2ThreadInput
       visibleTurnItems.push({ ...row, position: visibleTurnItems.length, visibility: source.inherited ? "inherited" : row.visibility, sourceItemId: id, item: qualified } as OrchestrationV2ProjectedTurnItem);
     }
   }
-  return { visibleTurnItems, addresses, runs, decorationKeys };
+  return { visibleTurnItems, addresses, runs, decorationKeys, answeredRequestIds };
 }
 
 /**
@@ -487,6 +504,13 @@ export function projectGoat2Lines(
   };
   const noteClosed = (requestId: string) => {
     openByRequestId.delete(requestId);
+  };
+  // A host request item carries no answer, so the answer is known from its request.resolved line alone.
+  const answeredRequestIds = new Set<string>();
+  const noteAnswered = (requestId: string) => {
+    answeredRequestIds.add(requestId);
+    const open = openByRequestId.get(requestId);
+    if (open !== undefined && open.itemId !== null) answeredRequestIds.add(`${open.runId ?? ""}/${open.itemId}`);
   };
   const ask = (r: RequestOpened, at: string) => {
     if (isComputerUseTimelineRequest(r)) return;
@@ -842,6 +866,7 @@ export function projectGoat2Lines(
         ask(line, line.at);
         break;
       case "request.resolved": {
+        if (line.outcome === "answered") noteAnswered(line.requestId);
         noteClosed(line.requestId);
         const cuaEntry = cuaHistory.onResolved(line, activeRunId);
         if (cuaEntry) {
@@ -888,7 +913,7 @@ export function projectGoat2Lines(
     openRequestIds.add(requestId);
     if (open.itemId !== null) openRequestIds.add(`${open.runId ?? ""}/${open.itemId}`);
   }
-  return { visibleTurnItems, runs: orderedRuns, activeRunId, activeRunStartedAt, undecodable, retryablePreparationRunIds, computerUseHistoryByAttachmentId, openRequestIds, branches, nextOrdinal: ordinal, itemOwners: owners, botThread, postResultRunIds };
+  return { visibleTurnItems, runs: orderedRuns, activeRunId, activeRunStartedAt, undecodable, retryablePreparationRunIds, computerUseHistoryByAttachmentId, openRequestIds, answeredRequestIds, branches, nextOrdinal: ordinal, itemOwners: owners, botThread, postResultRunIds };
 }
 
 /** Streamed text for unfinished items, after the lines' items (decoded per delta; only these few items are new). */

@@ -8,6 +8,7 @@ import { cn } from "../../lib/cn";
 import { useSafeGT } from "../../i18n/safeGT";
 import { threadListV2ShowMoreAccessibilityLabel } from "./threadListV2";
 import { THREAD_LIST_V2_LAUNCH_PAGE } from "./threadListV2LaunchFold";
+import { ThreadListRowVisibility } from "./thread-list-row-visibility";
 import type { usePagedThreadList } from "./usePagedThreadList";
 
 /** How far each launch level indents its rows. */
@@ -26,10 +27,13 @@ function mutedText(pane: "screen" | "sidebar" | undefined) {
 /** A thread folded under its launcher, one indent deeper per level. */
 export function ThreadListV2Nested(props: {
   readonly depth: number;
+  readonly rowKey?: string;
   readonly children: ReactNode;
 }) {
   return props.depth > 0 ? (
-    <View style={{ paddingLeft: props.depth * LAUNCH_GROUP_INDENT }}>{props.children}</View>
+    <ThreadListRowVisibility rowKey={props.rowKey}>
+      <View style={{ paddingLeft: props.depth * LAUNCH_GROUP_INDENT }}>{props.children}</View>
+    </ThreadListRowVisibility>
   ) : (
     props.children
   );
