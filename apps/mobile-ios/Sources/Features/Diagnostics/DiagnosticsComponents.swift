@@ -70,6 +70,54 @@ public struct DiagnosticsRuntimeCardView: View {
     }
 }
 
+/// Lock-free M1-INT Megazord FFI boundary telemetry HUD card (flat opaque surface, tabular numerals).
+public struct DiagnosticsFfiTelemetryCardView: View {
+    @Environment(\.goatPalette) private var palette
+    public let metrics: FfiBoundaryMetricsSnapshot
+
+    public init(metrics: FfiBoundaryMetricsSnapshot) {
+        self.metrics = metrics
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("M1-INT FFI Boundary Telemetry")
+                    .font(GoatTokens.Typography.sectionTitle)
+                    .foregroundStyle(palette.foreground.color)
+                Spacer()
+                Text(metrics.eventsPerFfiCallLabel)
+                    .font(GoatTokens.Typography.badge)
+                    .foregroundStyle(palette.statusOnline.color)
+                    .goatTabularDigits()
+            }
+
+            telemetryRow("Rust internal events", "\(metrics.rustInternalEventsTotal)")
+            telemetryRow("FFI calls total", "\(metrics.ffiCallsTotal)")
+            telemetryRow("FFI bytes out", StorageCacheBreakdown.formatBytes(Int64(clamping: metrics.ffiBytesOutTotal)))
+            telemetryRow("Coalesced wake signals", "\(metrics.wakeSignalsTotal)")
+            telemetryRow("Coalesced batches", "\(metrics.coalescedBatchesTotal)")
+            telemetryRow("Offscreen suppressed", "\(metrics.offscreenSuppressedEventsTotal)")
+        }
+        .padding(GoatTokens.Layout.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .goatCardStyle(palette)
+    }
+
+    private func telemetryRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label)
+                .font(GoatTokens.Typography.caption)
+                .foregroundStyle(palette.foregroundMuted.color)
+            Spacer()
+            Text(value)
+                .font(GoatTokens.Typography.caption)
+                .foregroundStyle(palette.foreground.color)
+                .goatTabularDigits()
+        }
+    }
+}
+
 /// Cache breakdown card showing volatile vs durable counts and confirmed clear action.
 public struct DiagnosticsCacheHealthCardView: View {
     @Environment(\.goatPalette) private var palette

@@ -56,6 +56,7 @@ public final class PreviewDiagnosticsService: DiagnosticsServiceProtocol, @unche
     private var storage: StorageCacheBreakdown
     private var rawLogLines: [(id: String, time: String, subsystem: String, level: DiagnosticsHealthLevel, raw: String)]
     private var isOffline: Bool
+    private let ffiMetricsProvider: (any FfiMetricsProvider)?
     public var forcedError: M4CServiceError?
 
     public init(
@@ -68,9 +69,11 @@ public final class PreviewDiagnosticsService: DiagnosticsServiceProtocol, @unche
             lastClearedLabel: "2d ago"
         ),
         rawLogLines: [(id: String, time: String, subsystem: String, level: DiagnosticsHealthLevel, raw: String)]? = nil,
-        isOffline: Bool = false
+        isOffline: Bool = false,
+        ffiMetricsProvider: (any FfiMetricsProvider)? = nil
     ) {
         self.storage = storage
+        self.ffiMetricsProvider = ffiMetricsProvider
         self.rawLogLines = rawLogLines ?? [
             (
                 id: "log-1",
@@ -124,6 +127,14 @@ public final class PreviewDiagnosticsService: DiagnosticsServiceProtocol, @unche
                 activeRouteSummary: "Direct LAN · 8ms",
                 sqliteSuspensionSummary: "WAL quiesced cleanly (0 leaks)"
             )
+            let metrics = ffiMetricsProvider?.currentFfiMetrics() ?? FfiBoundaryMetricsSnapshot(
+                rustInternalEventsTotal: 1_240,
+                ffiCallsTotal: 18,
+                ffiBytesOutTotal: 42_180,
+                wakeSignalsTotal: 14,
+                coalescedBatchesTotal: 14,
+                offscreenSuppressedEventsTotal: 892
+            )
             return DiagnosticsBundleSnapshot(
                 runtime: runtime,
                 connectionHealth: isOffline ? .critical : .healthy,
@@ -133,7 +144,8 @@ public final class PreviewDiagnosticsService: DiagnosticsServiceProtocol, @unche
                 storage: storage,
                 recentLogs: entries,
                 generatedAtLabel: "2026-12-19 03:24 UTC",
-                isOffline: isOffline
+                isOffline: isOffline,
+                ffiMetrics: metrics
             )
         }
     }
@@ -179,8 +191,16 @@ public final class PreviewDiagnosticsService: DiagnosticsServiceProtocol, @unche
             "volatile_cache_bytes: \(snapshot.storage.totalVolatileBytes)",
             "durable_metadata_count: \(snapshot.storage.durableMetadataCount)",
             "paired_credentials_count: \(snapshot.storage.pairedMachineCredentialsCount)",
-            "recent_logs:",
         ]
+        if let metrics = snapshot.ffiMetrics {
+            lines.append("ffi_rust_internal_events: \(metrics.rustInternalEventsTotal)")
+            lines.append("ffi_calls_total: \(metrics.ffiCallsTotal)")
+            lines.append("ffi_bytes_out_total: \(metrics.ffiBytesOutTotal)")
+            lines.append("ffi_wake_signals_total: \(metrics.wakeSignalsTotal)")
+            lines.append("ffi_coalesced_batches_total: \(metrics.coalescedBatchesTotal)")
+            lines.append("ffi_offscreen_suppressed_total: \(metrics.offscreenSuppressedEventsTotal)")
+        }
+        lines.append("recent_logs:")
         for entry in snapshot.recentLogs {
             lines.append("  [\(entry.timestampLabel)] [\(entry.subsystem)] [\(entry.level.rawValue)] \(entry.message)")
         }

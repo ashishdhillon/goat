@@ -26,18 +26,27 @@ public struct WorkspaceShellView: View {
             .background(palette.screen.color.ignoresSafeArea())
         }
         .sheet(isPresented: $viewModel.isPairingSheetPresented) {
-            PairingSheetView(
-                viewModel: PairingViewModel(
-                    client: viewModel.client,
-                    identity: viewModel.identity,
-                    cutoverGate: viewModel.cutoverGate,
-                    initialCutoverState: viewModel.cutoverState
-                ),
-                onPaired: {
-                    Task { await viewModel.refresh() }
-                }
+            makePairingSheet()
+                .environment(\.goatPalette, palette)
+        }
+        .sheet(item: $viewModel.activeM4ARoute) { route in
+            m4aRouteSheet(for: route)
+                .environment(\.goatPalette, palette)
+        }
+        .sheet(item: $viewModel.activeM4BRoute) { route in
+            M4BScreenFactory.makeView(
+                for: route,
+                clients: viewModel.m4bClients,
+                onBack: { viewModel.activeM4BRoute = nil }
             )
             .environment(\.goatPalette, palette)
+        }
+        .sheet(item: $viewModel.activeM4CRoute) { route in
+            makeM4CRouteSheet(for: route)
+                .environment(\.goatPalette, palette)
+        }
+        .onOpenURL { url in
+            _ = viewModel.handleDeepLink(url)
         }
         .sheet(isPresented: $viewModel.isMachinePickerPresented) {
             MachineSwitcherSheetView(
@@ -104,8 +113,14 @@ public struct WorkspaceShellView: View {
                     .padding(.bottom, 10)
             }
             .background(palette.screen.color.ignoresSafeArea())
-            .navigationDestination(item: $viewModel.selectedThreadID) { threadID in
-                ThreadDetailView(viewModel: viewModel.detailViewModel(for: threadID))
+            .navigationDestination(item: $viewModel.selectedThread) { scoped in
+                ThreadDetailView(
+                    viewModel: viewModel.detailViewModel(
+                        for: scoped.threadID,
+                        machineID: scoped.machineID.isEmpty ? nil : scoped.machineID
+                    ),
+                    onOpenM4BRoute: { route in viewModel.openM4B(route) }
+                )
             }
         }
     }
@@ -209,8 +224,14 @@ public struct WorkspaceShellView: View {
             }
             .background(palette.screen.color)
         } detail: {
-            if let threadID = viewModel.selectedThreadID {
-                ThreadDetailView(viewModel: viewModel.detailViewModel(for: threadID))
+            if let scoped = viewModel.selectedThread {
+                ThreadDetailView(
+                    viewModel: viewModel.detailViewModel(
+                        for: scoped.threadID,
+                        machineID: scoped.machineID.isEmpty ? nil : scoped.machineID
+                    ),
+                    onOpenM4BRoute: { route in viewModel.openM4B(route) }
+                )
             } else {
                 GoatEmptyStateView(
                     symbolName: "text.alignleft",
@@ -285,5 +306,89 @@ public struct WorkspaceShellView: View {
             return "\(tab.title), \(viewModel.needsYouCount) awaiting your attention"
         }
         return tab.title
+    }
+
+    private func makePairingSheet() -> some View {
+        let pairingVM = PairingViewModel(
+            client: viewModel.client,
+            identity: viewModel.identity,
+            cutoverGate: viewModel.cutoverGate,
+            initialCutoverState: viewModel.cutoverState
+        )
+        if let pendingURL = viewModel.pendingPairingURLFromDeepLink {
+            pairingVM.selectedInputTab = .pairingLink
+            pairingVM.pairingLinkText = pendingURL
+        }
+        return PairingSheetView(
+            viewModel: pairingVM,
+            onPaired: {
+                viewModel.pendingPairingURLFromDeepLink = nil
+                Task { await viewModel.refresh() }
+            }
+        )
+    }
+
+    private func makeM4CRouteSheet(for route: M4CRoute) -> some View {
+        let factory = M4CScreenFactory(
+            services: viewModel.m4cServices,
+            callbacks: M4CScreenCallbacks(
+                onNavigateBack: { viewModel.activeM4CRoute = nil },
+                onAppearanceApplied: { pref in viewModel.applyAppearance(pref) },
+                onPairNewMachine: {
+                    viewModel.activeM4CRoute = nil
+                    viewModel.presentPairing()
+                },
+                onOpenDeepLink: { target in
+                    viewModel.activeM4CRoute = nil
+                    switch target {
+                    case .thread(let threadID), .approval(_, let threadID):
+                        viewModel.selectedTab = .threads
+                        viewModel.openThread(id: threadID)
+                    case .pullRequest:
+                        viewModel.openM4A(.pullRequests)
+                    case .machine:
+                        viewModel.openM4C(.machines)
+                    case .fleetBot:
+                        viewModel.openM4C(.fleetControl)
+                    }
+                }
+            )
+        )
+        return factory.makeView(for: route)
+    }
+
+    @ViewBuilder
+    private func m4aRouteSheet(for route: M4ARoute) -> some View {
+        switch route {
+        case .diffViewer:
+            DiffViewerView(
+                viewModel: DiffViewerViewModel(
+                    threadID: viewModel.selectedThreadID,
+                    initialScope: .workingTree,
+                    client: viewModel.client
+                )
+            )
+        case .filesBrowser:
+            FilesBrowserView(
+                viewModel: FilesBrowserViewModel(
+                    threadID: viewModel.selectedThreadID,
+                    client: viewModel.client
+                )
+            )
+        case .terminal:
+            TerminalView(
+                viewModel: TerminalViewModel(
+                    threadID: viewModel.selectedThreadID,
+                    client: viewModel.client
+                )
+            )
+        case .pullRequests:
+            PullRequestsView(
+                viewModel: PullRequestsViewModel(client: viewModel.client),
+                onJumpToDiff: { _ in
+                    viewModel.activeM4ARoute = .diffViewer
+                }
+            )
+        }
     }
 }

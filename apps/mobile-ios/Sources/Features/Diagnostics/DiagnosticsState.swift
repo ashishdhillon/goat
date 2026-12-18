@@ -38,6 +38,7 @@ public struct DiagnosticsBundleSnapshot: Sendable, Equatable {
     public let recentLogs: [DiagnosticsLogEntry]
     public let generatedAtLabel: String
     public let isOffline: Bool
+    public let ffiMetrics: FfiBoundaryMetricsSnapshot?
 
     public init(
         runtime: DiagnosticsSnapshot,
@@ -48,7 +49,8 @@ public struct DiagnosticsBundleSnapshot: Sendable, Equatable {
         storage: StorageCacheBreakdown,
         recentLogs: [DiagnosticsLogEntry],
         generatedAtLabel: String,
-        isOffline: Bool = false
+        isOffline: Bool = false,
+        ffiMetrics: FfiBoundaryMetricsSnapshot? = nil
     ) {
         self.runtime = DiagnosticsSnapshot(
             appVersion: DiagnosticsRedactor.redact(runtime.appVersion),
@@ -75,6 +77,7 @@ public struct DiagnosticsBundleSnapshot: Sendable, Equatable {
         }
         self.generatedAtLabel = DiagnosticsRedactor.redact(generatedAtLabel)
         self.isOffline = isOffline
+        self.ffiMetrics = ffiMetrics
     }
 
     public func updatingStorage(_ nextStorage: StorageCacheBreakdown) -> DiagnosticsBundleSnapshot {
@@ -87,7 +90,8 @@ public struct DiagnosticsBundleSnapshot: Sendable, Equatable {
             storage: nextStorage,
             recentLogs: recentLogs,
             generatedAtLabel: generatedAtLabel,
-            isOffline: isOffline
+            isOffline: isOffline,
+            ffiMetrics: ffiMetrics
         )
     }
 }

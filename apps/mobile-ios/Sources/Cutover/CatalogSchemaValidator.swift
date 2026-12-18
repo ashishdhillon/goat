@@ -11,10 +11,16 @@ public enum CatalogSchemaValidator {
     public struct ValidatedV2Envelope: Sendable, Equatable {
         public let credentialIDs: [String]
         public let remoteDpopEnvironmentIDs: [String]
+        public let environmentIDs: [String]
 
-        public init(credentialIDs: [String], remoteDpopEnvironmentIDs: [String]) {
+        public init(
+            credentialIDs: [String],
+            remoteDpopEnvironmentIDs: [String],
+            environmentIDs: [String] = []
+        ) {
             self.credentialIDs = credentialIDs
             self.remoteDpopEnvironmentIDs = remoteDpopEnvironmentIDs
+            self.environmentIDs = environmentIDs
         }
     }
 
@@ -39,7 +45,46 @@ public enum CatalogSchemaValidator {
         guard isValidLastSeenMap(obj["lastSeenByEnvironmentId"]) else {
             return .failure(.decodingFailed(key: "catalog.meta.v2", description: "Malformed lastSeenByEnvironmentId map"))
         }
-        return .success(ValidatedV2Envelope(credentialIDs: credIDs, remoteDpopEnvironmentIDs: dpopIDs))
+        var envSet = Set<String>(dpopIDs)
+        if let lastSeen = obj["lastSeenByEnvironmentId"] as? [String: Any] {
+            for key in lastSeen.keys where !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                envSet.insert(key)
+            }
+        }
+        for envID in extractEnvironmentIDsFromV1Catalog(json: metadataDocRaw) {
+            envSet.insert(envID)
+        }
+        return .success(
+            ValidatedV2Envelope(
+                credentialIDs: credIDs,
+                remoteDpopEnvironmentIDs: dpopIDs,
+                environmentIDs: envSet.sorted()
+            )
+        )
+    }
+
+    /// Extracts all unique non-blank `environmentId` values from a validated v1 `ConnectionCatalogDocument`.
+    public static func extractEnvironmentIDsFromV1Catalog(json raw: String) -> [String] {
+        guard let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return []
+        }
+        var envSet = Set<String>()
+        if let hub = obj["hub"] as? [String: Any], let envID = hub["environmentId"] as? String,
+           !envID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            envSet.insert(envID)
+        }
+        for arrayKey in ["targets", "profiles", "remoteDpopTokens"] {
+            if let items = obj[arrayKey] as? [[String: Any]] {
+                for item in items {
+                    if let envID = item["environmentId"] as? String,
+                       !envID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        envSet.insert(envID)
+                    }
+                }
+            }
+        }
+        return envSet.sorted()
     }
 
     public static func validateV1CatalogDocument(json raw: String) -> Result<Void, LegacySecureStoreError> {

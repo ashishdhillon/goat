@@ -113,6 +113,10 @@ public struct DiagnosticsScreenView: View {
 
                     DiagnosticsRuntimeCardView(snapshot: snapshot)
 
+                    if let ffiMetrics = snapshot.ffiMetrics {
+                        DiagnosticsFfiTelemetryCardView(metrics: ffiMetrics)
+                    }
+
                     DiagnosticsCacheHealthCardView(
                         storage: snapshot.storage,
                         isBusy: viewModel.isPerformingAction,

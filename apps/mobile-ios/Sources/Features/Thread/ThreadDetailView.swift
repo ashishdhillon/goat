@@ -23,13 +23,20 @@ public enum ThreadDevSurfaceSheet: Identifiable {
 /// `.onScrollGeometryChange` + `.onScrollPhaseChange` (zero `List`, zero `scaleY: -1`).
 public struct ThreadDetailView: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable public var viewModel: ThreadDetailViewModel
+    public let onOpenM4BRoute: ((M4BRoute) -> Void)?
     @State private var scrolledMessageID: String?
+    @State private var scrollToBottomNonce: Int = 0
     @State private var activeDevSheet: ThreadDevSurfaceSheet?
     @State private var pendingSheetAfterDismiss: ThreadDevSurfaceSheet?
 
-    public init(viewModel: ThreadDetailViewModel) {
+    public init(
+        viewModel: ThreadDetailViewModel,
+        onOpenM4BRoute: ((M4BRoute) -> Void)? = nil
+    ) {
         self.viewModel = viewModel
+        self.onOpenM4BRoute = onOpenM4BRoute
     }
 
     public var body: some View {
@@ -43,6 +50,7 @@ public struct ThreadDetailView: View {
                 if !viewModel.scrollState.isPinnedToBottom && !viewModel.messages.isEmpty {
                     JumpToBottomPill(unreadCount: viewModel.scrollState.unreadWhileDetachedCount) {
                         scrolledMessageID = viewModel.messages.last?.id
+                        scrollToBottomNonce &+= 1
                         viewModel.markJumpedToBottom()
                     }
                     .padding(.trailing, GoatTokens.Layout.screenHorizontalPadding)
@@ -54,6 +62,7 @@ public struct ThreadDetailView: View {
 
             ThreadComposerBarView(viewModel: viewModel) {
                 scrolledMessageID = viewModel.messages.last?.id
+                scrollToBottomNonce &+= 1
                 viewModel.markJumpedToBottom()
             }
         }
@@ -130,6 +139,17 @@ public struct ThreadDetailView: View {
                         PullRequestsViewModel(client: viewModel.client)
                     )
                 }
+                if let onOpenM4BRoute {
+                    devToolButton(title: "Git", symbol: "arrow.triangle.branch") {
+                        onOpenM4BRoute(.gitWrite)
+                    }
+                    devToolButton(title: "Notes", symbol: "doc.text") {
+                        onOpenM4BRoute(.notes)
+                    }
+                    devToolButton(title: "Live View", symbol: "display") {
+                        onOpenM4BRoute(.liveView)
+                    }
+                }
             }
             .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
             .padding(.vertical, 6)
@@ -203,48 +223,74 @@ public struct ThreadDetailView: View {
                     subtitle: "Type a message, @mention an agent, or run a /slash command below."
                 )
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(detail.messages) { message in
-                            let askDecisionID = message.askRequest?.decisionID ?? message.id
-                            ThreadMessageCardView(
-                                message: message,
-                                streamingTail: message.isStreaming ? viewModel.streamingTail : nil,
-                                askDraftText: Binding(
-                                    get: { viewModel.inlineAskDrafts[askDecisionID] ?? "" },
-                                    set: { viewModel.inlineAskDrafts[askDecisionID] = $0 }
-                                ),
-                                onResolveApproval: { decisionID, action in
-                                    Task { await viewModel.resolveInlineApproval(decisionID: decisionID, action: action) }
-                                },
-                                onAnswerAsk: { decisionID, answer in
-                                    Task { await viewModel.answerInlineAsk(decisionID: decisionID, answer: answer) }
-                                }
-                            )
-                            .id(message.id)
+                let hasInteractiveAskCard = detail.messages.contains { $0.askRequest != nil }
+                #if canImport(UIKit)
+                if !hasInteractiveAskCard {
+                    NativeThreadFeedCollectionView(
+                        messages: detail.messages,
+                        streamingTail: viewModel.streamingTail.text,
+                        palette: palette,
+                        isDark: colorScheme == .dark,
+                        scrollToBottomNonce: scrollToBottomNonce,
+                        onPinnedStateChanged: { isPinned in
+                            viewModel.updateScrollPinnedToBottom(isPinned)
+                        },
+                        onResolveApproval: { decisionID, action in
+                            Task { await viewModel.resolveInlineApproval(decisionID: decisionID, action: action) }
                         }
-                    }
-                    .scrollTargetLayout()
-                    .padding(GoatTokens.Layout.screenHorizontalPadding)
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    swiftUIFeedScrollView(detail: detail)
                 }
-                .defaultScrollAnchor(.bottom)
-                .scrollPosition(id: $scrolledMessageID, anchor: .bottom)
-                .scrollDismissesKeyboard(.interactively)
-                .onScrollGeometryChange(for: Bool.self) { geometry in
-                    let bottomOffset = geometry.contentOffset.y + geometry.containerSize.height
-                    let threshold = max(0, geometry.contentSize.height - 48)
-                    return bottomOffset >= threshold
-                } action: { _, isNearBottom in
-                    viewModel.updateScrollPinnedToBottom(isNearBottom)
+                #else
+                swiftUIFeedScrollView(detail: detail)
+                #endif
+            }
+        }
+    }
+
+    private func swiftUIFeedScrollView(detail: ThreadDetailSnapshot) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                ForEach(detail.messages) { message in
+                    let askDecisionID = message.askRequest?.decisionID ?? message.id
+                    ThreadMessageCardView(
+                        message: message,
+                        streamingTail: message.isStreaming ? viewModel.streamingTail : nil,
+                        askDraftText: Binding(
+                            get: { viewModel.inlineAskDrafts[askDecisionID] ?? "" },
+                            set: { viewModel.inlineAskDrafts[askDecisionID] = $0 }
+                        ),
+                        onResolveApproval: { decisionID, action in
+                            Task { await viewModel.resolveInlineApproval(decisionID: decisionID, action: action) }
+                        },
+                        onAnswerAsk: { decisionID, answer in
+                            Task { await viewModel.answerInlineAsk(decisionID: decisionID, answer: answer) }
+                        }
+                    )
+                    .id(message.id)
                 }
-                .onScrollPhaseChange { _, newPhase in
-                    viewModel.updateScrollDragging(newPhase == .interacting)
-                }
-                .onChange(of: detail.messages.last?.id) { _, newLastID in
-                    if viewModel.scrollState.isPinnedToBottom, let newLastID {
-                        scrolledMessageID = newLastID
-                    }
-                }
+            }
+            .scrollTargetLayout()
+            .padding(GoatTokens.Layout.screenHorizontalPadding)
+        }
+        .defaultScrollAnchor(.bottom)
+        .scrollPosition(id: $scrolledMessageID, anchor: .bottom)
+        .scrollDismissesKeyboard(.interactively)
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            let bottomOffset = geometry.contentOffset.y + geometry.containerSize.height
+            let threshold = max(0, geometry.contentSize.height - 48)
+            return bottomOffset >= threshold
+        } action: { _, isNearBottom in
+            viewModel.updateScrollPinnedToBottom(isNearBottom)
+        }
+        .onScrollPhaseChange { _, newPhase in
+            viewModel.updateScrollDragging(newPhase == .interacting)
+        }
+        .onChange(of: detail.messages.last?.id) { _, newLastID in
+            if viewModel.scrollState.isPinnedToBottom, let newLastID {
+                scrolledMessageID = newLastID
             }
         }
     }

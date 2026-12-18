@@ -183,6 +183,10 @@ public struct ThreadSummary: Identifiable, Sendable, Equatable, Hashable {
     public let isArchived: Bool
     public let isOwnedAgent: Bool
 
+    public var hostScopedID: HostScopedThreadID {
+        HostScopedThreadID(machineID: machineID, threadID: id)
+    }
+
     public init(
         id: String,
         title: String,
@@ -200,7 +204,7 @@ public struct ThreadSummary: Identifiable, Sendable, Equatable, Hashable {
         self.id = id
         self.title = title
         self.projectName = projectName
-        self.machineID = machineID.isEmpty ? machineName : machineID
+        self.machineID = machineID.trimmingCharacters(in: .whitespacesAndNewlines)
         self.machineName = machineName
         self.previewText = previewText
         self.updatedRelativeLabel = updatedRelativeLabel

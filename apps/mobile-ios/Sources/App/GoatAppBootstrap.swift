@@ -134,9 +134,31 @@ public final class GoatAppBootstrap: Sendable {
         await cutoverGate.awaitMigration(waitForUnlock: waitForUnlock).bootstrapState
     }
 
-    /// Registers a SQLite / native file-holding participant (e.g. Rust `ConversationCache`) for `0xdead10cc` quiesce.
+    /// Registers a SQLite / native file-holding participant (e.g. Rust `NativeClientHandle`) for `0xdead10cc` quiesce.
     @discardableResult
     public func registerSuspensionParticipant(_ participant: any SuspensionQuiesceParticipant) -> Bool {
         suspensionCoordinator.register(participant)
+    }
+
+    /// Constructs the production `GoatCoreClientProtocol` for app launch:
+    /// 1. When `GoatClientCore` (`M1-INT` UniFFI) is linked, opens the real `NativeClientHandle`
+    ///    preparing both `conversations.sqlite` and `shell-store.sqlite`, registers its dual-SQLite
+    ///    `0xdead10cc` quiesce participant, and returns `LiveGoatCoreClient`.
+    /// 2. Under `#if DEBUG` ONLY, allows explicit `-goat-preview-demo` launch-arg opt-in to `PreviewGoatCoreClient`.
+    /// 3. Otherwise returns honest `UnconfiguredGoatCoreClient` (never fabricates fake data in Release).
+    public func makeDefaultCoreClient(
+        processArguments: [String] = ProcessInfo.processInfo.arguments
+    ) -> any GoatCoreClientProtocol {
+        #if DEBUG
+        if processArguments.contains("-goat-preview-demo") {
+            return PreviewGoatCoreClient()
+        }
+        #endif
+        if let bridge = try? GoatNativeClientRuntime.makeDefaultBridge(),
+           let liveClient = try? LiveGoatCoreClient(bridge: bridge, identity: identity) {
+            _ = registerSuspensionParticipant(liveClient.makeSuspensionParticipant())
+            return liveClient
+        }
+        return UnconfiguredGoatCoreClient()
     }
 }

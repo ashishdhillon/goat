@@ -90,7 +90,8 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
                     updatedRelativeLabel: "2m",
                     runState: .running,
                     unreadCount: 1,
-                    isPinned: true
+                    isPinned: true,
+                    machineID: "mac-studio"
                 ),
                 ThreadSummary(
                     id: "thr-keychain",
@@ -101,7 +102,8 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
                     updatedRelativeLabel: "18m",
                     runState: .needsApproval,
                     unreadCount: 0,
-                    isPinned: false
+                    isPinned: false,
+                    machineID: "mac-studio"
                 ),
             ],
             inboxItems: [

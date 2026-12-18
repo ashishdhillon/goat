@@ -55,6 +55,10 @@ public struct LibraryTabView: View {
                         }
                     }
 
+                    m4aDeveloperSurfacesSection
+                    m4bParitySurfacesSection
+                    m4cSystemSurfacesSection
+
                     settingsContent
                 }
                 .padding(GoatTokens.Layout.screenHorizontalPadding)
@@ -158,10 +162,163 @@ public struct LibraryTabView: View {
         }
     }
 
+    private var m4aDeveloperSurfacesSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Developer tools")
+                .font(GoatTokens.Typography.sectionTitle)
+                .foregroundStyle(palette.foregroundMuted.color)
+                .padding(.horizontal, 4)
+
+            ForEach(M4ARouteRegistry.descriptors) { descriptor in
+                routeEntryRow(
+                    title: descriptor.title,
+                    subtitle: descriptor.subtitle,
+                    sfSymbol: descriptor.sfSymbol
+                ) {
+                    openM4ASheet(descriptor.route)
+                }
+            }
+        }
+    }
+
+    private var m4bParitySurfacesSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Workspace tools")
+                .font(GoatTokens.Typography.sectionTitle)
+                .foregroundStyle(palette.foregroundMuted.color)
+                .padding(.horizontal, 4)
+
+            ForEach(M4BRouteRegistry.descriptors) { descriptor in
+                routeEntryRow(
+                    title: descriptor.title,
+                    subtitle: descriptor.subtitle,
+                    sfSymbol: descriptor.sfSymbol
+                ) {
+                    workspace.openM4B(descriptor.route)
+                }
+            }
+        }
+    }
+
+    private var m4cSystemSurfacesSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("System & diagnostics")
+                .font(GoatTokens.Typography.sectionTitle)
+                .foregroundStyle(palette.foregroundMuted.color)
+                .padding(.horizontal, 4)
+
+            ForEach(M4CRouteRegistry.allRoutes) { route in
+                routeEntryRow(
+                    title: route.title,
+                    subtitle: m4cSubtitle(for: route),
+                    sfSymbol: route.sfSymbol
+                ) {
+                    workspace.openM4C(route)
+                }
+            }
+        }
+    }
+
+    private func m4cSubtitle(for route: M4CRoute) -> String {
+        switch route {
+        case .settings: return "Appearance, privacy, voice & biometric approvals"
+        case .machines: return "Paired hosts, direct LAN, Tailscale & Pen routes"
+        case .fleetControl: return "Bot schedules, pause/resume & run overrides"
+        case .notifications: return "Quiet hours, privacy filters & recent alerts"
+        case .diagnostics: return "M1-INT FFI telemetry, cache health & redacted export"
+        }
+    }
+
+    private func openM4ASheet(_ route: M4ARoute) {
+        switch route {
+        case .diffViewer:
+            activeDevSheet = .diff(
+                DiffViewerViewModel(
+                    threadID: workspace.selectedThreadID,
+                    initialScope: .workingTree,
+                    client: workspace.client
+                )
+            )
+        case .filesBrowser:
+            activeDevSheet = .files(
+                FilesBrowserViewModel(
+                    threadID: workspace.selectedThreadID,
+                    client: workspace.client
+                )
+            )
+        case .terminal:
+            activeDevSheet = .terminal(
+                TerminalViewModel(
+                    threadID: workspace.selectedThreadID,
+                    client: workspace.client
+                )
+            )
+        case .pullRequests:
+            activeDevSheet = .pullRequests(PullRequestsViewModel(client: workspace.client))
+        }
+    }
+
+    private func routeEntryRow(
+        title: String,
+        subtitle: String,
+        sfSymbol: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: sfSymbol)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(palette.icon.color)
+                    .frame(width: 36, height: 36)
+                    .background(palette.groupedCard.color)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(GoatTokens.Typography.rowTitle)
+                        .foregroundStyle(palette.foreground.color)
+                    Text(subtitle)
+                        .font(GoatTokens.Typography.caption)
+                        .foregroundStyle(palette.foregroundMuted.color)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(palette.iconMuted.color)
+            }
+            .padding(GoatTokens.Layout.cardPadding)
+            .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+            .goatCardStyle(palette)
+        }
+        .buttonStyle(.plain)
+    }
+
     private func libraryRow(_ section: LibrarySectionSummary) -> some View {
         Button {
-            if section.id == "pull-requests" {
-                activeDevSheet = .pullRequests(PullRequestsViewModel(client: workspace.client))
+            switch section.id {
+            case "pull-requests":
+                openM4ASheet(.pullRequests)
+            case "diff-viewer":
+                openM4ASheet(.diffViewer)
+            case "files-browser":
+                openM4ASheet(.filesBrowser)
+            case "terminal":
+                openM4ASheet(.terminal)
+            case "notes":
+                workspace.openM4B(.notes)
+            case "artifacts":
+                workspace.openM4B(.mediaStudio)
+            case "archive":
+                workspace.selectedTab = .threads
+            default:
+                if let m4b = M4BRouteRegistry.resolve(path: "m4b/\(section.id)") {
+                    workspace.openM4B(m4b)
+                } else if let m4c = M4CRouteRegistry.resolve(uriOrPath: "/m4c/\(section.id)") {
+                    workspace.openM4C(m4c)
+                }
             }
         } label: {
             HStack(spacing: 12) {

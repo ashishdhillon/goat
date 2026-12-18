@@ -25,14 +25,43 @@ public final class WorkspaceViewModel {
     public let protectedDataGate: ProtectedDataGate?
     public let cutoverGate: BootstrapCutoverGate?
     public let biometricAuthorizer: any BiometricApprovalAuthorizer
+    public let m4bClients: M4BParityClients
+    public let m4cServices: M4CServiceContainer
 
     public var migrator: LegacyExpoSecureStoreMigrator? {
         cutoverGate?.migrator
     }
 
     public var selectedTab: WorkspaceTab = .threads
-    public var selectedThreadID: String?
-    public var selectedThreadMachineID: String?
+    public var selectedThread: HostScopedThreadID?
+    public var selectedThreadID: String? {
+        get { selectedThread?.threadID }
+        set {
+            if let newValue {
+                let machine = selectedThread?.machineID
+                    ?? snapshot?.threads.first(where: { $0.id == newValue })?.machineID
+                    ?? snapshot?.activeMachine?.id
+                    ?? ""
+                selectedThread = HostScopedThreadID(machineID: machine, threadID: newValue)
+            } else {
+                selectedThread = nil
+            }
+        }
+    }
+    public var selectedThreadMachineID: String? {
+        get {
+            guard let id = selectedThread?.machineID, !id.isEmpty else { return nil }
+            return id
+        }
+        set {
+            guard let threadID = selectedThread?.threadID else { return }
+            selectedThread = HostScopedThreadID(machineID: newValue ?? "", threadID: threadID)
+        }
+    }
+    public var activeM4ARoute: M4ARoute?
+    public var activeM4BRoute: M4BRoute?
+    public var activeM4CRoute: M4CRoute?
+    public var pendingPairingURLFromDeepLink: String?
     public var isPairingSheetPresented: Bool = false
     public var isMachinePickerPresented: Bool = false
     public var appearancePreference: AppearancePreference = .system
@@ -49,7 +78,9 @@ public final class WorkspaceViewModel {
         protectedDataGate: ProtectedDataGate? = nil,
         cutoverGate: BootstrapCutoverGate? = nil,
         migrator: LegacyExpoSecureStoreMigrator? = nil,
-        biometricAuthorizer: (any BiometricApprovalAuthorizer)? = nil
+        biometricAuthorizer: (any BiometricApprovalAuthorizer)? = nil,
+        m4bClients: M4BParityClients? = nil,
+        m4cServices: M4CServiceContainer? = nil
     ) {
         let resolvedGate = cutoverGate ?? migrator.map { BootstrapCutoverGate(migrator: $0) }
         self.cutoverGate = resolvedGate
@@ -61,10 +92,30 @@ public final class WorkspaceViewModel {
         self.identity = identity
         self.protectedDataGate = protectedDataGate
         #if canImport(LocalAuthentication)
-        self.biometricAuthorizer = biometricAuthorizer ?? LocalAuthenticationBiometricAuthorizer()
+        let resolvedBiometric: any BiometricApprovalAuthorizer = biometricAuthorizer ?? LocalAuthenticationBiometricAuthorizer()
         #else
-        self.biometricAuthorizer = biometricAuthorizer ?? FailClosedBiometricAuthorizer()
+        let resolvedBiometric: any BiometricApprovalAuthorizer = biometricAuthorizer ?? FailClosedBiometricAuthorizer()
         #endif
+        self.biometricAuthorizer = resolvedBiometric
+        #if DEBUG
+        let defaultM4B = M4BParityClients.preview()
+        let metricsProvider = client as? any FfiMetricsProvider
+        let defaultM4C = M4CServiceContainer(
+            settings: PreviewSettingsService(),
+            machines: PreviewMachinesService(),
+            fleetControl: PreviewFleetControlService(),
+            notifications: PreviewNotificationsService(),
+            diagnostics: PreviewDiagnosticsService(ffiMetricsProvider: metricsProvider),
+            biometricAuthorizer: resolvedBiometric,
+            identity: identity
+        )
+        #else
+        let defaultM4B = M4BParityClients.preview(isOffline: true)
+        let defaultM4C = M4CServiceContainer.unconfigured(identity: identity)
+        #endif
+        self.m4bClients = m4bClients ?? defaultM4B
+        let baseM4C = m4cServices ?? defaultM4C
+        self.m4cServices = resolvedGate.map { baseM4C.cutoverGated(using: $0) } ?? baseM4C
     }
 
     /// True whenever a startup Keychain cutover gate is configured and has not yet succeeded.
@@ -97,9 +148,12 @@ public final class WorkspaceViewModel {
     /// so opening threads across multiple hosts (e.g., All Hosts filter) loads the right host,
     /// while switching or removing machines never reuses stale thread context.
     public func detailViewModel(for threadID: String, machineID explicitMachineID: String? = nil) -> ThreadDetailViewModel {
-        let resolvedMachineID = explicitMachineID
+        let nonEmptyExplicit = explicitMachineID.flatMap { $0.isEmpty ? nil : $0 }
+        let threadMachine = snapshot?.threads.first(where: { $0.id == threadID })?.machineID
+        let nonEmptyThreadMachine = threadMachine.flatMap { $0.isEmpty ? nil : $0 }
+        let resolvedMachineID = nonEmptyExplicit
             ?? (selectedThreadID == threadID ? selectedThreadMachineID : nil)
-            ?? snapshot?.threads.first(where: { $0.id == threadID })?.machineID
+            ?? nonEmptyThreadMachine
             ?? snapshot?.activeMachine?.id
         let key = ThreadDetailKey(machineID: resolvedMachineID, threadID: threadID)
         if let existing = detailViewModels[key] {
@@ -258,10 +312,63 @@ public final class WorkspaceViewModel {
     }
 
     public func openThread(id: String, machineID: String? = nil) {
-        selectedThreadMachineID = machineID
-            ?? snapshot?.threads.first(where: { $0.id == id })?.machineID
+        let nonEmptyExplicit = machineID.flatMap { $0.isEmpty ? nil : $0 }
+        let threadMachine = snapshot?.threads.first(where: { $0.id == id })?.machineID
+        let nonEmptyThreadMachine = threadMachine.flatMap { $0.isEmpty ? nil : $0 }
+        let resolvedMachineID = nonEmptyExplicit
+            ?? nonEmptyThreadMachine
             ?? snapshot?.activeMachine?.id
-        selectedThreadID = id
+            ?? ""
+        selectedThread = HostScopedThreadID(machineID: resolvedMachineID, threadID: id)
+    }
+
+    public func openThread(_ scoped: HostScopedThreadID) {
+        openThread(id: scoped.threadID, machineID: scoped.machineID.isEmpty ? nil : scoped.machineID)
+    }
+
+    public func openM4A(_ route: M4ARoute) {
+        guard !isBlockedByCutover else { return }
+        activeM4BRoute = nil
+        activeM4CRoute = nil
+        activeM4ARoute = route
+    }
+
+    public func openM4B(_ route: M4BRoute) {
+        guard !isBlockedByCutover else { return }
+        activeM4ARoute = nil
+        activeM4CRoute = nil
+        activeM4BRoute = route
+    }
+
+    public func openM4C(_ route: M4CRoute) {
+        guard !isBlockedByCutover else { return }
+        activeM4ARoute = nil
+        activeM4BRoute = nil
+        activeM4CRoute = route
+    }
+
+    @discardableResult
+    public func handleDeepLink(_ url: URL) -> Bool {
+        guard let destination = GoatDeepLinkRouter.resolve(url: url) else {
+            return false
+        }
+        switch destination {
+        case .pairing(let rawURL):
+            pendingPairingURLFromDeepLink = rawURL
+            presentPairing()
+        case .thread(let scoped):
+            selectedTab = .threads
+            openThread(scoped)
+        case .tab(let tab):
+            selectedTab = tab
+        case .m4a(let route):
+            openM4A(route)
+        case .m4b(let route):
+            openM4B(route)
+        case .m4c(let route):
+            openM4C(route)
+        }
+        return true
     }
 
     public func presentPairing() {

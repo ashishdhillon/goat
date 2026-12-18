@@ -140,16 +140,7 @@ public final class PairingViewModel {
     }
 
     private func validate(_ input: PairingMethodInput) -> String? {
-        switch input {
-        case .qrPayload(let raw):
-            return raw.contains("://") ? nil : "QR payload must contain a valid pairing URL."
-        case .pairingURI(let uri):
-            return uri.contains("://")
-                ? nil
-                : "Enter a valid pairing link (e.g. \(identity.urlScheme)://pair/...)."
-        case .manualCode(let code):
-            return code.count >= 6 ? nil : "Pairing code must be at least 6 characters."
-        }
+        PairingParser.validate(input, urlScheme: identity.urlScheme)
     }
 
     private func apply(coreError: GoatCoreError) {
