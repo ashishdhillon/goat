@@ -47,7 +47,7 @@ const definition: TeamRoutineView = {
   name: "Release",
   enabled: true,
   formatVersion: 2,
-  sourceFile: "release.json",
+  sourceFile: "team-routines-v2/release.v2.json",
   schedule: { type: "interval", everyMs: 3_600_000 },
   maxParallelSteps: 1,
   steps: [{ id: "approve", kind: "approval", prompt: "Ship?", onFailure: "abort" }],
@@ -98,7 +98,7 @@ describe("team routine definition deletion", () => {
     const catalog = await renderPanel(v2);
     await click("Delete routine");
     await click("Confirm delete routine");
-    expect(v2.deleteTeamRoutine).toHaveBeenCalledWith("release", true);
+    expect(v2.deleteTeamRoutine).toHaveBeenCalledWith("release", false);
     expect(container.textContent).toContain("Undo for 7 days");
     await click("Undo");
     expect(v2.restoreTeamRoutine).toHaveBeenCalledWith("receipt-1");

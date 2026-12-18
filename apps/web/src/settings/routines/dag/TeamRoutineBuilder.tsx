@@ -18,7 +18,7 @@ import {
 import { builderStepToView, newBuilderStep, type BuilderStep } from "./builderTypes.ts";
 import { DagCanvas, type DagCanvasItem } from "./DagCanvas.tsx";
 import { DagInspector } from "./DagInspector.tsx";
-import { saveTeamRoutineFlow } from "./teamRoutineSave.ts";
+import { saveTeamRoutineFlow, type SaveTeamRoutineFlowResult } from "./teamRoutineSave.ts";
 import type { TeamRoutineV2CommandPort } from "./teamRoutinesV2Client.ts";
 
 const ERROR_STYLE = text(12, "var(--signal-danger)");
@@ -83,6 +83,7 @@ export function TeamRoutineBuilder({
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryScheduling, setRetryScheduling] = useState<(() => Promise<RoutinesMutationResult<RoutineEntry>>) | null>(null);
   const selected = steps.find((step) => step.key === selectedKey) ?? steps[0] ?? null;
   const items: readonly DagCanvasItem[] = steps.map((step) => ({ key: String(step.key), step: builderStepToView(step) }));
 
@@ -152,6 +153,36 @@ export function TeamRoutineBuilder({
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (savingRef.current) return;
+    const performSave = async (operation: () => Promise<SaveTeamRoutineFlowResult>) => {
+      savingRef.current = true;
+      setSaving(true);
+      await (async () => {
+        try {
+          const result = await operation();
+          if (!result.ok) {
+            setError(result.message || t("settings.routines.team.actionFailed"));
+            const retry = result.retryScheduling;
+            if (retry) {
+              setRetryScheduling(() => retry);
+              onSaved();
+            }
+          } else {
+            setRetryScheduling(null);
+            onSaved();
+            onClose();
+          }
+        } catch {
+          setError(t("settings.routines.team.actionFailed"));
+        }
+      })().finally(() => {
+        savingRef.current = false;
+        setSaving(false);
+      });
+    };
+    if (retryScheduling) {
+      await performSave(retryScheduling);
+      return;
+    }
     const trimmedName = name.trim();
     const wireSteps = steps.map(toInputStep);
     const ids = new Set(steps.map((step) => step.id));
@@ -193,31 +224,15 @@ export function TeamRoutineBuilder({
     }
     setError(nextError);
     if (nextError || !schedule) return;
-    savingRef.current = true;
-    setSaving(true);
-    await (async () => {
-      try {
-        const result = await saveTeamRoutineFlow({
-          id: safeTeamRoutineId(trimmedName, existingIds),
-          name: trimmedName,
-          schedule,
-          maxParallelSteps: parallel,
-          steps: wireSteps,
-          v2,
-          onCreateScheduledRoutine,
-        });
-        if (!result.ok) setError(result.message || t("settings.routines.team.actionFailed"));
-        else {
-          onSaved();
-          onClose();
-        }
-      } catch {
-        setError(t("settings.routines.team.actionFailed"));
-      }
-    })().finally(() => {
-      savingRef.current = false;
-      setSaving(false);
-    });
+    await performSave(() => saveTeamRoutineFlow({
+      id: safeTeamRoutineId(trimmedName, existingIds),
+      name: trimmedName,
+      schedule,
+      maxParallelSteps: parallel,
+      steps: wireSteps,
+      v2,
+      onCreateScheduledRoutine,
+    }));
   };
 
   return (
@@ -282,10 +297,17 @@ export function TeamRoutineBuilder({
             />
           ) : null}
         </div>
-        {error ? <div role="alert" style={ERROR_STYLE}><HostErrorText message={error} /></div> : null}
+        {error || retryScheduling ? (
+          <div role="alert" style={ERROR_STYLE}>
+            {retryScheduling ? <div>{t("settings.routines.team.scheduleCreateFailedDefinitionSaved")}</div> : null}
+            {error ? <HostErrorText message={error} /> : null}
+          </div>
+        ) : null}
         <div className="dag-inspector-header">
           <button type="submit" disabled={saving} style={{ ...PRIMARY_BUTTON, ...disabledStyle(saving) }}>
-            {saving ? t("settings.routines.team.builderSavingButton") : t("settings.routines.team.builderSaveButton")}
+            {saving
+              ? t(retryScheduling ? "settings.routines.team.builderRetryingScheduleButton" : "settings.routines.team.builderSavingButton")
+              : t(retryScheduling ? "settings.routines.team.builderRetryScheduleButton" : "settings.routines.team.builderSaveButton")}
           </button>
           <button type="button" disabled={saving} onClick={onClose} style={SECONDARY_BUTTON}>{t("settings.routines.team.closeBuilderButton")}</button>
         </div>

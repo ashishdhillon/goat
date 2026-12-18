@@ -52,6 +52,10 @@ export interface SaveTeamRoutineFlowInput {
   readonly onCreateScheduledRoutine: (input: CreateRoutineInput) => Promise<RoutinesMutationResult<RoutineEntry>>;
 }
 
+export type SaveTeamRoutineFlowResult = RoutinesMutationResult<RoutineEntry> & {
+  readonly retryScheduling?: () => Promise<RoutinesMutationResult<RoutineEntry>>;
+};
+
 /** Bot-only routines retain the inline v1 scheduler format. Approval routines are durable v2 definitions. */
 export async function saveTeamRoutineFlow({
   id,
@@ -61,7 +65,7 @@ export async function saveTeamRoutineFlow({
   steps,
   v2,
   onCreateScheduledRoutine,
-}: SaveTeamRoutineFlowInput): Promise<RoutinesMutationResult<RoutineEntry>> {
+}: SaveTeamRoutineFlowInput): Promise<SaveTeamRoutineFlowResult> {
   const hasApproval = steps.some((step) => step.kind === "approval");
   if (!hasApproval) {
     const prompt = serializeInlineTeamRoutinePrompt({
@@ -98,7 +102,7 @@ export async function saveTeamRoutineFlow({
   if (saved.value.formatVersion !== 2 || saved.value.routineId !== id) {
     return { ok: false, message: webT("settings.routines.team.actionFailed"), code: "error" };
   }
-  return onCreateScheduledRoutine({
+  const scheduleInput: CreateRoutineInput = {
     title: name,
     prompt: `team-routine:v2/${id}`,
     teamRoutineV2Ref: id,
@@ -106,5 +110,8 @@ export async function saveTeamRoutineFlow({
     schedule,
     notificationPolicy: "all_runs",
     boundThreadId: null,
-  });
+  };
+  const createSchedule = () => onCreateScheduledRoutine(scheduleInput);
+  const scheduled = await createSchedule();
+  return scheduled.ok ? scheduled : { ...scheduled, retryScheduling: createSchedule };
 }

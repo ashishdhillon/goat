@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { TeamRoutineStepInput } from "@goat2/contracts-rs";
 import { saveTeamRoutineFlow } from "./teamRoutineSave.ts";
 import type { TeamRoutineV2CommandPort } from "./teamRoutinesV2Client.ts";
-import type { CreateRoutineInput } from "../types.ts";
+import type { CreateRoutineInput, RoutineEntry, RoutinesMutationResult } from "../types.ts";
 
 const steps: readonly TeamRoutineStepInput[] = [
   { id: "prepare", prompt: "Prepare the release", onFailure: "abort" },
@@ -96,5 +96,35 @@ describe("saveTeamRoutineFlow", () => {
     const result = await saveTeamRoutineFlow(args);
     expect(result).toMatchObject({ ok: false, message: "Definition refused" });
     expect(vi.mocked(args.onCreateScheduledRoutine)).not.toHaveBeenCalled();
+  });
+
+  it("offers a scheduling-only retry after the definition is saved", async () => {
+    const saveTeamRoutine = vi.fn(async () => ({
+      ok: true as const,
+      value: { routineId: "release-review", formatVersion: 2 },
+    }));
+    const onCreateScheduledRoutine = vi.fn(
+      async (_input: CreateRoutineInput): Promise<RoutinesMutationResult<RoutineEntry>> => ({ ok: true }),
+    );
+    onCreateScheduledRoutine.mockResolvedValueOnce({ ok: false, message: "Schedule refused", code: "error" });
+    const args = input({
+      steps: [{ id: "approve", kind: "approval", prompt: "Continue?", onFailure: "abort" }],
+      v2: {
+        saveTeamRoutine,
+        listTeamRoutineRuns: vi.fn(),
+        decideTeamRoutineApproval: vi.fn(),
+        deleteTeamRoutine: vi.fn(),
+        restoreTeamRoutine: vi.fn(),
+      },
+      onCreateScheduledRoutine,
+    });
+
+    const result = await saveTeamRoutineFlow(args);
+    expect(result).toMatchObject({ ok: false, message: "Schedule refused", retryScheduling: expect.any(Function) });
+    if (result.ok || !result.retryScheduling) throw new Error("Missing scheduling retry");
+    expect(await result.retryScheduling()).toEqual({ ok: true });
+    expect(saveTeamRoutine).toHaveBeenCalledTimes(1);
+    expect(onCreateScheduledRoutine).toHaveBeenCalledTimes(2);
+    expect(onCreateScheduledRoutine.mock.calls[1]?.[0]).toEqual(onCreateScheduledRoutine.mock.calls[0]?.[0]);
   });
 });

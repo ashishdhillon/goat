@@ -19,7 +19,7 @@ it("serves team routine v2 definitions, approvals and seven-day restore receipts
   const catalog = await createHostTeamRoutinesCatalog(host).listTeamRoutines();
   expect(catalog).toMatchObject({
     ok: true,
-    routines: [{ id: "release-approval", formatVersion: 2, steps: expect.arrayContaining([
+    routines: [{ id: "release-approval", formatVersion: 2, sourceFile: "team-routines-v2/release-approval.v2.json", steps: expect.arrayContaining([
       expect.objectContaining({ id: "approve", kind: "approval", approvalTimeoutMs: 86_400_000 }),
     ]) }],
   });
@@ -53,6 +53,12 @@ it("serves team routine v2 definitions, approvals and seven-day restore receipts
   expect(await client.saveTeamRoutine(definition)).toEqual({
     ok: true,
     value: { routineId: "second-approval", formatVersion: 2 },
+  });
+  expect(await createHostTeamRoutinesCatalog(host).listTeamRoutines()).toMatchObject({
+    ok: true,
+    routines: expect.arrayContaining([
+      expect.objectContaining({ id: "second-approval", sourceFile: "team-routines-v2/second-approval.v2.json" }),
+    ]),
   });
   const deleted = await client.deleteTeamRoutine("second-approval", true);
   expect(deleted).toMatchObject({

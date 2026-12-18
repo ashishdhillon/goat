@@ -14,8 +14,9 @@ import {
   serializeInlineTeamRoutinePrompt,
   type TeamRoutinesCatalogPort,
 } from "./teamRoutinesClient.ts";
-import type { CreateRoutineInput, RoutineEntry } from "./types.ts";
+import type { CreateRoutineInput, RoutineEntry, RoutinesMutationResult } from "./types.ts";
 import type { TeamRoutineStepView, TeamRoutineView } from "@goat2/contracts-rs";
+import type { TeamRoutineV2CommandPort } from "./dag/teamRoutinesV2Client.ts";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -130,6 +131,17 @@ function catalogWith(
   issues: { file: string; error: string }[] = [],
 ): TeamRoutinesCatalogPort & { listTeamRoutines: ReturnType<typeof vi.fn> } {
   return { listTeamRoutines: vi.fn(async () => ({ ok: true as const, routines, issues })) };
+}
+
+function v2With(overrides: Partial<TeamRoutineV2CommandPort> = {}): TeamRoutineV2CommandPort {
+  return {
+    saveTeamRoutine: vi.fn(),
+    listTeamRoutineRuns: vi.fn(),
+    decideTeamRoutineApproval: vi.fn(),
+    deleteTeamRoutine: vi.fn(),
+    restoreTeamRoutine: vi.fn(),
+    ...overrides,
+  };
 }
 
 function renderPanel(overrides: Partial<TeamRoutinesPanelProps> = {}): void {
@@ -292,6 +304,89 @@ describe("TeamRoutinesPanel", () => {
     });
   });
 
+  it("activates a v2 definition from the host's versioned source path", async () => {
+    const onCreate = vi.fn(async (_input: CreateRoutineInput) => ({ ok: true as const }));
+    renderPanel({
+      catalog: catalogWith([spec({ formatVersion: 2, sourceFile: "team-routines-v2/release.v2.json" })]),
+      teamRoutinesV2Enabled: true,
+      teamRoutinesV2Client: v2With(),
+      onCreateScheduledRoutine: onCreate,
+    });
+    await settle();
+
+    expect(button("Activate schedule").disabled).toBe(false);
+    await click(button("Activate schedule"));
+    expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: "team-routine:v2/release",
+      teamRoutineV2Ref: "release",
+    }));
+  });
+
+  it.each([
+    "release.json",
+    "release.v2.json",
+    "team-routines-v2/other.v2.json",
+    "team-routines-v2/release.json",
+    "other-folder/release.v2.json",
+    "team-routines-v2/nested/release.v2.json",
+  ])("keeps the v2 schedule disabled for invalid source path %s", async (sourceFile) => {
+    renderPanel({
+      catalog: catalogWith([spec({ formatVersion: 2, sourceFile })]),
+      teamRoutinesV2Enabled: true,
+      teamRoutinesV2Client: v2With(),
+    });
+    await settle();
+    expect(button("Activate schedule").disabled).toBe(true);
+  });
+
+  it("requires schedule-impact confirmation before forcing definition deletion", async () => {
+    const deleteTeamRoutine = vi.fn()
+      .mockResolvedValueOnce({
+        ok: false as const,
+        message: "Enabled schedules still use this routine.",
+        reason: "scheduled_task_busy",
+      })
+      .mockResolvedValueOnce({
+        ok: true as const,
+        value: { receiptId: "receipt-1", routineId: "release", expiresAtMs: 1_000, cancelledRuns: 0 },
+      });
+    renderPanel({
+      catalog: catalogWith([spec({ formatVersion: 2, sourceFile: "team-routines-v2/release.v2.json" })]),
+      teamRoutinesV2Enabled: true,
+      teamRoutinesV2Client: v2With({ deleteTeamRoutine }),
+    });
+    await settle();
+
+    await click(button("Delete routine"));
+    await click(button("Confirm delete routine"));
+    expect(deleteTeamRoutine).toHaveBeenNthCalledWith(1, "release", false);
+    expect(deleteTeamRoutine).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain("Deleting it will leave those schedules firing against a missing routine.");
+
+    await click(button("Confirm delete routine"));
+    expect(deleteTeamRoutine).toHaveBeenNthCalledWith(2, "release", true);
+  });
+
+  it("does not offer forced deletion for an unrelated busy refusal", async () => {
+    const deleteTeamRoutine = vi.fn(async () => ({
+      ok: false as const,
+      message: "An approval is still waiting.",
+      reason: "scheduled_task_busy",
+    }));
+    renderPanel({
+      catalog: catalogWith([spec({ formatVersion: 2, sourceFile: "team-routines-v2/release.v2.json" })]),
+      teamRoutinesV2Enabled: true,
+      teamRoutinesV2Client: v2With({ deleteTeamRoutine }),
+    });
+    await settle();
+
+    await click(button("Delete routine"));
+    await click(button("Confirm delete routine"));
+    expect(deleteTeamRoutine).toHaveBeenCalledWith("release", false);
+    expect(container.textContent).toContain("An approval is still waiting.");
+    expect(container.textContent).not.toContain("Deleting it will leave those schedules firing against a missing routine.");
+  });
+
   it("runs, pauses, resumes, and removes a scheduled team routine", async () => {
     const onRun = vi.fn(async (_id: string) => ({ ok: true as const }));
     const onToggle = vi.fn(async (_id: string, _enabled: boolean) => ({ ok: true as const }));
@@ -377,6 +472,42 @@ describe("TeamRoutinesPanel", () => {
         { id: "review", botId: "bot-qa", prompt: "Review the release", dependsOn: ["step-1"], onFailure: "skip_dependents" },
       ],
     });
+    expect(container.querySelector("[data-team-routine-builder]")).toBeNull();
+  });
+
+  it("refreshes a saved v2 definition and retries only its failed schedule", async () => {
+    const catalog = catalogWith();
+    const saveTeamRoutine = vi.fn(async () => ({
+      ok: true as const,
+      value: { routineId: "release-review", formatVersion: 2 },
+    }));
+    const onCreate = vi.fn(async (_input: CreateRoutineInput): Promise<RoutinesMutationResult<RoutineEntry>> => ({ ok: true }));
+    onCreate.mockResolvedValueOnce({ ok: false, message: "Schedule refused", code: "error" });
+    renderPanel({
+      catalog,
+      teamRoutinesV2Enabled: true,
+      teamRoutinesV2Client: v2With({ saveTeamRoutine }),
+      onCreateScheduledRoutine: onCreate,
+    });
+    await settle();
+    await click(button("New team routine"));
+    change(field("Routine name"), "Release Review");
+    change(field<HTMLTextAreaElement>("Step instructions"), "Prepare the release");
+    await click(button("Add step"));
+    change(field("Step kind"), "approval");
+    change(field<HTMLTextAreaElement>("Approval question"), "Ship this release?");
+    await submitBuilder();
+
+    expect(saveTeamRoutine).toHaveBeenCalledTimes(1);
+    expect(onCreate).toHaveBeenCalledTimes(1);
+    expect(catalog.listTeamRoutines).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain("The routine definition was saved, but its schedule was not created.");
+
+    await submitBuilder();
+    expect(saveTeamRoutine).toHaveBeenCalledTimes(1);
+    expect(onCreate).toHaveBeenCalledTimes(2);
+    expect(onCreate.mock.calls[1]?.[0]).toEqual(onCreate.mock.calls[0]?.[0]);
+    expect(catalog.listTeamRoutines).toHaveBeenCalledTimes(3);
     expect(container.querySelector("[data-team-routine-builder]")).toBeNull();
   });
 

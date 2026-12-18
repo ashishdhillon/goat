@@ -43,7 +43,7 @@ interface TeamRoutineCardProps {
   readonly onToggleEnabled: (id: string, enabled: boolean) => Promise<RoutinesMutationResult<RoutineEntry>>;
   readonly onRunNow: (id: string) => Promise<RoutinesMutationResult<RoutineEntry>>;
   readonly onDeleteScheduledRoutine: (id: string) => Promise<RoutinesMutationResult>;
-  readonly onDeleteDefinition: (spec: TeamRoutineView) => Promise<RoutinesMutationResult>;
+  readonly onDeleteDefinition: (spec: TeamRoutineView, force?: boolean) => Promise<RoutinesMutationResult>;
 }
 
 export function TeamRoutineCard({
@@ -63,6 +63,7 @@ export function TeamRoutineCard({
   const [pending, setPending] = useState<"schedule" | "run" | "toggle" | "remove" | "definition" | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [confirmingDefinition, setConfirmingDefinition] = useState(false);
+  const [forceDefinitionDelete, setForceDefinitionDelete] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [runsStore, setRunsStore] = useState<TeamRoutineRunsStore | null>(null);
   const pendingRef = useRef(false);
@@ -80,7 +81,11 @@ export function TeamRoutineCard({
       try {
         let result: RoutinesMutationResult<RoutineEntry> | RoutinesMutationResult;
         if (kind === "definition") {
-          result = await onDeleteDefinition(spec);
+          result = await onDeleteDefinition(spec, forceDefinitionDelete);
+          if (!result.ok && result.reason === "scheduled_task_busy" && result.message.toLowerCase().includes("schedule")) {
+            setForceDefinitionDelete(true);
+            return;
+          }
         } else if (kind === "schedule") {
           const v2Reference = spec.formatVersion === 2;
           result = await onCreateScheduledRoutine({
@@ -99,7 +104,10 @@ export function TeamRoutineCard({
         } else return;
         if (!result.ok) setActionError(result.message || t("settings.routines.team.actionFailed"));
         else if (kind === "remove") setConfirmingDelete(false);
-        else if (kind === "definition") setConfirmingDefinition(false);
+        else if (kind === "definition") {
+          setConfirmingDefinition(false);
+          setForceDefinitionDelete(false);
+        }
       } catch {
         setActionError(t("settings.routines.team.actionFailed"));
       }
@@ -172,7 +180,10 @@ export function TeamRoutineCard({
             </button>
           )}
           {v2Enabled && v2 && !inline ? (
-            <button type="button" disabled={busy} onClick={() => setConfirmingDefinition(true)} style={{ ...DANGER_BUTTON, ...disabledStyle(busy) }}>
+            <button type="button" disabled={busy} onClick={() => {
+              setForceDefinitionDelete(false);
+              setConfirmingDefinition(true);
+            }} style={{ ...DANGER_BUTTON, ...disabledStyle(busy) }}>
               {t("settings.routines.team.deleteDefinition")}
             </button>
           ) : null}
@@ -192,11 +203,16 @@ export function TeamRoutineCard({
       ) : null}
       {confirmingDefinition ? (
         <div className="dag-delete-confirm" role="region" aria-label={t("settings.routines.team.deleteDefinitionConfirm")}>
-          <span>{t("settings.routines.team.deleteDefinitionConfirm")}</span>
+          <span>{t(forceDefinitionDelete
+            ? "settings.routines.team.deleteDefinitionSchedulesConfirm"
+            : "settings.routines.team.deleteDefinitionConfirm")}</span>
           <button type="button" disabled={busy} onClick={() => void perform("definition")} style={DANGER_BUTTON}>
             {pending === "definition" ? t("settings.routines.deletingButton") : t("settings.routines.team.confirmDeleteDefinition")}
           </button>
-          <button type="button" disabled={busy} onClick={() => setConfirmingDefinition(false)} style={SECONDARY_BUTTON}>{t("settings.routines.cancelButton")}</button>
+          <button type="button" disabled={busy} onClick={() => {
+            setConfirmingDefinition(false);
+            setForceDefinitionDelete(false);
+          }} style={SECONDARY_BUTTON}>{t("settings.routines.cancelButton")}</button>
         </div>
       ) : null}
       {actionError ? <div role="alert" style={ERROR_STYLE}><HostErrorText message={actionError} /></div> : null}

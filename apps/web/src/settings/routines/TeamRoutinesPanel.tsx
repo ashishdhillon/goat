@@ -35,7 +35,9 @@ const ERROR_STYLE = text(12, "var(--signal-danger)");
 function resolvableFileSpecId(spec: TeamRoutineView): string | null {
   const file = spec.sourceFile?.trim();
   if (!file) return null;
-  const match = /^([A-Za-z0-9_-]{1,64})\.(toml|json)$/.exec(file);
+  const match = spec.formatVersion === 2
+    ? /^team-routines-v2\/([A-Za-z0-9_-]{1,64})\.v2\.json$/.exec(file)
+    : /^([A-Za-z0-9_-]{1,64})\.(toml|json)$/.exec(file);
   return match && match[1] === spec.id ? spec.id : null;
 }
 
@@ -138,10 +140,10 @@ export function TeamRoutinesPanel({
     return items;
   })();
 
-  const deleteDefinition = async (spec: TeamRoutineView): Promise<RoutinesMutationResult> => {
+  const deleteDefinition = async (spec: TeamRoutineView, force = false): Promise<RoutinesMutationResult> => {
     if (!v2) return { ok: false, message: t("settings.routines.team.unavailable"), code: "unavailable" };
-    const result = await v2.deleteTeamRoutine(spec.id, true);
-    if (!result.ok) return { ok: false, message: result.message, code: "error" };
+    const result = await v2.deleteTeamRoutine(spec.id, force);
+    if (!result.ok) return { ok: false, message: result.message, code: "error", ...(result.reason ? { reason: result.reason } : {}) };
     setUndo({ receipt: result.value, name: spec.name, pending: false, error: null });
     bound.resource.reload();
     return { ok: true };

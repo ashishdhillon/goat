@@ -24,7 +24,7 @@ const definition: TeamRoutineView = {
   name: "Release approval",
   enabled: true,
   formatVersion: 2,
-  sourceFile: "release-approval.json",
+  sourceFile: "team-routines-v2/release-approval.v2.json",
   schedule: { type: "fixed_time", timeOfDay: "16:00", weekdays: [1, 2, 3, 4, 5] },
   maxParallelSteps: 2,
   steps: [

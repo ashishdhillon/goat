@@ -46,7 +46,7 @@ export class FakeRoutineCommands {
       name: "Release approval",
       enabled: true,
       formatVersion: 2,
-      sourceFile: "release-approval.json",
+      sourceFile: "team-routines-v2/release-approval.v2.json",
       schedule: { type: "fixed_time", timeOfDay: "16:00", weekdays: [1, 2, 3, 4, 5] },
       maxParallelSteps: 2,
       steps: [
@@ -107,7 +107,7 @@ export class FakeRoutineCommands {
         this.definitions.set(definition.id, {
           ...definition,
           steps: definition.steps.map((step) => ({ ...step, ...(step.dependsOn ? { dependsOn: [...step.dependsOn] } : {}) })),
-          sourceFile: `${definition.id}.json`,
+          sourceFile: formatVersion === 2 ? `team-routines-v2/${definition.id}.v2.json` : `${definition.id}.json`,
           ...(formatVersion === 2 ? { formatVersion } : {}),
         });
         return this.ok({ teamRoutineSaved: { routineId: definition.id, formatVersion } });
