@@ -56,7 +56,27 @@ Every approval stays single-use and bound to the exact request; nothing typed in
 
 ## Verification
 
-Filled in from fresh runs in the lane's READY report and the PR body.
+Fresh runs, Linux `cc-*` VM, `CARGO_INCREMENTAL=0`:
+
+- `cargo test -p goat2-contracts -p goat2-host-connectors -p goat2-host-ports -p goat2-host-core -p goat2-host-ws -p goat2-host-mcp`
+  at `9bf195de0f`: 2,877 passed, 0 failed, 2 ignored (168 test binaries).
+- `cargo clippy --all-targets -- -D warnings` on the same six crates at `9bf195de0f`: exit 0.
+- `cargo fmt --all -- --check`, `python3 scripts/check-layers.py --manifests`, `pnpm check:ratchets`,
+  `pnpm check:i18n`, `pnpm lint:oxlint`, `git diff --check` against the base: exit 0.
+- `apps/web` `pnpm run typecheck`: exit 0. Targeted Vitest (6 lane test files): 48 passed.
+- Full `apps/web` `pnpm test` at `2c3227d9b9`: 9,349 passed, 7 failed, 1 skipped. The 7 failures are in
+  `developerSettings`, `recessedPrecisionGate`, `ProofTimelineCard` and `liveVoiceV2`, which fail the same way on an
+  exported copy of base `origin/goat2` on this VM (see "Web suite note").
+- The commits after `9bf195de0f` only drop trailing blank lines and edit this devlog.
+
+## C-Gate verdict
+
+Astra 6.3 (`high` / `default`), one reviewer conversation continued throughout: round 1 FAIL (4 P1), round 2 FAIL
+(3 P1), round-2 fix verification FAIL (1 P1, per-item identity), scoped verification at `29d658b449` FAIL (same P1,
+race), scoped verification at `9bf195de0f` **PASS (0 P0 / 0 P1)**. The scoped verifications went past the two-round
+cap in `docs/lanes/PART1.md` at the lane coordinator's request (its brief asks to continue the reviewer until 0 P0/P1).
+Open P2/P3 items, fix-forward: bot allow and its receipt are two files with compensating rollback; the streaming
+redactor's 64-byte tail on a quiet SSE stream; GOAT 1's composer draft/navigation recheck after the async binding.
 
 ## Open items
 
