@@ -137,7 +137,7 @@ public final class NewBotSheetModel: Identifiable {
             name: trimmedName,
             purpose: purpose.trimmingCharacters(in: .whitespacesAndNewlines),
             shapeID: preset.id,
-            colorHex: colorHex
+            colorHex: nil
         )
         busy = true
         errorText = nil

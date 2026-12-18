@@ -5,9 +5,11 @@ public struct NewBotRequest: Sendable, Equatable {
     public var name: String
     public var purpose: String
     public var shapeID: String
-    public var colorHex: String
+    /// Sent only when the server stores a member colour (RN MobileBotProfileSheet.tsx:196-197). Native has no
+    /// colour-editable flag yet, so the sheet sends nil like RN does when editing is off.
+    public var colorHex: String?
 
-    public init(machineID: String, name: String, purpose: String, shapeID: String, colorHex: String) {
+    public init(machineID: String, name: String, purpose: String, shapeID: String, colorHex: String? = nil) {
         self.machineID = machineID
         self.name = name
         self.purpose = purpose

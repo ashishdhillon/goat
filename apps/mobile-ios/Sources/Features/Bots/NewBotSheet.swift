@@ -91,6 +91,13 @@ struct NewBotSheet: View {
                     Button("Cancel", action: onCancel)
                         .disabled(model.busy)
                 }
+                // RN header title, text-base semibold foreground (MobileBotProfileSheet.tsx:233-235).
+                ToolbarItem(placement: .principal) {
+                    Text("New bot")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(palette.foreground.color)
+                        .accessibilityAddTraits(.isHeader)
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(model.createLabel, action: onSubmit)
                         .disabled(!model.canSubmit)
@@ -160,11 +167,18 @@ struct NewBotSheet: View {
     private var avatar: some View {
         VStack(spacing: 8) {
             BotPresetFace(preset: model.preset, colorHex: model.colorHex, size: 80)
-            Button("Shuffle") {
+            // RN Shuffle is plain foreground text (MobileBotProfileSheet.tsx:393-401), not a tinted link.
+            Button {
                 model.shuffle(seed: UUID().uuidString)
+            } label: {
+                Text("Shuffle")
+                    .foregroundStyle(palette.foreground.color)
+                    .frame(minHeight: 44)
+                    .padding(.horizontal, 12)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .disabled(model.busy)
-            .frame(minHeight: 44)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
                 ForEach(Array(BotFacePresets.shapes.enumerated()), id: \.offset) { index, preset in
                     Button {

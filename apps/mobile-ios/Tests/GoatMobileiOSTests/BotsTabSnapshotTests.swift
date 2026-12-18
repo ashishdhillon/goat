@@ -40,6 +40,53 @@ final class BotsTabSnapshotTests: XCTestCase {
         #endif
     }
 
+    /// The whole tab (header included) on a preview workspace: populated, no machine, every machine offline, and the
+    /// first load still pending.
+    func testWriteBotsTabFullScreens() async throws {
+        let directory = try outputDirectory()
+        #if canImport(UIKit)
+        let base = PreviewGoatCoreFixtures.sampleSnapshot
+        let bots = [bot("bot-main", name: "GOAT")] + (1...9).map { bot("b" + String($0), name: "Bot " + String($0)) }
+        let offlineMachines = base.machines.map {
+            MachineSummary(id: $0.id, name: $0.name, transportLabel: $0.transportLabel, status: .offline, activeThreadCount: 0)
+        }
+        func snapshot(machines: [MachineSummary], active: MachineSummary?, bots: [BotRosterItem]) -> WorkspaceSnapshot {
+            WorkspaceSnapshot(
+                accountInitials: base.accountInitials, activeMachine: active, machines: machines, bots: bots,
+                threads: base.threads, inboxItems: base.inboxItems, librarySections: base.librarySections
+            )
+        }
+        let screens: [(String, WorkspaceSnapshot, Bool)] = [
+            ("bots-tab-populated", snapshot(machines: base.machines, active: base.activeMachine, bots: bots), true),
+            ("bots-tab-pair", snapshot(machines: [], active: nil, bots: []), true),
+            ("bots-tab-offline", snapshot(machines: offlineMachines, active: offlineMachines.first, bots: bots), true),
+            ("bots-tab-pending", snapshot(machines: base.machines, active: base.activeMachine, bots: bots), false),
+        ]
+        var written = 0
+        for (themeName, palette, scheme) in [
+            ("light", GoatColorPalette.light, ColorScheme.light),
+            ("dark", GoatColorPalette.dark, ColorScheme.dark),
+        ] {
+            for (name, snapshot, load) in screens {
+                let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(snapshot: snapshot), identity: .preview)
+                if load { await workspace.refresh() }
+                let file = directory.appendingPathComponent(name + "-" + themeName + ".png")
+                try render(
+                    Host(palette: palette, scheme: scheme) { BotsTabView(workspace: workspace) },
+                    size: CGSize(width: 390, height: 844),
+                    scheme: scheme,
+                    to: file
+                )
+                written += 1
+            }
+        }
+        XCTAssertEqual(written, screens.count * 2)
+        #else
+        _ = directory
+        throw XCTSkip("Snapshot rendering needs UIKit")
+        #endif
+    }
+
     private func outputDirectory() throws -> URL {
         guard let path = ProcessInfo.processInfo.environment["GOAT_SNAPSHOT_DIR"], !path.isEmpty else {
             throw XCTSkip("Set GOAT_SNAPSHOT_DIR to write evidence PNGs")
