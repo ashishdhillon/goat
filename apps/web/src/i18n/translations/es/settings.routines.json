@@ -210,6 +210,7 @@
   "settings.routines.webhook.filtersHint": "Ejecuta solo cuando coinciden todas las condiciones de ruta JSON (body, headers o query).",
   "settings.routines.webhook.filtersTitle": "Filtros de carga (opcional)",
   "settings.routines.webhook.generateSecretButton": "Generar",
+  "settings.routines.webhook.generateSecretUnavailable": "No hay un generador aleatorio seguro disponible en este navegador. Pega un secreto de firma manualmente.",
   "settings.routines.webhook.presetFieldHint": "Elige cómo se verifican las solicitudes entrantes.",
   "settings.routines.webhook.presetFieldLabel": "Preajuste de verificación",
   "settings.routines.webhook.presets.bearerToken.description": "Comprueba la cabecera Authorization: Bearer en cada solicitud.",

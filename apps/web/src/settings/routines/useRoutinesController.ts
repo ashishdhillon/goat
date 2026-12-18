@@ -241,7 +241,13 @@ export function useRoutinesController({
   // Session-scoped hydrated captured samples fetched via list_webhook_deliveries + detail lookup so
   // W1-A list refreshes (which omit capturedSample on ScheduledTaskView) do not wipe samples.
   const capturedSamplesRef = useRef<Map<string, WebhookCapturedSample>>(new Map());
-  const hydratingCaptureKeysRef = useRef<Set<string>>(new Set());
+  // Monotonic per-task hydration generation + in-flight detail promise map keyed by
+  // `${effectEpoch}:${taskId}:${deliveryId}` so armed->disarmed transitions immediately invalidate
+  // slow older detail fetches and never suppress a newer deliveryId.
+  const captureHydrationGenRef = useRef<Map<string, number>>(new Map());
+  const inFlightCaptureDetailRef = useRef<Map<string, Promise<WebhookDeliveryRecord | null>>>(
+    new Map(),
+  );
   const seedTransientCredentials = (id: string, creds: TransientWebhookCredentials) => {
     seedTransientCredentialsInMap(transientCredentialsRef.current, id, creds);
   };
@@ -268,14 +274,39 @@ export function useRoutinesController({
     taskIds: readonly string[],
   ) => {
     if (!resolvedStore.listWebhookDeliveries || taskIds.length === 0) return;
+    const getDetail = resolvedStore.getWebhookDelivery;
     for (const taskId of taskIds) {
-      const key = `${effectEpoch}:${taskId}`;
-      if (hydratingCaptureKeysRef.current.has(key)) continue;
-      hydratingCaptureKeysRef.current.add(key);
-      void fetchLatestCapturedSampleForTask(resolvedStore, taskId)
-        .then((sample) => {
-          if (effectEpoch !== storeEpochRef.current || !sample) return;
-          capturedSamplesRef.current.set(taskId, sample);
+      const myGen = (captureHydrationGenRef.current.get(taskId) ?? 0) + 1;
+      captureHydrationGenRef.current.set(taskId, myGen);
+      const isCurrent = () =>
+        effectEpoch === storeEpochRef.current &&
+        captureHydrationGenRef.current.get(taskId) === myGen;
+      const resolveDeliveryDetail = (
+        deliveryId: string,
+      ): Promise<WebhookDeliveryRecord | null> => {
+        if (!getDetail) return Promise.resolve(null);
+        const detailKey = `${effectEpoch}:${taskId}:${deliveryId}`;
+        const existing = inFlightCaptureDetailRef.current.get(detailKey);
+        if (existing) return existing;
+        const pending = getDetail(taskId, deliveryId)
+          .then((detail) => (detail.ok && detail.routine ? detail.routine : null))
+          .catch(() => null);
+        inFlightCaptureDetailRef.current.set(detailKey, pending);
+        const clear = () => {
+          if (inFlightCaptureDetailRef.current.get(detailKey) === pending) {
+            inFlightCaptureDetailRef.current.delete(detailKey);
+          }
+        };
+        pending.then(clear, clear);
+        return pending;
+      };
+      void fetchLatestCapturedSampleForTask(resolvedStore, taskId, {
+        isCurrent,
+        resolveDeliveryDetail,
+      })
+        .then((hydrated) => {
+          if (!hydrated || !isCurrent()) return;
+          capturedSamplesRef.current.set(taskId, hydrated.sample);
           setLoadState((prev) => {
             if (prev.kind !== "ready") return prev;
             return {
@@ -286,17 +317,14 @@ export function useRoutinesController({
                   ...item,
                   schedule: {
                     ...item.schedule,
-                    capturedSample: sample,
+                    capturedSample: hydrated.sample,
                   },
                 };
               }),
             };
           });
         })
-        .catch(() => {})
-        .finally(() => {
-          hydratingCaptureKeysRef.current.delete(key);
-        });
+        .catch(() => {});
     }
   };
   const runDedupedWebhookMutation = <T,>(
@@ -383,6 +411,14 @@ export function useRoutinesController({
               item.schedule.capturedSample == null,
           )
           .map((item) => item.id);
+        for (const item of result.routines) {
+          if (item.schedule.type === "webhook" && item.schedule.capturedSample != null) {
+            captureHydrationGenRef.current.set(
+              item.id,
+              (captureHydrationGenRef.current.get(item.id) ?? 0) + 1,
+            );
+          }
+        }
         setLoadState((prev) =>
           prev.kind === "ready"
             ? {
@@ -402,7 +438,8 @@ export function useRoutinesController({
       storeEpochRef.current += 1;
       transientCredentialsRef.current.clear();
       capturedSamplesRef.current.clear();
-      hydratingCaptureKeysRef.current.clear();
+      captureHydrationGenRef.current.clear();
+      inFlightCaptureDetailRef.current.clear();
       inFlightWebhookRef.current.clear();
       rotationGenerationRef.current.clear();
       rotatingTaskIdsRef.current.clear();

@@ -210,6 +210,7 @@
   "settings.routines.webhook.filtersHint": "Nur ausführen, wenn alle JSON-Pfad-Bedingungen zutreffen (body, headers oder query).",
   "settings.routines.webhook.filtersTitle": "Payload-Filter (optional)",
   "settings.routines.webhook.generateSecretButton": "Generieren",
+  "settings.routines.webhook.generateSecretUnavailable": "Ein sicherer Zufallszahlengenerator ist in diesem Browser nicht verfügbar. Füge ein Signatur-Secret manuell ein.",
   "settings.routines.webhook.presetFieldHint": "Wähle aus, wie eingehende Anfragen verifiziert werden.",
   "settings.routines.webhook.presetFieldLabel": "Verifizierungsvorlage",
   "settings.routines.webhook.presets.bearerToken.description": "Prüft den Header Authorization: Bearer bei jeder Anfrage.",

@@ -589,7 +589,12 @@ export function WebhookRoutinePanel({
                   data-webhook-replace-secret-generate=""
                   disabled={replacePending}
                   onClick={() => {
-                    setReplacementSecret(generateWebhookSigningSecret(presetId));
+                    const generated = generateWebhookSigningSecret(presetId);
+                    if (generated === null) {
+                      setReplacementError(copy.webhook.generateSecretUnavailable);
+                      return;
+                    }
+                    setReplacementSecret(generated);
                     setReplacementError(null);
                   }}
                   style={{ ...ACTION_BTN_CONTENT, ...disabledStyle(replacePending) }}

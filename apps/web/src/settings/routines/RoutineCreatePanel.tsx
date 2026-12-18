@@ -572,12 +572,11 @@ export function RoutineCreatePanel({ locale, copy, bots = [], initialBotThreadId
               signingSecretError={webhookSecretError}
               disabled={submitting}
               onSelectPreset={(nextPreset) => {
+                if (nextPreset === webhookPreset) return;
                 setWebhookPreset(nextPreset);
                 setScheduleError(null);
                 setWebhookSecretError(null);
-                if (!isSignedWebhookPreset(nextPreset)) {
-                  setWebhookSecret("");
-                }
+                setWebhookSecret("");
               }}
               onCustomHeaderChange={(value) => {
                 setWebhookHeader(value);
@@ -590,7 +589,12 @@ export function RoutineCreatePanel({ locale, copy, bots = [], initialBotThreadId
                 if (webhookSecretError) setWebhookSecretError(null);
               }}
               onGenerateSigningSecret={() => {
-                setWebhookSecret(generateWebhookSigningSecret(webhookPreset));
+                const generated = generateWebhookSigningSecret(webhookPreset);
+                if (generated === null) {
+                  setWebhookSecretError(copy.webhook.generateSecretUnavailable);
+                  return;
+                }
+                setWebhookSecret(generated);
                 setWebhookSecretError(null);
               }}
             />

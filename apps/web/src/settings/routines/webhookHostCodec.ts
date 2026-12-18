@@ -281,14 +281,16 @@ export function buildReplacementSigningSecretSchedule(
   return { ok: true, wireSchedule };
 }
 
-export function generateWebhookSigningSecret(preset: WebhookPresetId): string {
+export function generateWebhookSigningSecret(preset: WebhookPresetId): string | null {
+  const webCrypto = globalThis.crypto;
+  if (typeof webCrypto === "undefined" || typeof webCrypto.getRandomValues !== "function") {
+    return null;
+  }
   const bytes = new Uint8Array(32);
-  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i += 1) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
+  try {
+    webCrypto.getRandomValues(bytes);
+  } catch {
+    return null;
   }
   if (preset === "standard_webhooks") {
     return `whsec_${btoa(String.fromCharCode(...bytes))}`;

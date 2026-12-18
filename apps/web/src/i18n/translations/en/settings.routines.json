@@ -210,6 +210,7 @@
   "settings.routines.webhook.filtersHint": "Only run when every JSON-path condition matches (body, headers, or query).",
   "settings.routines.webhook.filtersTitle": "Payload filters (optional)",
   "settings.routines.webhook.generateSecretButton": "Generate",
+  "settings.routines.webhook.generateSecretUnavailable": "Secure random generator is unavailable in this browser. Paste a signing secret manually.",
   "settings.routines.webhook.presetFieldHint": "Choose how incoming requests are verified.",
   "settings.routines.webhook.presetFieldLabel": "Verification preset",
   "settings.routines.webhook.presets.bearerToken.description": "Checks Authorization: Bearer header on each request.",

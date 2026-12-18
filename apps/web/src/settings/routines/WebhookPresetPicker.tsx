@@ -323,8 +323,12 @@ export function WebhookPresetPicker({
                   ...disabledStyle(disabled || signingSecret.trim().length === 0),
                 }}
               >
-                {copiedSecret ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-                <span>{copiedSecret ? copy.webhook.copiedButton : copy.webhook.copySecretButton}</span>
+                {copiedSecret && signingSecret.trim().length > 0 ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+                <span>
+                  {copiedSecret && signingSecret.trim().length > 0
+                    ? copy.webhook.copiedButton
+                    : copy.webhook.copySecretButton}
+                </span>
               </button>
             </div>
             {signingSecretError ? (

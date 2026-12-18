@@ -210,6 +210,7 @@
   "settings.routines.webhook.filtersHint": "指定したすべての JSON パス条件（body、headers、query）が一致する場合のみ実行します。",
   "settings.routines.webhook.filtersTitle": "ペイロードフィルター（任意）",
   "settings.routines.webhook.generateSecretButton": "生成",
+  "settings.routines.webhook.generateSecretUnavailable": "このブラウザでは安全な乱数生成器を利用できません。署名シークレットを手動で貼り付けてください。",
   "settings.routines.webhook.presetFieldHint": "受信リクエストの検証方法を選択してください。",
   "settings.routines.webhook.presetFieldLabel": "検証プリセット",
   "settings.routines.webhook.presets.bearerToken.description": "各リクエストの Authorization: Bearer ヘッダーを検証します。",

@@ -160,6 +160,11 @@ export function capturedSampleFromDeliveryRecord(
   };
 }
 
+export interface FetchCapturedSampleOptions {
+  readonly isCurrent: () => boolean;
+  readonly resolveDeliveryDetail?: (deliveryId: string) => Promise<WebhookDeliveryRecord | null>;
+}
+
 /**
  * Fetches the newest `captured` delivery for `taskId`, hydrating its full request body via
  * W1-A's single-delivery detail query (`list_webhook_deliveries({ scheduledTaskId, deliveryId })`)
@@ -168,17 +173,33 @@ export function capturedSampleFromDeliveryRecord(
 export async function fetchLatestCapturedSampleForTask(
   store: RoutinesStorePort,
   taskId: string,
-): Promise<WebhookCapturedSample | null> {
+  options?: FetchCapturedSampleOptions,
+): Promise<{ readonly deliveryId: string; readonly sample: WebhookCapturedSample } | null> {
   if (!store.listWebhookDeliveries) return null;
   const listed = await store.listWebhookDeliveries(taskId, 20);
-  if (!listed.ok) return null;
+  if (!listed.ok || (options && !options.isCurrent())) return null;
   const captured = listed.deliveries.find((row) => row.status === "captured");
   if (!captured) return null;
-  if (captured.payloadPreview === null && store.getWebhookDelivery) {
-    const detail = await store.getWebhookDelivery(taskId, captured.deliveryId);
-    if (detail.ok && detail.routine) {
-      return capturedSampleFromDeliveryRecord(detail.routine);
+  if (captured.payloadPreview === null) {
+    const getDetail = store.getWebhookDelivery;
+    const detailRecord = options?.resolveDeliveryDetail
+      ? await options.resolveDeliveryDetail(captured.deliveryId)
+      : getDetail
+        ? await getDetail(taskId, captured.deliveryId).then((detail) =>
+            detail.ok && detail.routine ? detail.routine : null,
+          )
+        : null;
+    if (options && !options.isCurrent()) return null;
+    if (detailRecord) {
+      return {
+        deliveryId: captured.deliveryId,
+        sample: capturedSampleFromDeliveryRecord(detailRecord),
+      };
     }
   }
-  return capturedSampleFromDeliveryRecord(captured);
+  if (options && !options.isCurrent()) return null;
+  return {
+    deliveryId: captured.deliveryId,
+    sample: capturedSampleFromDeliveryRecord(captured),
+  };
 }

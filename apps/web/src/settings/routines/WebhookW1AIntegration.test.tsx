@@ -9,6 +9,7 @@ import { setWebLocaleForTest } from "../../i18n/index.ts";
 import { RoutinesSettingsMain } from "../RoutinesSettingsPage.tsx";
 import { createHostRoutinesStore } from "./hostAdapter.ts";
 import { ROUTINE_RUNNING_REFRESH_MS } from "./useRoutinesController.ts";
+import { generateWebhookSigningSecret } from "./webhookHostCodec.ts";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -19,6 +20,7 @@ afterEach(() => {
   document.body.innerHTML = "";
   setWebLocaleForTest(null);
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -432,5 +434,309 @@ describe("W1-A real wire contract end-to-end UI integration", () => {
         }),
       }),
     );
+  });
+
+  it("fails closed when Web Crypto getRandomValues is unavailable without Math.random fallback and keeps manual entry working", async () => {
+    const randomSpy = vi.spyOn(Math, "random");
+    vi.stubGlobal("crypto", {});
+
+    expect(generateWebhookSigningSecret("github")).toBeNull();
+    expect(generateWebhookSigningSecret("standard_webhooks")).toBeNull();
+    expect(randomSpy).not.toHaveBeenCalled();
+
+    const throwingCrypto = {
+      getRandomValues: () => {
+        throw new Error("entropy unavailable");
+      },
+    };
+    vi.stubGlobal("crypto", throwingCrypto);
+    expect(generateWebhookSigningSecret("slack")).toBeNull();
+    expect(randomSpy).not.toHaveBeenCalled();
+
+    const initialTask = makeTaskView({
+      scheduledTaskId: "sched-gh-nocrypto",
+      title: "GitHub NoCrypto",
+      webhookAuth: "github",
+      webhookSignature: "set",
+      schedule: {
+        type: "webhook",
+        signature: {
+          header: "X-Hub-Signature-256",
+          prefix: "sha256=",
+          encoding: "hex",
+          secretSet: true,
+        },
+      },
+    });
+    const tasks: ScheduledTaskView[] = [initialTask];
+
+    const { client, command } = makeHostClient(async (body) => {
+      if (body.type === "list_scheduled_tasks") {
+        return { ok: true, value: { scheduledTasks: [...tasks] } };
+      }
+      if (body.type === "list_webhook_deliveries") {
+        return { ok: true, value: { webhookDeliveries: [] } };
+      }
+      if (body.type === "update_scheduled_task") {
+        return { ok: true, value: { scheduledTask: initialTask } };
+      }
+      if (body.type === "create_scheduled_task") {
+        const created = makeTaskView({
+          scheduledTaskId: "sched-manual-created",
+          title: body.title ?? "Manual Hook",
+          prompt: body.prompt,
+          webhookAuth: "github",
+          webhookSignature: "set",
+          schedule: {
+            type: "webhook",
+            signature: {
+              header: "X-Hub-Signature-256",
+              prefix: "sha256=",
+              encoding: "hex",
+              secretSet: true,
+            },
+          },
+        });
+        tasks.unshift(created);
+        return { ok: true, value: { scheduledTask: created } };
+      }
+      return { ok: false, error: { code: "internal", message: body.type, reason: body.type, retryable: false } };
+    });
+
+    const container = await mountWithHost(client);
+
+    // 1. Replace signing secret flow: Generate fails closed with localized error, manual save succeeds.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-webhook-replace-secret]")?.click();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-webhook-replace-secret-generate]")?.click();
+    });
+    const replaceInput = container.querySelector<HTMLInputElement>(
+      "[data-webhook-replace-secret-input]",
+    );
+    expect(replaceInput?.value).toBe("");
+    expect(container.textContent).toContain(
+      "Secure random generator is unavailable in this browser. Paste a signing secret manually.",
+    );
+    expect(randomSpy).not.toHaveBeenCalled();
+
+    command.mockClear();
+    await act(async () => {
+      if (replaceInput) setNativeValue(replaceInput, "manual_replace_secret_987");
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-webhook-replace-secret-save]")?.click();
+    });
+    await flush();
+    expect(command).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "update_scheduled_task",
+        scheduledTaskId: "sched-gh-nocrypto",
+      }),
+    );
+
+    // 2. Create flow: Generate fails closed with localized error, manual secret create succeeds.
+    command.mockClear();
+    await act(async () => {
+      [...container.querySelectorAll<HTMLButtonElement>("button")]
+        .find((b) => b.textContent?.trim() === "Create routine")
+        ?.click();
+    });
+    await act(async () => {
+      [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')]
+        .find((b) => b.textContent?.trim() === "Webhook")
+        ?.click();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-webhook-preset="github"]')?.click();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-webhook-generate-secret]")?.click();
+    });
+    const createSecretInput = container.querySelector<HTMLInputElement>(
+      "[data-webhook-signing-secret-input]",
+    );
+    expect(createSecretInput?.value).toBe("");
+    expect(container.textContent).toContain(
+      "Secure random generator is unavailable in this browser. Paste a signing secret manually.",
+    );
+    expect(randomSpy).not.toHaveBeenCalled();
+
+    const titleInput = container.querySelector<HTMLInputElement>('input[name="routineTitle"]');
+    const promptInput = container.querySelector<HTMLTextAreaElement>('textarea[name="routinePrompt"]');
+    await act(async () => {
+      if (titleInput) setNativeValue(titleInput, "Manual Signed Hook");
+      if (promptInput) setNativeValue(promptInput, "Run {{body}}");
+      if (createSecretInput) setNativeValue(createSecretInput, "manual_create_secret_456");
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[type="submit"]')?.click();
+    });
+    await flush();
+    expect(command).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "create_scheduled_task",
+        schedule: expect.objectContaining({
+          type: "webhook",
+          signature: expect.objectContaining({
+            secret: "manual_create_secret_456",
+          }),
+        }),
+      }),
+    );
+  });
+
+  it("clears the draft signing secret on any preset change including signed-to-signed transitions", async () => {
+    const { client } = makeHostClient(async (body) => {
+      if (body.type === "list_scheduled_tasks") {
+        return { ok: true, value: { scheduledTasks: [] } };
+      }
+      if (body.type === "list_webhook_deliveries") {
+        return { ok: true, value: { webhookDeliveries: [] } };
+      }
+      return { ok: false, error: { code: "internal", message: body.type, reason: body.type, retryable: false } };
+    });
+
+    const container = await mountWithHost(client);
+
+    await act(async () => {
+      [...container.querySelectorAll<HTMLButtonElement>("button")]
+        .find((b) => b.textContent?.trim() === "Create routine")
+        ?.click();
+    });
+    await act(async () => {
+      [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')]
+        .find((b) => b.textContent?.trim() === "Webhook")
+        ?.click();
+    });
+
+    // GitHub -> Generate -> switch to Slack (signed -> signed) must clear draft secret.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-webhook-preset="github"]')?.click();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-webhook-generate-secret]")?.click();
+    });
+    const secretInput = () =>
+      container.querySelector<HTMLInputElement>("[data-webhook-signing-secret-input]");
+    expect((secretInput()?.value ?? "").startsWith("whsec_")).toBe(true);
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-webhook-preset="slack"]')?.click();
+    });
+    expect(secretInput()?.value).toBe("");
+
+    // Slack -> Generate -> switch to Standard Webhooks (signed -> signed) must also clear draft secret.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-webhook-generate-secret]")?.click();
+    });
+    expect((secretInput()?.value ?? "").startsWith("whsec_")).toBe(true);
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('[data-webhook-preset="standard_webhooks"]')
+        ?.click();
+    });
+    expect(secretInput()?.value).toBe("");
+  });
+
+  it("invalidates slow older capture detail fetches on armed-to-disarmed transition and hydrates the new deliveryId", async () => {
+    vi.useFakeTimers();
+    let captureArmed = true;
+    const oldDeliverySummary = makeDeliveryRow({
+      id: "del-old",
+      taskId: "sched-race",
+      outcome: "captured",
+      receivedAt: "2026-12-18T12:00:00.000Z",
+      bodyBytes: 42,
+    });
+    const newDeliverySummary = makeDeliveryRow({
+      id: "del-new",
+      taskId: "sched-race",
+      outcome: "captured",
+      receivedAt: "2026-12-18T12:01:00.000Z",
+      bodyBytes: 48,
+    });
+    const oldDeliveryFull = makeDeliveryRow({
+      ...oldDeliverySummary,
+      body: JSON.stringify({ event_type: "deploy.stale", version: "v1" }),
+    });
+    const newDeliveryFull = makeDeliveryRow({
+      ...newDeliverySummary,
+      body: JSON.stringify({ event_type: "deploy.fresh", version: "v2" }),
+    });
+
+    let resolveOldDetail: ((result: Omit<CommandResult, "type" | "reqId">) => void) | null = null;
+    const detailIdsRequested: string[] = [];
+
+    const { client } = makeHostClient(async (body) => {
+      if (body.type === "list_scheduled_tasks") {
+        return {
+          ok: true,
+          value: {
+            scheduledTasks: [
+              makeTaskView({
+                scheduledTaskId: "sched-race",
+                title: "Capture Race Hook",
+                captureMode: captureArmed,
+                schedule: { type: "webhook", captureMode: captureArmed },
+              }),
+            ],
+          },
+        };
+      }
+      if (body.type === "list_webhook_deliveries") {
+        if (body.deliveryId) {
+          detailIdsRequested.push(body.deliveryId);
+          if (body.deliveryId === "del-old") {
+            return await new Promise<Omit<CommandResult, "type" | "reqId">>((resolve) => {
+              resolveOldDetail = resolve;
+            });
+          }
+          if (body.deliveryId === "del-new") {
+            return { ok: true, value: { webhookDeliveries: [newDeliveryFull] } };
+          }
+        }
+        return {
+          ok: true,
+          value: {
+            webhookDeliveries: captureArmed
+              ? [oldDeliverySummary]
+              : [newDeliverySummary, oldDeliverySummary],
+          },
+        };
+      }
+      return { ok: false, error: { code: "internal", message: body.type, reason: body.type, retryable: false } };
+    });
+
+    const container = await mountWithHost(client);
+
+    // Initial load started del-old detail fetch which is still pending.
+    expect(detailIdsRequested).toEqual(["del-old"]);
+    expect(resolveOldDetail).not.toBeNull();
+
+    // External webhook triggers capture auto-disarm -> next poll sees captureMode: false.
+    captureArmed = false;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ROUTINE_RUNNING_REFRESH_MS);
+    });
+    await flush();
+
+    // Disarm MUST NOT be suppressed by pending del-old; it immediately queries del-new and displays v2.
+    expect(detailIdsRequested).toEqual(["del-old", "del-new"]);
+    const samplePreview = () =>
+      container.querySelector<HTMLElement>("[data-webhook-captured-sample]")?.textContent ?? "";
+    expect(samplePreview()).toContain("deploy.fresh");
+    expect(samplePreview()).toContain("v2");
+    expect(samplePreview()).not.toContain("deploy.stale");
+
+    // Releasing the slow del-old detail AFTER del-new MUST NOT overwrite the newer sample!
+    await act(async () => {
+      resolveOldDetail?.({ ok: true, value: { webhookDeliveries: [oldDeliveryFull] } });
+    });
+    await flush();
+    expect(samplePreview()).toContain("deploy.fresh");
+    expect(samplePreview()).toContain("v2");
+    expect(samplePreview()).not.toContain("deploy.stale");
   });
 });

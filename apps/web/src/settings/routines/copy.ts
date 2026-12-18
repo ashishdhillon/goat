@@ -157,6 +157,7 @@ export interface RoutinesCopy {
     readonly signingSecretRequiredError: string;
     readonly signingSecretBase64Error: string;
     readonly generateSecretButton: string;
+    readonly generateSecretUnavailable: string;
     readonly filtersTitle: string;
     readonly filtersHint: string;
     readonly eventTypeShortcutLabel: string;
@@ -436,6 +437,7 @@ export function getRoutinesCopy(locale: WebLocale): RoutinesCopy {
       signingSecretRequiredError: t("settings.routines.webhook.signingSecretRequiredError", undefined, locale),
       signingSecretBase64Error: t("settings.routines.webhook.signingSecretBase64Error", undefined, locale),
       generateSecretButton: t("settings.routines.webhook.generateSecretButton", undefined, locale),
+      generateSecretUnavailable: t("settings.routines.webhook.generateSecretUnavailable", undefined, locale),
       filtersTitle: t("settings.routines.webhook.filtersTitle", undefined, locale),
       filtersHint: t("settings.routines.webhook.filtersHint", undefined, locale),
       eventTypeShortcutLabel: t("settings.routines.webhook.eventTypeShortcutLabel", undefined, locale),

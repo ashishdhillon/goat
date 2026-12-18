@@ -210,6 +210,7 @@
   "settings.routines.webhook.filtersHint": "지정한 모든 JSON 경로 조건(body, headers, query)이 일치할 때만 실행해요.",
   "settings.routines.webhook.filtersTitle": "페이로드 필터 (선택)",
   "settings.routines.webhook.generateSecretButton": "생성",
+  "settings.routines.webhook.generateSecretUnavailable": "이 브라우저에서 보안 난수 생성기를 사용할 수 없습니다. 서명 시크릿을 직접 붙여 넣으세요.",
   "settings.routines.webhook.presetFieldHint": "수신 요청을 검증하는 방식을 선택하세요.",
   "settings.routines.webhook.presetFieldLabel": "인증 프리셋",
   "settings.routines.webhook.presets.bearerToken.description": "요청마다 Authorization: Bearer 헤더를 확인해요.",
