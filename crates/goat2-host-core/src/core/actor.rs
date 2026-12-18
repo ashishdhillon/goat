@@ -586,7 +586,8 @@ pub fn resolve_owning_bot_status(host: &Host, card: &ThreadCard) -> OwningBotRes
          depth: usize,
          visited: &mut std::collections::HashSet<ThreadId>,
          queue: &mut std::collections::VecDeque<(ThreadId, usize)>| {
-            if depth >= 8 {
+            // B-14: the whole lineage (the visited set ends a cycle), as bot_capability_depth.
+            if depth >= 1024 {
                 return;
             }
             if let Some(parent) = c.parent.as_ref()

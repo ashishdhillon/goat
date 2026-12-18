@@ -856,17 +856,13 @@ impl Actor {
         let data_dir = self.host.inner.opts.data_dir.clone();
         let home_dir = self.host.inner.opts.skills_home_dir.clone();
         let cwd_path = (!cwd.is_empty()).then(|| std::path::PathBuf::from(cwd));
-        // B-14: a skill the bot may not load is never read into a turn: off like a disabled one.
+        // B-14: a skill the bot may not load is never read into a turn (checked by its own name).
         let card = self.host.inner.store.card(&self.id);
         let scope = card
             .map(|c| crate::bot::tools::skill_scope(&self.host, &c))
             .unwrap_or_default();
-        let mentioned = batch
-            .iter()
-            .flat_map(|q| crate::skills::mentioned_skill_names(&q.text));
-        let blocked: Vec<String> = mentioned.filter(|name| !scope.allows(name)).collect();
-        let disabled_global = [&settings.disabled_global_skills[..], &blocked].concat();
-        let disabled_builtin = [&settings.disabled_built_in_skills[..], &blocked].concat();
+        let disabled_global = settings.disabled_global_skills.clone();
+        let disabled_builtin = settings.disabled_built_in_skills.clone();
         let active_driver = self
             .host
             .inner
@@ -940,6 +936,7 @@ impl Actor {
                 search_roots: &[],
                 discovered_roots: &discovered_roots,
                 workspace_boundary: effective_cwd,
+                skill_scope: Some(&scope),
             };
             pairs
                 .into_iter()

@@ -171,6 +171,7 @@ impl GlobalSkills {
             },
         }
 
+        let in_scope = |name: &str| ctx.skill_scope.is_none_or(|scope| scope.allows(name));
         let mut seen: HashSet<String> = HashSet::new();
         let mut resolved: Vec<ResolvedSource> = Vec::new();
         let mut builtin_slots = 0usize;
@@ -188,6 +189,7 @@ impl GlobalSkills {
                     && let Some(skill) = builtin::parse_built_in_skill(raw)
                     && builtin::is_named_built_in_skill(skill)
                     && !disabled_builtin.contains(builtin::built_in_skill_str(skill))
+                    && in_scope(builtin::built_in_skill_str(skill))
                     && let Some(body) = builtin::named_built_in_skill_body(skill, &listed)
                 {
                     builtin_slots += 1;
@@ -201,7 +203,10 @@ impl GlobalSkills {
 
             // 1. Host-managed global skill ($goat:<folder>).
             if let Some(folder) = directory_name(raw) {
-                if !disabled_global.contains(raw.as_str()) && !disabled_global.contains(folder) {
+                if !disabled_global.contains(raw.as_str())
+                    && !disabled_global.contains(folder)
+                    && in_scope(folder)
+                {
                     resolved.push(ResolvedSource::File {
                         name: raw.clone(),
                         dir: self.root.join(folder),
@@ -218,14 +223,15 @@ impl GlobalSkills {
                     && is_valid_skill_folder_name(token)
                     && let Some(found) = find_plugin_skill_in_roots(prefix, token, ordered_roots)
                 {
-                    let is_disabled = is_disk_skill_disabled(
-                        &disabled_global,
-                        Some(raw.as_str()),
-                        token,
-                        &found.folder,
-                        found.slug.as_deref(),
-                        Some(prefix),
-                    );
+                    let is_disabled =
+                        is_disk_skill_disabled(
+                            &disabled_global,
+                            Some(raw.as_str()),
+                            token,
+                            &found.folder,
+                            found.slug.as_deref(),
+                            Some(prefix),
+                        ) || !in_scope(found.slug.as_deref().unwrap_or(&found.folder));
                     if !is_disabled {
                         resolved.push(ResolvedSource::File {
                             name: raw.clone(),
@@ -250,7 +256,7 @@ impl GlobalSkills {
                     &found.folder,
                     found.slug.as_deref(),
                     found.plugin_name.as_deref(),
-                );
+                ) || !in_scope(found.slug.as_deref().unwrap_or(&found.folder));
                 if !is_disabled {
                     resolved.push(ResolvedSource::File {
                         name: raw.clone(),
@@ -265,6 +271,7 @@ impl GlobalSkills {
             //    bounded to MAX_BUILTIN_SKILLS_PER_TURN so custom skills keep >= 5 of 8 slots.
             if builtin_slots < MAX_BUILTIN_SKILLS_PER_TURN
                 && !disabled_builtin.contains(raw.as_str())
+                && in_scope(raw)
                 && let Some(body) = builtin::named_built_in_skill_body_by_name(raw, &listed)
             {
                 builtin_slots += 1;
