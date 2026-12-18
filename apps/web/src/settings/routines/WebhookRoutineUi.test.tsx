@@ -50,8 +50,7 @@ function setNativeValue(
 
 async function flush(): Promise<void> {
   await act(async () => {
-    await Promise.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
   });
 }
 
@@ -470,7 +469,7 @@ describe("Webhook presets, filter builder, controls, capture mode, and deliverie
     // Verify Korean live translation across webhook card controls and deliveries drawer.
     await act(async () => {
       document.documentElement.lang = "ko";
-      await new Promise((resolve) => setTimeout(resolve, 15));
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
     });
     expect(container.textContent).toContain("캡처 모드 (0-LLM)");
     expect(container.textContent).toContain("최근 전송 기록");
