@@ -744,16 +744,7 @@ impl PublishService {
                 return serde_json::from_str(&reply)
                     .map_err(|_| "publish_index_corrupt".to_owned())?;
             }
-            RequestState::InFlight => {
-                if !self
-                    .index
-                    .visibility_intents()?
-                    .iter()
-                    .any(|(id, request, _, _)| id == snapshot && request == request_id)
-                {
-                    return Err("request_in_flight".into());
-                }
-            }
+            RequestState::InFlight => {}
             RequestState::New => {}
         }
         let result = async {
@@ -768,43 +759,46 @@ impl PublishService {
             if !self.matches_transport(&s)? {
                 return Err("publish_unavailable".into());
             }
-            self.index
-                .visibility_intent(snapshot, request_id, visibility, passcode.is_some())?;
-            let has_passcode = passcode.is_some();
-            if let Err(error) = self
-                .transport
-                .set_visibility(snapshot, visibility, passcode)
-                .await
+            if let Some((_, prior, _, _, _)) = self
+                .index
+                .visibility_intents()?
+                .into_iter()
+                .find(|(id, prior, _, _, _)| id == snapshot && prior != request_id)
             {
-                let remote = self
-                    .transport
-                    .snapshot(snapshot)
-                    .await
-                    .map_err(|_| "visibility_unconfirmed")?;
-                if remote.state != PublishedSnapshotState::Active {
-                    return Err("visibility_unconfirmed".into());
-                }
-                if has_passcode && s.visibility == visibility && remote.visibility == visibility {
-                    return Err("visibility_unconfirmed".into());
-                }
-                if remote.visibility != visibility {
-                    let remote_visibility = remote.visibility;
-                    self.apply_visibility(&mut s, remote_visibility);
-                    self.index.fail_visibility(&s, request_id, &error)?;
-                    return Err(error);
-                }
+                self.reconcile_one(snapshot, &prior).await?;
+            }
+            let seq = self.index.visibility_intent(
+                snapshot,
+                request_id,
+                visibility,
+                passcode.is_some(),
+            )?;
+            if self
+                .transport
+                .set_visibility(snapshot, visibility, passcode, seq)
+                .await
+                .is_err()
+            {
+                self.reconcile_one(snapshot, request_id).await?;
+                return match self.index.begin_request(request_id, "visibility", &hash)? {
+                    RequestState::Done(reply) => serde_json::from_str(&reply)
+                        .map_err(|_| "publish_index_corrupt".to_owned())?,
+                    _ => Err("visibility_unconfirmed".into()),
+                };
             }
             self.apply_visibility(&mut s, visibility);
             self.index.complete_visibility(&s, request_id)?;
             Ok(s)
         }
         .await;
-        if result.is_err()
+        if result
+            .as_ref()
+            .is_err_and(|error| error != "visibility_unconfirmed")
             && !self
                 .index
                 .visibility_intents()?
                 .iter()
-                .any(|(_, request, _, _)| request == request_id)
+                .any(|(_, request, _, _, _)| request == request_id)
         {
             self.index.finish_request(
                 request_id,
@@ -822,43 +816,57 @@ impl PublishService {
             Some(format!("{}/a/{}", self.destination, s.snapshot_id.as_str()))
         };
     }
+    async fn reconcile_one(&self, snapshot: &str, request: &str) -> Result<(), String> {
+        let Some((_, _, _, _, seq)) = self
+            .index
+            .visibility_intents()?
+            .into_iter()
+            .find(|(id, r, _, _, _)| id == snapshot && r == request)
+        else {
+            return Ok(());
+        };
+        let Some((_, mut s)) = self
+            .index
+            .all()?
+            .into_iter()
+            .find(|(_, s)| s.snapshot_id.as_str() == snapshot)
+        else {
+            return Err("publish_index_corrupt".into());
+        };
+        if !self.matches_transport(&s)? || s.state != PublishedSnapshotState::Active {
+            return Err("visibility_unconfirmed".into());
+        }
+        let remote = self
+            .transport
+            .snapshot(snapshot)
+            .await
+            .map_err(|_| "visibility_unconfirmed")?;
+        if remote.state != PublishedSnapshotState::Active || remote.seq < 0 {
+            return Err("visibility_unconfirmed".into());
+        }
+        self.index.observe_visibility_seq(snapshot, remote.seq)?;
+        if remote.seq < seq {
+            let barrier = self.index.visibility_barrier_seq(snapshot, seq)?;
+            self.transport
+                .barrier(snapshot, barrier)
+                .await
+                .map_err(|_| "visibility_unconfirmed")?;
+        }
+        self.apply_visibility(&mut s, remote.visibility);
+        if remote.seq == seq {
+            self.index.complete_visibility(&s, request)?;
+        } else {
+            self.index
+                .fail_visibility(&s, request, "visibility_failed")?;
+        }
+        Ok(())
+    }
     async fn reconcile_visibility(&self) -> Result<(), String> {
         let mut failure = None;
-        for (snapshot, request, visibility, passcode) in self.index.visibility_intents()? {
-            let result: Result<(), String> = async {
-                let Some((_, mut s)) = self
-                    .index
-                    .all()?
-                    .into_iter()
-                    .find(|(_, s)| s.snapshot_id.as_str() == snapshot)
-                else {
-                    return Err("publish_index_corrupt".into());
-                };
-                if !self.matches_transport(&s)? {
-                    return Ok(());
-                }
-                if s.state != PublishedSnapshotState::Active {
-                    return Err("invalid_transition".into());
-                }
-                let remote = match self.transport.snapshot(&snapshot).await {
-                    Ok(remote) if remote.state == PublishedSnapshotState::Active => remote,
-                    _ => return Ok(()),
-                };
-                if passcode && s.visibility == visibility && remote.visibility == visibility {
-                    return Ok(());
-                }
-                let remote_visibility = remote.visibility;
-                self.apply_visibility(&mut s, remote_visibility);
-                if remote_visibility == visibility {
-                    self.index.complete_visibility(&s, &request)?;
-                } else {
-                    self.index
-                        .fail_visibility(&s, &request, "visibility_failed")?;
-                }
-                Ok(())
-            }
-            .await;
-            if let Err(error) = result {
+        for (snapshot, request, _, _, _) in self.index.visibility_intents()? {
+            if let Err(error) = self.reconcile_one(&snapshot, &request).await
+                && error != "visibility_unconfirmed"
+            {
                 failure.get_or_insert(error);
             }
         }

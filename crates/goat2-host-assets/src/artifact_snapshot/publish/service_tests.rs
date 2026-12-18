@@ -767,7 +767,7 @@ async fn visibility_after_remote_change_is_reconciled_and_replayed() {
         RequestState::New
     );
     index.visibility_intent(id, "vis", target, false).unwrap();
-    transport.set_visibility(id, target, None).await.unwrap();
+    transport.set_visibility(id, target, None, 1).await.unwrap();
     service.recover().await.unwrap();
     let replay = service
         .visibility_request("vis", "account", id, target, None)
@@ -1714,6 +1714,15 @@ async fn unconfirmed_visibility_is_reconciled_by_read_in_both_directions() {
         } else {
             assert_eq!(replay.unwrap_err(), "visibility_failed");
         }
+        if !committed && !retry {
+            // A request delayed until after reconciliation must be fenced.
+            assert!(
+                transport
+                    .set_visibility(id, ArtifactPublishVisibility::AnyoneWithLink, None, 1)
+                    .await
+                    .is_err()
+            );
+        }
         assert_eq!(
             transport.snapshot(id).await.unwrap().visibility,
             if committed || retry {
@@ -1723,4 +1732,265 @@ async fn unconfirmed_visibility_is_reconciled_by_read_in_both_directions() {
             }
         );
     }
+}
+
+#[tokio::test]
+async fn ambiguous_passcode_rotation_is_fenced_or_replayed_and_new_request_proceeds() {
+    for committed in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let index = Arc::new(PublishIndex::open(dir.path()).unwrap());
+        let transport = Arc::new(FakeTransport::default());
+        let service = PublishService::new(
+            index.clone(),
+            Arc::new(Holds::default()),
+            transport.clone(),
+            true,
+            "https://example.invalid".into(),
+        )
+        .with_account_id("account".into());
+        service.recover().await.unwrap();
+        let (mut manifest, mut challenge) = fixture();
+        manifest.visibility = ArtifactPublishVisibility::PasscodeProtected;
+        challenge.visibility = manifest.visibility;
+        challenge.external_manifest_sha256 =
+            canonical_sha256(&serde_json::to_value(&manifest).unwrap()).unwrap();
+        let challenge = service
+            .challenges
+            .issue(challenge, &ArtifactCapabilities::default(), 0)
+            .unwrap();
+        service
+            .challenges
+            .attach_payload(&challenge.approval_id, manifest, "body".into())
+            .unwrap();
+        let row = service
+            .publish(
+                "pub",
+                "session",
+                &challenge.approval_id,
+                &challenge.challenge_sha256,
+                Some("old-password".into()),
+                false,
+                false,
+                1,
+            )
+            .await
+            .unwrap();
+        let id = row.snapshot_id.as_str();
+        *transport.fail.lock().await = Some(
+            if committed {
+                "visibility_after_commit_and_snapshot"
+            } else {
+                "visibility_and_snapshot"
+            }
+            .into(),
+        );
+        assert_eq!(
+            service
+                .visibility_request(
+                    "first",
+                    "account",
+                    id,
+                    ArtifactPublishVisibility::PasscodeProtected,
+                    Some("new-password".into())
+                )
+                .await
+                .unwrap_err(),
+            "visibility_unconfirmed"
+        );
+        assert_eq!(index.visibility_intents().unwrap()[0].4, 1);
+        *transport.fail.lock().await = None;
+        service.sweep_expired(1).await.unwrap();
+        let replay = service
+            .visibility_request(
+                "first",
+                "account",
+                id,
+                ArtifactPublishVisibility::PasscodeProtected,
+                Some("new-password".into()),
+            )
+            .await;
+        assert_eq!(replay.is_ok(), committed);
+        if !committed {
+            assert_eq!(replay.unwrap_err(), "visibility_failed");
+            assert_eq!(
+                transport
+                    .set_visibility(
+                        id,
+                        ArtifactPublishVisibility::PasscodeProtected,
+                        Some("late-password".into()),
+                        1
+                    )
+                    .await
+                    .unwrap_err(),
+                "stale_visibility_change"
+            );
+        }
+        let expected = if committed {
+            "new-password"
+        } else {
+            "old-password"
+        };
+        assert_eq!(transport.passcodes.lock().await.get(id).unwrap(), expected);
+        service
+            .visibility_request(
+                "second",
+                "account",
+                id,
+                ArtifactPublishVisibility::AnyoneWithLink,
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(transport.snapshot(id).await.unwrap().seq > 1);
+        assert_eq!(
+            transport
+                .set_visibility(
+                    id,
+                    ArtifactPublishVisibility::PasscodeProtected,
+                    Some("late-password".into()),
+                    1
+                )
+                .await
+                .unwrap_err(),
+            "stale_visibility_change"
+        );
+    }
+}
+
+#[tokio::test]
+async fn delayed_older_visibility_request_cannot_replace_newer_passcode() {
+    let transport = Arc::new(FakeTransport::default());
+    let (mut manifest, _) = fixture();
+    manifest.visibility = ArtifactPublishVisibility::PasscodeProtected;
+    let id = manifest.snapshot_id.as_str().to_owned();
+    transport
+        .put(UploadRequest {
+            manifest,
+            body: b"body".to_vec(),
+            passcode: Some("initial-password".into()),
+        })
+        .await
+        .unwrap();
+    transport.pause_visibility.store(true, Ordering::Release);
+    let worker = transport.clone();
+    let older_id = id.clone();
+    let older = tokio::spawn(async move {
+        worker
+            .set_visibility(
+                &older_id,
+                ArtifactPublishVisibility::PasscodeProtected,
+                Some("older-password".into()),
+                1,
+            )
+            .await
+    });
+    transport.visibility_started.notified().await;
+    transport.pause_visibility.store(false, Ordering::Release);
+    transport
+        .set_visibility(
+            &id,
+            ArtifactPublishVisibility::PasscodeProtected,
+            Some("newer-password".into()),
+            2,
+        )
+        .await
+        .unwrap();
+    transport.resume_visibility.notify_one();
+    assert_eq!(older.await.unwrap().unwrap_err(), "stale_visibility_change");
+    assert_eq!(
+        transport.passcodes.lock().await.get(&id).unwrap(),
+        "newer-password"
+    );
+}
+
+#[tokio::test]
+async fn fresh_visibility_request_reconciles_pending_intent_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = Arc::new(PublishIndex::open(dir.path()).unwrap());
+    let transport = Arc::new(FakeTransport::default());
+    let service = PublishService::new(
+        index.clone(),
+        Arc::new(Holds::default()),
+        transport.clone(),
+        true,
+        "https://example.invalid".into(),
+    )
+    .with_account_id("account".into());
+    service.recover().await.unwrap();
+    let (manifest, challenge) = fixture();
+    let challenge = service
+        .challenges
+        .issue(challenge, &ArtifactCapabilities::default(), 0)
+        .unwrap();
+    service
+        .challenges
+        .attach_payload(&challenge.approval_id, manifest, "body".into())
+        .unwrap();
+    let row = service
+        .publish(
+            "pub",
+            "session",
+            &challenge.approval_id,
+            &challenge.challenge_sha256,
+            None,
+            false,
+            false,
+            1,
+        )
+        .await
+        .unwrap();
+    let id = row.snapshot_id.as_str();
+    *transport.fail.lock().await = Some("visibility_and_snapshot".into());
+    assert_eq!(
+        service
+            .visibility_request(
+                "first",
+                "account",
+                id,
+                ArtifactPublishVisibility::PrivateOwnerOnly,
+                None
+            )
+            .await
+            .unwrap_err(),
+        "visibility_unconfirmed"
+    );
+    assert_eq!(
+        service
+            .visibility_request(
+                "second",
+                "account",
+                id,
+                ArtifactPublishVisibility::AnyoneWithLink,
+                None
+            )
+            .await
+            .unwrap_err(),
+        "visibility_unconfirmed"
+    );
+    assert_eq!(index.visibility_intents().unwrap().len(), 1);
+    *transport.fail.lock().await = None;
+    service
+        .visibility_request(
+            "second",
+            "account",
+            id,
+            ArtifactPublishVisibility::AnyoneWithLink,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        service
+            .visibility_request(
+                "first",
+                "account",
+                id,
+                ArtifactPublishVisibility::PrivateOwnerOnly,
+                None
+            )
+            .await
+            .unwrap_err(),
+        "visibility_failed"
+    );
+    assert_eq!(transport.snapshot(id).await.unwrap().seq, 3);
 }

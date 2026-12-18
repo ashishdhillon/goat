@@ -172,6 +172,7 @@ fn response_result(
         "sha256_mismatch" => "integrity_failed",
         "snapshot_fenced" => "revoked",
         "snapshot_conflict" => "already_exists",
+        "stale_visibility_change" => "stale_visibility_change",
         _ => "publish_unavailable",
     };
     Err(code.into())
@@ -207,7 +208,7 @@ impl PublishTransport for NetGuardPublishTransport {
     }
     async fn put(&self, request: UploadRequest) -> Result<UploadReceipt, String> {
         let id = request.manifest.snapshot_id.as_str().to_owned();
-        let mut body = json!({"manifest": request.manifest, "contentBase64": STANDARD.encode(&request.body), "publishedSha256": request.manifest.published_sha256, "visibility": request.manifest.visibility, "expiresAtMs": request.manifest.expires_at_ms});
+        let mut body = json!({"manifest": request.manifest, "contentBase64": STANDARD.encode(&request.body), "publishedSha256": request.manifest.published_sha256, "visibility": request.manifest.visibility, "expiresAtMs": request.manifest.expires_at_ms, "seq": 0});
         if let Some(passcode) = request.passcode {
             body["passcode"] = json!(passcode);
         }
@@ -231,14 +232,26 @@ impl PublishTransport for NetGuardPublishTransport {
         id: &str,
         visibility: ArtifactPublishVisibility,
         passcode: Option<String>,
+        seq: i64,
     ) -> Result<(), String> {
-        let mut body = json!({"visibility": visibility});
+        let mut body = json!({"visibility": visibility, "seq": seq});
         if let Some(passcode) = passcode {
             body["passcode"] = json!(passcode);
         }
         self.send(Method::POST, id, Some("visibility"), Some(body), false)
             .await
             .map(|_| ())
+    }
+    async fn barrier(&self, id: &str, seq: i64) -> Result<(), String> {
+        self.send(
+            Method::POST,
+            id,
+            Some("visibility-barrier"),
+            Some(json!({"seq": seq})),
+            false,
+        )
+        .await
+        .map(|_| ())
     }
     async fn owner_link(&self, id: &str) -> Result<PublishedAppOpenResult, String> {
         let result = self
@@ -422,14 +435,15 @@ mod tests {
         })
         .await
         .unwrap();
-        t.set_visibility(&id, ArtifactPublishVisibility::AnyoneWithLink, None)
+        t.set_visibility(&id, ArtifactPublishVisibility::AnyoneWithLink, None, 1)
             .await
             .unwrap();
+        t.barrier(&id, 2).await.unwrap();
         t.owner_link(&id).await.unwrap();
         t.delete(&id).await.unwrap();
         t.fence_revoked(&id).await.unwrap();
         let calls = sender.0.lock().unwrap();
-        assert_eq!(calls.len(), 5);
+        assert_eq!(calls.len(), 6);
         assert_eq!(calls[0].0, Method::PUT);
         assert_eq!(calls[0].1.path(), format!("/v1/snapshots/{id}"));
         assert_eq!(calls[0].2, "worker-test-token");
@@ -437,12 +451,19 @@ mod tests {
         assert_eq!(body["contentBase64"], "Ym9keQ==");
         assert_eq!(body["publishedSha256"], "digest");
         assert_eq!(body["passcode"], "passcode");
+        assert_eq!(body["seq"], 0);
         assert_eq!(calls[1].1.path(), format!("/v1/snapshots/{id}/visibility"));
         assert!(calls[1].3.as_ref().unwrap().get("passcode").is_none());
-        assert_eq!(calls[2].1.path(), format!("/v1/snapshots/{id}/owner-link"));
-        assert_eq!(calls[3].0, Method::DELETE);
+        assert_eq!(calls[1].3.as_ref().unwrap()["seq"], 1);
         assert_eq!(
-            calls[4].1.path(),
+            calls[2].1.path(),
+            format!("/v1/snapshots/{id}/visibility-barrier")
+        );
+        assert_eq!(calls[2].3.as_ref().unwrap()["seq"], 2);
+        assert_eq!(calls[3].1.path(), format!("/v1/snapshots/{id}/owner-link"));
+        assert_eq!(calls[4].0, Method::DELETE);
+        assert_eq!(
+            calls[5].1.path(),
             format!("/v1/snapshots/{id}/fence-revoked")
         );
     }

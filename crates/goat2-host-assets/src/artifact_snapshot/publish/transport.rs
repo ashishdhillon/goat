@@ -26,6 +26,7 @@ pub struct UploadReceipt {
 pub struct RemoteSnapshot {
     pub visibility: ArtifactPublishVisibility,
     pub state: PublishedSnapshotState,
+    pub seq: i64,
 }
 #[async_trait]
 pub trait PublishTransport: Send + Sync {
@@ -39,7 +40,9 @@ pub trait PublishTransport: Send + Sync {
         snapshot_id: &str,
         visibility: ArtifactPublishVisibility,
         passcode: Option<String>,
+        seq: i64,
     ) -> Result<(), String>;
+    async fn barrier(&self, snapshot_id: &str, seq: i64) -> Result<(), String>;
     async fn owner_link(&self, snapshot_id: &str) -> Result<PublishedAppOpenResult, String>;
 }
 
@@ -52,6 +55,11 @@ pub mod fake {
     #[derive(Default)]
     pub struct FakeTransport {
         pub objects: Mutex<HashMap<String, UploadRequest>>,
+        pub seqs: Mutex<HashMap<String, i64>>,
+        pub passcodes: Mutex<HashMap<String, String>>,
+        pub pause_visibility: std::sync::atomic::AtomicBool,
+        pub visibility_started: Notify,
+        pub resume_visibility: Notify,
         pub tombstones: Mutex<HashSet<String>>,
         pub fail: Mutex<Option<String>>,
         pub pause_put: std::sync::atomic::AtomicBool,
@@ -87,6 +95,7 @@ pub mod fake {
             Ok(RemoteSnapshot {
                 visibility: object.manifest.visibility,
                 state: PublishedSnapshotState::Active,
+                seq: *self.seqs.lock().await.get(id).unwrap_or(&0),
             })
         }
         async fn put(&self, mut request: UploadRequest) -> Result<UploadReceipt, String> {
@@ -100,7 +109,9 @@ pub mod fake {
             if tombstones.contains(&id) {
                 return Err("revoked".into());
             }
-            request.passcode = None;
+            if let Some(passcode) = request.passcode.take() {
+                self.passcodes.lock().await.insert(id.clone(), passcode);
+            }
             self.objects.lock().await.insert(id.clone(), request);
             Ok(UploadReceipt {
                 url: format!("https://example.invalid/a/{id}"),
@@ -115,6 +126,7 @@ pub mod fake {
             let mut tombstones = self.tombstones.lock().await;
             tombstones.insert(id.to_owned());
             self.objects.lock().await.remove(id);
+            self.passcodes.lock().await.remove(id);
             Ok(())
         }
         async fn set_visibility(
@@ -122,12 +134,31 @@ pub mod fake {
             id: &str,
             visibility: ArtifactPublishVisibility,
             passcode: Option<String>,
+            seq: i64,
         ) -> Result<(), String> {
             self.check("visibility").await?;
+            if self
+                .pause_visibility
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                self.visibility_started.notify_one();
+                self.resume_visibility.notified().await;
+            }
             let mut objects = self.objects.lock().await;
             let object = objects.get_mut(id).ok_or("not_found")?;
+            let mut seqs = self.seqs.lock().await;
+            let stored = seqs.entry(id.to_owned()).or_default();
+            if seq <= *stored {
+                return Err("stale_visibility_change".into());
+            }
+            *stored = seq;
             object.manifest.visibility = visibility;
-            let _ = passcode;
+            let mut passcodes = self.passcodes.lock().await;
+            if let Some(passcode) = passcode {
+                passcodes.insert(id.to_owned(), passcode);
+            } else {
+                passcodes.remove(id);
+            }
             if self.fail.lock().await.as_deref().is_some_and(|value| {
                 matches!(
                     value,
@@ -136,6 +167,20 @@ pub mod fake {
             }) {
                 return Err("transport_failure".into());
             }
+            Ok(())
+        }
+        async fn barrier(&self, id: &str, seq: i64) -> Result<(), String> {
+            self.check("barrier").await?;
+            let objects = self.objects.lock().await;
+            if !objects.contains_key(id) {
+                return Err("not_found".into());
+            }
+            let mut seqs = self.seqs.lock().await;
+            let stored = seqs.entry(id.to_owned()).or_default();
+            if seq <= *stored {
+                return Err("stale_visibility_change".into());
+            }
+            *stored = seq;
             Ok(())
         }
         async fn owner_link(&self, id: &str) -> Result<PublishedAppOpenResult, String> {

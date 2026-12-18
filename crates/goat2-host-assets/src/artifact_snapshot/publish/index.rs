@@ -13,6 +13,14 @@ pub enum RequestState {
     Done(String),
 }
 
+pub type VisibilityIntent = (
+    String,
+    String,
+    goat2_contracts::ArtifactPublishVisibility,
+    bool,
+    i64,
+);
+
 pub struct PublishIndex {
     conn: Mutex<Connection>,
     replay_key: ring::hmac::Key,
@@ -105,6 +113,34 @@ impl PublishIndex {
                     [],
                 )
                 .map_err(|_| "publish_index_schema")?;
+        }
+        for (table, column) in [
+            ("snapshots", "visibility_seq"),
+            ("visibility_intents", "seq"),
+        ] {
+            let exists = migration
+                .prepare(&format!(
+                    "SELECT name FROM pragma_table_info('{table}') WHERE name='{column}'"
+                ))
+                .map_err(|_| "publish_index_schema")?
+                .exists([])
+                .map_err(|_| "publish_index_schema")?;
+            if !exists {
+                migration
+                    .execute(
+                        &format!(
+                            "ALTER TABLE {table} ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"
+                        ),
+                        [],
+                    )
+                    .map_err(|_| "publish_index_schema")?;
+                if table == "visibility_intents" {
+                    migration
+                        .execute("UPDATE visibility_intents SET seq=1", [])
+                        .map_err(|_| "publish_index_schema")?;
+                    migration.execute("UPDATE snapshots SET visibility_seq=1 WHERE snapshot_id IN (SELECT snapshot_id FROM visibility_intents)", []).map_err(|_| "publish_index_schema")?;
+                }
+            }
         }
         migration.commit().map_err(|_| "publish_index_schema")?;
         let key_guard = conn
@@ -387,24 +423,53 @@ impl PublishIndex {
         request: &str,
         visibility: goat2_contracts::ArtifactPublishVisibility,
         passcode: bool,
-    ) -> Result<(), String> {
+    ) -> Result<i64, String> {
+        let mut c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = c
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "publish_index_io")?;
+        let existing: Option<(String, i64, bool)> = tx
+            .query_row(
+                "SELECT request_id,seq,needs_passcode FROM visibility_intents WHERE snapshot_id=?1",
+                [snapshot],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(|_| "publish_index_io")?;
+        if let Some((owner, seq, needs_passcode)) = existing {
+            if needs_passcode {
+                tx.execute(
+                    "DELETE FROM visibility_intents WHERE snapshot_id=?1",
+                    [snapshot],
+                )
+                .map_err(|_| "publish_index_io")?;
+            } else {
+                return if owner == request {
+                    Ok(seq)
+                } else {
+                    Err("request_in_flight".into())
+                };
+            }
+        }
+        let seq: i64 = tx.query_row("UPDATE snapshots SET visibility_seq=visibility_seq+1 WHERE snapshot_id=?1 AND state='active' RETURNING visibility_seq", [snapshot], |r| r.get(0)).map_err(|_| "publish_index_io")?;
+        tx.execute("INSERT INTO visibility_intents(snapshot_id,request_id,target_json,passcode_supplied,seq) VALUES (?1,?2,?3,?4,?5)", params![snapshot,request,serde_json::to_string(&visibility).map_err(|_| "publish_index_io")?,passcode,seq]).map_err(|_| "publish_index_io")?;
+        tx.commit().map_err(|_| "publish_index_io")?;
+        Ok(seq)
+    }
+    pub fn visibility_barrier_seq(&self, snapshot: &str, seq: i64) -> Result<i64, String> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        if c.execute("INSERT INTO visibility_intents(snapshot_id,request_id,target_json,passcode_supplied) VALUES (?1,?2,?3,?4) ON CONFLICT(snapshot_id) DO UPDATE SET request_id=excluded.request_id,target_json=excluded.target_json,passcode_supplied=excluded.passcode_supplied,needs_passcode=0 WHERE visibility_intents.needs_passcode=1 OR visibility_intents.request_id=excluded.request_id", params![snapshot,request,serde_json::to_string(&visibility).map_err(|_| "publish_index_io")?,passcode]).map_err(|_| "publish_index_io")? != 1 { return Err("request_in_flight".into()); }
+        c.query_row("UPDATE snapshots SET visibility_seq=MAX(visibility_seq,?2)+1 WHERE snapshot_id=?1 AND state='active' RETURNING visibility_seq", params![snapshot,seq], |r| r.get(0)).map_err(|_| "publish_index_io".into())
+    }
+    pub fn observe_visibility_seq(&self, snapshot: &str, seq: i64) -> Result<(), String> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        if c.execute("UPDATE snapshots SET visibility_seq=MAX(visibility_seq,?2) WHERE snapshot_id=?1 AND state='active'", params![snapshot,seq]).map_err(|_| "publish_index_io")? != 1 {
+            return Err("invalid_transition".into());
+        }
         Ok(())
     }
-    pub fn visibility_intents(
-        &self,
-    ) -> Result<
-        Vec<(
-            String,
-            String,
-            goat2_contracts::ArtifactPublishVisibility,
-            bool,
-        )>,
-        String,
-    > {
+    pub fn visibility_intents(&self) -> Result<Vec<VisibilityIntent>, String> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let mut stmt = c.prepare("SELECT snapshot_id,request_id,target_json,passcode_supplied FROM visibility_intents WHERE needs_passcode=0").map_err(|_| "publish_index_io")?;
+        let mut stmt = c.prepare("SELECT snapshot_id,request_id,target_json,passcode_supplied,seq FROM visibility_intents WHERE needs_passcode=0").map_err(|_| "publish_index_io")?;
         let rows = stmt
             .query_map([], |r| {
                 Ok((
@@ -412,16 +477,18 @@ impl PublishIndex {
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, bool>(3)?,
+                    r.get::<_, i64>(4)?,
                 ))
             })
             .map_err(|_| "publish_index_io")?;
         rows.map(|row| {
-            let (s, r, v, p) = row.map_err(|_| "publish_index_io")?;
+            let (s, r, v, p, seq) = row.map_err(|_| "publish_index_io")?;
             Ok((
                 s,
                 r,
                 serde_json::from_str(&v).map_err(|_| "publish_index_corrupt")?,
                 p,
+                seq,
             ))
         })
         .collect()
@@ -737,6 +804,47 @@ mod tests {
         }
     }
     #[test]
+    fn visibility_sequence_survives_restart_and_barriers_consume_numbers() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = PublishIndex::open(dir.path()).unwrap();
+        let mut summary = row();
+        index
+            .reserve(
+                "a",
+                "https://example.invalid",
+                "approval",
+                "session",
+                &summary,
+            )
+            .unwrap();
+        summary.state = PublishedSnapshotState::Active;
+        index
+            .transition(&summary, PublishedSnapshotState::Pending)
+            .unwrap();
+        let id = summary.snapshot_id.as_str();
+        index.begin_request("one", "visibility", "hash").unwrap();
+        assert_eq!(
+            index
+                .visibility_intent(id, "one", ArtifactPublishVisibility::AnyoneWithLink, false)
+                .unwrap(),
+            1
+        );
+        drop(index);
+        let index = PublishIndex::open(dir.path()).unwrap();
+        assert_eq!(index.visibility_intents().unwrap()[0].4, 1);
+        assert_eq!(index.visibility_barrier_seq(id, 1).unwrap(), 2);
+        index
+            .fail_visibility(&summary, "one", "visibility_failed")
+            .unwrap();
+        index.begin_request("two", "visibility", "hash").unwrap();
+        assert_eq!(
+            index
+                .visibility_intent(id, "two", ArtifactPublishVisibility::AnyoneWithLink, false)
+                .unwrap(),
+            3
+        );
+    }
+    #[test]
     fn upgrades_legacy_snapshot_index_with_cleanup_marker() {
         let dir = tempfile::tempdir().unwrap();
         let artifacts = dir.path().join("artifacts");
@@ -754,6 +862,17 @@ mod tests {
         .unwrap();
         drop(conn);
         let index = PublishIndex::open(dir.path()).unwrap();
+        let seq: i64 = index
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT visibility_seq FROM snapshots WHERE snapshot_id=?1",
+                [legacy.snapshot_id.as_str()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(seq, 0);
         assert!(
             !index
                 .matches_destination(
