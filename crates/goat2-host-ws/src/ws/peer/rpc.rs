@@ -363,6 +363,8 @@ pub(super) fn is_mutating_peer_rpc(body: &crate::mcp::remote_dispatch::PeerRpcBo
         // honest. A push wake always finishes, so its receipt is written once the thread has it.
         PeerRpcBody::BoardCall { call, .. } => call.writes(),
         PeerRpcBody::BoardPushWake { .. } => true,
+        // A rebind is saved before it is answered; finishing keeps the old Hub's outbox honest.
+        PeerRpcBody::RebindOrigin { .. } => true,
     }
 }
 
@@ -551,7 +553,8 @@ pub(super) async fn rpc_connection(
                             // Board frames from a peer without dispatch trust: a definite refusal, so the
                             // sender dead-letters the wake or reports the call instead of an unknown outcome.
                             if matches!(req.body, crate::mcp::remote_dispatch::PeerRpcBody::BoardCall { .. }
-                                | crate::mcp::remote_dispatch::PeerRpcBody::BoardPushWake { .. }) {
+                                | crate::mcp::remote_dispatch::PeerRpcBody::BoardPushWake { .. }
+                                | crate::mcp::remote_dispatch::PeerRpcBody::RebindOrigin { .. }) {
                                 let denied = PeerRpcResponse::err(req.req_id, crate::api::ErrorCode::PermissionDenied,
                                     "not_allowed", "Peer may not use this machine's boards", false);
                                 let Ok(encoded) = serde_json::to_string(&denied) else { break };

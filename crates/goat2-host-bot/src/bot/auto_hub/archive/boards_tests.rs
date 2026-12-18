@@ -322,6 +322,7 @@ async fn a_move_carries_remote_dispatch_records_under_the_renamed_origin() {
                 notify_on_completion: false,
                 report_delivery: ReportDeliveryMode::Wake,
                 created_at: "2026-12-18T00:00:00Z".into(),
+                caller_runtime_ceiling: None,
             },
         );
     }
