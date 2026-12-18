@@ -44,6 +44,7 @@ uuid.workspace = true
 axum.workspace = true
 goat2-host-assets = { workspace = true, features = ["test-support"] }
 goat2-host-core = { workspace = true, features = ["test-support"] }
+goat2-host-gateway = { workspace = true, features = ["test-support"] }
 goat2-host-ports = { workspace = true, features = ["test-support"] }
 goat2-host-store = { workspace = true, features = ["test-support"] }
 goat2-host-testkit.workspace = true

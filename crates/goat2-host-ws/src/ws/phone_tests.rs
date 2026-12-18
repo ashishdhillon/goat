@@ -88,7 +88,7 @@ fn phone_hello_lists_push_only_when_the_host_serves_it() {
         let base = phone_mesh_hello_for(&services).capabilities;
         assert_eq!(
             caps.len(),
-            base.len() + usize::from(push),
+            base.len() + usize::from(push) + 2,
             "nothing else changes"
         );
     }
@@ -1862,5 +1862,16 @@ fn b16_phone_policy_widget_reads_and_person_commands() {
     ] {
         let frame: ClientFrame = serde_json::from_value(value).unwrap();
         assert_eq!(phone_frame_policy(&frame), PhoneFramePolicy::LocalUiOnly);
+    }
+}
+
+#[test]
+fn phone_hello_advertises_launch_pages() {
+    for push in [false, true] {
+        let caps = phone_hello_for(&PhoneServices::default(), push, false).capabilities;
+        assert!(
+            caps.iter()
+                .any(|c| c == goat2_contracts::LAUNCH_PAGES_CAPABILITY)
+        );
     }
 }
