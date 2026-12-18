@@ -112,6 +112,10 @@ untouched: `Unshipped::WebhookSchedule` (W1-A), `CheckpointFork`, `CheckpointMer
   physical file) was checked under its own frontmatter name, on the host's `$` injection and in Codex. Fixed by
   `goat2_engine_api::goat_skill_folder`: a `SKILL.md` that is, as written or once links resolve,
   `<data>/skills/<folder>/SKILL.md` is the GOAT skill `goat:<folder>` on both paths.
+- Round 6 (a fresh Astra 6.3 conversation: the provider flagged the continued one twice before it started) on
+  `584dfa308f`: FAIL, 1 P1. A link inside the GOAT root itself (`skills/alias -> report`) was checked as `alias`,
+  because the written path decided before the resolved one, and `$goat:<folder>` checked the typed folder. Fixed:
+  the resolved file decides first (the written path is the fallback), and the `$goat:` branch uses the same helper.
 
 ## Scope note
 All four unlocks are general-thread features: `freshSession` on any scheduled task, `reportDelivery: "inbox"` on
@@ -156,6 +160,8 @@ Red on the baseline, green on the branch (`RUST_TEST_THREADS=4`):
   GOAT skill, with a separate skill as control) and the linked case in `goat2-engine-codex`
   `a_goat_global_skill_is_limited_by_its_goat_name_not_the_name_codex_lists`, both red without link resolution;
   green (host-skills 94/94).
+- Round-6 fix: the same two tests gain a link inside the GOAT root (`$alias`, `$goat:alias`, and the target's
+  spellings as control; Codex lists the alias path), red with the written path first, green.
 - Ratchets on the merged head: every ceiling passes; `host-core-src-lines` is below `origin/goat2` `9eb862cf8a`, which
   itself measures 91506 against its 91495 ceiling. `pnpm check:ratchets` stops at `check-perf-guards` on three
   sites this branch does not touch (`goat2-client-cache` `sibling_store.rs`, `apps/mobile` `projectChipIconStore.ts`,

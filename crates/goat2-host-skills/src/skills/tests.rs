@@ -987,4 +987,17 @@ fn a_link_to_a_goat_skill_is_limited_as_that_goat_skill() {
     assert!(!read(&SkillScope::Only(set("daily")), "$shortcut").contains("REPORT_BODY"));
     assert!(read(&SkillScope::Only(set("goat:report")), "$shortcut").contains("REPORT_BODY"));
     assert!(read(&SkillScope::All, "$shortcut").contains("REPORT_BODY"));
+
+    // B-14 round 6: a link inside the GOAT root itself is the skill it points to, under every
+    // mention; the target's own spellings stay the positive control.
+    std::os::unix::fs::symlink(skills.dir().join("report"), skills.dir().join("alias")).unwrap();
+    for mention in ["$alias", "$goat:alias", "$report", "$goat:report"] {
+        for denied in ["goat:report", "report"] {
+            let text = read(&SkillScope::Except(set(denied)), mention);
+            assert!(!text.contains("REPORT_BODY"), "{denied} {mention}: {text}");
+        }
+        assert!(!read(&SkillScope::Only(set("goat:alias")), mention).contains("REPORT_BODY"));
+        let only = read(&SkillScope::Only(set("goat:report")), mention);
+        assert!(only.contains("REPORT_BODY"), "{mention}: {only}");
+    }
 }

@@ -384,9 +384,10 @@ impl SessionSkills {
     }
 }
 
-/// `<folder>` when `skill_md` is the `SKILL.md` of the GOAT global skill `<goat_root>/<folder>`, as
-/// written or once every link is resolved: a skill folder or `SKILL.md` elsewhere that links to a
-/// GOAT skill is that GOAT skill, so a scope that keeps it out holds under any alias (B-14).
+/// `<folder>` when `skill_md` is the `SKILL.md` of the GOAT global skill `<goat_root>/<folder>`. The
+/// file a path resolves to decides first, so a link (in another root or inside the GOAT root
+/// itself) to a GOAT skill is that skill and a scope that keeps it out holds under any alias; the
+/// path as written is the fallback when it does not resolve into the GOAT root (B-14).
 pub fn goat_skill_folder(
     goat_root: &std::path::Path,
     skill_md: &std::path::Path,
@@ -396,12 +397,11 @@ pub fn goat_skill_folder(
         (dir.parent() == Some(root)).then_some(())?;
         dir.file_name()?.to_str().map(str::to_owned)
     };
-    if let Some(folder) = folder_in(skill_md, goat_root) {
-        return Some(folder);
-    }
-    let md = std::fs::canonicalize(skill_md).ok()?;
-    let root = std::fs::canonicalize(goat_root).ok()?;
-    folder_in(&md, &root)
+    let resolved = std::fs::canonicalize(skill_md)
+        .ok()
+        .zip(std::fs::canonicalize(goat_root).ok())
+        .and_then(|(md, root)| folder_in(&md, &root));
+    resolved.or_else(|| folder_in(skill_md, goat_root))
 }
 
 impl SessionSkills {

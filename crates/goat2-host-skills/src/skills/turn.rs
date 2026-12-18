@@ -216,9 +216,11 @@ impl GlobalSkills {
 
             // 1. Host-managed global skill ($goat:<folder>).
             if let Some(folder) = directory_name(raw) {
+                let md = self.root.join(folder).join("SKILL.md");
+                let target = goat2_engine_api::goat_skill_folder(&self.root, &md);
                 if !disabled_global.contains(raw.as_str())
                     && !disabled_global.contains(folder)
-                    && goat_ok(folder)
+                    && goat_ok(target.as_deref().unwrap_or(folder))
                 {
                     resolved.push(ResolvedSource::File {
                         name: raw.clone(),

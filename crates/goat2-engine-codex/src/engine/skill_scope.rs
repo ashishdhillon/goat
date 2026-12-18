@@ -374,6 +374,18 @@ mod tests {
             }
             let off = not_allowed(&scoped(SkillScope::Only(set("goat:report"))), &listed);
             assert!(off.is_empty(), "{off:?}");
+            // Round 6: a link inside the GOAT root itself is the skill it points to.
+            std::os::unix::fs::symlink(goat.join("report"), goat.join("alias")).unwrap();
+            let inside = goat.join("alias/SKILL.md").to_string_lossy().into_owned();
+            let listed = [("daily".to_owned(), inside.clone())];
+            for name in ["report", "goat:report"] {
+                let off = not_allowed(&scoped(SkillScope::Except(set(name))), &listed);
+                assert_eq!(off, [inside.clone()], "{name}");
+            }
+            let off = not_allowed(&scoped(SkillScope::Only(set("goat:alias"))), &listed);
+            assert_eq!(off, [inside.clone()]);
+            let off = not_allowed(&scoped(SkillScope::Only(set("goat:report"))), &listed);
+            assert!(off.is_empty(), "{off:?}");
         }
         // Without the GOAT folder known, Codex's own name decides (the old rule).
         let plain = SessionSkills {
