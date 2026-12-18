@@ -133,6 +133,7 @@ public struct ThreadDetailView: View {
             gitEntries: ThreadGitMenuLogic.menuEntries(snapshot: snapshot, available: available),
             terminalEntries: ThreadHeaderLogic.terminalMenuEntries(snapshot: snapshot, available: available),
             threadActionEntries: ThreadHeaderLogic.threadActionEntries(snapshot: snapshot, layout: layout, available: available),
+            tint: palette.foreground.color,
             onAction: { action in
                 chrome.perform(action, destinations: destinations, messages: viewModel.messages)
             }

@@ -37,6 +37,7 @@ final class ThreadChromeSnapshotTests: XCTestCase {
         let viewModel: ThreadDetailViewModel
 
         var body: some View {
+            // Same root tint as the app (`GoatAppRootView.swift:33`).
             NavigationStack {
                 ThreadDetailView(
                     viewModel: viewModel,
@@ -44,6 +45,7 @@ final class ThreadChromeSnapshotTests: XCTestCase {
                     boardService: PreviewThreadBoardService()
                 )
             }
+            .tint(palette.focus.color)
             .environment(\.goatPalette, palette)
             .environment(\.colorScheme, scheme)
             .environment(\.threadHeaderLayout, layout)

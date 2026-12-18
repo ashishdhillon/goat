@@ -21,6 +21,9 @@ struct ThreadHeaderToolbar: ToolbarContent {
     let gitEntries: [ThreadMenuEntry]
     let terminalEntries: [ThreadMenuEntry]
     let threadActionEntries: [ThreadMenuEntry]
+    /// RN tints header items with `--color-primary-text` (native-stack's iOS default `colors.primary`,
+    /// `useMobileNavigationTheme.ts:16`): the palette's ink, never the app's blue focus tint.
+    let tint: Color
     let onAction: (ThreadChromeAction) -> Void
 
     /// Trailing nav-bar items, laid out leading to trailing in declaration order (RN's visual order).
@@ -40,6 +43,7 @@ struct ThreadHeaderToolbar: ToolbarContent {
         ToolbarItemGroup(placement: Self.placement) {
             ForEach(sharedItems) { item in
                 itemView(item)
+                    .tint(tint)
             }
         }
         if items.contains(.threadActions) {
@@ -49,6 +53,7 @@ struct ThreadHeaderToolbar: ToolbarContent {
                 } label: {
                     Label("Thread actions", systemImage: "ellipsis")
                 }
+                .tint(tint)
                 .accessibilityLabel("Thread actions")
                 .accessibilityIdentifier("thread-actions")
             }
