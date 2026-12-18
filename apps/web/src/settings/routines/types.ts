@@ -113,6 +113,7 @@ export type RoutinesMutationResult<T = void> =
       readonly ok: false;
       readonly message: string;
       readonly code?: "invalid_request" | "not_found" | "unavailable" | "error";
+      readonly reason?: string;
     };
 
 export interface RoutinesStorePort {
