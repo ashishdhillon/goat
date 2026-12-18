@@ -9,6 +9,18 @@ use super::{
     TaskRecord, UpdateTaskRequest, compute_next_run_for, digest_webhook_secret,
 };
 
+/// A team routine approval (`wfapr_*`) is answered only with `decide_team_routine_approval` (B-17).
+pub fn deny_workflow_answer(request_id: &str) -> Result<(), crate::api::CommandError> {
+    if !goat2_contracts::is_workflow_approval_id(request_id) {
+        return Ok(());
+    }
+    let msg = "a team routine approval is answered with decide_team_routine_approval";
+    Err(crate::api::command_error(
+        crate::api::Reason::NotAllowed,
+        msg,
+    ))
+}
+
 pub fn normalize_gate_script(raw: Option<String>) -> Result<Option<String>, ScheduleError> {
     let Some(script) = raw else {
         return Ok(None);

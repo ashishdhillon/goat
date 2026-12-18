@@ -297,6 +297,7 @@ describe("TeamRoutinesPanel", () => {
     expect(onCreate).toHaveBeenCalledWith({
       title: "Release team",
       prompt: "team-routine:release",
+      clientRequestId: expect.any(String),
       enabled: true,
       schedule: { type: "interval", everyMs: 3_600_000 },
       notificationPolicy: "all_runs",
@@ -501,7 +502,7 @@ describe("TeamRoutinesPanel", () => {
     expect(saveTeamRoutine).toHaveBeenCalledTimes(1);
     expect(onCreate).toHaveBeenCalledTimes(1);
     expect(catalog.listTeamRoutines).toHaveBeenCalledTimes(2);
-    expect(container.textContent).toContain("The routine definition was saved, but its schedule was not created.");
+    expect(container.textContent).toContain("The routine definition was saved, but its schedule is not confirmed yet.");
     expect(field("Routine name").disabled).toBe(true);
     expect(container.querySelector<HTMLSelectElement>('select[id$="-schedule"]')?.disabled).toBe(true);
     expect(field("Run every (minutes)").disabled).toBe(true);
@@ -515,6 +516,87 @@ describe("TeamRoutinesPanel", () => {
     expect(onCreate).toHaveBeenCalledTimes(2);
     expect(onCreate.mock.calls[1]?.[0]).toEqual(onCreate.mock.calls[0]?.[0]);
     expect(catalog.listTeamRoutines).toHaveBeenCalledTimes(3);
+    expect(container.querySelector("[data-team-routine-builder]")).toBeNull();
+  });
+
+  it("repeats a card's unconfirmed Activate with the same request", async () => {
+    const onCreate = vi.fn(async (_input: CreateRoutineInput): Promise<RoutinesMutationResult<RoutineEntry>> => ({ ok: true }));
+    onCreate.mockResolvedValueOnce({ ok: false, message: "Lost answer", code: "unavailable" });
+    renderPanel({
+      catalog: catalogWith([spec({ formatVersion: 2, sourceFile: "team-routines-v2/release.v2.json" })]),
+      teamRoutinesV2Enabled: true,
+      teamRoutinesV2Client: v2With(),
+      onCreateScheduledRoutine: onCreate,
+    });
+    await settle();
+    await click(button("Activate schedule"));
+    await settle();
+    await click(button("Activate schedule"));
+    await settle();
+    expect(onCreate).toHaveBeenCalledTimes(2);
+    expect(onCreate.mock.calls[0]?.[0].clientRequestId).toEqual(expect.any(String));
+    expect(onCreate.mock.calls[1]?.[0]).toEqual(onCreate.mock.calls[0]?.[0]);
+  });
+
+  it("sends the builder's unconfirmed v2 schedule request again from the card", async () => {
+    const saved = spec({
+      id: "release-review",
+      name: "Release Review",
+      formatVersion: 2,
+      sourceFile: "team-routines-v2/release-review.v2.json",
+      steps: [step("step-1"), step("step-2", { kind: "approval", dependsOn: ["step-1"] })],
+    });
+    const catalog = catalogWith();
+    catalog.listTeamRoutines
+      .mockResolvedValueOnce({ ok: true, routines: [], issues: [] })
+      .mockResolvedValue({ ok: true, routines: [saved], issues: [] });
+    const saveTeamRoutine = vi.fn(async () => ({
+      ok: true as const,
+      value: { routineId: "release-review", formatVersion: 2 },
+    }));
+    const onCreate = vi.fn(async (_input: CreateRoutineInput): Promise<RoutinesMutationResult<RoutineEntry>> => ({ ok: true }));
+    onCreate.mockResolvedValueOnce({ ok: false, message: "The schedule may have been created.", code: "error" });
+    renderPanel({
+      catalog,
+      teamRoutinesV2Enabled: true,
+      teamRoutinesV2Client: v2With({ saveTeamRoutine }),
+      onCreateScheduledRoutine: onCreate,
+    });
+    await settle();
+    await click(button("New team routine"));
+    change(field("Routine name"), "Release Review");
+    change(field<HTMLTextAreaElement>("Step instructions"), "Prepare the release");
+    await click(button("Add step"));
+    change(field("Step kind"), "approval");
+    change(field<HTMLTextAreaElement>("Approval question"), "Ship this release?");
+    await submitBuilder();
+    await settle();
+
+    expect(onCreate).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain("its schedule is not confirmed yet");
+    await click(button("Activate schedule"));
+    await settle();
+    expect(onCreate).toHaveBeenCalledTimes(2);
+    expect(onCreate.mock.calls[1]?.[0]).toEqual(onCreate.mock.calls[0]?.[0]);
+  });
+
+  it("keeps the draft editable after a definite refusal and saves the correction as a new request", async () => {
+    const onCreate = vi.fn(async (_input: CreateRoutineInput): Promise<RoutinesMutationResult<RoutineEntry>> => ({ ok: true }));
+    onCreate.mockResolvedValueOnce({ ok: false, message: "Title is too long", code: "invalid_request" });
+    renderPanel({ onCreateScheduledRoutine: onCreate });
+    await settle();
+    await click(button("New team routine"));
+    change(field("Routine name"), "Release Review");
+    change(field<HTMLTextAreaElement>("Step instructions"), "Prepare the release");
+    await submitBuilder();
+
+    expect(container.textContent).toContain("Title is too long");
+    expect(field("Routine name").disabled).toBe(false);
+    change(field("Routine name"), "Release");
+    await submitBuilder();
+    expect(onCreate).toHaveBeenCalledTimes(2);
+    expect(onCreate.mock.calls[1]?.[0].title).toBe("Release");
+    expect(onCreate.mock.calls[1]?.[0].clientRequestId).not.toBe(onCreate.mock.calls[0]?.[0].clientRequestId);
     expect(container.querySelector("[data-team-routine-builder]")).toBeNull();
   });
 

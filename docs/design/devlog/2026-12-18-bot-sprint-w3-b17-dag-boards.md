@@ -186,6 +186,18 @@ Astra 6.3 (high, default tier), one conversation continued across rounds:
 - Open after round 4 (P2, liveness): per-child degraded status and repair for a missed or superseded
   rebind (see the G2-11 known limitation). Nested `StoredSchedule` unknown fields and the v1 last-run
   view of a waiting run remain as recorded above.
+- Round 5: FAIL with 1 P1. A card's Activate schedule sent a new request key each time, so after a lost
+  answer a second click, or a click beside the builder's retry, could create a second schedule. Fixed:
+  `dag/scheduleActivations.ts` keeps one unconfirmed request (key and payload) per routine
+  (`v1:<id>`, `v2:<id>`, `inline:<id>`), shared by the builder and every card, dropped only after the
+  host confirmed or definitively refused it. The saved-definition notice now says the schedule is not
+  confirmed yet. P2 also fixed: every schedule create looks up an existing receipt (a plain create can no
+  longer reuse a team routine schedule's key), and a definite refusal leaves the draft editable with a new
+  key for the corrected save.
+- Ratchets: `host-core-src-lines` was already over its ceiling upstream (91,638 / 91,495 at the merge
+  base). The lane's own addition is about 7 production lines after moving the dispatch ceiling merge,
+  the `wfapr_` refusal and the receipt classification into `goat2-host-ports`. No production Rust file
+  of the lane crosses 1,000 lines.
 - The lane ran plan, build, check and review by hand. The cxc loop could not bind to this worktree
   because the session started outside it.
 

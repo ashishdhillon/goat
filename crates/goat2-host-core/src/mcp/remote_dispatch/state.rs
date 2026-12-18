@@ -4,7 +4,7 @@
 //! Split out of `remote_dispatch.rs` (PART_HOT W3 slice 6); items keep their `remote_dispatch::` paths.
 
 use super::*;
-use goat2_host_ports::core::cross_thread::merge_dispatch_ceiling;
+use goat2_host_ports::core::cross_thread::keep_stricter_ceiling;
 
 pub use goat2_host_peer::framing::{
     CANCEL_RETRY_FIRST_MS, CANCEL_RETRY_MAX_MS, CANCEL_RETRY_TICK, DispatchedThread, LaunchReceipt,
@@ -353,13 +353,7 @@ impl PersistedState {
     /// Records `entry` in the dispatch ledger. A dispatch its launcher unwatched stays unwatched
     /// when it is recorded again (a launch replayed under the same correlation).
     pub fn record_dispatch(&mut self, mut entry: DispatchedThread) {
-        if let Some(old) = self.dispatched.get(&entry.correlation_id) {
-            let ceilings = (
-                old.caller_runtime_ceiling.clone(),
-                entry.caller_runtime_ceiling,
-            );
-            entry.caller_runtime_ceiling = merge_dispatch_ceiling(ceilings);
-        }
+        keep_stricter_ceiling(self.dispatched.get(&entry.correlation_id), &mut entry);
         if self.unwatched_dispatches.contains(&entry.correlation_id) {
             entry.notify_on_completion = false;
         }

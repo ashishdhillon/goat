@@ -83,11 +83,10 @@ impl SchedulerPort for SchedulerDispatch {
 
     async fn team_routine_command(
         &self,
-        service: &Arc<ScheduledTaskService>,
         host: &Host,
         command: crate::api::Command,
     ) -> Result<goat2_contracts::CommandValue, ScheduleError> {
-        team_routines_v2::frames::serve(service, host, command).await
+        team_routines_v2::frames::serve(host.scheduled_tasks(), host, command).await
     }
 }
 

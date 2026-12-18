@@ -244,7 +244,7 @@
   "settings.routines.team.runs.stepStatus.waiting_approval": "承認待ち",
   "settings.routines.team.runs.title": "実行 · {name}",
   "settings.routines.team.scheduleButton": "スケジュールを有効化",
-  "settings.routines.team.scheduleCreateFailedDefinitionSaved": "ルーティン定義は保存されましたが、スケジュールは作成されませんでした。定義を再保存せずに完了するには、スケジュール作成を再試行してください。",
+  "settings.routines.team.scheduleCreateFailedDefinitionSaved": "ルーティン定義は保存されましたが、スケジュールはまだ確認されていません。定義を再保存せずに完了するには、スケジュール作成を再試行してください。",
   "settings.routines.team.schedulingButton": "有効化中...",
   "settings.routines.team.sourceFile": "ファイル: {file}",
   "settings.routines.team.sourceInline": "インライン予定",

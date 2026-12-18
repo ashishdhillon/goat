@@ -244,7 +244,7 @@
   "settings.routines.team.runs.stepStatus.waiting_approval": "等待审批",
   "settings.routines.team.runs.title": "运行 · {name}",
   "settings.routines.team.scheduleButton": "启用计划",
-  "settings.routines.team.scheduleCreateFailedDefinitionSaved": "例程定义已保存，但计划未创建。请重试计划创建以完成操作，无需再次保存定义。",
+  "settings.routines.team.scheduleCreateFailedDefinitionSaved": "例程定义已保存，但计划尚未确认。请重试计划创建以完成操作，无需再次保存定义。",
   "settings.routines.team.schedulingButton": "启用中...",
   "settings.routines.team.sourceFile": "文件：{file}",
   "settings.routines.team.sourceInline": "内联计划",

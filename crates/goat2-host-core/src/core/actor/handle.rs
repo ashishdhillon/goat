@@ -1,6 +1,7 @@
 //! Actor methods: Message dispatch: the main handle loop and its lifecycle, input and control arms.
 
 use super::*;
+use goat2_host_ports::scheduled_tasks::is_team_step_id;
 
 impl Actor {
     #[inline(never)]
@@ -500,9 +501,7 @@ impl Actor {
                     // A wait outbox replay or a team step resent after a restart is admitted once.
                     // This check runs in the actor, serialized with input acceptance.
                     let team_step = matches!(input.from, InputSource::System)
-                        && goat2_host_ports::scheduled_tasks::is_team_step_id(
-                            &input.client_request_id,
-                        );
+                        && is_team_step_id(&input.client_request_id);
                     let prior = if wait_wake || team_step {
                         let store = self.host.store().clone();
                         let thread = self.id.clone();

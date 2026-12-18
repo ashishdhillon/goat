@@ -165,9 +165,8 @@ pub(super) async fn locked_admission<'a>(
     let client_settings_receipt = matches!(&frame, Command::ClientSettingsUpdate { .. });
     let pr_write = crate::core::command_receipts::is_reserved_write(&frame);
     let durable = crate::core::command_receipts::is_durable_receipt_command(&frame);
-    // Stop must remain usable even if the durable key store is unavailable (fall back to memory
-    // DedupeCache instead of disabling the Stop button).
-    let receipt_best_effort = matches!(frame, Command::StopThread { .. });
+    // Stop (and a plain schedule create, which keeps no receipt) stays usable without the key store.
+    let receipt_best_effort = crate::core::command_receipts::receipt_lookup_best_effort(&frame);
     let fork_worktree = match &frame {
         Command::ForkThread { worktree, .. } => Some(worktree.is_some()),
         _ => None,
@@ -179,7 +178,7 @@ pub(super) async fn locked_admission<'a>(
             .lock()
             .expect("in flight")
             .contains_key(&key);
-    if durable
+    if crate::core::command_receipts::finds_command_receipt(&frame)
         && !checkout_running
         && !(pr_write
             && host

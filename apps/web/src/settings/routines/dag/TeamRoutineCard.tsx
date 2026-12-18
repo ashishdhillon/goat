@@ -18,6 +18,7 @@ import {
   type RoutinesMutationResult,
 } from "../types.ts";
 import { DagCanvas } from "./DagCanvas.tsx";
+import type { ScheduleActivations } from "./scheduleActivations.ts";
 import { toRoutineSchedule } from "./teamRoutineSave.ts";
 import type { TeamRoutineV2CommandPort } from "./teamRoutinesV2Client.ts";
 import { createTeamRoutineRunsStore, TeamRoutineRunsDrawer, type TeamRoutineRunsStore } from "./TeamRoutineRunsDrawer.tsx";
@@ -39,6 +40,7 @@ interface TeamRoutineCardProps {
   readonly locale: WebLocale;
   readonly v2: TeamRoutineV2CommandPort | null;
   readonly v2Enabled: boolean;
+  readonly activations: ScheduleActivations;
   readonly onCreateScheduledRoutine: (input: CreateRoutineInput) => Promise<RoutinesMutationResult<RoutineEntry>>;
   readonly onToggleEnabled: (id: string, enabled: boolean) => Promise<RoutinesMutationResult<RoutineEntry>>;
   readonly onRunNow: (id: string) => Promise<RoutinesMutationResult<RoutineEntry>>;
@@ -52,6 +54,7 @@ export function TeamRoutineCard({
   locale,
   v2,
   v2Enabled,
+  activations,
   onCreateScheduledRoutine,
   onToggleEnabled,
   onRunNow,
@@ -88,7 +91,8 @@ export function TeamRoutineCard({
           }
         } else if (kind === "schedule") {
           const v2Reference = spec.formatVersion === 2;
-          result = await onCreateScheduledRoutine({
+          // The same request as the builder's unconfirmed one for this routine, so a retry never creates twice.
+          result = await activations.activate(`${v2Reference ? "v2" : "v1"}:${spec.id}`, () => ({
             title: spec.name,
             prompt: v2Reference ? `team-routine:v2/${spec.id}` : `team-routine:${spec.id}`,
             ...(v2Reference ? { teamRoutineV2Ref: spec.id } : {}),
@@ -96,7 +100,7 @@ export function TeamRoutineCard({
             schedule: toRoutineSchedule(spec.schedule),
             notificationPolicy: "all_runs",
             boundThreadId: null,
-          });
+          }), onCreateScheduledRoutine);
         } else if (scheduledRoutine) {
           if (kind === "run") result = await onRunNow(scheduledRoutine.id);
           else if (kind === "toggle") result = await onToggleEnabled(scheduledRoutine.id, !scheduledRoutine.enabled);

@@ -158,10 +158,7 @@ pub(super) async fn execute_4(
             option_id,
             ..
         } => {
-            if goat2_contracts::is_workflow_approval_id(request_id.as_str()) {
-                let msg = "a team routine approval is answered with decide_team_routine_approval";
-                return Err(command_error(Reason::NotAllowed, msg).into());
-            }
+            goat2_host_ports::scheduled_tasks::edit::deny_workflow_answer(request_id.as_str())?;
             if crate::bot::escalation::is_request(&request_id) {
                 let resolution = Resolution {
                     request_id,

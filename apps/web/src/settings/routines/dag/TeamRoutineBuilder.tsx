@@ -18,6 +18,7 @@ import {
 import { builderStepToView, newBuilderStep, type BuilderStep } from "./builderTypes.ts";
 import { DagCanvas, type DagCanvasItem } from "./DagCanvas.tsx";
 import { DagInspector } from "./DagInspector.tsx";
+import { isDefinitiveScheduleFailure, type ScheduleActivations } from "./scheduleActivations.ts";
 import { saveTeamRoutineFlow, type SaveTeamRoutineFlowResult } from "./teamRoutineSave.ts";
 import type { TeamRoutineV2CommandPort } from "./teamRoutinesV2Client.ts";
 
@@ -54,6 +55,7 @@ interface TeamRoutineBuilderProps {
   readonly existingIds: ReadonlySet<string>;
   readonly v2: TeamRoutineV2CommandPort | null;
   readonly v2Enabled: boolean;
+  readonly activations: ScheduleActivations;
   readonly onCreateScheduledRoutine: (input: CreateRoutineInput) => Promise<RoutinesMutationResult<RoutineEntry>>;
   readonly onClose: () => void;
   readonly onSaved: () => void;
@@ -64,6 +66,7 @@ export function TeamRoutineBuilder({
   existingIds,
   v2,
   v2Enabled,
+  activations,
   onCreateScheduledRoutine,
   onClose,
   onSaved,
@@ -163,14 +166,14 @@ export function TeamRoutineBuilder({
           const result = await operation();
           if (!result.ok) {
             setError(result.message || t("settings.routines.team.actionFailed"));
-            const retry = result.retryScheduling;
-            if (retry) {
-              setRetryScheduling(() => retry);
-              if (result.definitionSaved) {
-                setDefinitionSaved(true);
-                onSaved();
-              }
+            if (result.definitionSaved) {
+              setDefinitionSaved(true);
+              onSaved();
             }
+            const retry = result.retryScheduling;
+            // Only an unconfirmed create locks the draft; a definite refusal leaves it editable.
+            if (retry) setRetryScheduling(() => retry);
+            else if (isDefinitiveScheduleFailure(result)) setRetryScheduling(null);
           } else {
             setRetryScheduling(null);
             onSaved();
@@ -236,6 +239,7 @@ export function TeamRoutineBuilder({
       maxParallelSteps: parallel,
       steps: wireSteps,
       v2,
+      activations,
       onCreateScheduledRoutine,
     }));
   };

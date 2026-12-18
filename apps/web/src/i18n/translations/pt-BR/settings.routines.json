@@ -244,7 +244,7 @@
   "settings.routines.team.runs.stepStatus.waiting_approval": "Aguardando aprovação",
   "settings.routines.team.runs.title": "Execuções · {name}",
   "settings.routines.team.scheduleButton": "Ativar agendamento",
-  "settings.routines.team.scheduleCreateFailedDefinitionSaved": "A definição da rotina foi salva, mas seu agendamento não foi criado. Repita o agendamento para concluir sem salvar a definição novamente.",
+  "settings.routines.team.scheduleCreateFailedDefinitionSaved": "A definição da rotina foi salva, mas seu agendamento ainda não foi confirmado. Repita o agendamento para concluir sem salvar a definição novamente.",
   "settings.routines.team.schedulingButton": "Ativando...",
   "settings.routines.team.sourceFile": "Arquivo: {file}",
   "settings.routines.team.sourceInline": "Agendada inline",

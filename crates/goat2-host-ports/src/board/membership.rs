@@ -33,9 +33,9 @@ pub struct RemoteBoardPolicyEvidence {
 impl RemoteBoardPolicyEvidence {
     pub fn from_dispatch(
         record: Option<&DispatchedThread>,
-        owner: Option<&ThreadId>,
-        owner_mode: Option<&RuntimeMode>,
+        owner: Option<(&ThreadId, &RuntimeMode)>,
     ) -> Self {
+        let (owner, owner_mode) = (owner.map(|o| o.0), owner.map(|o| o.1));
         Self {
             verified_launch_origin_is_owner: record
                 .map(|record| Some(&record.origin_thread_id) == owner),
@@ -402,15 +402,13 @@ mod tests {
         let owner = Some(ThreadId::new("thr_owner"));
         let evidence = super::RemoteBoardPolicyEvidence::from_dispatch(
             Some(&record),
-            owner.as_ref(),
-            Some(&RuntimeMode::ApprovalRequired),
+            owner.as_ref().map(|o| (o, &RuntimeMode::ApprovalRequired)),
         );
         assert_eq!(evidence.verified_launch_origin_is_owner, Some(true));
         assert_eq!(evidence.ceiling_ok, Some(false));
         let evidence = super::RemoteBoardPolicyEvidence::from_dispatch(
             Some(&record),
-            owner.as_ref(),
-            Some(&RuntimeMode::FullAccess),
+            owner.as_ref().map(|o| (o, &RuntimeMode::FullAccess)),
         );
         assert_eq!(evidence.ceiling_ok, Some(true));
         let legacy = DispatchedThread {
@@ -419,8 +417,7 @@ mod tests {
         };
         let evidence = super::RemoteBoardPolicyEvidence::from_dispatch(
             Some(&legacy),
-            owner.as_ref(),
-            Some(&RuntimeMode::FullAccess),
+            owner.as_ref().map(|o| (o, &RuntimeMode::FullAccess)),
         );
         assert_eq!(evidence.ceiling_ok, None);
     }

@@ -77,6 +77,20 @@ pub fn merge_dispatch_ceiling(
     }
 }
 
+/// Records `old`'s ceiling into `entry` (the same dispatch recorded again) by [merge_dispatch_ceiling].
+pub fn keep_stricter_ceiling(
+    old: Option<&goat2_host_peer::framing::DispatchedThread>,
+    entry: &mut goat2_host_peer::framing::DispatchedThread,
+) {
+    if let Some(old) = old {
+        let ceilings = (
+            old.caller_runtime_ceiling.clone(),
+            entry.caller_runtime_ceiling.take(),
+        );
+        entry.caller_runtime_ceiling = merge_dispatch_ceiling(ceilings);
+    }
+}
+
 #[allow(clippy::too_many_arguments)] // reason: one pure verdict over both cards, both capability sets and both tool profiles
 pub fn evaluate_message_escalation(
     sender: &ThreadCard,

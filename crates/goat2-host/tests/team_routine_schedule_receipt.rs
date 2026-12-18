@@ -3,7 +3,6 @@
 //! making a second one, and the same key with other arguments is refused.
 
 // Links goat2-host-testkit: its pre-main constructor runs every git of this binary with the test config.
-use goat2_host_mcp_dispatch::HostMcp as _;
 use goat2_host_testkit as _;
 
 use std::sync::Arc;
@@ -122,6 +121,13 @@ async fn a_team_routine_schedule_retry_after_restart_replays_the_first_create() 
         .unwrap_err();
     assert_eq!(conflict.reason, "idempotency_conflict", "{conflict:?}");
     assert_eq!(count(&host, prompt).await, 1);
+    // A plain schedule create is checked against the receipt too, so the team key cannot make one.
+    let plain = host
+        .command(create("r4", "team-create-1", "Check", "Run the check"))
+        .await
+        .unwrap_err();
+    assert_eq!(plain.reason, "idempotency_conflict", "{plain:?}");
+    assert_eq!(count(&host, "Run the check").await, 0);
     close(host).await;
     // Reserved before it runs, so a Host stopping mid-create answers an unknown outcome to the
     // retry. An ordinary prompt schedule keeps its existing receipt behaviour.

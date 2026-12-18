@@ -28,26 +28,17 @@ pub(super) async fn receive(
                 board_dispatch(ledger().persisted.dispatched.values(), node, owner, &t).cloned()
             });
             let (launched, full) = (record.is_some(), may(PeerCapability::ControlThreads));
-            let owner_card = owner
-                .clone()
-                .and_then(|thread| host.inner.store.card(&thread));
-            let evidence = RemoteBoardPolicyEvidence::from_dispatch(
-                record.as_ref(),
-                owner_card.as_ref().map(|card| &card.id),
-                owner_card.as_ref().map(|card| &card.engine.runtime_mode),
-            );
+            let card = owner.clone().and_then(|o| host.inner.store.card(&o));
+            let owner_mode = card.as_ref().map(|c| (&c.id, &c.engine.runtime_mode));
+            let evidence = RemoteBoardPolicyEvidence::from_dispatch(record.as_ref(), owner_mode);
             let operation = RemoteBoardMembershipOperation::for_call(&call, dispatch && launched);
-            let owner = owner_card.as_ref().map(|card| card.id.clone()).or(owner);
-            let child = t.clone();
+            let owner = card.as_ref().map(|card| card.id.clone()).or(owner);
+            let (child, bot) = (t.clone(), card.and_then(|card| card.bot_id));
             let prepare = owner.map(|owner| {
                 let parts = (remote_partition(full), board_partition(host, &owner));
                 host.board()
                     .prepare_remote_call((owner, child), parts, evidence, operation)
             });
-            let bot = call
-                .board_id()
-                .owner_thread_id()
-                .and_then(|thread| host.inner.store.card(&thread)?.bot_id);
             let hub_write = bot.map(|_| host.bot_runtime().begin_bot_write(host));
             let checks = (dispatch, launched, full);
             serve_board_call(host, host.board(), t, call, checks, hub_write, prepare).await
@@ -74,13 +65,8 @@ pub(super) async fn receive(
         PeerRpcBody::RebindOrigin { notice } => {
             let persist = |s: &PersistedState| svc.persist_checked(s);
             let (state, peer) = (&mut ledger().persisted, (node.as_str(), dispatch));
-            goat2_host_peer::rebind::serve(
-                state,
-                |s| &mut s.origin_bindings,
-                persist,
-                peer,
-                &notice,
-            )
+            let bind: fn(&mut PersistedState) -> &mut _ = |s| &mut s.origin_bindings;
+            goat2_host_peer::rebind::serve(state, bind, persist, peer, &notice)
         }
         _ => not_a_board_frame(),
     }

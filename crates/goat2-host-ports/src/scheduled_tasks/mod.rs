@@ -52,11 +52,10 @@ pub fn is_scheduled_firing_id(id: &str) -> bool {
     id.starts_with(SCHEDULED_FIRING_PREFIX) || id.starts_with(WEBHOOK_FIRING_PREFIX)
 }
 
-/// Request id prefix of a declarative team routine step's input
-/// (`team:<routine>:<firing>:<step>`): its run counts as scheduled for the recursion guard.
+/// Request id prefix of a declarative team routine step's input (`team:<routine>:<firing>:<step>`,
+/// [is_team_step_id]): its run counts as scheduled for the recursion guard.
 pub const TEAM_STEP_PREFIX: &str = "team:";
 
-/// Whether `id` is a team routine step input's request id (`team:<routine>:<firing>:<step>`).
 pub fn is_team_step_id(id: &str) -> bool {
     id.starts_with(TEAM_STEP_PREFIX)
 }

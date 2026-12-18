@@ -244,7 +244,7 @@
   "settings.routines.team.runs.stepStatus.waiting_approval": "Esperando aprobación",
   "settings.routines.team.runs.title": "Ejecuciones · {name}",
   "settings.routines.team.scheduleButton": "Activar programación",
-  "settings.routines.team.scheduleCreateFailedDefinitionSaved": "La definición de la rutina se guardó, pero su programación no se creó. Reintenta la programación para terminar sin guardar la definición otra vez.",
+  "settings.routines.team.scheduleCreateFailedDefinitionSaved": "La definición de la rutina se guardó, pero su programación aún no está confirmada. Reintenta la programación para terminar sin guardar la definición otra vez.",
   "settings.routines.team.schedulingButton": "Activando...",
   "settings.routines.team.sourceFile": "Archivo: {file}",
   "settings.routines.team.sourceInline": "Programada en línea",

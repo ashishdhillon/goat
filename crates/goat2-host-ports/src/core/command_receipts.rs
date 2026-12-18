@@ -63,6 +63,20 @@ pub fn is_durable_receipt_command(command: &Command) -> bool {
         )
 }
 
+/// Whether a command's key is looked up in the receipts before it runs: every durable command, and
+/// any schedule create, so a plain create can never reuse a team routine schedule's key (B-17).
+pub fn finds_command_receipt(command: &Command) -> bool {
+    is_durable_receipt_command(command) || matches!(command, Command::CreateScheduledTask { .. })
+}
+
+/// Whether a command still runs when the receipt store cannot be read: Stop, and a plain schedule
+/// create (it keeps no receipt of its own).
+pub fn receipt_lookup_best_effort(command: &Command) -> bool {
+    matches!(command, Command::StopThread { .. })
+        || (matches!(command, Command::CreateScheduledTask { .. })
+            && !is_team_routine_schedule_create(command))
+}
+
 /// Forge writes reserve their key before dispatch and keep it across restarts.
 pub fn is_pr_write(command: &Command) -> bool {
     matches!(command, Command::IssueWrite { input, .. } if input.is_mutation())

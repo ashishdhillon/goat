@@ -195,18 +195,19 @@ async fn a_carried_record_keeps_the_stricter_ceiling_and_unwatch_already_here() 
     }))
     .unwrap();
     install_carried(&host, &[carried("same"), carried("legacy")], &map).unwrap();
-    let svc = host.remote_dispatch();
-    let state = svc.state.lock().unwrap();
-    let same = &state.persisted.dispatched["same"];
+    let (same, legacy) = {
+        let svc = host.remote_dispatch();
+        let state = svc.state.lock().unwrap();
+        let d = &state.persisted.dispatched;
+        (d["same"].clone(), d["legacy"].clone())
+    };
     assert_eq!(same.origin_thread_id, ThreadId::new("thr_moved_a"));
     assert_eq!(
         same.caller_runtime_ceiling,
         Some(RuntimeMode::ApprovalRequired)
     );
     assert!(!same.notify_on_completion);
-    let legacy = &state.persisted.dispatched["legacy"];
     assert_eq!(legacy.origin_thread_id, ThreadId::new("thr_moved_a"));
     assert_eq!(legacy.caller_runtime_ceiling, None);
-    drop(state);
     host.shutdown().await;
 }

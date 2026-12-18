@@ -5,7 +5,6 @@ import type {
   TeamRoutineStepView,
 } from "@goat2/contracts-rs";
 import { webT } from "../../../i18n/index.ts";
-import { newId } from "../../../host/client.ts";
 import { serializeInlineTeamRoutinePrompt } from "../teamRoutinesClient.ts";
 import {
   normalizeWeekdays,
@@ -15,6 +14,7 @@ import {
   type RoutinesMutationResult,
 } from "../types.ts";
 import type { TeamRoutineV2CommandPort } from "./teamRoutinesV2Client.ts";
+import { createScheduleActivations, isDefinitiveScheduleFailure, type ScheduleActivations } from "./scheduleActivations.ts";
 
 export function toRoutineSchedule(schedule: ScheduledTaskSchedule): RoutineSchedule {
   if (schedule.type === "interval") return { type: "interval", everyMs: schedule.everyMs };
@@ -50,36 +50,35 @@ export interface SaveTeamRoutineFlowInput {
   readonly maxParallelSteps: number;
   readonly steps: readonly TeamRoutineStepInput[];
   readonly v2?: TeamRoutineV2CommandPort | null;
+  /** Shared with the cards, so a card's Activate reuses an unconfirmed request of this builder. */
+  readonly activations?: ScheduleActivations;
   readonly onCreateScheduledRoutine: (input: CreateRoutineInput) => Promise<RoutinesMutationResult<RoutineEntry>>;
 }
 
 export type SaveTeamRoutineFlowResult = RoutinesMutationResult<RoutineEntry> & {
-  /** Retries only the schedule create, with the same request key, so the host replays a create that applied. */
+  /** Retries only an unconfirmed schedule create, with the same request key, so the host replays a create that applied. */
   readonly retryScheduling?: () => Promise<RoutinesMutationResult<RoutineEntry>>;
   /** Whether a separate v2 definition was saved before the schedule create failed. */
   readonly definitionSaved?: boolean;
 };
 
 async function createWithRetry(
-  input: CreateRoutineInput,
-  onCreateScheduledRoutine: SaveTeamRoutineFlowInput["onCreateScheduledRoutine"],
+  routineKey: string,
+  input: Omit<CreateRoutineInput, "clientRequestId">,
+  { activations = createScheduleActivations(), onCreateScheduledRoutine }: SaveTeamRoutineFlowInput,
   definitionSaved: boolean,
 ): Promise<SaveTeamRoutineFlowResult> {
-  const createSchedule = () => onCreateScheduledRoutine(input);
+  const createSchedule = () => activations.activate(routineKey, () => input, onCreateScheduledRoutine);
   const scheduled = await createSchedule();
-  return scheduled.ok ? scheduled : { ...scheduled, retryScheduling: createSchedule, definitionSaved };
+  if (scheduled.ok) return scheduled;
+  // A definite refusal leaves the draft editable: the corrected save sends a new request.
+  if (isDefinitiveScheduleFailure(scheduled)) return { ...scheduled, definitionSaved };
+  return { ...scheduled, retryScheduling: createSchedule, definitionSaved };
 }
 
 /** Bot-only routines retain the inline v1 scheduler format. Approval routines are durable v2 definitions. */
-export async function saveTeamRoutineFlow({
-  id,
-  name,
-  schedule,
-  maxParallelSteps,
-  steps,
-  v2,
-  onCreateScheduledRoutine,
-}: SaveTeamRoutineFlowInput): Promise<SaveTeamRoutineFlowResult> {
+export async function saveTeamRoutineFlow(flow: SaveTeamRoutineFlowInput): Promise<SaveTeamRoutineFlowResult> {
+  const { id, name, schedule, maxParallelSteps, steps, v2 } = flow;
   const hasApproval = steps.some((step) => step.kind === "approval");
   if (!hasApproval) {
     const prompt = serializeInlineTeamRoutinePrompt({
@@ -93,15 +92,14 @@ export async function saveTeamRoutineFlow({
         return botStep as TeamRoutineStepView;
       }),
     });
-    return createWithRetry({
+    return createWithRetry(`inline:${id}`, {
       title: name,
       prompt,
-      clientRequestId: newId(),
       enabled: true,
       schedule,
       notificationPolicy: "all_runs",
       boundThreadId: null,
-    }, onCreateScheduledRoutine, false);
+    }, flow, false);
   }
   if (!v2) return { ok: false, message: webT("settings.routines.team.unavailable"), code: "unavailable" };
   const definition: TeamRoutineDefinitionInput = {
@@ -117,14 +115,13 @@ export async function saveTeamRoutineFlow({
   if (saved.value.formatVersion !== 2 || saved.value.routineId !== id) {
     return { ok: false, message: webT("settings.routines.team.actionFailed"), code: "error" };
   }
-  return createWithRetry({
+  return createWithRetry(`v2:${id}`, {
     title: name,
     prompt: `team-routine:v2/${id}`,
     teamRoutineV2Ref: id,
-    clientRequestId: newId(),
     enabled: true,
     schedule,
     notificationPolicy: "all_runs",
     boundThreadId: null,
-  }, onCreateScheduledRoutine, true);
+  }, flow, true);
 }

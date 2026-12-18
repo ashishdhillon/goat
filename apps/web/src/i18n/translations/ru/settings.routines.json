@@ -244,7 +244,7 @@
   "settings.routines.team.runs.stepStatus.waiting_approval": "Ожидает согласования",
   "settings.routines.team.runs.title": "Запуски · {name}",
   "settings.routines.team.scheduleButton": "Активировать расписание",
-  "settings.routines.team.scheduleCreateFailedDefinitionSaved": "Определение процедуры сохранено, но расписание не создано. Повторите создание расписания, чтобы завершить настройку без повторного сохранения определения.",
+  "settings.routines.team.scheduleCreateFailedDefinitionSaved": "Определение процедуры сохранено, но расписание ещё не подтверждено. Повторите создание расписания, чтобы завершить настройку без повторного сохранения определения.",
   "settings.routines.team.schedulingButton": "Активация...",
   "settings.routines.team.sourceFile": "Файл: {file}",
   "settings.routines.team.sourceInline": "Встроенное расписание",
