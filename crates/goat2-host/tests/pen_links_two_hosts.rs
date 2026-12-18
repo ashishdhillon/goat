@@ -522,6 +522,7 @@ async fn dispatched_ledger_restores_only_recent_bound_devices() {
         notify_on_completion: true,
         report_delivery: goat2_host::api::ReportDeliveryMode::Wake,
         created_at,
+        caller_runtime_ceiling: None,
     };
     let recent = record(chrono::Utc::now().to_rfc3339());
     std::fs::write(

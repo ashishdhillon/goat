@@ -8,15 +8,13 @@ use goat2_contracts::{
     BoardTrustPartition, ThreadCard, ThreadId,
 };
 use goat2_host_ports::board::{
-    AuthenticatedPrincipal, BoardCaller, BoardEffectiveWakePolicy, BoardError, BoardServiceError,
-    BoardServiceResult, BoardStore, BoardTool,
+    AuthenticatedPrincipal, BoardCaller, BoardEffectiveWakePolicy, BoardError, BoardJoinDecision,
+    BoardJoinPolicyInput, BoardServiceError, BoardServiceResult, BoardStore, BoardTool,
+    MembershipGuard, evaluate_board_join_policy,
 };
 
 use crate::api::Caller;
 use crate::core::Host;
-
-/// Serialises the membership changes MCP makes (implicit enrolment, join, leave) host-wide.
-pub(super) static MEMBERSHIP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// How many threads the explicit-join gate visits walking up display and lineage links.
 const TREE_WALK_MAX: usize = 256;
@@ -106,43 +104,68 @@ impl Access {
     }
 
     /// Creates the owner's board for the owner or a direct child, and enrols a direct child that was
-    /// never a member. A child that left is not enrolled again (it joins explicitly). Run under
-    /// [MEMBERSHIP].
-    pub(super) async fn ensure_tree_membership(&self, host: &Host) -> BoardServiceResult<()> {
+    /// never a member. A child that left is not enrolled again (it joins explicitly). The caller
+    /// holds the host-wide membership guard.
+    pub(super) async fn ensure_tree_membership(
+        &self,
+        host: &Host,
+        membership: &MembershipGuard,
+    ) -> BoardServiceResult<()> {
         let direct_child = self.is_direct_child(host);
         if !self.is_owner() && !direct_child {
             return Ok(());
         }
-        let roster = match self.roster(host).await? {
-            Some(roster) => roster,
-            None => {
-                self.create_board(host).await?;
-                self.roster(host).await?.unwrap_or_default()
+        let roster = self.roster(host).await?;
+        let partitions_equal = if self.is_owner() {
+            true
+        } else if let Some(roster) = roster.as_deref() {
+            self.board_partition(host, roster) == self.partition
+        } else {
+            if host.store().card(&self.owner).is_none() {
+                return Err(BoardError::NotFound.into());
             }
+            partition_of(host, &self.owner) == self.partition
         };
+        let decision = evaluate_board_join_policy(&BoardJoinPolicyInput {
+            is_owner: self.is_owner(),
+            is_direct_child: direct_child,
+            in_owner_tree: true,
+            partitions_equal,
+            history_ok: true,
+            board_exists: roster.is_some(),
+            already_member: roster.as_ref().is_some_and(|roster| {
+                roster
+                    .iter()
+                    .any(|member| member.thread_key == *self.thread())
+            }),
+            ..Default::default()
+        });
+        match decision {
+            BoardJoinDecision::Refuse(refusal) => return Err(BoardError::from(refusal).into()),
+            BoardJoinDecision::AlreadyMember => return Ok(()),
+            BoardJoinDecision::CreateAndEnrol => self.create_board(host, membership).await?,
+            BoardJoinDecision::Enrol => {}
+            _ => return Err(BoardError::Io("invalid tree membership decision".into()).into()),
+        }
         if !direct_child {
             return Ok(());
         }
-        if self.board_partition(host, &roster) != self.partition {
-            return Err(forbidden(CROSS_PARTITION));
-        }
-        if roster
-            .iter()
-            .any(|member| member.thread_key == *self.thread())
-        {
-            return Ok(());
-        }
         let (board, child, partition) = (self.board.clone(), self.thread().clone(), self.partition);
+        let guard = membership.clone();
         let mut member = host
             .board()
-            .with_store(move |store| store.add_child(&board, &child, partition))
+            .with_store(move |store| {
+                let _membership = guard;
+                store.add_child(&board, &child, partition)
+            })
             .await?;
-        self.decorate(host, &mut member).await
+        self.decorate(host, membership, &mut member).await
     }
 
     pub(super) async fn decorate(
         &self,
         host: &Host,
+        membership: &MembershipGuard,
         member: &mut BoardMembership,
     ) -> BoardServiceResult<()> {
         if self.partition == BoardTrustPartition::External {
@@ -164,9 +187,11 @@ impl Access {
             .filter(|s| s.len() <= 32 && s.as_bytes().first().is_some_and(u8::is_ascii_alphabetic));
         let (board, id) = (self.board.clone(), member.member_id.clone());
         let label = name.clone();
+        let guard = membership.clone();
         let assigned = host
             .board()
             .with_store(move |store| {
+                let _membership = guard;
                 store.set_member_host(&board, &id, Some(label))?;
                 if alias.is_some() {
                     match store.set_member_alias(&board, &id, alias.clone()) {
@@ -187,7 +212,10 @@ impl Access {
 
     /// Creates the owner's board in the owner's partition. A direct child creates it only when it is
     /// in that partition itself.
-    async fn create_board(&self, host: &Host) -> BoardServiceResult<()> {
+    pub(super) fn board_creation(
+        &self,
+        host: &Host,
+    ) -> BoardServiceResult<(ThreadId, BoardTrustPartition, BoardEffectiveWakePolicy)> {
         let owner_partition = if self.is_owner() {
             self.partition
         } else {
@@ -203,10 +231,19 @@ impl Access {
         // board_only unless the creating child's link to the owner is escalation_only.
         let link = (self.card.parent.as_ref()).filter(|parent| parent.thread_id == self.owner);
         let wake = BoardEffectiveWakePolicy::for_new_board(link.map(|parent| &parent.wake_policy));
+        Ok((self.owner.clone(), owner_partition, wake))
+    }
+
+    async fn create_board(
+        &self,
+        host: &Host,
+        membership: &MembershipGuard,
+    ) -> BoardServiceResult<()> {
+        let (owner, partition, wake) = self.board_creation(host)?;
         host.board()
-            .create_board(self.owner.clone(), owner_partition, wake)
-            .await?;
-        Ok(())
+            .create_board_with_membership(membership, owner, partition, wake)
+            .await
+            .map(drop)
     }
 
     /// The explicit-join gate. The owner and direct children are enrolled as for any other tool.
@@ -216,14 +253,16 @@ impl Access {
     /// its own runtime mode (the `thread.send` / `thread.organize` rule). A display parent alone is no
     /// authority: an agent may set its own. Only a caller that passed every check creates an owner's
     /// board that does not exist yet (#6220: the owner may never have used it); a refused join
-    /// creates nothing. Run under [MEMBERSHIP].
+    /// creates nothing. The caller holds the host-wide membership guard.
     pub(super) async fn prepare_join(
         &self,
         host: &Host,
         caller: &Caller,
-    ) -> BoardServiceResult<()> {
+        membership: &MembershipGuard,
+    ) -> BoardServiceResult<BoardJoinDecision> {
         if self.is_owner() || self.is_direct_child(host) {
-            return self.ensure_tree_membership(host).await;
+            self.ensure_tree_membership(host, membership).await?;
+            return Ok(BoardJoinDecision::Join);
         }
         if !self.in_owner_tree(host) {
             return Err(forbidden(
@@ -246,18 +285,27 @@ impl Access {
                 "the board's owner runs in a higher runtime mode than the calling thread",
             ));
         }
-        let roster = match self.roster(host).await? {
-            Some(roster) => roster,
-            None => {
-                // Refuses a caller in another partition than the owner before writing anything.
-                self.create_board(host).await?;
-                self.roster(host).await?.ok_or(BoardError::NotFound)?
-            }
-        };
-        if self.board_partition(host, &roster) != self.partition {
-            return Err(forbidden(CROSS_PARTITION));
+        let roster = self.roster(host).await?;
+        let partitions_equal = roster.as_deref().map_or_else(
+            || partition_of(host, &owner.id) == self.partition,
+            |roster| self.board_partition(host, roster) == self.partition,
+        );
+        let decision = evaluate_board_join_policy(&BoardJoinPolicyInput {
+            in_owner_tree: true,
+            partitions_equal,
+            history_ok: true,
+            board_exists: roster.is_some(),
+            already_member: roster.as_ref().is_some_and(|roster| {
+                roster
+                    .iter()
+                    .any(|member| member.thread_key == *self.thread())
+            }),
+            ..Default::default()
+        });
+        match decision {
+            BoardJoinDecision::Refuse(refusal) => Err(BoardError::from(refusal).into()),
+            _ => Ok(decision),
         }
-        Ok(())
     }
 
     /// Whether the owner is above the caller by `organizedParentThreadId`, `parent` or a local

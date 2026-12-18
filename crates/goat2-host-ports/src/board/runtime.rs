@@ -10,11 +10,16 @@ use goat2_board::store::{BoardStore, FileBoardStore};
 use goat2_board::{
     AuthenticatedPrincipal, BoardEffectiveWakePolicy, BoardError, BoardResult, Clock, SystemClock,
 };
-use goat2_contracts::{BoardId, BoardMembersInput, BoardSummary, BoardTrustPartition, ThreadId};
+use goat2_contracts::{
+    BoardId, BoardJoinInput, BoardJoinResult, BoardLeaveInput, BoardLeaveResult, BoardMembersInput,
+    BoardSummary, BoardTrustPartition, ThreadId,
+};
 
 use super::{
-    AttachmentBlobIndex, BoardEffectHub, BoardEffects, BoardService, BoardServiceResult,
-    StoreBoardService, ThreadBlobAttachments,
+    AttachmentBlobIndex, BoardCaller, BoardEffectHub, BoardEffects, BoardJoinDecision,
+    BoardJoinPolicyInput, BoardService, BoardServiceResult, MembershipGuard,
+    RemoteBoardMembershipOperation, RemoteBoardPolicyEvidence, StoreBoardService,
+    ThreadBlobAttachments, evaluate_board_join_policy,
 };
 
 /// The host's board store, service, effect hub and attachment admission.
@@ -144,6 +149,84 @@ impl HostBoardRuntime {
             .await
     }
 
+    /// [Self::create_board] under the host-wide membership guard.
+    pub async fn create_board_with_membership(
+        &self,
+        membership: &MembershipGuard,
+        owner: ThreadId,
+        partition: BoardTrustPartition,
+        wake: BoardEffectiveWakePolicy,
+    ) -> BoardServiceResult<BoardSummary> {
+        let membership = membership.clone();
+        self.with_store(move |store| {
+            let _membership = membership;
+            store.create_board(&owner, partition, wake)
+        })
+        .await
+    }
+
+    /// Joins under the guard, creating an absent board only after input and policy admission.
+    pub async fn join_member(
+        &self,
+        membership: &MembershipGuard,
+        caller: &BoardCaller,
+        input: BoardJoinInput,
+        create: Option<(ThreadId, BoardTrustPartition, BoardEffectiveWakePolicy)>,
+    ) -> BoardServiceResult<BoardJoinResult> {
+        let membership = membership.clone();
+        let caller = caller.clone();
+        self.with_store(move |store| {
+            let _membership = membership;
+            if let Some((owner, partition, wake)) = create {
+                if let Some(partition) = caller_partition(&caller) {
+                    goat2_board::validate::validate_new_board_join(partition, &input)?;
+                }
+                store.create_board(&owner, partition, wake)?;
+            }
+            store.join(&caller, &input)
+        })
+        .await
+    }
+
+    /// Leaves under the host-wide membership guard.
+    pub async fn leave_member(
+        &self,
+        membership: &MembershipGuard,
+        caller: &BoardCaller,
+        input: BoardLeaveInput,
+    ) -> BoardServiceResult<BoardLeaveResult> {
+        let membership = membership.clone();
+        let caller = caller.clone();
+        self.with_store(move |store| {
+            let _membership = membership;
+            store.leave(&caller, &input)
+        })
+        .await
+    }
+
+    /// Whether implicit enrolment can be skipped for an already-active remote member.
+    pub async fn has_active_member(
+        &self,
+        board: BoardId,
+        child: ThreadId,
+    ) -> BoardServiceResult<bool> {
+        self.with_store(move |store| {
+            let input = BoardMembersInput {
+                board_id: board,
+                include_inactive: false,
+            };
+            match store.members(&AuthenticatedPrincipal::System, &input) {
+                Ok(roster) => Ok(roster
+                    .members
+                    .iter()
+                    .any(|member| member.thread_key == child)),
+                Err(BoardError::NotFound) => Ok(false),
+                Err(error) => Err(error),
+            }
+        })
+        .await
+    }
+
     /// A thread this host launched on another machine (`child`, acting in `child_partition`) uses
     /// the board of the thread that launched it (`owner`, in `owner_partition`): like a local
     /// child it is enrolled once, and the board is created when the owner has none yet. A child that
@@ -151,28 +234,85 @@ impl HostBoardRuntime {
     /// in another partition than the board is refused by the store.
     pub async fn enrol_remote_child(
         &self,
+        membership: &MembershipGuard,
         owner: ThreadId,
         child: ThreadId,
         (child_partition, owner_partition): (BoardTrustPartition, BoardTrustPartition),
+        evidence: RemoteBoardPolicyEvidence,
     ) -> BoardServiceResult<()> {
+        self.prepare_remote_membership(
+            membership,
+            owner,
+            child,
+            (child_partition, owner_partition),
+            evidence,
+            RemoteBoardMembershipOperation::Enrol,
+        )
+        .await
+        .map(drop)
+    }
+
+    /// Applies remote evidence and roster facts before any membership mutation.
+    pub async fn prepare_remote_membership(
+        &self,
+        membership: &MembershipGuard,
+        owner: ThreadId,
+        child: ThreadId,
+        (child_partition, owner_partition): (BoardTrustPartition, BoardTrustPartition),
+        evidence: RemoteBoardPolicyEvidence,
+        operation: RemoteBoardMembershipOperation,
+    ) -> BoardServiceResult<BoardJoinDecision> {
+        let membership = membership.clone();
         self.with_store(move |store| {
+            let _membership = membership;
             let board_id = BoardId::for_owner(&owner);
             let roster = BoardMembersInput {
                 board_id: board_id.clone(),
                 include_inactive: true,
             };
-            match store.members(&AuthenticatedPrincipal::System, &roster) {
-                Ok(found) if found.members.iter().any(|m| m.thread_key == child) => return Ok(()),
-                Ok(_) => {}
-                Err(BoardError::NotFound) => {
-                    let wake = BoardEffectiveWakePolicy::for_new_board(None);
-                    store.create_board(&owner, owner_partition, wake)?;
-                }
-                Err(error) => return Err(error),
+            let (board_exists, already_member) =
+                match store.members(&AuthenticatedPrincipal::System, &roster) {
+                    Ok(found) => (
+                        true,
+                        found
+                            .members
+                            .iter()
+                            .any(|member| member.thread_key == child),
+                    ),
+                    Err(BoardError::NotFound) => (false, false),
+                    Err(error) => return Err(error),
+                };
+            let direct = evidence.verified_launch_origin_is_owner == Some(true);
+            let decision = evaluate_board_join_policy(&BoardJoinPolicyInput {
+                is_direct_child: direct,
+                in_owner_tree: direct,
+                partitions_equal: child_partition == owner_partition,
+                history_ok: true,
+                board_exists,
+                already_member,
+                verified_launch_origin_is_owner: evidence.verified_launch_origin_is_owner,
+                ceiling_ok: evidence.ceiling_ok,
+                remote: true,
+                ..Default::default()
+            });
+            if let BoardJoinDecision::Refuse(refusal) = decision {
+                return Err(refusal.into());
             }
-            store
-                .add_child(&board_id, &child, child_partition)
-                .map(drop)
+            if operation == RemoteBoardMembershipOperation::Enrol {
+                match decision {
+                    BoardJoinDecision::AlreadyMember => {}
+                    BoardJoinDecision::Enrol => {
+                        store.add_child(&board_id, &child, child_partition)?;
+                    }
+                    BoardJoinDecision::CreateAndEnrol => {
+                        let wake = BoardEffectiveWakePolicy::for_new_board(None);
+                        store.create_board(&owner, owner_partition, wake)?;
+                        store.add_child(&board_id, &child, child_partition)?;
+                    }
+                    _ => return Err(BoardError::Io("invalid remote enrolment decision".into())),
+                }
+            }
+            Ok(decision)
         })
         .await
     }
@@ -181,5 +321,12 @@ impl HostBoardRuntime {
     /// host that stops without this only replays the journal on the next open.
     pub fn flush(&self) -> BoardResult<()> {
         self.store().flush()
+    }
+}
+
+fn caller_partition(caller: &BoardCaller) -> Option<BoardTrustPartition> {
+    match caller {
+        AuthenticatedPrincipal::Thread { partition, .. } => Some(*partition),
+        _ => None,
     }
 }

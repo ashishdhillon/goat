@@ -2,7 +2,10 @@
 //! attachment handles (pre-admitted ids only, never paths).
 
 use crate::{BoardError, BoardResult, limits::*};
-use goat2_contracts::{BoardAttachmentId, BoardPlanUpdateInput, BoardPostInput};
+use goat2_contracts::{
+    BOARD_DEFAULT_CHANNEL, BOARD_MAX_CHANNELS, BoardAttachmentId, BoardJoinInput,
+    BoardPlanUpdateInput, BoardPostInput, BoardTrustPartition,
+};
 use std::collections::HashSet;
 pub struct AdmittedAttachment {
     pub size_bytes: u64,
@@ -151,4 +154,28 @@ pub(crate) fn alias_name(raw: &str) -> BoardResult<String> {
         return Err(BoardError::InvalidInput("reserved alias".into()));
     }
     Ok(name)
+}
+
+/// Everything knowable about a join before its absent board is created.
+pub fn validate_new_board_join(
+    caller_partition: BoardTrustPartition,
+    input: &BoardJoinInput,
+) -> BoardResult<()> {
+    if input.alias.is_some() && caller_partition == BoardTrustPartition::External {
+        return Err(BoardError::Forbidden(
+            "external aliases are disabled".into(),
+        ));
+    }
+    input.alias.as_deref().map(alias_name).transpose()?;
+    let mut channels = std::collections::BTreeSet::new();
+    for raw in &input.channels {
+        let name = channel_name(raw)?;
+        if name != BOARD_DEFAULT_CHANNEL {
+            channels.insert(name);
+        }
+    }
+    if channels.len() + 1 > BOARD_MAX_CHANNELS {
+        return Err(BoardError::InvalidInput("channel limit reached".into()));
+    }
+    Ok(())
 }

@@ -5,7 +5,10 @@ use super::*;
 use crate::bot::capabilities::board_partition;
 use goat2_host_peer::board_wake::receive_push_wake;
 use goat2_host_peer::rpc::remote_partition;
-use goat2_host_peer::rpc::{BoardPeerCall, launch_origin, launched_by, not_a_board_frame};
+use goat2_host_peer::rpc::{BoardPeerCall, board_dispatch, launched_by, not_a_board_frame};
+use goat2_host_ports::board::{
+    RemoteBoardMembershipOperation, RemoteBoardPolicyEvidence, lock_membership,
+};
 
 pub(super) async fn receive(
     host: &Host,
@@ -22,21 +25,53 @@ pub(super) async fn receive(
             caller_thread_id: t,
             call,
         } => {
-            let origin = launch_origin(ledger().persisted.dispatched.values(), node, &t);
-            let (launched, full) = (origin.is_some(), may(PeerCapability::ControlThreads));
             let owner = call.board_id().owner_thread_id();
-            let membership = matches!(call, BoardPeerCall::Join(_) | BoardPeerCall::Leave(_));
-            let mine = |o: &ThreadId| dispatch && !membership && Some(o) == owner.as_ref();
-            let child = t.clone();
-            let enrol = origin.filter(mine).map(|o| async move {
-                let parts = (remote_partition(full), board_partition(host, &o));
-                let done = host.board().enrol_remote_child(o, child, parts).await;
-                let _ = done.inspect_err(|e| tracing::debug!(%e, "remote child not enrolled"));
+            let record = owner.as_ref().and_then(|owner| {
+                board_dispatch(ledger().persisted.dispatched.values(), node, owner, &t).cloned()
             });
-            let bot = owner.and_then(|t| host.inner.store.card(&t)?.bot_id);
+            let (launched, full) = (record.is_some(), may(PeerCapability::ControlThreads));
+            let owner_card = owner
+                .clone()
+                .and_then(|thread| host.inner.store.card(&thread));
+            let evidence = RemoteBoardPolicyEvidence::from_dispatch(
+                record.as_ref(),
+                owner_card.as_ref().map(|card| &card.id),
+                owner_card.as_ref().map(|card| &card.engine.runtime_mode),
+            );
+            let operation = match call {
+                _ if !dispatch || !launched => None,
+                BoardPeerCall::Join(_) => Some(RemoteBoardMembershipOperation::Join),
+                BoardPeerCall::Leave(_) => Some(RemoteBoardMembershipOperation::Leave),
+                _ => Some(RemoteBoardMembershipOperation::Enrol),
+            };
+            let owner = owner_card.as_ref().map(|card| card.id.clone()).or(owner);
+            let child = t.clone();
+            let prepare = owner.map(|owner| async move {
+                let membership = lock_membership().await;
+                let parts = (remote_partition(full), board_partition(host, &owner));
+                let result = if let Some(operation) = operation {
+                    host.board()
+                        .prepare_remote_membership(
+                            &membership,
+                            owner,
+                            child,
+                            parts,
+                            evidence,
+                            operation,
+                        )
+                        .await
+                } else {
+                    Ok(goat2_host_ports::board::BoardJoinDecision::AlreadyMember)
+                };
+                (membership, result, parts.1)
+            });
+            let bot = call
+                .board_id()
+                .owner_thread_id()
+                .and_then(|thread| host.inner.store.card(&thread)?.bot_id);
             let hub_write = bot.map(|_| host.bot_runtime().begin_bot_write(host));
-            let (service, checks) = (host.board().service_dyn(), (dispatch, launched, full));
-            serve_board_call(host, service.as_ref(), t, call, checks, hub_write, enrol).await
+            let checks = (dispatch, launched, full);
+            serve_board_call(host, host.board(), t, call, checks, hub_write, prepare).await
         }
         PeerRpcBody::BoardPushWake { wake } => {
             let thread = wake.thread_id.clone();

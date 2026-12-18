@@ -19,9 +19,10 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use goat2_contracts::{
-    BoardEventId, BoardEventKind, BoardId, BoardMemberId, BoardMembersInput, BoardPostInput,
-    BoardSummary, BoardTrustPartition, BoardWaitInput, BoardWaitResult, BoardWaiterView,
-    ClientFrame, LogEvent, MachineRef, ModelSelection, RuntimeMode, ThreadId, ThreadKind,
+    BoardEventId, BoardEventKind, BoardId, BoardJoinInput, BoardLeaveInput, BoardMemberId,
+    BoardMembersInput, BoardPostInput, BoardSummary, BoardTrustPartition, BoardWaitInput,
+    BoardWaitResult, BoardWaiterView, ClientFrame, LogEvent, MachineRef, ModelSelection,
+    RuntimeMode, ThreadId, ThreadKind,
 };
 use goat2_host::api::{
     Caller, McpHost, ReportDeliveryMode, SurfaceResult, ThreadLaunchArgs, WsHost as _,
@@ -520,6 +521,95 @@ async fn board_calls_and_push_wakes_cross_machines_over_board_1() {
     });
     let posted = done(mesh.call(&mesh.child, post).await);
     assert_eq!(posted["replayed"], false);
+    // An existing membership on another owner's board does not bind this launch to that owner.
+    let (other_owner, _) = active_thread(&mesh.a.host, &mesh.a.fake, "other-owner").await;
+    let other = mesh
+        .a
+        .host
+        .board()
+        .create_board(other_owner, PERSONAL, BoardEffectiveWakePolicy::Always)
+        .await
+        .unwrap();
+    let (id, kid) = (other.board_id.clone(), mesh.child.clone());
+    mesh.a
+        .host
+        .board()
+        .with_store(move |store| store.add_child(&id, &kid, PERSONAL))
+        .await
+        .unwrap();
+    let other_post = BoardPeerCall::Post(BoardPostInput {
+        board_id: other.board_id,
+        kind: BoardEventKind::Progress,
+        text: "must not cross owners".into(),
+        client_request_id: "other-owner-post".into(),
+        channel: None,
+        outcome_id: None,
+        to: Vec::new(),
+        broadcast: false,
+        reply_to: None,
+        urgent: false,
+        attachment_ids: Vec::new(),
+    });
+    assert_eq!(
+        refused(&mesh.call(&mesh.child, other_post).await),
+        "not_authorized"
+    );
+    // Legacy dispatch evidence preserves an existing member's calls but not membership changes.
+    {
+        let svc = mesh.a.host.remote_dispatch();
+        let mut state = svc.state.lock().unwrap();
+        for record in state.persisted.dispatched.values_mut() {
+            if record.origin_thread_id == mesh.owner
+                && record.remote_thread_id.as_ref() == Some(&mesh.child)
+            {
+                record.caller_runtime_ceiling = None;
+            }
+        }
+    }
+    let legacy_post = BoardPeerCall::Post(BoardPostInput {
+        board_id: mesh.id(),
+        kind: BoardEventKind::Progress,
+        text: "existing member still posts".into(),
+        client_request_id: "legacy-member-post".into(),
+        channel: None,
+        outcome_id: None,
+        to: Vec::new(),
+        broadcast: false,
+        reply_to: None,
+        urgent: false,
+        attachment_ids: Vec::new(),
+    });
+    done(mesh.call(&mesh.child, legacy_post).await);
+    for call in [
+        BoardPeerCall::Join(BoardJoinInput {
+            board_id: mesh.id(),
+            alias: None,
+            channels: Vec::new(),
+        }),
+        BoardPeerCall::Leave(BoardLeaveInput {
+            board_id: mesh.id(),
+        }),
+    ] {
+        let response = mesh.call(&mesh.child, call).await;
+        assert!(response.ok, "{:?}", response.error);
+        match serde_json::from_value(response.value.unwrap()).unwrap() {
+            BoardPeerAnswer::Refused { error } => {
+                assert_eq!(error.code, goat2_contracts::BoardErrorCode::Forbidden)
+            }
+            BoardPeerAnswer::Done { value } => panic!("legacy membership changed: {value}"),
+        }
+    }
+    {
+        let svc = mesh.a.host.remote_dispatch();
+        let mut state = svc.state.lock().unwrap();
+        for record in state.persisted.dispatched.values_mut() {
+            if record.origin_thread_id == mesh.owner
+                && record.remote_thread_id.as_ref() == Some(&mesh.child)
+            {
+                record.caller_runtime_ceiling = Some(RuntimeMode::FullAccess);
+            }
+        }
+    }
     // Only threads this machine launched there may call; a synchronous wait never crosses machines.
     assert_eq!(
         refused(&mesh.call(&mesh.owner, members).await),
@@ -623,6 +713,7 @@ async fn a_peer_without_board_1_is_never_sent_a_board_frame() {
                 notify_on_completion: false,
                 report_delivery: ReportDeliveryMode::Wake,
                 created_at: "2026-12-15T00:00:00Z".into(),
+                caller_runtime_ceiling: None,
             },
         );
     }

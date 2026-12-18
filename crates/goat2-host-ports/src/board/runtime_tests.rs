@@ -526,6 +526,11 @@ async fn a_remote_child_is_enrolled_once_on_its_launchers_board_and_never_after_
     );
     let personal = BoardTrustPartition::Personal;
     let board = BoardId::for_owner(&owner);
+    let membership = crate::board::lock_membership().await;
+    let evidence = crate::board::RemoteBoardPolicyEvidence {
+        verified_launch_origin_is_owner: Some(true),
+        ceiling_ok: Some(true),
+    };
     let roster = |runtime: &HostBoardRuntime| {
         let input = goat2_contracts::BoardMembersInput {
             board_id: BoardId::for_owner(&ThreadId::new("thr_launcher")),
@@ -537,7 +542,13 @@ async fn a_remote_child_is_enrolled_once_on_its_launchers_board_and_never_after_
     };
     // The owner has no board yet: the first use creates it in the owner's partition and enrols.
     runtime
-        .enrol_remote_child(owner.clone(), child.clone(), (personal, personal))
+        .enrol_remote_child(
+            &membership,
+            owner.clone(),
+            child.clone(),
+            (personal, personal),
+            evidence,
+        )
         .await
         .unwrap();
     let members = roster(&runtime).unwrap().members;
@@ -550,7 +561,13 @@ async fn a_remote_child_is_enrolled_once_on_its_launchers_board_and_never_after_
     );
     // Again: nothing changes.
     runtime
-        .enrol_remote_child(owner.clone(), child.clone(), (personal, personal))
+        .enrol_remote_child(
+            &membership,
+            owner.clone(),
+            child.clone(),
+            (personal, personal),
+            evidence,
+        )
         .await
         .unwrap();
     assert_eq!(roster(&runtime).unwrap().members.len(), members.len());
@@ -566,7 +583,13 @@ async fn a_remote_child_is_enrolled_once_on_its_launchers_board_and_never_after_
     .await
     .unwrap();
     runtime
-        .enrol_remote_child(owner.clone(), child.clone(), (personal, personal))
+        .enrol_remote_child(
+            &membership,
+            owner.clone(),
+            child.clone(),
+            (personal, personal),
+            evidence,
+        )
         .await
         .unwrap();
     let active = roster(&runtime)
@@ -580,12 +603,227 @@ async fn a_remote_child_is_enrolled_once_on_its_launchers_board_and_never_after_
     let outsider = ThreadId::new("thr_worker_child");
     let external = BoardTrustPartition::External;
     runtime
-        .enrol_remote_child(owner, outsider.clone(), (external, personal))
+        .enrol_remote_child(
+            &membership,
+            owner,
+            outsider.clone(),
+            (external, personal),
+            evidence,
+        )
         .await
         .unwrap();
     let members = roster(&runtime).unwrap().members;
     let worker = members.iter().find(|m| m.thread_key == outsider).unwrap();
     assert_eq!(worker.trust_partition, external);
+}
+
+fn remote_evidence(
+    verified_launch_origin_is_owner: Option<bool>,
+    ceiling_ok: Option<bool>,
+) -> crate::board::RemoteBoardPolicyEvidence {
+    crate::board::RemoteBoardPolicyEvidence {
+        verified_launch_origin_is_owner,
+        ceiling_ok,
+    }
+}
+
+#[tokio::test]
+async fn remote_enrol_and_join_without_complete_evidence_create_nothing() {
+    for (origin, ceiling) in [
+        (None, Some(true)),
+        (Some(false), Some(true)),
+        (Some(true), None),
+    ] {
+        for operation in [
+            crate::board::RemoteBoardMembershipOperation::Enrol,
+            crate::board::RemoteBoardMembershipOperation::Join,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let runtime = runtime(dir.path());
+            let membership = crate::board::lock_membership().await;
+            let owner = ThreadId::new("thr_owner");
+            let child = ThreadId::new("thr_child");
+            let result = runtime
+                .prepare_remote_membership(
+                    &membership,
+                    owner.clone(),
+                    child,
+                    (BoardTrustPartition::Personal, BoardTrustPartition::Personal),
+                    remote_evidence(origin, ceiling),
+                    operation,
+                )
+                .await;
+            assert_eq!(result.unwrap_err().code(), BoardErrorCode::Forbidden);
+            assert!(
+                runtime
+                    .store()
+                    .summary(&BoardId::for_owner(&owner))
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn refused_remote_leave_keeps_an_existing_membership() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = runtime(dir.path());
+    let membership = crate::board::lock_membership().await;
+    let owner = ThreadId::new("thr_owner");
+    let child = ThreadId::new("thr_child");
+    runtime
+        .enrol_remote_child(
+            &membership,
+            owner.clone(),
+            child.clone(),
+            (BoardTrustPartition::Personal, BoardTrustPartition::Personal),
+            remote_evidence(Some(true), Some(true)),
+        )
+        .await
+        .unwrap();
+    let result = runtime
+        .prepare_remote_membership(
+            &membership,
+            owner.clone(),
+            child.clone(),
+            (BoardTrustPartition::Personal, BoardTrustPartition::Personal),
+            remote_evidence(Some(true), None),
+            crate::board::RemoteBoardMembershipOperation::Leave,
+        )
+        .await;
+    assert_eq!(result.unwrap_err().code(), BoardErrorCode::Forbidden);
+    assert!(
+        runtime
+            .has_active_member(BoardId::for_owner(&owner), child)
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn remote_join_creates_only_after_policy_and_input_admission() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = runtime(dir.path());
+    let membership = crate::board::lock_membership().await;
+    let owner = ThreadId::new("thr_owner");
+    let child = ThreadId::new("thr_child");
+    let board = BoardId::for_owner(&owner);
+    let decision = runtime
+        .prepare_remote_membership(
+            &membership,
+            owner.clone(),
+            child.clone(),
+            (BoardTrustPartition::Personal, BoardTrustPartition::Personal),
+            remote_evidence(Some(true), Some(true)),
+            crate::board::RemoteBoardMembershipOperation::Join,
+        )
+        .await
+        .unwrap();
+    assert_eq!(decision, crate::board::BoardJoinDecision::CreateAndEnrol);
+    let caller = BoardCaller::thread(child.clone(), BoardTrustPartition::Personal);
+    runtime
+        .join_member(
+            &membership,
+            &caller,
+            goat2_contracts::BoardJoinInput {
+                board_id: board.clone(),
+                alias: None,
+                channels: Vec::new(),
+            },
+            Some((
+                owner.clone(),
+                BoardTrustPartition::Personal,
+                BoardEffectiveWakePolicy::for_new_board(None),
+            )),
+        )
+        .await
+        .unwrap();
+    assert!(runtime.has_active_member(board, child).await.unwrap());
+
+    let invalid_owner = ThreadId::new("thr_invalid_owner");
+    let invalid = BoardCaller::thread(ThreadId::new("thr_external"), BoardTrustPartition::External);
+    let result = runtime
+        .join_member(
+            &membership,
+            &invalid,
+            goat2_contracts::BoardJoinInput {
+                board_id: BoardId::for_owner(&invalid_owner),
+                alias: Some("not-allowed".into()),
+                channels: Vec::new(),
+            },
+            Some((
+                invalid_owner.clone(),
+                BoardTrustPartition::Personal,
+                BoardEffectiveWakePolicy::for_new_board(None),
+            )),
+        )
+        .await;
+    assert_eq!(result.unwrap_err().code(), BoardErrorCode::Forbidden);
+    assert!(
+        runtime
+            .store()
+            .summary(&BoardId::for_owner(&invalid_owner))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn local_join_and_remote_enrol_leave_exactly_one_membership() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = runtime(dir.path());
+    let owner = ThreadId::new("thr_owner");
+    let child = ThreadId::new("thr_child");
+    let board = owner_board(&runtime, "thr_owner").await;
+    let local = async {
+        let membership = crate::board::lock_membership().await;
+        runtime
+            .join_member(
+                &membership,
+                &BoardCaller::thread(child.clone(), BoardTrustPartition::Personal),
+                goat2_contracts::BoardJoinInput {
+                    board_id: board.clone(),
+                    alias: None,
+                    channels: Vec::new(),
+                },
+                None,
+            )
+            .await
+    };
+    let remote = async {
+        let membership = crate::board::lock_membership().await;
+        runtime
+            .enrol_remote_child(
+                &membership,
+                owner,
+                child.clone(),
+                (BoardTrustPartition::Personal, BoardTrustPartition::Personal),
+                remote_evidence(Some(true), Some(true)),
+            )
+            .await
+    };
+    let (local, remote) = tokio::join!(local, remote);
+    local.unwrap();
+    remote.unwrap();
+    let roster = runtime
+        .store()
+        .members(
+            &goat2_board::AuthenticatedPrincipal::System,
+            &goat2_contracts::BoardMembersInput {
+                board_id: BoardId::for_owner(&ThreadId::new("thr_owner")),
+                include_inactive: true,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        roster
+            .members
+            .iter()
+            .filter(|member| member.thread_key == child)
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]

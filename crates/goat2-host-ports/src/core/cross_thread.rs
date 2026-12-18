@@ -51,6 +51,21 @@ pub fn runtime_mode_exceeds(limit: &RuntimeMode, mode: &RuntimeMode) -> bool {
     }
 }
 
+/// The stricter of two runtime modes. Unknown modes fail closed to approval-required.
+pub fn strictest_runtime_mode(binding: RuntimeMode, caller: Option<RuntimeMode>) -> RuntimeMode {
+    let Some(caller) = caller else {
+        return binding;
+    };
+    match (
+        runtime_mode_exceeds(&caller, &binding),
+        runtime_mode_exceeds(&binding, &caller),
+    ) {
+        (true, true) => RuntimeMode::ApprovalRequired,
+        (true, false) => caller,
+        (false, _) => binding,
+    }
+}
+
 #[allow(clippy::too_many_arguments)] // reason: one pure verdict over both cards, both capability sets and both tool profiles
 pub fn evaluate_message_escalation(
     sender: &ThreadCard,

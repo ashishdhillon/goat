@@ -10,6 +10,7 @@
 mod admission;
 mod dispatch;
 mod effects;
+mod membership;
 mod runtime;
 mod store_service;
 
@@ -39,6 +40,11 @@ pub use goat2_board::validate::{AdmittedAttachment, AttachmentAdmission, NoAttac
 pub use goat2_board::{
     AuthenticatedPrincipal, BoardEffectiveWakePolicy, BoardError, BoardResult, Clock, FixedClock,
     SystemClock,
+};
+pub use membership::{
+    BoardJoinDecision, BoardJoinPolicyInput, BoardJoinRefusal, MembershipGuard,
+    RemoteBoardMembershipOperation, RemoteBoardPolicyEvidence, evaluate_board_join_policy,
+    lock_membership,
 };
 pub use runtime::HostBoardRuntime;
 pub use store_service::{BoardEffects, StoreBoardService};

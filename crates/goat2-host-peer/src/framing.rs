@@ -120,6 +120,8 @@ pub struct DispatchedThread {
     pub notify_on_completion: bool,
     pub report_delivery: ReportDeliveryMode,
     pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller_runtime_ceiling: Option<RuntimeMode>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

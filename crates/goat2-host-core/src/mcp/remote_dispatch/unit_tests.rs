@@ -103,6 +103,34 @@ fn refusal_message(result: &SurfaceResult) -> String {
     }
 }
 
+#[test]
+fn dispatch_retries_keep_the_strictest_known_ceiling() {
+    let record = |mode| DispatchedThread {
+        correlation_id: "corr".into(),
+        origin_thread_id: ThreadId::new("thr_owner"),
+        remote_peer_node_id: "peer".into(),
+        remote_peer_name: "peer".into(),
+        remote_device_id: None,
+        remote_thread_id: Some(ThreadId::new("thr_child")),
+        work_kind: RemoteWorkKind::Launch,
+        notify_on_completion: false,
+        report_delivery: ReportDeliveryMode::Wake,
+        created_at: now_rfc3339(),
+        caller_runtime_ceiling: mode,
+    };
+    let mut state = PersistedState::default();
+    state.record_dispatch(record(Some(RuntimeMode::FullAccess)));
+    state.record_dispatch(record(Some(RuntimeMode::ApprovalRequired)));
+    state.record_dispatch(record(Some(RuntimeMode::FullAccess)));
+    assert_eq!(
+        state.dispatched["corr"].caller_runtime_ceiling,
+        Some(RuntimeMode::ApprovalRequired)
+    );
+    state.record_dispatch(record(None));
+    state.record_dispatch(record(Some(RuntimeMode::FullAccess)));
+    assert_eq!(state.dispatched["corr"].caller_runtime_ceiling, None);
+}
+
 /// S1b: the pending-cancel book a narrowed bot's remote work goes through.
 #[test]
 fn a_pending_cancel_is_kept_backs_off_and_survives_a_reopen() {
@@ -123,6 +151,7 @@ fn a_pending_cancel_is_kept_backs_off_and_survives_a_reopen() {
                 notify_on_completion: false,
                 report_delivery: ReportDeliveryMode::Wake,
                 created_at: now_rfc3339(),
+                caller_runtime_ceiling: None,
             },
         );
     }

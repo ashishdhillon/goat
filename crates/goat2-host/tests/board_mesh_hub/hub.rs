@@ -451,6 +451,7 @@ async fn online_hub_move_carries_a_busy_board_and_fences_the_old_hub() {
                 notify_on_completion: false,
                 report_delivery: ReportDeliveryMode::Wake,
                 created_at: "2026-12-15T00:00:00Z".into(),
+                caller_runtime_ceiling: Some(goat2_contracts::RuntimeMode::FullAccess),
             },
         );
     }

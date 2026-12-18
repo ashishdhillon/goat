@@ -3448,6 +3448,7 @@ async fn an_open_thread_keeps_its_launched_child_machines_wanted_until_its_last_
         notify_on_completion: true,
         report_delivery: ReportDeliveryMode::Wake,
         created_at: (chrono::Utc::now() - age).to_rfc3339(),
+        caller_runtime_ceiling: None,
     };
     std::fs::create_dir_all(ledger.path().join("remote-dispatch")).unwrap();
     std::fs::write(

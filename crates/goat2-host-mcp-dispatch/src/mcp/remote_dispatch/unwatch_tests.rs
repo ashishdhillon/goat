@@ -286,6 +286,7 @@ fn dispatch(host: &Host, origin: &ThreadId, correlation: &str, remote: &ThreadId
             notify_on_completion: true,
             report_delivery: ReportDeliveryMode::Wake,
             created_at: now_rfc3339(),
+            caller_runtime_ceiling: None,
         },
     );
     host.mesh_state()
