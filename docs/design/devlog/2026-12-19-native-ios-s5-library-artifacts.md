@@ -31,13 +31,24 @@ Tickets: TICKET-05, TICKET-12 (Library part), U1-24, U1-35 (Library), U2-29..U2-
 ## Audits and reviews
 - Plan audit: codex xai/grok-4.7 high, FAIL with 6 P1, folded or rebutted in
   `devlog/_plan/261219_s5_library_artifacts/010_phase1.md` (local plan unit).
+- Code review round 1: FAIL with 3 P1. Fixed: a superseded memory reconnect closed the reader (connection
+  generation, red test `testADisconnectDuringAReconnectKeepsTheReaderPlace`). Rebutted: a missing artifact in the
+  pushed screen shows RN's list error card (`ArtifactsBrowser.tsx:252-256,300-302`). Routed to lane S1: the iPad split
+  column has no push host (`LibraryDestinations.openArtifact`). P2s fixed (transition rows, start token, RN codes).
+- Code review round 2: PASS.
+- Pass-3 delta rows P3B-06..12 covered; P3B-13 and P3B-14 are not portable yet (see below). P3E-01 is the Files browser
+  tree, not the Library: RN Library rows use SF Symbols (`LibraryTabScreen.tsx:569`, `HostMemoryBrowser.tsx:588,613`).
 
 ## Verification
-- `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test`: 407 tests, 0 failures, 3 skipped (opt-in renders).
+- After merging trunk 81430ee43d: `swift test` 513 tests, 0 failures, 5 skipped (opt-in renders); NativeDesignGateTests passed.
 - `swift build -Xswiftc -warnings-as-errors --build-tests`: exit 0.
 - `xcodebuild build -scheme GoatMobileiOS -destination 'generic/platform=iOS Simulator'`: exit 0.
 - `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD`: 0 findings.
 - Red first: `testLibraryOpensOnMemoryLikeRN` fails on the old `.files` default ("files" is not equal to "memory").
+- Red first: `testADisconnectDuringAReconnectKeepsTheReaderPlace` fails without the guard (reader ends "idle").
+- Evidence: `LibraryRenderTests` on the iOS Simulator runtime (UIHostingController, headless), 19 states in Light and
+  Dark, uploaded to #6532 with `scripts/pr-evidence-upload.sh`.
+- NOT RUN: iPad split-shell push of the Artifact screen; app-level simulator capture (no app target in the package).
 
 ## Not ported (needs a core call or a model field)
 - Artifact offline cache (`artifactsCache.ts`, `useArtifactCache.ts`): "Cached copy" badge and offline reading.
