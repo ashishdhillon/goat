@@ -363,6 +363,9 @@ jobs:
         if: ${{ runner.environment == 'self-hosted' }}
         run: |
           set -euo pipefail
+          # rustup 1.28+ may install a missing toolchain on first use; never on the owner's machine.
+          export RUSTUP_AUTO_INSTALL=0
+          echo "RUSTUP_AUTO_INSTALL=0" >> "$GITHUB_ENV"
           if ! rustup toolchain list | grep -q '^1\.95'; then
             echo "::error::the 1.95 toolchain is not installed on this runner; the machine owner installs it (CI never runs rustup install here)"
             exit 1
@@ -449,6 +452,9 @@ jobs:
         if: ${{ runner.environment == 'self-hosted' }}
         run: |
           set -euo pipefail
+          # rustup 1.28+ may install a missing toolchain on first use; never on the owner's machine.
+          export RUSTUP_AUTO_INSTALL=0
+          echo "RUSTUP_AUTO_INSTALL=0" >> "$GITHUB_ENV"
           if ! rustup toolchain list | grep -q '^1\.95'; then
             echo "::error::the 1.95 toolchain is not installed on this runner; the machine owner installs it (CI never runs rustup install here)"
             exit 1
