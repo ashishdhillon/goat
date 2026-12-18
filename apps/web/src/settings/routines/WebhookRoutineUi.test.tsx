@@ -218,6 +218,21 @@ function makeWebhookStore(
     }),
   );
 
+  const replaceSecretSpy = vi.fn(
+    async (id: string): Promise<RoutinesMutationResult<RoutineEntry>> => {
+      const target = routines.find((item) => item.id === id) ?? makeWebhookRoutine({ id });
+      return {
+        ok: true,
+        routine: {
+          ...target,
+          schedule:
+            target.schedule.type === "webhook"
+              ? { ...target.schedule, signatureSet: true, secret: null, secretPreview: null }
+              : target.schedule,
+        },
+      };
+    },
+  );
   const store: RoutinesStorePort = {
     listRoutines: vi.fn(async (): Promise<RoutinesListResult> => ({ ok: true, routines: [...routines] })),
     createRoutine: overrides.createRoutine ?? createSpy,
@@ -226,12 +241,23 @@ function makeWebhookStore(
     runRoutineNow: vi.fn(async (): Promise<RoutinesMutationResult<RoutineEntry>> => ({ ok: true })),
     deleteRoutine: vi.fn(async (): Promise<RoutinesMutationResult> => ({ ok: true })),
     rotateWebhookSecret: overrides.rotateWebhookSecret ?? rotateSpy,
+    replaceWebhookSigningSecret: overrides.replaceWebhookSigningSecret ?? replaceSecretSpy,
     setWebhookCaptureMode: overrides.setWebhookCaptureMode ?? captureSpy,
     sendWebhookTestEvent: overrides.sendWebhookTestEvent ?? testEventSpy,
     listWebhookDeliveries: overrides.listWebhookDeliveries ?? deliveriesSpy,
+    ...(overrides.getWebhookDelivery ? { getWebhookDelivery: overrides.getWebhookDelivery } : {}),
     replayWebhookDelivery: overrides.replayWebhookDelivery ?? replaySpy,
   };
-  return { store, createSpy, rotateSpy, captureSpy, testEventSpy, deliveriesSpy, replaySpy };
+  return {
+    store,
+    createSpy,
+    rotateSpy,
+    replaceSecretSpy,
+    captureSpy,
+    testEventSpy,
+    deliveriesSpy,
+    replaySpy,
+  };
 }
 
 async function mountPage(store: RoutinesStorePort, onOpenThread?: (id: string) => void) {
@@ -308,13 +334,29 @@ describe("Webhook presets, filter builder, controls, capture mode, and deliverie
     });
     expect(createSpy).not.toHaveBeenCalled();
     expect(container.textContent).toContain("Enter a signature header for Custom HMAC.");
+    expect(container.textContent).toContain("Enter a signing secret for this signed preset.");
     expect(container.textContent).toContain("Filter 1 needs a path starting with body, headers, or query.");
     expect(titleInput?.value).toBe("Billing webhook");
 
-    // Remove invalid row, switch to Standard Webhooks / Svix, use event_type shortcut + exists + in filters.
+    // Remove invalid row, switch to Standard Webhooks / Svix, verify invalid base64 rejection, then provide valid whsec_ secret.
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-webhook-remove-filter="0"]')?.click();
       container.querySelector<HTMLButtonElement>('[data-webhook-preset="standard_webhooks"]')?.click();
+    });
+
+    const secretInput = container.querySelector<HTMLInputElement>("[data-webhook-signing-secret-input]");
+    expect(secretInput?.type).toBe("password");
+    await act(async () => {
+      if (secretInput) setNativeValue(secretInput, "not-base64!!!");
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[type="submit"]')?.click();
+    });
+    expect(createSpy).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Standard Webhooks secrets must be valid base64");
+
+    await act(async () => {
+      if (secretInput) setNativeValue(secretInput, "whsec_c2VjcmV0X2tleV8xMjM0NTY=");
     });
 
     const shortcutInput = container.querySelector<HTMLInputElement>('input[name="webhookEventTypeShortcut"]');
@@ -362,6 +404,7 @@ describe("Webhook presets, filter builder, controls, capture mode, and deliverie
           signaturePrefix: "v1,",
           signatureEncoding: "base64",
           timestampHeader: "webhook-timestamp",
+          secret: "whsec_c2VjcmV0X2tleV8xMjM0NTY=",
           filters: [
             { path: "body.event_type", op: "equals", value: "invoice.payment_failed" },
             { path: "body.tier", op: "in", value: ["enterprise", "pro"] },
@@ -372,7 +415,7 @@ describe("Webhook presets, filter builder, controls, capture mode, and deliverie
     );
   });
 
-  it("supports 1-click copy (URL, masked secret, Bearer header), Rotate Secret, Capture Mode (0-LLM), Test Event, and Recent Deliveries Drawer with Replay", async () => {
+  it("supports 1-click copy, Token Rotation vs Replace Signing Secret, Capture Mode (0-LLM), Test Event, and Recent Deliveries Drawer with Replay", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
       value: { writeText },
@@ -380,51 +423,92 @@ describe("Webhook presets, filter builder, controls, capture mode, and deliverie
     });
 
     const onOpenThread = vi.fn();
-    const { store, rotateSpy, captureSpy, testEventSpy, deliveriesSpy, replaySpy } = makeWebhookStore([
-      makeWebhookRoutine(),
-    ]);
+    const tokenRoutine = makeWebhookRoutine({
+      id: "rt-token-1",
+      title: "Token hook",
+      schedule: {
+        type: "webhook",
+        preset: "bearer_token",
+        scheme: "BearerOrPathSecret",
+        signatureSet: false,
+        webhookUrl: "https://hooks.goat.example/v1/hooks/rt-token-1/tok_bearer_99887766",
+        bearerToken: "tok_bearer_99887766",
+      },
+    });
+    const {
+      store,
+      rotateSpy,
+      replaceSecretSpy,
+      captureSpy,
+      testEventSpy,
+      deliveriesSpy,
+      replaySpy,
+    } = makeWebhookStore([makeWebhookRoutine(), tokenRoutine]);
     const container = await mountPage(store, onOpenThread);
 
-    // Masked URL is shown in DOM while 1-click Copy URL copies full raw URL; masked Secret and Bearer copy raw credentials.
-    expect(container.querySelector('[data-webhook-url="rt-wh-1"]')?.textContent).toBe(
+    // Signed HMAC card shows masked URL + Signing Secret + Replace signing secret (never Rotate token or Bearer header).
+    const signedCard = container.querySelector<HTMLElement>('[data-routine-row="rt-wh-1"]');
+    expect(signedCard?.querySelector('[data-webhook-url="rt-wh-1"]')?.textContent).toBe(
       "https://hooks.goat.example/v1/••••••••d_01",
     );
-    expect(container.querySelector('[data-webhook-secret-preview="rt-wh-1"]')?.textContent).toBe("••••••••abcd");
-    expect(container.querySelector('[data-webhook-bearer-preview="rt-wh-1"]')?.textContent).toBe(
-      "Authorization: Bearer ••••••••7766",
-    );
+    expect(signedCard?.querySelector('[data-webhook-secret-preview="rt-wh-1"]')?.textContent).toBe("••••••••abcd");
+    expect(signedCard?.querySelector('[data-webhook-copy="bearer"]')).toBeNull();
+    expect(signedCard?.querySelector("[data-webhook-rotate-token]")).toBeNull();
 
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-webhook-copy="url"]')?.click();
+      signedCard?.querySelector<HTMLButtonElement>('[data-webhook-copy="url"]')?.click();
     });
     expect(writeText).toHaveBeenLastCalledWith("https://hooks.goat.example/v1/wh_prod_01");
 
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-webhook-copy="secret"]')?.click();
+      signedCard?.querySelector<HTMLButtonElement>('[data-webhook-copy="secret"]')?.click();
     });
     expect(writeText).toHaveBeenLastCalledWith("whsec_live_1234567890abcd");
 
+    // Replace signing secret opens write-only form and saves via replaceWebhookSigningSecret (never rotate_webhook_token).
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-webhook-copy="bearer"]')?.click();
+      signedCard?.querySelector<HTMLButtonElement>("[data-webhook-replace-secret]")?.click();
+    });
+    const replaceInput = signedCard?.querySelector<HTMLInputElement>("[data-webhook-replace-secret-input]");
+    expect(replaceInput?.type).toBe("password");
+    await act(async () => {
+      if (replaceInput) setNativeValue(replaceInput, "whsec_new_github_key_9999");
+    });
+    await act(async () => {
+      signedCard?.querySelector<HTMLButtonElement>("[data-webhook-replace-secret-save]")?.click();
+    });
+    await flush();
+    expect(replaceSecretSpy).toHaveBeenCalledWith(
+      "rt-wh-1",
+      "whsec_new_github_key_9999",
+      expect.objectContaining({ type: "webhook", preset: "github" }),
+    );
+    expect(rotateSpy).not.toHaveBeenCalled();
+
+    // Token/Bearer card shows Bearer header copy + Rotate token (rotate_webhook_token) with inline confirmation.
+    const tokenCard = container.querySelector<HTMLElement>('[data-routine-row="rt-token-1"]');
+    expect(tokenCard?.querySelector('[data-webhook-bearer-preview="rt-token-1"]')?.textContent).toBe(
+      "Authorization: Bearer ••••••••7766",
+    );
+    await act(async () => {
+      tokenCard?.querySelector<HTMLButtonElement>('[data-webhook-copy="bearer"]')?.click();
     });
     expect(writeText).toHaveBeenLastCalledWith("Authorization: Bearer tok_bearer_99887766");
 
-    // Rotate Secret requires inline confirmation and updates masked preview.
     const confirmSpy = vi.spyOn(window, "confirm");
     await act(async () => {
-      container.querySelector<HTMLButtonElement>("[data-webhook-rotate-secret]")?.click();
+      tokenCard?.querySelector<HTMLButtonElement>("[data-webhook-rotate-token]")?.click();
     });
-    expect(container.querySelector("[data-webhook-rotate-confirm]")).not.toBeNull();
+    expect(tokenCard?.querySelector("[data-webhook-rotate-confirm]")).not.toBeNull();
     await act(async () => {
-      container.querySelector<HTMLButtonElement>("[data-webhook-rotate-confirm-btn]")?.click();
+      tokenCard?.querySelector<HTMLButtonElement>("[data-webhook-rotate-confirm-btn]")?.click();
     });
     await flush();
     expect(confirmSpy).not.toHaveBeenCalled();
-    expect(rotateSpy).toHaveBeenCalledWith("rt-wh-1");
-    expect(container.querySelector('[data-webhook-secret-preview="rt-wh-1"]')?.textContent).toBe("••••••••9999");
+    expect(rotateSpy).toHaveBeenCalledWith("rt-token-1");
 
     // Capture Mode (0-LLM) toggle shows waiting state, then Test Event populates verified sample payload preview.
-    const captureSwitch = container.querySelector<HTMLButtonElement>(
+    const captureSwitch = signedCard?.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="Toggle capture mode for Production deploy hook"]',
     );
     expect(captureSwitch?.getAttribute("aria-checked")).toBe("false");
@@ -433,24 +517,24 @@ describe("Webhook presets, filter builder, controls, capture mode, and deliverie
     });
     await flush();
     expect(captureSpy).toHaveBeenCalledWith("rt-wh-1", true, expect.objectContaining({ type: "webhook" }));
-    expect(container.textContent).toContain("Waiting for a verified webhook request to capture.");
+    expect(signedCard?.textContent).toContain("Waiting for a verified webhook request to capture.");
 
     await act(async () => {
-      container.querySelector<HTMLButtonElement>("[data-webhook-test-event]")?.click();
+      signedCard?.querySelector<HTMLButtonElement>("[data-webhook-test-event]")?.click();
     });
     await flush();
     expect(testEventSpy).toHaveBeenCalledWith("rt-wh-1");
-    const sampleBox = container.querySelector('[data-webhook-captured-sample="rt-wh-1"]');
+    const sampleBox = signedCard?.querySelector('[data-webhook-captured-sample="rt-wh-1"]');
     expect(sampleBox?.textContent).toContain("Verified");
     expect(sampleBox?.textContent).toContain('"service": "api"');
 
     // Open Recent Deliveries Drawer: loads deliveries, expands payload, replays failed delivery, and closes on Escape.
     await act(async () => {
-      container.querySelector<HTMLButtonElement>("[data-webhook-deliveries-toggle]")?.click();
+      signedCard?.querySelector<HTMLButtonElement>("[data-webhook-deliveries-toggle]")?.click();
     });
     await flush();
     expect(deliveriesSpy).toHaveBeenCalledWith("rt-wh-1", 20);
-    const drawer = container.querySelector<HTMLElement>("[data-webhook-deliveries-drawer]");
+    const drawer = signedCard?.querySelector<HTMLElement>("[data-webhook-deliveries-drawer]");
     expect(drawer).not.toBeNull();
     expect(drawer?.textContent).toContain("Verified GitHub HMAC-SHA256");
     expect(drawer?.textContent).toContain("Signature mismatch");
@@ -535,23 +619,26 @@ describe("Webhook presets, filter builder, controls, capture mode, and deliverie
 
     const container = await mountPage(store);
 
-    // HMAC routine without bearerToken disables Copy Bearer header (never falls back to HMAC secret).
-    const copyBearerBtn = container.querySelector<HTMLButtonElement>('[data-webhook-copy="bearer"]');
-    expect(copyBearerBtn?.disabled).toBe(true);
-    expect(container.querySelector('[data-webhook-bearer-preview="rt-hmac"]')?.textContent).toBe(
-      "Authorization: Bearer <token>",
-    );
+    // HMAC routine never renders a Bearer copy button or Rotate token button (never falls back to HMAC secret).
+    expect(container.querySelector('[data-webhook-copy="bearer"]')).toBeNull();
+    expect(container.querySelector("[data-webhook-rotate-token]")).toBeNull();
 
-    // Rotate secret without returning plaintext clears the obsolete copyable secret.
+    // Replacing the signing secret clears any obsolete copyable secret without exposing the new plaintext secret.
     await act(async () => {
-      container.querySelector<HTMLButtonElement>("[data-webhook-rotate-secret]")?.click();
+      container.querySelector<HTMLButtonElement>("[data-webhook-replace-secret]")?.click();
+    });
+    const replaceInput = container.querySelector<HTMLInputElement>("[data-webhook-replace-secret-input]");
+    await act(async () => {
+      if (replaceInput) setNativeValue(replaceInput, "whsec_replaced_hmac_2222");
     });
     await act(async () => {
-      container.querySelector<HTMLButtonElement>("[data-webhook-rotate-confirm-btn]")?.click();
+      container.querySelector<HTMLButtonElement>("[data-webhook-replace-secret-save]")?.click();
     });
     await flush();
-    expect(container.querySelector('[data-webhook-secret-preview="rt-hmac"]')?.textContent).toBe("••••••••2222");
-    expect(container.querySelector<HTMLButtonElement>('[data-webhook-copy="secret"]')?.disabled).toBe(true);
+    expect(container.querySelector<HTMLButtonElement>('[data-webhook-copy="secret"]')).toBeNull();
+    expect(container.querySelector('[data-webhook-secret-preview="rt-hmac"]')?.textContent).toBe(
+      "••••••••••••",
+    );
 
     // Open deliveries drawer, verify Escape from trigger button closes drawer and returns focus to trigger.
     const deliveriesToggle = container.querySelector<HTMLButtonElement>("[data-webhook-deliveries-toggle]");

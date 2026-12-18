@@ -19,11 +19,20 @@ import {
   type WebhookDeliveriesListResult,
 } from "./types.ts";
 import {
-  maskWebhookSecret,
+  type WebhookCapturedSample,
   type WebhookDeliveryRecord,
   type WebhookSecretRotateResult,
   type WebhookTestEventResult,
 } from "./webhookPresets.ts";
+import { createWebhookControllerActions } from "./webhookControllerActions.ts";
+import {
+  fetchLatestCapturedSampleForTask,
+  reconcileWebhookRoutineList,
+  reconcileWebhookRoutineState,
+  seedRoutineTransientCredentialsInMap,
+  seedTransientCredentialsInMap,
+  type TransientWebhookCredentials,
+} from "./webhookControllerState.ts";
 
 /** How often an open Routines page lists its routines again while one shows Running (#5704): the host sends no
  * routine frame, so a run that ends is seen only by asking. */
@@ -75,6 +84,10 @@ export interface RoutinesController {
   readonly handleRotateWebhookSecret: (
     id: string,
   ) => Promise<RoutinesMutationResult<WebhookSecretRotateResult>>;
+  readonly handleReplaceWebhookSigningSecret: (
+    id: string,
+    secret: string,
+  ) => Promise<RoutinesMutationResult<RoutineEntry>>;
   readonly handleToggleCaptureMode: (
     id: string,
     captureMode: boolean,
@@ -86,6 +99,10 @@ export interface RoutinesController {
     id: string,
     limit?: number,
   ) => Promise<WebhookDeliveriesListResult>;
+  readonly handleGetWebhookDelivery: (
+    id: string,
+    deliveryId: string,
+  ) => Promise<RoutinesMutationResult<WebhookDeliveryRecord>>;
   readonly handleReplayWebhookDelivery: (
     id: string,
     deliveryId: string,
@@ -220,110 +237,67 @@ export function useRoutinesController({
   const inFlightWebhookRef = useRef<Map<string, Promise<unknown>>>(new Map());
   // Scoped one-time credentials returned by create/rotate so polling refreshes and same-generation
   // masked task updates do not wipe copyable secrets until replaced, invalidated, deleted, or unmounted.
-  const transientCredentialsRef = useRef<
-    Map<
-      string,
-      {
-        readonly secret: string | null;
-        readonly bearerToken: string | null;
-        readonly secretPreview: string | null;
-        readonly webhookUrl: string | null;
-      }
-    >
-  >(new Map());
-  const seedTransientCredentials = (
-    id: string,
-    creds: {
-      readonly secret: string | null;
-      readonly bearerToken: string | null;
-      readonly secretPreview: string | null;
-      readonly webhookUrl: string | null;
-    },
-  ) => {
-    if (creds.secret !== null || creds.bearerToken !== null) {
-      transientCredentialsRef.current.set(id, creds);
-    } else {
-      transientCredentialsRef.current.delete(id);
-    }
+  const transientCredentialsRef = useRef<Map<string, TransientWebhookCredentials>>(new Map());
+  // Session-scoped hydrated captured samples fetched via list_webhook_deliveries + detail lookup so
+  // W1-A list refreshes (which omit capturedSample on ScheduledTaskView) do not wipe samples.
+  const capturedSamplesRef = useRef<Map<string, WebhookCapturedSample>>(new Map());
+  const hydratingCaptureKeysRef = useRef<Set<string>>(new Set());
+  const seedTransientCredentials = (id: string, creds: TransientWebhookCredentials) => {
+    seedTransientCredentialsInMap(transientCredentialsRef.current, id, creds);
   };
   const seedRoutineTransientCredentials = (item: RoutineEntry) => {
-    if (item.schedule.type !== "webhook") {
-      transientCredentialsRef.current.delete(item.id);
-      return;
-    }
-    const secret = item.schedule.secret ?? null;
-    const bearerToken = item.schedule.bearerToken ?? null;
-    const secretPreview =
-      item.schedule.secretPreview ?? (secret ? maskWebhookSecret(secret) : null);
-    seedTransientCredentials(item.id, {
-      secret,
-      bearerToken,
-      secretPreview,
-      webhookUrl: item.schedule.webhookUrl ?? null,
-    });
+    seedRoutineTransientCredentialsInMap(transientCredentialsRef.current, item);
   };
-  const reconcileRoutineCredentials = (item: RoutineEntry): RoutineEntry => {
-    if (item.schedule.type !== "webhook") {
-      transientCredentialsRef.current.delete(item.id);
-      return item;
+  const reconcileRoutineCredentials = (item: RoutineEntry): RoutineEntry =>
+    reconcileWebhookRoutineState(
+      item,
+      transientCredentialsRef.current,
+      rotatingTaskIdsRef.current,
+      capturedSamplesRef.current,
+    );
+  const reconcileRoutineList = (items: readonly RoutineEntry[]): readonly RoutineEntry[] =>
+    reconcileWebhookRoutineList(
+      items,
+      transientCredentialsRef.current,
+      rotatingTaskIdsRef.current,
+      capturedSamplesRef.current,
+    );
+  const hydrateCapturedSamplesForTasks = (
+    resolvedStore: RoutinesStorePort,
+    effectEpoch: number,
+    taskIds: readonly string[],
+  ) => {
+    if (!resolvedStore.listWebhookDeliveries || taskIds.length === 0) return;
+    for (const taskId of taskIds) {
+      const key = `${effectEpoch}:${taskId}`;
+      if (hydratingCaptureKeysRef.current.has(key)) continue;
+      hydratingCaptureKeysRef.current.add(key);
+      void fetchLatestCapturedSampleForTask(resolvedStore, taskId)
+        .then((sample) => {
+          if (effectEpoch !== storeEpochRef.current || !sample) return;
+          capturedSamplesRef.current.set(taskId, sample);
+          setLoadState((prev) => {
+            if (prev.kind !== "ready") return prev;
+            return {
+              ...prev,
+              routines: prev.routines.map((item) => {
+                if (item.id !== taskId || item.schedule.type !== "webhook") return item;
+                return {
+                  ...item,
+                  schedule: {
+                    ...item.schedule,
+                    capturedSample: sample,
+                  },
+                };
+              }),
+            };
+          });
+        })
+        .catch(() => {})
+        .finally(() => {
+          hydratingCaptureKeysRef.current.delete(key);
+        });
     }
-    if (rotatingTaskIdsRef.current.has(item.id)) {
-      transientCredentialsRef.current.delete(item.id);
-      return {
-        ...item,
-        schedule: {
-          ...item.schedule,
-          webhookUrl: null,
-          secret: null,
-          bearerToken: null,
-        },
-      };
-    }
-    const saved = transientCredentialsRef.current.get(item.id);
-    if (!saved) return item;
-    // If the server now reports a different URL, secretPreview, plaintext secret, or bearerToken,
-    // the cached one-time credentials belong to an older generation and must be cleared immediately
-    // so obsolete secrets or bearers can never resurface on later masked responses.
-    const urlChanged =
-      saved.webhookUrl !== null &&
-      item.schedule.webhookUrl !== undefined &&
-      item.schedule.webhookUrl !== null &&
-      item.schedule.webhookUrl !== saved.webhookUrl;
-    const previewChanged =
-      saved.secretPreview !== null &&
-      item.schedule.secretPreview !== undefined &&
-      item.schedule.secretPreview !== null &&
-      item.schedule.secretPreview !== saved.secretPreview;
-    const serverReplacedSecret =
-      typeof item.schedule.secret === "string" && item.schedule.secret !== saved.secret;
-    const serverReplacedBearer =
-      typeof item.schedule.bearerToken === "string" &&
-      item.schedule.bearerToken !== saved.bearerToken;
-    if (urlChanged || previewChanged || serverReplacedSecret || serverReplacedBearer) {
-      transientCredentialsRef.current.delete(item.id);
-      return item;
-    }
-    return {
-      ...item,
-      schedule: {
-        ...item.schedule,
-        ...(item.schedule.secret == null && saved.secret !== null ? { secret: saved.secret } : {}),
-        ...(item.schedule.bearerToken == null && saved.bearerToken !== null
-          ? { bearerToken: saved.bearerToken }
-          : {}),
-        ...(item.schedule.secretPreview == null && saved.secretPreview !== null
-          ? { secretPreview: saved.secretPreview }
-          : {}),
-      },
-    };
-  };
-  const reconcileRoutineList = (items: readonly RoutineEntry[]): readonly RoutineEntry[] => {
-    if (transientCredentialsRef.current.size === 0 && rotatingTaskIdsRef.current.size === 0) return items;
-    const activeIds = new Set(items.map((item) => item.id));
-    for (const storedId of transientCredentialsRef.current.keys()) {
-      if (!activeIds.has(storedId)) transientCredentialsRef.current.delete(storedId);
-    }
-    return items.map(reconcileRoutineCredentials);
   };
   const runDedupedWebhookMutation = <T,>(
     key: string,
@@ -356,11 +330,16 @@ export function useRoutinesController({
       .then((result) => {
         if (!active || effectEpoch !== storeEpochRef.current) return;
         if (result.ok) {
+          const reconciled = reconcileRoutineList(result.routines);
           setLoadState({
             kind: "ready",
-            routines: reconcileRoutineList(result.routines),
+            routines: reconciled,
             ...(result.timeZone ? { timeZone: result.timeZone } : {}),
           });
+          const initialHydrateIds = reconciled
+            .filter((item) => item.schedule.type === "webhook" && item.schedule.capturedSample == null)
+            .map((item) => item.id);
+          hydrateCapturedSamplesForTasks(resolvedStore, effectEpoch, initialHydrateIds);
         } else {
           setLoadState({
             kind: result.kind,
@@ -390,6 +369,20 @@ export function useRoutinesController({
         ) {
           return;
         }
+        const prevArmedCaptureIds = new Set(
+          latestRoutinesRef.current
+            .filter((item) => item.schedule.type === "webhook" && item.schedule.captureMode === true)
+            .map((item) => item.id),
+        );
+        const disarmedIds = result.routines
+          .filter(
+            (item) =>
+              item.schedule.type === "webhook" &&
+              prevArmedCaptureIds.has(item.id) &&
+              item.schedule.captureMode !== true &&
+              item.schedule.capturedSample == null,
+          )
+          .map((item) => item.id);
         setLoadState((prev) =>
           prev.kind === "ready"
             ? {
@@ -399,6 +392,7 @@ export function useRoutinesController({
               }
             : prev,
         );
+        hydrateCapturedSamplesForTasks(resolvedStore, effectEpoch, disarmedIds);
       };
       void resolvedStore.listRoutines().then(settle, () => settle(null));
     }, ROUTINE_RUNNING_REFRESH_MS);
@@ -407,6 +401,8 @@ export function useRoutinesController({
       clearInterval(refresh);
       storeEpochRef.current += 1;
       transientCredentialsRef.current.clear();
+      capturedSamplesRef.current.clear();
+      hydratingCaptureKeysRef.current.clear();
       inFlightWebhookRef.current.clear();
       rotationGenerationRef.current.clear();
       rotatingTaskIdsRef.current.clear();
@@ -599,6 +595,7 @@ export function useRoutinesController({
     if (!isSameSession(epoch, capturedStore, capturedHostClient)) return result;
     if (result.ok) {
       transientCredentialsRef.current.delete(id);
+      capturedSamplesRef.current.delete(id);
       rotationGenerationRef.current.delete(id);
       rotatingTaskIdsRef.current.delete(id);
       taskMutationGenRef.current.delete(id);
@@ -619,258 +616,39 @@ export function useRoutinesController({
     return result;
   };
 
-  const handleRotateWebhookSecret = async (
-    id: string,
-  ): Promise<RoutinesMutationResult<WebhookSecretRotateResult>> => {
-    if (!activeStore.rotateWebhookSecret) {
-      return { ok: false, message: copy.webhook.rotateError, code: "unavailable" };
-    }
-    const rotate = activeStore.rotateWebhookSecret;
-    const capturedStore = store;
-    const capturedHostClient = hostClient;
-    return runDedupedWebhookMutation(`rotate:${id}`, async (epoch) => {
-      const rotateGen = (rotationGenerationRef.current.get(id) ?? 0) + 1;
-      rotationGenerationRef.current.set(id, rotateGen);
-      rotatingTaskIdsRef.current.add(id);
-      const taskMutation = beginTaskMutation(id);
-      const beforeItem = latestRoutinesRef.current.find((item) => item.id === id);
-      const previousUrl =
-        beforeItem?.schedule.type === "webhook" ? (beforeItem.schedule.webhookUrl ?? null) : null;
-      // Invalidate any prior one-time copyable credentials and path-token URL while rotation is in flight.
-      transientCredentialsRef.current.delete(id);
-      setStatusNotice(null);
-      setLoadState((prev) => {
-        if (prev.kind !== "ready") return prev;
-        return {
-          ...prev,
-          routines: prev.routines.map((item) => {
-            if (item.id !== id || item.schedule.type !== "webhook") return item;
-            return {
-              ...item,
-              schedule: {
-                ...item.schedule,
-                webhookUrl: null,
-                secret: null,
-                bearerToken: null,
-              },
-            };
-          }),
-        };
-      });
-      const restoreUrlOnFailure = () => {
-        if (previousUrl !== null) {
-          setLoadState((prev) => {
-            if (prev.kind !== "ready") return prev;
-            return {
-              ...prev,
-              routines: prev.routines.map((item) => {
-                if (item.id !== id || item.schedule.type !== "webhook") return item;
-                if (item.schedule.webhookUrl !== null && item.schedule.webhookUrl !== undefined) {
-                  return item;
-                }
-                return {
-                  ...item,
-                  schedule: {
-                    ...item.schedule,
-                    webhookUrl: previousUrl,
-                  },
-                };
-              }),
-            };
-          });
-        }
-      };
-      let result: RoutinesMutationResult<WebhookSecretRotateResult>;
-      try {
-        result = await rotate(id);
-      } catch (error) {
-        endTaskMutation(id, taskMutation, epoch, capturedStore, capturedHostClient);
-        if (
-          isSameSession(epoch, capturedStore, capturedHostClient) &&
-          rotationGenerationRef.current.get(id) === rotateGen
-        ) {
-          rotatingTaskIdsRef.current.delete(id);
-          rotationGenerationRef.current.set(id, rotateGen + 1);
-          restoreUrlOnFailure();
-        }
-        throw error;
-      }
-      endTaskMutation(id, taskMutation, epoch, capturedStore, capturedHostClient);
-      if (
-        !isSameSession(epoch, capturedStore, capturedHostClient) ||
-        rotationGenerationRef.current.get(id) !== rotateGen
-      ) {
-        return result;
-      }
-      rotatingTaskIdsRef.current.delete(id);
-      rotationGenerationRef.current.set(id, rotateGen + 1);
-      if (result.ok && result.routine) {
-        const rotated = result.routine;
-        const nextSecret = rotated.secret ?? null;
-        const nextBearerToken = rotated.bearerToken ?? null;
-        const nextPreview =
-          rotated.secretPreview ?? (nextSecret ? maskWebhookSecret(nextSecret) : null);
-        const nextUrl = rotated.webhookUrl ?? previousUrl;
-        seedTransientCredentials(id, {
-          secret: nextSecret,
-          bearerToken: nextBearerToken,
-          secretPreview: nextPreview,
-          webhookUrl: nextUrl,
-        });
-        setLoadState((prev) => {
-          if (prev.kind !== "ready") return prev;
-          return {
-            ...prev,
-            routines: prev.routines.map((item) => {
-              if (item.id !== id || item.schedule.type !== "webhook") return item;
-              return {
-                ...item,
-                schedule: {
-                  ...item.schedule,
-                  ...(nextUrl !== null ? { webhookUrl: nextUrl } : {}),
-                  secret: nextSecret,
-                  secretPreview: nextPreview,
-                  bearerToken: nextBearerToken,
-                },
-              };
-            }),
-          };
-        });
-        setStatusNotice(copy.webhook.rotateSuccessNotice);
-      } else {
-        restoreUrlOnFailure();
-      }
-      return result;
+  const getWebhookActions = () =>
+    createWebhookControllerActions({
+      activeStore,
+      copy,
+      latestRoutinesRef,
+      rotationGenerationRef,
+      rotatingTaskIdsRef,
+      transientCredentialsRef,
+      capturedSamplesRef,
+      isSameSession: (epoch) => isSameSession(epoch, store, hostClient),
+      beginTaskMutation,
+      endTaskMutation: (id, token, epoch) => endTaskMutation(id, token, epoch, store, hostClient),
+      seedTransientCredentials,
+      reconcileRoutineCredentials,
+      runDedupedWebhookMutation,
+      setLoadState,
+      setStatusNotice,
     });
-  };
 
-  const handleToggleCaptureMode = async (
-    id: string,
-    captureMode: boolean,
-  ): Promise<RoutinesMutationResult<RoutineEntry>> => {
-    if (!activeStore.setWebhookCaptureMode) {
-      return { ok: false, message: copy.webhook.captureModeError, code: "unavailable" };
-    }
-    const existing =
-      loadState.kind === "ready" ? loadState.routines.find((item) => item.id === id) : undefined;
-    const existingSchedule =
-      existing?.schedule.type === "webhook" ? existing.schedule : undefined;
-    const setCapture = activeStore.setWebhookCaptureMode;
-    const capturedStore = store;
-    const capturedHostClient = hostClient;
-    return runDedupedWebhookMutation(`capture:${id}`, async (epoch) => {
-      const startRotateGen = rotationGenerationRef.current.get(id) ?? 0;
-      const startedDuringRotation = rotatingTaskIdsRef.current.has(id);
-      const taskMutation = beginTaskMutation(id);
-      let result: RoutinesMutationResult<RoutineEntry>;
-      try {
-        result = await setCapture(id, captureMode, existingSchedule);
-      } catch (error) {
-        endTaskMutation(id, taskMutation, epoch, capturedStore, capturedHostClient);
-        throw error;
-      }
-      const overlapped = endTaskMutation(id, taskMutation, epoch, capturedStore, capturedHostClient);
-      if (!isSameSession(epoch, capturedStore, capturedHostClient)) return result;
-      if (result.ok) {
-        const rotationAdvanced =
-          startedDuringRotation || (rotationGenerationRef.current.get(id) ?? 0) !== startRotateGen;
-        const confirmedCaptureMode =
-          result.routine?.schedule.type === "webhook"
-            ? (result.routine.schedule.captureMode ?? captureMode)
-            : captureMode;
-        const reconciled =
-          !overlapped && !rotationAdvanced && result.routine
-            ? reconcileRoutineCredentials(result.routine)
-            : null;
-        setLoadState((prev) => {
-          if (prev.kind !== "ready") return prev;
-          return {
-            ...prev,
-            routines: prev.routines.map((item) => {
-              if (item.id !== id) return item;
-              if (reconciled) return reconciled;
-              if (item.schedule.type !== "webhook") return item;
-              return {
-                ...item,
-                schedule: {
-                  ...item.schedule,
-                  captureMode: confirmedCaptureMode,
-                },
-              };
-            }),
-          };
-        });
-      }
-      return result;
-    });
-  };
-
-  const handleSendWebhookTestEvent = async (
-    id: string,
-  ): Promise<RoutinesMutationResult<WebhookTestEventResult>> => {
-    if (!activeStore.sendWebhookTestEvent) {
-      return { ok: false, message: copy.webhook.testEventError, code: "unavailable" };
-    }
-    const sendTest = activeStore.sendWebhookTestEvent;
-    const capturedStore = store;
-    const capturedHostClient = hostClient;
-    return runDedupedWebhookMutation(`test:${id}`, async (epoch) => {
-      const taskMutation = beginTaskMutation(id);
-      let result: RoutinesMutationResult<WebhookTestEventResult>;
-      try {
-        result = await sendTest(id);
-      } catch (error) {
-        endTaskMutation(id, taskMutation, epoch, capturedStore, capturedHostClient);
-        throw error;
-      }
-      endTaskMutation(id, taskMutation, epoch, capturedStore, capturedHostClient);
-      if (!isSameSession(epoch, capturedStore, capturedHostClient)) return result;
-      if (result.ok && result.routine) {
-        const capturedSample = result.routine.capturedSample;
-        if (capturedSample) {
-          setLoadState((prev) => {
-            if (prev.kind !== "ready") return prev;
-            return {
-              ...prev,
-              routines: prev.routines.map((item) => {
-                if (item.id !== id || item.schedule.type !== "webhook") return item;
-                return {
-                  ...item,
-                  schedule: {
-                    ...item.schedule,
-                    capturedSample,
-                  },
-                };
-              }),
-            };
-          });
-        }
-        setStatusNotice(copy.webhook.testEventSuccess);
-      }
-      return result;
-    });
-  };
-
-  const handleListWebhookDeliveries = async (
-    id: string,
-    limit = 20,
-  ): Promise<WebhookDeliveriesListResult> => {
-    if (!activeStore.listWebhookDeliveries) {
-      return { ok: false, message: copy.webhook.deliveriesError, code: "unavailable" };
-    }
-    return activeStore.listWebhookDeliveries(id, limit);
-  };
-
-  const handleReplayWebhookDelivery = async (
-    id: string,
-    deliveryId: string,
-  ): Promise<RoutinesMutationResult<WebhookDeliveryRecord>> => {
-    if (!activeStore.replayWebhookDelivery) {
-      return { ok: false, message: copy.webhook.deliveryReplayError, code: "unavailable" };
-    }
-    const replay = activeStore.replayWebhookDelivery;
-    return runDedupedWebhookMutation(`replay:${id}:${deliveryId}`, () => replay(id, deliveryId));
-  };
+  const handleRotateWebhookSecret = (id: string) =>
+    getWebhookActions().handleRotateWebhookSecret(id);
+  const handleReplaceWebhookSigningSecret = (id: string, secret: string) =>
+    getWebhookActions().handleReplaceWebhookSigningSecret(id, secret);
+  const handleToggleCaptureMode = (id: string, captureMode: boolean) =>
+    getWebhookActions().handleToggleCaptureMode(id, captureMode);
+  const handleSendWebhookTestEvent = (id: string) =>
+    getWebhookActions().handleSendWebhookTestEvent(id);
+  const handleListWebhookDeliveries = (id: string, limit?: number) =>
+    getWebhookActions().handleListWebhookDeliveries(id, limit);
+  const handleGetWebhookDelivery = (id: string, deliveryId: string) =>
+    getWebhookActions().handleGetWebhookDelivery(id, deliveryId);
+  const handleReplayWebhookDelivery = (id: string, deliveryId: string) =>
+    getWebhookActions().handleReplayWebhookDelivery(id, deliveryId);
 
   const routines = loadState.kind === "ready" ? loadState.routines : [];
   const summary = summarizeRoutines(routines);
@@ -941,9 +719,11 @@ export function useRoutinesController({
     handleRunNow,
     handleDelete,
     handleRotateWebhookSecret,
+    handleReplaceWebhookSigningSecret,
     handleToggleCaptureMode,
     handleSendWebhookTestEvent,
     handleListWebhookDeliveries,
+    handleGetWebhookDelivery,
     handleReplayWebhookDelivery,
   };
 }

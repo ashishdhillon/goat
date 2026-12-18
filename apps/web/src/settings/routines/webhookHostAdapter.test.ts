@@ -540,4 +540,134 @@ describe("createHostRoutinesStore webhook extensions (W1-A contract-aligned)", (
       },
     });
   });
+
+  it("rejects negative replay/test acks even with webhookDeliveryId, requires exact (taskId, deliveryId) detail match, and replaces HMAC signing secrets via update_scheduled_task", async () => {
+    // 1. Negative acks (accepted:false, queued:false, replayed:false) MUST fail closed BEFORE detail lookup.
+    for (const negAck of [
+      { webhookDeliveryId: "wh-neg-1", accepted: false },
+      { webhookDeliveryId: "wh-neg-2", queued: false } as unknown as NonNullable<CommandResult["value"]>,
+      { webhookDeliveryId: "wh-neg-3", replayed: false } as unknown as NonNullable<CommandResult["value"]>,
+    ]) {
+      const { client, command } = makeClient(async () => ({ ok: true, value: negAck }));
+      const store = createHostRoutinesStore(client);
+      expect(await store.replayWebhookDelivery?.("r1", "d1")).toMatchObject({ ok: false, code: "error" });
+      expect(await store.sendWebhookTestEvent?.("r1")).toMatchObject({ ok: false, code: "error" });
+      // Must NOT issue follow-up list_webhook_deliveries detail call after negative ack.
+      expect(command).toHaveBeenCalledTimes(2);
+    }
+
+    // 2. Detail lookup MUST require exact (taskId, deliveryId) match (never accept a different deliveryId).
+    const { client: wrongDeliveryIdClient } = makeClient(async (body) => {
+      if (body.type === "list_webhook_deliveries") {
+        return {
+          ok: true,
+          value: {
+            webhookDeliveries: [
+              makeDeliveryRow({ id: "other-delivery-id", taskId: "r1", body: '{"wrong":true}' }),
+            ],
+          },
+        };
+      }
+      return { ok: true, value: {} };
+    });
+    expect(
+      await createHostRoutinesStore(wrongDeliveryIdClient).getWebhookDelivery?.("r1", "expected-id"),
+    ).toMatchObject({ ok: false, code: "error" });
+
+    // Exact (taskId, deliveryId) match succeeds and returns full body.
+    const { client: exactDetailClient } = makeClient(async (body) => {
+      if (body.type === "list_webhook_deliveries" && body.deliveryId === "del-exact") {
+        return {
+          ok: true,
+          value: {
+            webhookDeliveries: [
+              makeDeliveryRow({
+                id: "del-exact",
+                taskId: "r1",
+                body: '{"event_type":"deploy.ok"}',
+              }),
+            ],
+          },
+        };
+      }
+      return { ok: true, value: { webhookDeliveries: [] } };
+    });
+    expect(
+      await createHostRoutinesStore(exactDetailClient).getWebhookDelivery?.("r1", "del-exact"),
+    ).toMatchObject({
+      ok: true,
+      routine: { deliveryId: "del-exact", payloadPreview: '{"event_type":"deploy.ok"}' },
+    });
+
+    // 3. replaceWebhookSigningSecret sends write-only schedule.signature.secret via update_scheduled_task (omits captureMode).
+    const { client: replaceClient, command: replaceCommand } = makeClient(async () => ({
+      ok: true,
+      value: {
+        scheduledTask: makeTaskView({
+          scheduledTaskId: "task-gh",
+          webhookAuth: "github",
+          webhookSignature: "set",
+          schedule: {
+            type: "webhook",
+            signature: {
+              header: "X-Hub-Signature-256",
+              prefix: "sha256=",
+              encoding: "hex",
+              secretSet: true,
+            },
+          },
+        }),
+      },
+    }));
+    const replaceStore = createHostRoutinesStore(replaceClient);
+    const replaced = await replaceStore.replaceWebhookSigningSecret?.("task-gh", "new-gh-secret-42", {
+      type: "webhook",
+      preset: "github",
+      scheme: "HmacSha256",
+      signatureSet: true,
+      signatureHeader: "X-Hub-Signature-256",
+      signaturePrefix: "sha256=",
+      signatureEncoding: "hex",
+      captureMode: true,
+    });
+    expect(replaced?.ok).toBe(true);
+    expect(replaceCommand).toHaveBeenCalledWith({
+      type: "update_scheduled_task",
+      scheduledTaskId: "task-gh",
+      schedule: {
+        type: "webhook",
+        signature: {
+          header: "X-Hub-Signature-256",
+          prefix: "sha256=",
+          encoding: "hex",
+          secretSet: true,
+          scheme: "github",
+          secret: "new-gh-secret-42",
+        },
+      },
+    });
+    // Rejects blank secret, invalid Standard Webhooks base64, and non-signed presets without touching host.
+    expect(
+      await replaceStore.replaceWebhookSigningSecret?.("task-gh", "   ", {
+        type: "webhook",
+        preset: "github",
+        signatureSet: true,
+      }),
+    ).toMatchObject({ ok: false, code: "invalid_request" });
+    expect(
+      await replaceStore.replaceWebhookSigningSecret?.("task-svix", "not-base64!!!", {
+        type: "webhook",
+        preset: "standard_webhooks",
+        signatureSet: true,
+      }),
+    ).toMatchObject({ ok: false, code: "invalid_request" });
+    expect(
+      await replaceStore.replaceWebhookSigningSecret?.("task-url", "some-secret", {
+        type: "webhook",
+        preset: "simple_url",
+        scheme: "BearerOrPathSecret",
+        signatureSet: false,
+      }),
+    ).toMatchObject({ ok: false, code: "invalid_request" });
+  });
 });

@@ -1,7 +1,6 @@
 import type {
   ScheduledTaskSchedule,
   ScheduledTaskWebhookDelivery,
-  ScheduledTaskWebhookSignature,
 } from "@goat2/contracts-rs";
 import type { HostClient } from "../../host/client.ts";
 import { webT } from "../../i18n/index.ts";
@@ -24,6 +23,7 @@ import {
   type WebhookDeliveriesListResult,
 } from "./types.ts";
 import {
+  buildReplacementSigningSecretSchedule,
   capturedSampleFromDelivery,
   extractUrlTokenFromHookEndpoint,
   parseWebhookDedupe,
@@ -32,7 +32,7 @@ import {
   parseWebhookScheme,
   presetFromWebhookAuth,
   resolveWebhookUrl,
-  toWireWebhookScheme,
+  toWireWebhookSchedule,
 } from "./webhookHostCodec.ts";
 import {
   hasExplicitFailureSignal,
@@ -245,53 +245,7 @@ function toWireSchedule(schedule: RoutineSchedule): ScheduledTaskSchedule {
       ...(weekdays ? { weekdays } : {}),
     };
   }
-  const signatureHeader = asString(schedule.signatureHeader);
-  const signaturePrefix =
-    typeof schedule.signaturePrefix === "string" && schedule.signaturePrefix.length > 0
-      ? schedule.signaturePrefix
-      : null;
-  const signatureEncoding = schedule.signatureEncoding ?? null;
-  const signatureSecretRef = asString(schedule.signatureSecretRef);
-  const wireSecret = asString(schedule.secret);
-  const wireScheme = toWireWebhookScheme(schedule);
-  const filters =
-    schedule.filters && schedule.filters.length > 0
-      ? schedule.filters.map((filter) =>
-          filter.op === "exists"
-            ? { path: filter.path, op: filter.op }
-            : filter.op === "in"
-              ? { path: filter.path, op: filter.op, value: [...filter.value] }
-              : { path: filter.path, op: filter.op, value: filter.value },
-        )
-      : undefined;
-  const signature: ScheduledTaskWebhookSignature | undefined =
-    signatureHeader && schedule.scheme !== "BearerOrPathSecret"
-      ? {
-          header: signatureHeader,
-          ...(signaturePrefix ? { prefix: signaturePrefix } : {}),
-          ...(signatureEncoding ? { encoding: signatureEncoding } : {}),
-          ...(typeof schedule.signatureRequired === "boolean"
-            ? { required: schedule.signatureRequired }
-            : {}),
-          secretSet: Boolean(schedule.signatureSet || wireSecret),
-          ...(signatureSecretRef ? { secretRef: signatureSecretRef } : {}),
-          ...(wireScheme ? { scheme: wireScheme } : {}),
-          ...(wireSecret ? { secret: wireSecret } : {}),
-        }
-      : undefined;
-  return {
-    type: "webhook",
-    ...(signature ? { signature } : {}),
-    ...(typeof schedule.maxDeliveryAgeMinutes === "number"
-      ? { maxDeliveryAgeMinutes: schedule.maxDeliveryAgeMinutes }
-      : {}),
-    ...(schedule.dedupe ? { dedupe: schedule.dedupe } : {}),
-    ...(filters ? { filters } : {}),
-    ...(typeof schedule.allowChecksWithoutPullRequest === "boolean"
-      ? { allowChecksWithoutPullRequest: schedule.allowChecksWithoutPullRequest }
-      : {}),
-    ...(typeof schedule.captureMode === "boolean" ? { captureMode: schedule.captureMode } : {}),
-  };
+  return toWireWebhookSchedule(schedule);
 }
 
 function parseRoutineEntry(raw: unknown): RoutineEntry | null {
@@ -440,9 +394,7 @@ async function fetchWebhookDeliveryDetail(
   });
   if (!detailResult.ok || !Array.isArray(detailResult.value?.webhookDeliveries)) return null;
   const rows = detailResult.value.webhookDeliveries;
-  const matched =
-    rows.find((row) => row.id === deliveryId && row.taskId === scheduledTaskId) ??
-    (rows.length === 1 && rows[0]?.taskId === scheduledTaskId ? rows[0] : undefined);
+  const matched = rows.find((row) => row.id === deliveryId && row.taskId === scheduledTaskId);
   if (!matched) return null;
   const parsed = parseWebhookDeliveryRecord(matched);
   return parsed ? { raw: matched, parsed } : null;
@@ -697,6 +649,60 @@ export function createHostRoutinesStore(client: HostClient | null): RoutinesStor
       return { ok: true, routine: parsed };
     },
 
+    async replaceWebhookSigningSecret(
+      id: string,
+      secret: string,
+      schedule: RoutineWebhookSchedule,
+    ): Promise<RoutinesMutationResult<RoutineEntry>> {
+      if (!client || client.getSnapshot().connection !== "open") {
+        return { ok: false, message: webT("settings.routines.error.notConnected"), code: "unavailable" };
+      }
+      const built = buildReplacementSigningSecretSchedule(schedule, secret);
+      if (!built.ok) {
+        const message =
+          built.reason === "required"
+            ? webT("settings.routines.webhook.signingSecretRequiredError")
+            : built.reason === "base64"
+              ? webT("settings.routines.webhook.signingSecretBase64Error")
+              : webT("settings.routines.webhook.replaceSecretError");
+        return { ok: false, message, code: "invalid_request" };
+      }
+      const result = await sendRoutineCommand(client, {
+        type: "update_scheduled_task",
+        scheduledTaskId: id,
+        schedule: built.wireSchedule,
+      });
+      if (!result.ok) {
+        return {
+          ok: false,
+          message: result.error?.message ?? webT("settings.routines.webhook.replaceSecretError"),
+          code: mutationErrorCode(result),
+        };
+      }
+      const view = result.value?.scheduledTask;
+      if (!view) {
+        return {
+          ok: false,
+          message: webT("settings.routines.webhook.replaceSecretError"),
+          code: "error",
+        };
+      }
+      const parsed = parseRoutineEntry(view);
+      if (
+        !parsed ||
+        parsed.id !== id ||
+        parsed.schedule.type !== "webhook" ||
+        !parsed.schedule.signatureSet
+      ) {
+        return {
+          ok: false,
+          message: webT("settings.routines.webhook.replaceSecretError"),
+          code: "error",
+        };
+      }
+      return { ok: true, routine: parsed };
+    },
+
     async setWebhookCaptureMode(
       id: string,
       captureMode: boolean,
@@ -834,6 +840,24 @@ export function createHostRoutinesStore(client: HostClient | null): RoutinesStor
       const deliveries = parseWebhookDeliveriesPayload(rows.filter((row) => row.taskId === id));
       const capped = limit > 0 ? deliveries.slice(0, limit) : deliveries;
       return { ok: true, deliveries: capped };
+    },
+
+    async getWebhookDelivery(
+      id: string,
+      deliveryId: string,
+    ): Promise<RoutinesMutationResult<WebhookDeliveryRecord>> {
+      if (!client || client.getSnapshot().connection !== "open") {
+        return { ok: false, message: webT("settings.routines.error.notConnected"), code: "unavailable" };
+      }
+      const detail = await fetchWebhookDeliveryDetail(client, id, deliveryId);
+      if (!detail) {
+        return {
+          ok: false,
+          message: webT("settings.routines.webhook.deliveryLoadPayloadError"),
+          code: "error",
+        };
+      }
+      return { ok: true, routine: detail.parsed };
     },
 
     async replayWebhookDelivery(

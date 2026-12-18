@@ -52,6 +52,7 @@ export interface WebhookDeliveryRecord {
   readonly ok: boolean;
   readonly reason: string | null;
   readonly payloadPreview: string | null;
+  readonly bodyBytes?: number | null;
   readonly eventType: string | null;
   readonly replayedFromDeliveryId: string | null;
   readonly runThreadId: string | null;
@@ -630,6 +631,11 @@ export function parseWebhookDeliveryRecord(raw: unknown): WebhookDeliveryRecord 
   const replayFromHeader = headers
     ? (headers["x-goat-replay-of"] ?? headers["X-Goat-Replay-Of"] ?? null)
     : null;
+  const rawBodyBytes = readField(record, ["bodyBytes", "body_bytes"]);
+  const bodyBytes =
+    typeof rawBodyBytes === "number" && Number.isFinite(rawBodyBytes) && rawBodyBytes >= 0
+      ? Math.floor(rawBodyBytes)
+      : undefined;
   return {
     deliveryId,
     receivedAt,
@@ -637,6 +643,7 @@ export function parseWebhookDeliveryRecord(raw: unknown): WebhookDeliveryRecord 
     ok: readDeliveryOk(record, status),
     reason: readNonEmptyString(record, ["reason", "error", "failureReason", "failure_reason"]),
     payloadPreview: preview,
+    ...(bodyBytes !== undefined ? { bodyBytes } : {}),
     eventType: readNonEmptyString(record, ["eventType", "event_type"]),
     replayedFromDeliveryId:
       readNonEmptyString(record, [
@@ -780,7 +787,9 @@ function readTestMessage(record: Record<string, unknown>): string | null {
  */
 export function hasExplicitFailureSignal(raw: unknown): boolean {
   if (!isRecord(raw)) return false;
-  if (readStrictBoolean(raw, ["ok", "success"]) === false) return true;
+  if (readStrictBoolean(raw, ["ok", "success", "accepted", "queued", "replayed"]) === false) {
+    return true;
+  }
   if (readStrictBoolean(raw, ["verified", "signatureVerified", "signature_verified"]) === false) return true;
   const statusLabel = readNonEmptyString(raw, ["status"]);
   if (statusLabel) {

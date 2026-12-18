@@ -34,6 +34,8 @@ export interface WebhookDeliveriesDrawerLabels {
   readonly replayErrorFallback: string;
   readonly replayedBadge: string;
   readonly noPayloadLabel: string;
+  readonly loadingPayloadLabel?: string;
+  readonly loadPayloadErrorFallback?: string;
 }
 
 export interface WebhookDeliveryDrawerItem {
@@ -43,6 +45,7 @@ export interface WebhookDeliveryDrawerItem {
   readonly ok: boolean;
   readonly reason: string | null;
   readonly payloadPreview: string | null;
+  readonly bodyBytes?: number | null;
   readonly eventType?: string | null;
   readonly replayedFromDeliveryId?: string | null;
   readonly runThreadId?: string | null;
@@ -59,6 +62,9 @@ export interface WebhookDeliveriesDrawerProps {
   readonly onClose: () => void;
   readonly onRefresh: () => void;
   readonly onReplay: (deliveryId: string) => Promise<{ readonly ok: boolean; readonly message?: string }>;
+  readonly onLoadPayload?: (
+    deliveryId: string,
+  ) => Promise<{ readonly ok: boolean; readonly hasPayload?: boolean; readonly message?: string }>;
   readonly onOpenThread?: (threadId: string) => void;
   readonly openThreadLabel?: string;
   readonly drawerRef?: RefCallback<HTMLElement>;
@@ -131,12 +137,17 @@ export function WebhookDeliveriesDrawer({
   onClose,
   onRefresh,
   onReplay,
+  onLoadPayload,
   onOpenThread,
   openThreadLabel,
   drawerRef,
 }: WebhookDeliveriesDrawerProps) {
   const titleId = useId();
   const [expandedPayloadIds, setExpandedPayloadIds] = useState<readonly string[]>([]);
+  const [loadingPayloadIds, setLoadingPayloadIds] = useState<readonly string[]>([]);
+  const [emptyPayloadIds, setEmptyPayloadIds] = useState<readonly string[]>([]);
+  const [payloadErrors, setPayloadErrors] = useState<Readonly<Record<string, string>>>({});
+  const pendingPayloadRef = useRef<Set<string>>(new Set());
   const [pendingReplayIds, setPendingReplayIds] = useState<readonly string[]>([]);
   const pendingReplayRef = useRef<Set<string>>(new Set());
   const [replayFeedback, setReplayFeedback] = useState<Readonly<Record<string, ReplayFeedback>>>({});
@@ -150,12 +161,53 @@ export function WebhookDeliveriesDrawer({
     filtered: labels.statusFiltered,
   };
 
-  const togglePayload = (deliveryId: string) => {
-    setExpandedPayloadIds((current) =>
-      current.includes(deliveryId)
-        ? current.filter((id) => id !== deliveryId)
-        : [...current, deliveryId],
+  const loadDeliveryPayload = async (deliveryId: string) => {
+    if (!onLoadPayload || pendingPayloadRef.current.has(deliveryId)) return;
+    pendingPayloadRef.current.add(deliveryId);
+    setLoadingPayloadIds((current) =>
+      current.includes(deliveryId) ? current : [...current, deliveryId],
     );
+    setPayloadErrors((current) => {
+      if (!(deliveryId in current)) return current;
+      const next = { ...current };
+      delete next[deliveryId];
+      return next;
+    });
+    await (async () => {
+      try {
+        const result = await onLoadPayload(deliveryId);
+        if (!result.ok) {
+          setPayloadErrors((current) => ({
+            ...current,
+            [deliveryId]: result.message || labels.loadPayloadErrorFallback || labels.errorFallback,
+          }));
+        } else if (result.hasPayload === false) {
+          setEmptyPayloadIds((current) =>
+            current.includes(deliveryId) ? current : [...current, deliveryId],
+          );
+        }
+      } catch {
+        setPayloadErrors((current) => ({
+          ...current,
+          [deliveryId]: labels.loadPayloadErrorFallback || labels.errorFallback,
+        }));
+      }
+    })().finally(() => {
+      pendingPayloadRef.current.delete(deliveryId);
+      setLoadingPayloadIds((current) => current.filter((id) => id !== deliveryId));
+    });
+  };
+
+  const togglePayload = (delivery: WebhookDeliveryDrawerItem) => {
+    const isExpanded = expandedPayloadIds.includes(delivery.deliveryId);
+    setExpandedPayloadIds((current) =>
+      isExpanded
+        ? current.filter((id) => id !== delivery.deliveryId)
+        : [...current, delivery.deliveryId],
+    );
+    if (!isExpanded && delivery.payloadPreview === null && onLoadPayload) {
+      void loadDeliveryPayload(delivery.deliveryId);
+    }
   };
 
   const replayDelivery = async (deliveryId: string) => {
@@ -344,15 +396,19 @@ export function WebhookDeliveriesDrawer({
                   ) : null}
 
                   <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 6 }}>
-                    {delivery.payloadPreview === null ? (
+                    {delivery.payloadPreview === null &&
+                    (!onLoadPayload ||
+                      delivery.bodyBytes === 0 ||
+                      emptyPayloadIds.includes(delivery.deliveryId)) ? (
                       <span style={text(12, FAINT)}>{labels.noPayloadLabel}</span>
                     ) : (
                       <>
                         <button
                           type="button"
+                          data-webhook-payload-toggle={delivery.deliveryId}
                           aria-expanded={payloadExpanded}
                           aria-controls={payloadId}
-                          onClick={() => togglePayload(delivery.deliveryId)}
+                          onClick={() => togglePayload(delivery)}
                           style={{
                             all: "unset",
                             boxSizing: "border-box",
@@ -369,27 +425,42 @@ export function WebhookDeliveriesDrawer({
                           <span>{payloadExpanded ? labels.hidePayloadLabel : labels.showPayloadLabel}</span>
                         </button>
                         {payloadExpanded ? (
-                          <pre
-                            id={payloadId}
-                            aria-label={labels.payloadLabel}
-                            style={{
-                              ...MONO_TEXT,
-                              ...text(12, INK),
-                              boxSizing: "border-box",
-                              width: "100%",
-                              maxHeight: 220,
-                              margin: 0,
-                              padding: "10px 12px",
-                              overflow: "auto",
-                              whiteSpace: "pre-wrap",
-                              wordBreak: "break-word",
-                              borderRadius: 8,
-                              backgroundColor: "var(--surface-code-well)",
-                              fontVariantNumeric: "tabular-nums",
-                            }}
-                          >
-                            {delivery.payloadPreview}
-                          </pre>
+                          loadingPayloadIds.includes(delivery.deliveryId) ? (
+                            <span role="status" aria-live="polite" style={text(12, MUTED)}>
+                              {labels.loadingPayloadLabel ?? labels.loadingLabel}
+                            </span>
+                          ) : payloadErrors[delivery.deliveryId] ? (
+                            <div
+                              role="alert"
+                              style={text(12, "var(--signal-danger, var(--goat2-danger))")}
+                            >
+                              {payloadErrors[delivery.deliveryId]}
+                            </div>
+                          ) : delivery.payloadPreview !== null ? (
+                            <pre
+                              id={payloadId}
+                              aria-label={labels.payloadLabel}
+                              style={{
+                                ...MONO_TEXT,
+                                ...text(12, INK),
+                                boxSizing: "border-box",
+                                width: "100%",
+                                maxHeight: 220,
+                                margin: 0,
+                                padding: "10px 12px",
+                                overflow: "auto",
+                                whiteSpace: "pre-wrap",
+                                wordBreak: "break-word",
+                                borderRadius: 8,
+                                backgroundColor: "var(--surface-code-well)",
+                                fontVariantNumeric: "tabular-nums",
+                              }}
+                            >
+                              {delivery.payloadPreview}
+                            </pre>
+                          ) : (
+                            <span style={text(12, FAINT)}>{labels.noPayloadLabel}</span>
+                          )
                         ) : null}
                       </>
                     )}

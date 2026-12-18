@@ -202,9 +202,11 @@ function RoutinesSettingsView({
     handleRunNow,
     handleDelete,
     handleRotateWebhookSecret,
+    handleReplaceWebhookSigningSecret,
     handleToggleCaptureMode,
     handleSendWebhookTestEvent,
     handleListWebhookDeliveries,
+    handleGetWebhookDelivery,
     handleReplayWebhookDelivery,
   } = controller;
 
@@ -587,9 +589,11 @@ function RoutinesSettingsView({
                     bots={bots}
                     onChangeBot={handleChangeBot}
                     onRotateWebhookSecret={handleRotateWebhookSecret}
+                    onReplaceWebhookSigningSecret={handleReplaceWebhookSigningSecret}
                     onToggleCaptureMode={handleToggleCaptureMode}
                     onSendWebhookTestEvent={handleSendWebhookTestEvent}
                     onListWebhookDeliveries={handleListWebhookDeliveries}
+                    onGetWebhookDelivery={handleGetWebhookDelivery}
                     onReplayWebhookDelivery={handleReplayWebhookDelivery}
                     {...(onOpenThread ? { onOpenThread } : {})}
                   />

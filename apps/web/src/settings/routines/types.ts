@@ -149,6 +149,11 @@ export interface RoutinesStorePort {
   runRoutineNow(id: string): Promise<RoutinesMutationResult<RoutineEntry>>;
   deleteRoutine(id: string): Promise<RoutinesMutationResult>;
   rotateWebhookSecret?(id: string): Promise<RoutinesMutationResult<WebhookSecretRotateResult>>;
+  replaceWebhookSigningSecret?(
+    id: string,
+    secret: string,
+    schedule: RoutineWebhookSchedule,
+  ): Promise<RoutinesMutationResult<RoutineEntry>>;
   setWebhookCaptureMode?(
     id: string,
     captureMode: boolean,
@@ -156,6 +161,10 @@ export interface RoutinesStorePort {
   ): Promise<RoutinesMutationResult<RoutineEntry>>;
   sendWebhookTestEvent?(id: string): Promise<RoutinesMutationResult<WebhookTestEventResult>>;
   listWebhookDeliveries?(id: string, limit?: number): Promise<WebhookDeliveriesListResult>;
+  getWebhookDelivery?(
+    id: string,
+    deliveryId: string,
+  ): Promise<RoutinesMutationResult<WebhookDeliveryRecord>>;
   replayWebhookDelivery?(
     id: string,
     deliveryId: string,

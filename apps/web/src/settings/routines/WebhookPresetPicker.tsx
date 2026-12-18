@@ -1,8 +1,11 @@
-import { useId, type CSSProperties, type KeyboardEvent } from "react";
+import { useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { FAINT, INK, MUTED, text } from "../../providers/ui.tsx";
-import { INPUT_STYLE, SELECT_STYLE, SUBTLE_BOX_STYLE } from "../projects/styles.tsx";
+import { INPUT_STYLE, SECONDARY_BUTTON, SELECT_STYLE, SUBTLE_BOX_STYLE, disabledStyle } from "../projects/styles.tsx";
 import type { RoutinesCopy } from "./copy.ts";
 import {
+  CheckIcon,
+  CopyIcon,
+  RotateIcon,
   WebhookBranchIcon,
   WebhookCodeIcon,
   WebhookHashIcon,
@@ -15,6 +18,7 @@ import {
   type WebhookPresetId,
   type WebhookSignatureEncoding,
 } from "./webhookPresets.ts";
+import { isSignedWebhookPreset } from "./webhookHostCodec.ts";
 
 export interface WebhookPresetPickerProps {
   readonly copy: RoutinesCopy;
@@ -23,11 +27,15 @@ export interface WebhookPresetPickerProps {
   readonly customPrefix: string;
   readonly customEncoding: WebhookSignatureEncoding;
   readonly headerError: string | null;
+  readonly signingSecret: string;
+  readonly signingSecretError: string | null;
   readonly disabled?: boolean;
   readonly onSelectPreset: (preset: WebhookPresetId) => void;
   readonly onCustomHeaderChange: (value: string) => void;
   readonly onCustomPrefixChange: (value: string) => void;
   readonly onCustomEncodingChange: (value: WebhookSignatureEncoding) => void;
+  readonly onSigningSecretChange: (value: string) => void;
+  readonly onGenerateSigningSecret: () => void;
 }
 
 const PRESET_GRID: CSSProperties = {
@@ -73,16 +81,42 @@ export function WebhookPresetPicker({
   customPrefix,
   customEncoding,
   headerError,
+  signingSecret,
+  signingSecretError,
   disabled = false,
   onSelectPreset,
   onCustomHeaderChange,
   onCustomPrefixChange,
   onCustomEncodingChange,
+  onSigningSecretChange,
+  onGenerateSigningSecret,
 }: WebhookPresetPickerProps) {
   const idPrefix = useId();
   const headerId = `${idPrefix}-custom-header`;
   const prefixId = `${idPrefix}-custom-prefix`;
   const encodingId = `${idPrefix}-custom-encoding`;
+  const secretId = `${idPrefix}-signing-secret`;
+  const [copiedSecret, setCopiedSecret] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const requiresSignature = isSignedWebhookPreset(selectedPreset);
+
+  const handleCopyDraftSecret = async () => {
+    const trimmed = signingSecret.trim();
+    if (!trimmed || typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(trimmed);
+      if (!mountedRef.current) return;
+      setCopiedSecret(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedSecret(false);
+      }, 1800);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts; keep draft intact.
+    }
+  };
 
   const handlePresetKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     let nextIndex: number | null = null;
@@ -105,7 +139,19 @@ export function WebhookPresetPicker({
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+    <div
+      ref={(node) => {
+        mountedRef.current = node !== null;
+        return () => {
+          mountedRef.current = false;
+          if (copyTimerRef.current) {
+            clearTimeout(copyTimerRef.current);
+            copyTimerRef.current = null;
+          }
+        };
+      }}
+      style={{ display: "flex", flexDirection: "column", gap: 10 }}
+    >
       <div style={FIELD_STYLE}>
         <span style={text(12, INK, 500)}>{copy.webhook.presetFieldLabel}</span>
         <div
@@ -216,6 +262,86 @@ export function WebhookPresetPicker({
                 <option value="base64">{copy.webhook.encodingBase64}</option>
               </select>
             </div>
+          </div>
+        </div>
+      ) : null}
+
+      {requiresSignature ? (
+        <div data-webhook-signing-secret-section="" style={SUBTLE_BOX_STYLE}>
+          <div style={FIELD_STYLE}>
+            <label htmlFor={secretId} style={text(12, INK, 500)}>
+              {copy.webhook.signingSecretInputLabel}
+            </label>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <input
+                id={secretId}
+                name="webhookSigningSecret"
+                data-webhook-signing-secret-input=""
+                type="password"
+                autoComplete="new-password"
+                spellCheck={false}
+                value={signingSecret}
+                disabled={disabled}
+                placeholder={
+                  selectedPreset === "standard_webhooks"
+                    ? copy.webhook.signingSecretSvixPlaceholder
+                    : copy.webhook.signingSecretPlaceholder
+                }
+                aria-invalid={signingSecretError !== null}
+                aria-describedby={signingSecretError ? `${secretId}-err` : `${secretId}-hint`}
+                onChange={(event) => onSigningSecretChange(event.target.value)}
+                style={{ ...INPUT_STYLE, flex: "1 1 220px", minWidth: 0 }}
+              />
+              <button
+                type="button"
+                data-routine-btn="secondary"
+                data-webhook-generate-secret=""
+                disabled={disabled}
+                onClick={onGenerateSigningSecret}
+                style={{
+                  ...SECONDARY_BUTTON,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                  ...disabledStyle(disabled),
+                }}
+              >
+                <RotateIcon size={13} />
+                <span>{copy.webhook.generateSecretButton}</span>
+              </button>
+              <button
+                type="button"
+                data-routine-btn="secondary"
+                data-webhook-copy-draft-secret=""
+                disabled={disabled || signingSecret.trim().length === 0}
+                onClick={() => void handleCopyDraftSecret()}
+                style={{
+                  ...SECONDARY_BUTTON,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                  ...disabledStyle(disabled || signingSecret.trim().length === 0),
+                }}
+              >
+                {copiedSecret ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+                <span>{copiedSecret ? copy.webhook.copiedButton : copy.webhook.copySecretButton}</span>
+              </button>
+            </div>
+            {signingSecretError ? (
+              <div
+                id={`${secretId}-err`}
+                role="alert"
+                style={text(12, "var(--signal-danger, var(--goat2-danger))")}
+              >
+                {signingSecretError}
+              </div>
+            ) : (
+              <div id={`${secretId}-hint`} style={text(12, FAINT)}>
+                {selectedPreset === "standard_webhooks"
+                  ? copy.webhook.signingSecretSvixHint
+                  : copy.webhook.signingSecretHint}
+              </div>
+            )}
           </div>
         </div>
       ) : null}

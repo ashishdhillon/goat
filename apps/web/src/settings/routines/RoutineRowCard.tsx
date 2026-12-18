@@ -81,6 +81,10 @@ export interface RoutineRowCardProps {
   readonly onRotateWebhookSecret?: (
     id: string,
   ) => Promise<RoutinesMutationResult<WebhookSecretRotateResult>>;
+  readonly onReplaceWebhookSigningSecret?: (
+    id: string,
+    secret: string,
+  ) => Promise<RoutinesMutationResult<RoutineEntry>>;
   readonly onToggleCaptureMode?: (
     id: string,
     captureMode: boolean,
@@ -92,6 +96,10 @@ export interface RoutineRowCardProps {
     id: string,
     limit?: number,
   ) => Promise<WebhookDeliveriesListResult>;
+  readonly onGetWebhookDelivery?: (
+    id: string,
+    deliveryId: string,
+  ) => Promise<RoutinesMutationResult<WebhookDeliveryRecord>>;
   readonly onReplayWebhookDelivery?: (
     id: string,
     deliveryId: string,
@@ -109,9 +117,11 @@ export function RoutineRowCard({
   bots = [],
   onChangeBot,
   onRotateWebhookSecret,
+  onReplaceWebhookSigningSecret,
   onToggleCaptureMode,
   onSendWebhookTestEvent,
   onListWebhookDeliveries,
+  onGetWebhookDelivery,
   onReplayWebhookDelivery,
 }: RoutineRowCardProps) {
   const [togglePending, setTogglePending] = useState(false);
@@ -403,9 +413,13 @@ export function RoutineRowCard({
           copy={copy}
           disabled={busy}
           {...(onRotateWebhookSecret ? { onRotateSecret: onRotateWebhookSecret } : {})}
+          {...(onReplaceWebhookSigningSecret
+            ? { onReplaceSigningSecret: onReplaceWebhookSigningSecret }
+            : {})}
           {...(onToggleCaptureMode ? { onToggleCaptureMode } : {})}
           {...(onSendWebhookTestEvent ? { onSendTestEvent: onSendWebhookTestEvent } : {})}
           {...(onListWebhookDeliveries ? { onListDeliveries: onListWebhookDeliveries } : {})}
+          {...(onGetWebhookDelivery ? { onGetDelivery: onGetWebhookDelivery } : {})}
           {...(onReplayWebhookDelivery ? { onReplayDelivery: onReplayWebhookDelivery } : {})}
           {...(onOpenThread ? { onOpenThread } : {})}
         />

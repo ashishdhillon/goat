@@ -149,6 +149,14 @@ export interface RoutinesCopy {
     readonly encodingHex: string;
     readonly encodingBase64: string;
     readonly customHeaderRequiredError: string;
+    readonly signingSecretInputLabel: string;
+    readonly signingSecretPlaceholder: string;
+    readonly signingSecretSvixPlaceholder: string;
+    readonly signingSecretHint: string;
+    readonly signingSecretSvixHint: string;
+    readonly signingSecretRequiredError: string;
+    readonly signingSecretBase64Error: string;
+    readonly generateSecretButton: string;
     readonly filtersTitle: string;
     readonly filtersHint: string;
     readonly eventTypeShortcutLabel: string;
@@ -184,12 +192,25 @@ export interface RoutinesCopy {
     readonly copiedButton: string;
     readonly copyFailedError: string;
     readonly secretStoredMasked: string;
+    readonly secretWriteOnlyStored: string;
     readonly rotateSecretButton: string;
     readonly rotatingSecretButton: string;
     readonly rotateSecretConfirm: string;
     readonly confirmRotateButton: string;
     readonly rotateSuccessNotice: string;
     readonly rotateError: string;
+    readonly rotateTokenButton: string;
+    readonly rotatingTokenButton: string;
+    readonly rotateTokenConfirm: string;
+    readonly confirmRotateTokenButton: string;
+    readonly rotateTokenSuccessNotice: string;
+    readonly rotateTokenError: string;
+    readonly replaceSecretButton: string;
+    readonly replacingSecretButton: string;
+    readonly replaceSecretConfirm: string;
+    readonly saveSecretButton: string;
+    readonly replaceSecretSuccessNotice: string;
+    readonly replaceSecretError: string;
     readonly captureModeLabel: string;
     readonly captureModeHint: string;
     readonly captureModeToggleLabel: (title: string) => string;
@@ -217,6 +238,8 @@ export interface RoutinesCopy {
     readonly deliveryShowPayload: string;
     readonly deliveryHidePayload: string;
     readonly deliveryNoPayload: string;
+    readonly deliveryLoadingPayload: string;
+    readonly deliveryLoadPayloadError: string;
     readonly deliveryReplayButton: string;
     readonly deliveryReplayingButton: string;
     readonly deliveryReplaySuccess: string;
@@ -405,6 +428,14 @@ export function getRoutinesCopy(locale: WebLocale): RoutinesCopy {
       encodingHex: t("settings.routines.webhook.encodingHex", undefined, locale),
       encodingBase64: t("settings.routines.webhook.encodingBase64", undefined, locale),
       customHeaderRequiredError: t("settings.routines.webhook.customHeaderRequiredError", undefined, locale),
+      signingSecretInputLabel: t("settings.routines.webhook.signingSecretInputLabel", undefined, locale),
+      signingSecretPlaceholder: t("settings.routines.webhook.signingSecretPlaceholder", undefined, locale),
+      signingSecretSvixPlaceholder: t("settings.routines.webhook.signingSecretSvixPlaceholder", undefined, locale),
+      signingSecretHint: t("settings.routines.webhook.signingSecretHint", undefined, locale),
+      signingSecretSvixHint: t("settings.routines.webhook.signingSecretSvixHint", undefined, locale),
+      signingSecretRequiredError: t("settings.routines.webhook.signingSecretRequiredError", undefined, locale),
+      signingSecretBase64Error: t("settings.routines.webhook.signingSecretBase64Error", undefined, locale),
+      generateSecretButton: t("settings.routines.webhook.generateSecretButton", undefined, locale),
       filtersTitle: t("settings.routines.webhook.filtersTitle", undefined, locale),
       filtersHint: t("settings.routines.webhook.filtersHint", undefined, locale),
       eventTypeShortcutLabel: t("settings.routines.webhook.eventTypeShortcutLabel", undefined, locale),
@@ -440,12 +471,25 @@ export function getRoutinesCopy(locale: WebLocale): RoutinesCopy {
       copiedButton: t("settings.routines.webhook.copiedButton", undefined, locale),
       copyFailedError: t("settings.routines.webhook.copyFailedError", undefined, locale),
       secretStoredMasked: t("settings.routines.webhook.secretStoredMasked", undefined, locale),
+      secretWriteOnlyStored: t("settings.routines.webhook.secretWriteOnlyStored", undefined, locale),
       rotateSecretButton: t("settings.routines.webhook.rotateSecretButton", undefined, locale),
       rotatingSecretButton: t("settings.routines.webhook.rotatingSecretButton", undefined, locale),
       rotateSecretConfirm: t("settings.routines.webhook.rotateSecretConfirm", undefined, locale),
       confirmRotateButton: t("settings.routines.webhook.confirmRotateButton", undefined, locale),
       rotateSuccessNotice: t("settings.routines.webhook.rotateSuccessNotice", undefined, locale),
       rotateError: t("settings.routines.webhook.rotateError", undefined, locale),
+      rotateTokenButton: t("settings.routines.webhook.rotateTokenButton", undefined, locale),
+      rotatingTokenButton: t("settings.routines.webhook.rotatingTokenButton", undefined, locale),
+      rotateTokenConfirm: t("settings.routines.webhook.rotateTokenConfirm", undefined, locale),
+      confirmRotateTokenButton: t("settings.routines.webhook.confirmRotateTokenButton", undefined, locale),
+      rotateTokenSuccessNotice: t("settings.routines.webhook.rotateTokenSuccessNotice", undefined, locale),
+      rotateTokenError: t("settings.routines.webhook.rotateTokenError", undefined, locale),
+      replaceSecretButton: t("settings.routines.webhook.replaceSecretButton", undefined, locale),
+      replacingSecretButton: t("settings.routines.webhook.replacingSecretButton", undefined, locale),
+      replaceSecretConfirm: t("settings.routines.webhook.replaceSecretConfirm", undefined, locale),
+      saveSecretButton: t("settings.routines.webhook.saveSecretButton", undefined, locale),
+      replaceSecretSuccessNotice: t("settings.routines.webhook.replaceSecretSuccessNotice", undefined, locale),
+      replaceSecretError: t("settings.routines.webhook.replaceSecretError", undefined, locale),
       captureModeLabel: t("settings.routines.webhook.captureModeLabel", undefined, locale),
       captureModeHint: t("settings.routines.webhook.captureModeHint", undefined, locale),
       captureModeToggleLabel: (title: string) =>
@@ -474,6 +518,8 @@ export function getRoutinesCopy(locale: WebLocale): RoutinesCopy {
       deliveryShowPayload: t("settings.routines.webhook.deliveryShowPayload", undefined, locale),
       deliveryHidePayload: t("settings.routines.webhook.deliveryHidePayload", undefined, locale),
       deliveryNoPayload: t("settings.routines.webhook.deliveryNoPayload", undefined, locale),
+      deliveryLoadingPayload: t("settings.routines.webhook.deliveryLoadingPayload", undefined, locale),
+      deliveryLoadPayloadError: t("settings.routines.webhook.deliveryLoadPayloadError", undefined, locale),
       deliveryReplayButton: t("settings.routines.webhook.deliveryReplayButton", undefined, locale),
       deliveryReplayingButton: t("settings.routines.webhook.deliveryReplayingButton", undefined, locale),
       deliveryReplaySuccess: t("settings.routines.webhook.deliveryReplaySuccess", undefined, locale),

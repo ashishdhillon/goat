@@ -5,6 +5,7 @@ import type { WebLocale } from "../../i18n/index.ts";
 import { FAINT, INK, LINE, MUTED, Toggle, text } from "../../providers/ui.tsx";
 import {
   disabledStyle,
+  INPUT_STYLE,
   MONO_TEXT,
   SECONDARY_BUTTON,
   StatusPill,
@@ -29,6 +30,11 @@ import {
   TestPlayIcon,
 } from "./WebhookIcons.tsx";
 import {
+  generateWebhookSigningSecret,
+  isSignedWebhookPreset,
+  isValidStandardWebhooksSecret,
+} from "./webhookHostCodec.ts";
+import {
   formatBearerAuthHeader,
   formatJsonPreview,
   getWebhookPreset,
@@ -49,6 +55,10 @@ export interface WebhookRoutinePanelProps {
   readonly onRotateSecret?: (
     id: string,
   ) => Promise<RoutinesMutationResult<WebhookSecretRotateResult>>;
+  readonly onReplaceSigningSecret?: (
+    id: string,
+    secret: string,
+  ) => Promise<RoutinesMutationResult<RoutineEntry>>;
   readonly onToggleCaptureMode?: (
     id: string,
     captureMode: boolean,
@@ -60,6 +70,10 @@ export interface WebhookRoutinePanelProps {
     id: string,
     limit?: number,
   ) => Promise<WebhookDeliveriesListResult>;
+  readonly onGetDelivery?: (
+    id: string,
+    deliveryId: string,
+  ) => Promise<RoutinesMutationResult<WebhookDeliveryRecord>>;
   readonly onReplayDelivery?: (
     id: string,
     deliveryId: string,
@@ -67,7 +81,7 @@ export interface WebhookRoutinePanelProps {
   readonly onOpenThread?: (threadId: string) => void;
 }
 
-type CopyTarget = "url" | "secret" | "bearer";
+type CopyTarget = "url" | "secret" | "bearer" | "draft-secret";
 
 const CREDENTIAL_ROW: CSSProperties = {
   display: "flex",
@@ -114,9 +128,11 @@ export function WebhookRoutinePanel({
   copy,
   disabled = false,
   onRotateSecret,
+  onReplaceSigningSecret,
   onToggleCaptureMode,
   onSendTestEvent,
   onListDeliveries,
+  onGetDelivery,
   onReplayDelivery,
   onOpenThread,
 }: WebhookRoutinePanelProps) {
@@ -124,6 +140,10 @@ export function WebhookRoutinePanel({
   const [copyError, setCopyError] = useState<string | null>(null);
   const [confirmingRotate, setConfirmingRotate] = useState(false);
   const [rotatePending, setRotatePending] = useState(false);
+  const [replacingSecret, setReplacingSecret] = useState(false);
+  const [replacementSecret, setReplacementSecret] = useState("");
+  const [replacementError, setReplacementError] = useState<string | null>(null);
+  const [replacePending, setReplacePending] = useState(false);
   const [capturePending, setCapturePending] = useState(false);
   const [testPending, setTestPending] = useState(false);
   const [panelNotice, setPanelNotice] = useState<string | null>(null);
@@ -152,12 +172,14 @@ export function WebhookRoutinePanel({
   });
   const presetConfig = getWebhookPreset(presetId);
   const presetLabel = copy.webhook.presets[presetId].label;
+  const isSignedMode = isSignedWebhookPreset(presetId);
 
   const rawSecret = schedule.secret ?? null;
   // Never repurpose an HMAC signing secret as a Bearer credential: only use an explicit bearerToken
   // (or secret strictly when the routine uses the bearer_token preset).
-  const rawBearerToken =
-    schedule.bearerToken ?? (presetId === "bearer_token" ? rawSecret : null);
+  const rawBearerToken = isSignedMode
+    ? null
+    : (schedule.bearerToken ?? (presetId === "bearer_token" ? rawSecret : null));
   const maskedUrl = schedule.webhookUrl ? maskWebhookUrl(schedule.webhookUrl) : null;
   const maskedSecret = rawSecret
     ? maskWebhookSecret(rawSecret)
@@ -217,7 +239,7 @@ export function WebhookRoutinePanel({
   };
 
   const handleRotateConfirm = async () => {
-    if (!onRotateSecret || disabled || rotatePending || actionLockRef.current) return;
+    if (!onRotateSecret || isSignedMode || disabled || rotatePending || actionLockRef.current) return;
     actionLockRef.current = true;
     setRotatePending(true);
     setPanelError(null);
@@ -227,17 +249,71 @@ export function WebhookRoutinePanel({
         const result = await onRotateSecret(routine.id);
         if (result.ok) {
           setConfirmingRotate(false);
-          setPanelNotice(copy.webhook.rotateSuccessNotice);
+          setPanelNotice(copy.webhook.rotateTokenSuccessNotice);
         } else {
-          setPanelError(result.message || copy.webhook.rotateError);
+          setPanelError(result.message || copy.webhook.rotateTokenError);
         }
       } catch {
-        setPanelError(copy.webhook.rotateError);
+        setPanelError(copy.webhook.rotateTokenError);
       }
     })().finally(() => {
       actionLockRef.current = false;
       setRotatePending(false);
     });
+  };
+
+  const handleReplaceSecretSubmit = async () => {
+    if (!onReplaceSigningSecret || !isSignedMode || disabled || replacePending || actionLockRef.current) {
+      return;
+    }
+    const trimmed = replacementSecret.trim();
+    if (trimmed.length === 0) {
+      setReplacementError(copy.webhook.signingSecretRequiredError);
+      return;
+    }
+    if (presetId === "standard_webhooks" && !isValidStandardWebhooksSecret(trimmed)) {
+      setReplacementError(copy.webhook.signingSecretBase64Error);
+      return;
+    }
+    actionLockRef.current = true;
+    setReplacePending(true);
+    setReplacementError(null);
+    setPanelError(null);
+    setPanelNotice(null);
+    await (async () => {
+      try {
+        const result = await onReplaceSigningSecret(routine.id, trimmed);
+        if (result.ok) {
+          setReplacementSecret("");
+          setReplacingSecret(false);
+          setPanelNotice(copy.webhook.replaceSecretSuccessNotice);
+        } else {
+          setPanelError(result.message || copy.webhook.replaceSecretError);
+        }
+      } catch {
+        setPanelError(copy.webhook.replaceSecretError);
+      }
+    })().finally(() => {
+      actionLockRef.current = false;
+      setReplacePending(false);
+    });
+  };
+
+  const handleLoadDeliveryPayload = async (
+    deliveryId: string,
+  ): Promise<{ readonly ok: boolean; readonly hasPayload?: boolean; readonly message?: string }> => {
+    if (!onGetDelivery) {
+      return { ok: false, message: copy.webhook.deliveryLoadPayloadError };
+    }
+    const result = await onGetDelivery(routine.id, deliveryId);
+    if (!result.ok || !result.routine) {
+      return { ok: false, message: result.ok ? copy.webhook.deliveryLoadPayloadError : result.message };
+    }
+    const detailed = result.routine;
+    setDeliveries((prev) =>
+      prev.map((item) => (item.deliveryId === detailed.deliveryId ? detailed : item)),
+    );
+    return { ok: true, hasPayload: detailed.payloadPreview !== null };
   };
 
   const handleCaptureToggle = async (next: boolean) => {
@@ -419,110 +495,249 @@ export function WebhookRoutinePanel({
         ) : null}
       </div>
 
-      {/* Masked Secret + Rotate Secret row */}
-      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        <span style={text(12, FAINT, 500)}>{copy.webhook.secretLabel}</span>
-        <div style={CREDENTIAL_ROW}>
-          <div data-webhook-secret-preview={routine.id} style={CODE_CHIP_STYLE}>
-            {maskedSecret ?? copy.webhook.secretStoredMasked}
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-            <button
-              type="button"
-              data-routine-btn="secondary"
-              data-webhook-copy="secret"
-              disabled={!rawSecret}
-              onClick={() => void handleCopy("secret", rawSecret)}
-              style={{ ...ACTION_BTN_CONTENT, ...disabledStyle(!rawSecret) }}
-            >
-              {copiedTarget === "secret" ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-              <span>
-                {copiedTarget === "secret" ? copy.webhook.copiedButton : copy.webhook.copySecretButton}
-              </span>
-            </button>
-            {onRotateSecret ? (
-              <button
-                type="button"
-                data-routine-btn="secondary"
-                data-webhook-rotate-secret=""
-                disabled={disabled || rotatePending}
-                onClick={() => {
-                  setPanelError(null);
-                  setConfirmingRotate((open) => !open);
-                }}
-                style={{ ...ACTION_BTN_CONTENT, ...disabledStyle(disabled || rotatePending) }}
-              >
-                <RotateIcon size={13} />
-                <span>
-                  {rotatePending ? copy.webhook.rotatingSecretButton : copy.webhook.rotateSecretButton}
-                </span>
-              </button>
-            ) : null}
-          </div>
-        </div>
-        {confirmingRotate ? (
-          <div
-            role="region"
-            aria-label={copy.webhook.confirmRotateButton}
-            data-webhook-rotate-confirm=""
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 8,
-              padding: "8px 10px",
-              borderRadius: 8,
-              backgroundColor: "var(--surface-well)",
-              border: "var(--hairline-width, 1px) solid var(--border-subtle)",
-            }}
-          >
-            <span style={{ ...text(12, INK), maxWidth: "65ch" }}>{copy.webhook.rotateSecretConfirm}</span>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <button
-                type="button"
-                data-routine-btn="secondary"
-                data-webhook-rotate-confirm-btn=""
-                disabled={rotatePending}
-                onClick={() => void handleRotateConfirm()}
-                style={{ ...SECONDARY_BUTTON, ...disabledStyle(rotatePending) }}
-              >
-                {rotatePending ? copy.webhook.rotatingSecretButton : copy.webhook.confirmRotateButton}
-              </button>
-              <button
-                type="button"
-                data-routine-btn="secondary"
-                disabled={rotatePending}
-                onClick={() => setConfirmingRotate(false)}
-                style={{ ...SECONDARY_BUTTON, ...disabledStyle(rotatePending) }}
-              >
-                {copy.cancelButton}
-              </button>
+      {isSignedMode ? (
+        /* Signed HMAC modes: write-only Signing Secret replacement (never rotate_webhook_token) */
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <span style={text(12, FAINT, 500)}>{copy.webhook.secretLabel}</span>
+          <div style={CREDENTIAL_ROW}>
+            <div data-webhook-secret-preview={routine.id} style={CODE_CHIP_STYLE}>
+              {maskedSecret ?? copy.webhook.secretWriteOnlyStored}
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              {rawSecret ? (
+                <button
+                  type="button"
+                  data-routine-btn="secondary"
+                  data-webhook-copy="secret"
+                  onClick={() => void handleCopy("secret", rawSecret)}
+                  style={ACTION_BTN_CONTENT}
+                >
+                  {copiedTarget === "secret" ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+                  <span>
+                    {copiedTarget === "secret" ? copy.webhook.copiedButton : copy.webhook.copySecretButton}
+                  </span>
+                </button>
+              ) : null}
+              {onReplaceSigningSecret ? (
+                <button
+                  type="button"
+                  data-routine-btn="secondary"
+                  data-webhook-replace-secret=""
+                  disabled={disabled || replacePending}
+                  onClick={() => {
+                    setPanelError(null);
+                    setReplacementError(null);
+                    setReplacingSecret((open) => {
+                      if (open) setReplacementSecret("");
+                      return !open;
+                    });
+                  }}
+                  style={{ ...ACTION_BTN_CONTENT, ...disabledStyle(disabled || replacePending) }}
+                >
+                  <RotateIcon size={13} />
+                  <span>
+                    {replacePending
+                      ? copy.webhook.replacingSecretButton
+                      : copy.webhook.replaceSecretButton}
+                  </span>
+                </button>
+              ) : null}
             </div>
           </div>
-        ) : null}
-      </div>
-
-      {/* Authorization: Bearer header copy row */}
-      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        <span style={text(12, FAINT, 500)}>{copy.webhook.bearerHeaderLabel}</span>
-        <div style={CREDENTIAL_ROW}>
-          <div data-webhook-bearer-preview={routine.id} style={CODE_CHIP_STYLE}>
-            {maskedBearerHeader}
-          </div>
-          <button
-            type="button"
-            data-routine-btn="secondary"
-            data-webhook-copy="bearer"
-            disabled={!copyableBearerHeader}
-            onClick={() => void handleCopy("bearer", copyableBearerHeader)}
-            style={{ ...ACTION_BTN_CONTENT, ...disabledStyle(!copyableBearerHeader) }}
-          >
-            {copiedTarget === "bearer" ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-            <span>
-              {copiedTarget === "bearer" ? copy.webhook.copiedButton : copy.webhook.copyBearerButton}
-            </span>
-          </button>
+          {replacingSecret ? (
+            <div
+              role="region"
+              aria-label={copy.webhook.replaceSecretButton}
+              data-webhook-replace-secret-form=""
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+                padding: "8px 10px",
+                borderRadius: 8,
+                backgroundColor: "var(--surface-well)",
+                border: "var(--hairline-width, 1px) solid var(--border-subtle)",
+              }}
+            >
+              <span style={{ ...text(12, INK), maxWidth: "65ch" }}>
+                {copy.webhook.replaceSecretConfirm}
+              </span>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  spellCheck={false}
+                  data-webhook-replace-secret-input=""
+                  aria-label={copy.webhook.signingSecretInputLabel}
+                  aria-invalid={replacementError !== null}
+                  placeholder={
+                    presetId === "standard_webhooks"
+                      ? copy.webhook.signingSecretSvixPlaceholder
+                      : copy.webhook.signingSecretPlaceholder
+                  }
+                  value={replacementSecret}
+                  disabled={replacePending}
+                  onChange={(event) => {
+                    setReplacementSecret(event.target.value);
+                    if (replacementError) setReplacementError(null);
+                  }}
+                  style={{ ...INPUT_STYLE, flex: "1 1 200px", minWidth: 0 }}
+                />
+                <button
+                  type="button"
+                  data-routine-btn="secondary"
+                  data-webhook-replace-secret-generate=""
+                  disabled={replacePending}
+                  onClick={() => {
+                    setReplacementSecret(generateWebhookSigningSecret(presetId));
+                    setReplacementError(null);
+                  }}
+                  style={{ ...ACTION_BTN_CONTENT, ...disabledStyle(replacePending) }}
+                >
+                  <RotateIcon size={13} />
+                  <span>{copy.webhook.generateSecretButton}</span>
+                </button>
+                <button
+                  type="button"
+                  data-routine-btn="secondary"
+                  data-webhook-replace-secret-copy=""
+                  disabled={replacePending || replacementSecret.trim().length === 0}
+                  onClick={() => void handleCopy("draft-secret", replacementSecret.trim() || null)}
+                  style={{
+                    ...ACTION_BTN_CONTENT,
+                    ...disabledStyle(replacePending || replacementSecret.trim().length === 0),
+                  }}
+                >
+                  {copiedTarget === "draft-secret" ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+                  <span>
+                    {copiedTarget === "draft-secret"
+                      ? copy.webhook.copiedButton
+                      : copy.webhook.copySecretButton}
+                  </span>
+                </button>
+              </div>
+              {replacementError ? (
+                <div role="alert" style={text(12, "var(--signal-danger, var(--goat2-danger))")}>
+                  {replacementError}
+                </div>
+              ) : null}
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  data-routine-btn="secondary"
+                  data-webhook-replace-secret-save=""
+                  disabled={replacePending}
+                  onClick={() => void handleReplaceSecretSubmit()}
+                  style={{ ...SECONDARY_BUTTON, ...disabledStyle(replacePending) }}
+                >
+                  {replacePending
+                    ? copy.webhook.replacingSecretButton
+                    : copy.webhook.saveSecretButton}
+                </button>
+                <button
+                  type="button"
+                  data-routine-btn="secondary"
+                  disabled={replacePending}
+                  onClick={() => {
+                    setReplacementSecret("");
+                    setReplacementError(null);
+                    setReplacingSecret(false);
+                  }}
+                  style={{ ...SECONDARY_BUTTON, ...disabledStyle(replacePending) }}
+                >
+                  {copy.cancelButton}
+                </button>
+              </div>
+            </div>
+          ) : null}
         </div>
-      </div>
+      ) : (
+        /* Token / Bearer modes (url_token): Copy Bearer header + Rotate token (rotate_webhook_token) */
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <span style={text(12, FAINT, 500)}>{copy.webhook.bearerHeaderLabel}</span>
+          <div style={CREDENTIAL_ROW}>
+            <div data-webhook-bearer-preview={routine.id} style={CODE_CHIP_STYLE}>
+              {maskedBearerHeader}
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                data-routine-btn="secondary"
+                data-webhook-copy="bearer"
+                disabled={!copyableBearerHeader}
+                onClick={() => void handleCopy("bearer", copyableBearerHeader)}
+                style={{ ...ACTION_BTN_CONTENT, ...disabledStyle(!copyableBearerHeader) }}
+              >
+                {copiedTarget === "bearer" ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+                <span>
+                  {copiedTarget === "bearer" ? copy.webhook.copiedButton : copy.webhook.copyBearerButton}
+                </span>
+              </button>
+              {onRotateSecret ? (
+                <button
+                  type="button"
+                  data-routine-btn="secondary"
+                  data-webhook-rotate-token=""
+                  disabled={disabled || rotatePending}
+                  onClick={() => {
+                    setPanelError(null);
+                    setConfirmingRotate((open) => !open);
+                  }}
+                  style={{ ...ACTION_BTN_CONTENT, ...disabledStyle(disabled || rotatePending) }}
+                >
+                  <RotateIcon size={13} />
+                  <span>
+                    {rotatePending ? copy.webhook.rotatingTokenButton : copy.webhook.rotateTokenButton}
+                  </span>
+                </button>
+              ) : null}
+            </div>
+          </div>
+          {confirmingRotate ? (
+            <div
+              role="region"
+              aria-label={copy.webhook.confirmRotateTokenButton}
+              data-webhook-rotate-confirm=""
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+                padding: "8px 10px",
+                borderRadius: 8,
+                backgroundColor: "var(--surface-well)",
+                border: "var(--hairline-width, 1px) solid var(--border-subtle)",
+              }}
+            >
+              <span style={{ ...text(12, INK), maxWidth: "65ch" }}>
+                {copy.webhook.rotateTokenConfirm}
+              </span>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  data-routine-btn="secondary"
+                  data-webhook-rotate-confirm-btn=""
+                  disabled={rotatePending}
+                  onClick={() => void handleRotateConfirm()}
+                  style={{ ...SECONDARY_BUTTON, ...disabledStyle(rotatePending) }}
+                >
+                  {rotatePending
+                    ? copy.webhook.rotatingTokenButton
+                    : copy.webhook.confirmRotateTokenButton}
+                </button>
+                <button
+                  type="button"
+                  data-routine-btn="secondary"
+                  disabled={rotatePending}
+                  onClick={() => setConfirmingRotate(false)}
+                  style={{ ...SECONDARY_BUTTON, ...disabledStyle(rotatePending) }}
+                >
+                  {copy.cancelButton}
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      )}
 
       {/* Capture Mode (0-LLM) toggle + Verified sample payload preview */}
       <div
@@ -722,6 +937,8 @@ export function WebhookRoutinePanel({
           replayErrorFallback: copy.webhook.deliveryReplayError,
           replayedBadge: copy.webhook.deliveryReplayedBadge,
           noPayloadLabel: copy.webhook.deliveryNoPayload,
+          loadingPayloadLabel: copy.webhook.deliveryLoadingPayload,
+          loadPayloadErrorFallback: copy.webhook.deliveryLoadPayloadError,
         }}
         loading={deliveriesLoading}
         error={deliveriesError}
@@ -729,6 +946,7 @@ export function WebhookRoutinePanel({
         onClose={closeDeliveries}
         onRefresh={() => void loadDeliveries()}
         onReplay={handleReplay}
+        {...(onGetDelivery ? { onLoadPayload: handleLoadDeliveryPayload } : {})}
         {...(onOpenThread
           ? { onOpenThread, openThreadLabel: copy.openLastRunThreadButton }
           : {})}
