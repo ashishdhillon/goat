@@ -550,7 +550,9 @@ pub fn build_session_skills(
     let os_profile = HostOsProfile::current();
 
     // B-14: drivers check a skill in this folder by its GOAT name (`goat:<folder>`).
-    let goat_skills_dir = super::GlobalSkills::for_data_dir(data_dir).dir().to_path_buf();
+    let goat_skills_dir = super::GlobalSkills::for_data_dir(data_dir)
+        .dir()
+        .to_path_buf();
     let mut out = SessionSkills {
         goat_skills_dir: Some(goat_skills_dir),
         ..Default::default()
