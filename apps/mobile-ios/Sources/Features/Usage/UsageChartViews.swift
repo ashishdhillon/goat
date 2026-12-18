@@ -194,6 +194,17 @@ struct UsageHeatmapGrid: View {
                     }
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ZStack(alignment: .topLeading) {
+                            Color.clear.frame(height: 14)
+                            ForEach(heatmap.months) { month in
+                                Text(monthName(month))
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(palette.foregroundMuted.color)
+                                    .lineLimit(1)
+                                    .offset(x: CGFloat(month.week) * CGFloat(layout.step))
+                            }
+                        }
                     HStack(alignment: .top, spacing: CGFloat(layout.gap)) {
                         ForEach(0..<heatmap.weeks, id: \.self) { week in
                             VStack(spacing: CGFloat(layout.gap)) {
@@ -218,6 +229,7 @@ struct UsageHeatmapGrid: View {
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
@@ -259,6 +271,12 @@ struct UsageHeatmapGrid: View {
 
     private func weekday(_ row: Int) -> String {
         ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][row]
+    }
+
+    private func monthName(_ month: UsageHeatmapMonth) -> String {
+        let names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        guard names.indices.contains(month.month) else { return "" }
+        return names[month.month]
     }
 
     private func value(_ day: UsageHeatmapDay) -> String {
