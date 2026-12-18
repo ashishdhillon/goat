@@ -86,3 +86,13 @@
     3. Added `hasMismatchedWebhookTaskId` in `webhookPresets.ts` and rejected top-level or nested cross-task `scheduledTaskId` mismatches in `hostAdapter.ts` (`rotateWebhookSecret` & `replayWebhookDelivery`).
     4. Added `readStrictBoolean` fail-closed alias precedence in `webhookPresets.ts` so conflicting flags like `{ ok: true, verified: true, signatureVerified: false }` always fail closed across test events, deliveries, replays, and captured samples.
     5. Updated `apps/web/src/CardPreviews.browser.test.tsx` (`bounds webhook metadata`) to preserve URL masking and assert masked URL rendering + zero raw token leak + zero horizontal overflow.
+- **2026-12-18 (Stacked Directly on W1-A `#6383` `bot-sprint/w1-a-webhooks` @ `609bd0f3b1`):**
+  - Merged `origin/bot-sprint/w1-a-webhooks` cleanly into `feat/bot-sprint-w1-d-webhook-ui` (0 merge conflicts).
+  - Removed `sendWebhookExtensionCommand` (`as unknown as CommandBody`) and `as unknown as ScheduledTaskSchedule` casts in `hostAdapter.ts`; extracted pure codec helpers into `webhookHostCodec.ts` to keep every file well under the 1000-line ratchet.
+  - Wired 100% against real W1-A `CommandBody` / `CommandValue` / `ScheduledTaskView` / `ScheduledTaskWebhookDelivery` contracts:
+    - `rotate_webhook_token` returning `scheduledTask` (`webhookAuth` + `webhookPath` URL token extraction for `url_token` mode only, never for HMAC modes).
+    - `update_scheduled_task` with strict `deny_unknown_fields` `ScheduledTaskSchedule` (`signature.scheme`: `"hmac" | "github" | "slack" | "standard_webhooks"`, write-only `captureMode`, no unknown top-level fields).
+    - `list_webhook_deliveries` (`{ scheduledTaskId }` without `limit` wire field; reads `webhookDeliveries` + cross-task `taskId` guard + client-side slice).
+    - `test_webhook_task` & `replay_webhook_delivery` reading `webhookDeliveryId` + follow-up `list_webhook_deliveries({ scheduledTaskId, deliveryId })` detail lookup (with `x-goat-replay-of` header support and fail-closed verification/outcome checks).
+  - Hardened `parseWebhookReplayPayload` in `webhookPresets.ts` to reject explicit negative acknowledgments (`queued: false` / `accepted: false` / `replayed: false`) fail-closed even when nested delivery or `ok: true` is present.
+  - Replaced `MockWireReply` / `Record<string, unknown>` casts in `webhookHostAdapter.test.ts` with real `@goat2/contracts-rs` `CommandValue` / `CommandBody` types verified by `tsc`.

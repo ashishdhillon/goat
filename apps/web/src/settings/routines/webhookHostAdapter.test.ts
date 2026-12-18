@@ -1,14 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ScheduledTaskView } from "@goat2/contracts-rs";
+import type { ScheduledTaskView, ScheduledTaskWebhookDelivery } from "@goat2/contracts-rs";
 import type { HostClient } from "../../host/client.ts";
-import type { CommandBody, CommandResult, CommandValue } from "../../host/wire.ts";
+import type { CommandBody, CommandResult } from "../../host/wire.ts";
 import { createHostRoutinesStore } from "./hostAdapter.ts";
-
-// W1-A extends host command JSON replies beyond the current generated CommandValue fields.
-// Modeling the mock wire reply explicitly keeps tests strict without pretending CommandValue already carries W1-A fields.
-type MockWireReply =
-  | { readonly ok: true; readonly value?: CommandValue | Readonly<Record<string, unknown>> }
-  | { readonly ok: false; readonly error?: CommandResult["error"] };
 
 function makeTaskView(overrides: Partial<ScheduledTaskView> = {}): ScheduledTaskView {
   return {
@@ -38,10 +32,32 @@ function makeTaskView(overrides: Partial<ScheduledTaskView> = {}): ScheduledTask
   };
 }
 
-function makeClient(commandImpl: (body: CommandBody) => Promise<MockWireReply>) {
+function makeDeliveryRow(
+  overrides: Partial<ScheduledTaskWebhookDelivery> = {},
+): ScheduledTaskWebhookDelivery {
+  return {
+    id: "whdel-1",
+    taskId: "task-hook",
+    receivedAt: "2026-12-18T10:01:00.000Z",
+    method: "POST",
+    contentType: "application/json",
+    bodyBytes: 24,
+    outcome: "accepted",
+    signatureVerified: true,
+    pendingWindow: null,
+    firingAccepted: true,
+    missingFields: [],
+    error: null,
+    ...overrides,
+  };
+}
+
+function makeClient(
+  commandImpl: (body: CommandBody) => Promise<Omit<CommandResult, "type" | "reqId">>,
+) {
   const command = vi.fn(async (body: CommandBody): Promise<CommandResult> => {
     const partial = await commandImpl(body);
-    return { type: "command_result", reqId: "req-1", ...partial } as CommandResult;
+    return { type: "command_result", reqId: "req-1", ...partial };
   });
   const client = {
     getSnapshot: () => ({ connection: "open" as const }),
@@ -50,8 +66,8 @@ function makeClient(commandImpl: (body: CommandBody) => Promise<MockWireReply>) 
   return { client, command };
 }
 
-describe("createHostRoutinesStore webhook extensions (W1-A/W1-D compatibility)", () => {
-  it("serializes webhook preset scheme, prefix, encoding, filters, and captureMode on create_scheduled_task", async () => {
+describe("createHostRoutinesStore webhook extensions (W1-A contract-aligned)", () => {
+  it("serializes strict W1-A ScheduledTaskSchedule fields (scheme inside signature, no unknown top-level fields) and resolves webhookAuth/webhookPath", async () => {
     const created = makeTaskView({
       scheduledTaskId: "task-svix",
       title: "Svix billing hook",
@@ -70,24 +86,15 @@ describe("createHostRoutinesStore webhook extensions (W1-A/W1-D compatibility)",
           { path: "headers.webhook-id", op: "exists" },
         ],
       },
-      webhookUrl: "https://hooks.example.test/task-svix",
+      webhookAuth: "standard_webhooks",
+      webhookPath: "/v1/hooks/task-svix/tok_ignored_for_hmac",
+      webhookUrl: "https://hooks.example.test/v1/hooks/task-svix/tok_ignored_for_hmac",
       webhookSignature: "set",
+      captureMode: true,
     });
     const { client, command } = makeClient(async () => ({
       ok: true,
-      value: {
-        scheduledTask: {
-          ...created,
-          capture_mode: true,
-          webhook_secret_preview: "••••••••9f2a",
-          captured_sample: {
-            received_at: "2026-12-18T09:00:00.000Z",
-            verified: true,
-            event_type: "invoice.failed",
-            payload: '{"event_type":"invoice.failed","amount":4200}',
-          },
-        },
-      },
+      value: { scheduledTask: created },
     }));
 
     const store = createHostRoutinesStore(client);
@@ -104,14 +111,15 @@ describe("createHostRoutinesStore webhook extensions (W1-A/W1-D compatibility)",
         signaturePrefix: "v1,",
         signatureEncoding: "base64",
         timestampHeader: "webhook-timestamp",
+        captureMode: true,
         filters: [
           { path: "body.event_type", op: "equals", value: "invoice.failed" },
           { path: "body.env", op: "in", value: ["prod", "staging"] },
           { path: "headers.webhook-id", op: "exists" },
         ],
-        captureMode: true,
       },
       notificationPolicy: "all_runs",
+      boundThreadId: null,
     });
 
     expect(command).toHaveBeenCalledWith({
@@ -121,14 +129,13 @@ describe("createHostRoutinesStore webhook extensions (W1-A/W1-D compatibility)",
       enabled: true,
       schedule: {
         type: "webhook",
-        scheme: "StandardWebhooksSvix",
-        timestampHeader: "webhook-timestamp",
         captureMode: true,
         signature: {
           header: "webhook-signature",
           prefix: "v1,",
           encoding: "base64",
           secretSet: true,
+          scheme: "standard_webhooks",
         },
         filters: [
           { path: "body.event_type", op: "equals", value: "invoice.failed" },
@@ -138,103 +145,159 @@ describe("createHostRoutinesStore webhook extensions (W1-A/W1-D compatibility)",
       },
       notificationPolicy: "all_runs",
     });
+
     expect(res.ok).toBe(true);
-    if (!res.ok || !res.routine || res.routine.schedule.type !== "webhook") return;
+    if (!res.ok || !res.routine || res.routine.schedule.type !== "webhook") {
+      throw new Error("expected webhook routine");
+    }
     expect(res.routine.schedule.preset).toBe("standard_webhooks");
+    expect(res.routine.schedule.scheme).toBe("StandardWebhooksSvix");
     expect(res.routine.schedule.captureMode).toBe(true);
-    expect(res.routine.schedule.secretPreview).toBe("••••••••9f2a");
     expect(res.routine.schedule.filters).toHaveLength(3);
-    expect(res.routine.schedule.capturedSample).toMatchObject({
-      receivedAt: "2026-12-18T09:00:00.000Z",
-      verified: true,
-      eventType: "invoice.failed",
+    // HMAC modes must NEVER extract path token as a Bearer credential.
+    expect(res.routine.schedule.bearerToken).toBeUndefined();
+
+    // Token-mode (webhookAuth: "url_token") extracts URL token for 1-click Bearer copy and omits signature on wire.
+    const urlTokenView = makeTaskView({
+      scheduledTaskId: "task-url",
+      schedule: { type: "webhook" },
+      webhookAuth: "url_token",
+      webhookPath: "/v1/hooks/task-url/tok_url_9988",
+      webhookUrl: null,
     });
+    const { client: urlClient, command: urlCommand } = makeClient(async () => ({
+      ok: true,
+      value: { scheduledTask: urlTokenView },
+    }));
+    const urlRes = await createHostRoutinesStore(urlClient).createRoutine({
+      title: "Simple URL hook",
+      prompt: "Handle {{body}}",
+      enabled: true,
+      schedule: {
+        type: "webhook",
+        preset: "bearer_token",
+        scheme: "BearerOrPathSecret",
+        signatureSet: false,
+      },
+      notificationPolicy: "all_runs",
+      boundThreadId: null,
+    });
+    expect(urlCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "create_scheduled_task",
+        schedule: { type: "webhook" },
+      }),
+    );
+    expect(urlRes.ok).toBe(true);
+    if (urlRes.ok && urlRes.routine?.schedule.type === "webhook") {
+      expect(urlRes.routine.schedule.scheme).toBe("BearerOrPathSecret");
+      expect(urlRes.routine.schedule.webhookUrl).toContain("/v1/hooks/task-url/tok_url_9988");
+      expect(urlRes.routine.schedule.bearerToken).toBe("tok_url_9988");
+    }
   });
 
-  it("handles rotate_webhook_secret, captureMode toggle, test_webhook_task, list_webhook_deliveries, and replay_webhook_delivery", async () => {
+  it("wires real W1-A frames: rotate_webhook_token, update_scheduled_task (captureMode), test_webhook_task, list_webhook_deliveries, and replay_webhook_delivery", async () => {
     const { client, command } = makeClient(async (body) => {
-      const type = (body as { type: string }).type;
-      if (type === "rotate_webhook_secret") {
+      if (body.type === "rotate_webhook_token") {
         return {
           ok: true,
           value: {
-            webhookSecretRotation: {
-              secret: "whsec_live_rotated_7788",
-              bearer_token: "tok_bearer_7788",
-              webhook_url: "https://hooks.example.test/rotated-1",
-              rotated_at: "2026-12-18T10:00:00.000Z",
-            },
+            scheduledTask: makeTaskView({
+              scheduledTaskId: "task-hook",
+              schedule: { type: "webhook" },
+              webhookAuth: "url_token",
+              webhookPath: "/v1/hooks/task-hook/tok_rotated_7788",
+              webhookUrl: "https://hooks.example.test/v1/hooks/task-hook/tok_rotated_7788",
+            }),
           },
         };
       }
-      if (type === "update_scheduled_task") {
+      if (body.type === "update_scheduled_task") {
         return {
           ok: true,
           value: {
-            scheduledTask: {
-              ...makeTaskView({ scheduledTaskId: "task-hook", schedule: { type: "webhook" } }),
+            scheduledTask: makeTaskView({
+              scheduledTaskId: "task-hook",
+              schedule: { type: "webhook" },
+              webhookAuth: "github",
               captureMode: true,
-            },
+            }),
           },
         };
       }
-      if (type === "test_webhook_task") {
+      if (body.type === "test_webhook_task") {
         return {
           ok: true,
-          value: {
+          value: { webhookDeliveryId: "whtest-1" },
+        };
+      }
+      if (body.type === "replay_webhook_delivery") {
+        return {
+          ok: true,
+          value: { webhookDeliveryId: "whreplay-1" },
+        };
+      }
+      if (body.type === "list_webhook_deliveries") {
+        if (body.deliveryId === "whtest-1") {
+          return {
             ok: true,
-            message: "Synthetic test verified",
-            delivery: {
-              delivery_id: "del-test-1",
-              received_at: "2026-12-18T10:01:00.000Z",
-              outcome: "accepted",
-              reason: "Verified synthetic payload",
-              payload_preview: '{"test":true}',
+            value: {
+              webhookDeliveries: [
+                makeDeliveryRow({
+                  id: "whtest-1",
+                  taskId: "task-hook",
+                  outcome: "captured",
+                  signatureVerified: true,
+                  headers: { "content-type": "application/json" },
+                  body: '{"test":true}',
+                }),
+              ],
             },
-            captured_sample: {
-              received_at: "2026-12-18T10:01:00.000Z",
-              verified: true,
-              event_type: "goat.test",
-              payload: '{"test":true}',
+          };
+        }
+        if (body.deliveryId === "whreplay-1") {
+          return {
+            ok: true,
+            value: {
+              webhookDeliveries: [
+                makeDeliveryRow({
+                  id: "whreplay-1",
+                  taskId: "task-hook",
+                  outcome: "accepted",
+                  signatureVerified: true,
+                  headers: { "x-goat-replay-of": "del-2" },
+                  body: '{"event_type":"deploy.done"}',
+                }),
+              ],
             },
-          },
-        };
-      }
-      if (type === "list_webhook_deliveries") {
+          };
+        }
         return {
           ok: true,
           value: {
-            deliveries: [
-              {
-                delivery_id: "del-1",
-                received_at: "2026-12-18T10:01:00.000Z",
-                status: "verified",
-                ok: true,
-                reason: "Signature valid",
-                payload_preview: '{"event_type":"deploy.done"}',
-              },
-              {
-                delivery_id: "del-2",
-                received_at: "2026-12-18T09:50:00.000Z",
+            webhookDeliveries: [
+              makeDeliveryRow({
+                id: "del-1",
+                taskId: "task-hook",
+                outcome: "accepted",
+                signatureVerified: true,
+                body: '{"event_type":"deploy.done"}',
+              }),
+              makeDeliveryRow({
+                id: "del-2",
+                taskId: "task-hook",
+                receivedAt: "2026-12-18T09:50:00.000Z",
                 outcome: "rejected_signature",
-                reason: "HMAC mismatch",
-                payload_preview: '{"event_type":"deploy.done"}',
-              },
+                signatureVerified: false,
+                error: "HMAC mismatch",
+              }),
+              makeDeliveryRow({
+                id: "del-other-task",
+                taskId: "other-task",
+                outcome: "accepted",
+                signatureVerified: true,
+              }),
             ],
-          },
-        };
-      }
-      if (type === "replay_webhook_delivery") {
-        return {
-          ok: true,
-          value: {
-            delivery_id: "del-replay-1",
-            received_at: "2026-12-18T10:02:00.000Z",
-            status: "verified",
-            ok: true,
-            reason: "Replayed from del-2",
-            replayed_from_delivery_id: "del-2",
-            payload_preview: '{"event_type":"deploy.done"}',
           },
         };
       }
@@ -247,57 +310,83 @@ describe("createHostRoutinesStore webhook extensions (W1-A/W1-D compatibility)",
     const store = createHostRoutinesStore(client);
 
     const rotated = await store.rotateWebhookSecret?.("task-hook");
+    expect(command).toHaveBeenCalledWith({
+      type: "rotate_webhook_token",
+      scheduledTaskId: "task-hook",
+    });
     expect(rotated?.ok).toBe(true);
     if (rotated?.ok) {
-      expect(rotated.routine?.secret).toBe("whsec_live_rotated_7788");
-      expect(rotated.routine?.secretPreview).toBe("••••••••7788");
-      expect(rotated.routine?.bearerToken).toBe("tok_bearer_7788");
+      expect(rotated.routine?.webhookUrl).toBe("https://hooks.example.test/v1/hooks/task-hook/tok_rotated_7788");
+      expect(rotated.routine?.bearerToken).toBe("tok_rotated_7788");
     }
 
     const captured = await store.setWebhookCaptureMode?.("task-hook", true, {
       type: "webhook",
+      preset: "github",
       signatureSet: true,
       signatureHeader: "X-Hub-Signature-256",
     });
     expect(captured?.ok).toBe(true);
-    expect(command).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: "update_scheduled_task",
-        scheduledTaskId: "task-hook",
-        schedule: expect.objectContaining({ type: "webhook", captureMode: true }),
-      }),
-    );
+    expect(command).toHaveBeenCalledWith({
+      type: "update_scheduled_task",
+      scheduledTaskId: "task-hook",
+      schedule: {
+        type: "webhook",
+        captureMode: true,
+        signature: {
+          header: "X-Hub-Signature-256",
+          secretSet: true,
+          scheme: "github",
+        },
+      },
+    });
 
     const tested = await store.sendWebhookTestEvent?.("task-hook");
+    expect(command).toHaveBeenCalledWith({
+      type: "test_webhook_task",
+      scheduledTaskId: "task-hook",
+    });
     expect(tested?.ok).toBe(true);
     if (tested?.ok) {
-      expect(tested.routine?.delivery?.deliveryId).toBe("del-test-1");
-      expect(tested.routine?.capturedSample?.eventType).toBe("goat.test");
+      expect(tested.routine?.delivery?.deliveryId).toBe("whtest-1");
+      expect(tested.routine?.capturedSample?.verified).toBe(true);
+      expect(tested.routine?.capturedSample?.payload).toBe('{"test":true}');
     }
 
     const listed = await store.listWebhookDeliveries?.("task-hook", 15);
+    expect(command).toHaveBeenCalledWith({
+      type: "list_webhook_deliveries",
+      scheduledTaskId: "task-hook",
+    });
     expect(listed?.ok).toBe(true);
     if (listed?.ok) {
+      // Cross-task delivery row is filtered out.
       expect(listed.deliveries).toHaveLength(2);
       expect(listed.deliveries[0]?.ok).toBe(true);
       expect(listed.deliveries[1]?.ok).toBe(false);
     }
 
     const replayed = await store.replayWebhookDelivery?.("task-hook", "del-2");
+    expect(command).toHaveBeenCalledWith({
+      type: "replay_webhook_delivery",
+      scheduledTaskId: "task-hook",
+      deliveryId: "del-2",
+    });
     expect(replayed?.ok).toBe(true);
     if (replayed?.ok) {
+      expect(replayed.routine?.deliveryId).toBe("whreplay-1");
       expect(replayed.routine?.replayedFromDeliveryId).toBe("del-2");
     }
   });
 
-  it("degrades webhook extension commands cleanly when host returns unsupported_command", async () => {
+  it("degrades webhook commands cleanly when host returns unsupported_command", async () => {
     const { client } = makeClient(async (body) => ({
       ok: false,
       error: {
         code: "invalid_request",
         reason: "unsupported_command",
         retryable: false,
-        message: `unsupported command ${(body as { type: string }).type}`,
+        message: `unsupported command ${body.type}`,
       },
     }));
     const store = createHostRoutinesStore(client);
@@ -308,83 +397,115 @@ describe("createHostRoutinesStore webhook extensions (W1-A/W1-D compatibility)",
     expect(await store.setWebhookCaptureMode?.("task-1", true)).toMatchObject({ ok: false, code: "unavailable" });
   });
 
-  it("fails closed on empty rotate/captureMode responses and preserves all schedule fields including Slack timestampHeader", async () => {
+  it("fails closed on empty replies, cross-task IDs, rejected deliveries, and preserves lossless W1-A schedule fields", async () => {
     const { client: emptyClient } = makeClient(async () => ({ ok: true, value: {} }));
     const emptyStore = createHostRoutinesStore(emptyClient);
     expect(await emptyStore.rotateWebhookSecret?.("task-1")).toMatchObject({ ok: false, code: "error" });
     expect(await emptyStore.setWebhookCaptureMode?.("task-1", true)).toMatchObject({ ok: false, code: "error" });
+    expect(await emptyStore.sendWebhookTestEvent?.("task-1")).toMatchObject({ ok: false, code: "error" });
+    expect(await emptyStore.listWebhookDeliveries?.("task-1")).toMatchObject({ ok: false, code: "error" });
+    expect(await emptyStore.replayWebhookDelivery?.("task-1", "del-1")).toMatchObject({ ok: false, code: "error" });
 
-    // Reject conflicting task id, reject conflicting top-level captureMode, and propagate matching top-level captureMode.
+    // Cross-task scheduledTaskId mismatch on rotate_webhook_token and setWebhookCaptureMode is rejected.
     const { client: wrongIdClient } = makeClient(async () => ({
       ok: true,
       value: {
-        captureMode: true,
-        scheduledTask: makeTaskView({ scheduledTaskId: "other-task", schedule: { type: "webhook" } }),
+        scheduledTask: makeTaskView({
+          scheduledTaskId: "r2",
+          schedule: { type: "webhook" },
+          webhookAuth: "url_token",
+          webhookPath: "/v1/hooks/r2/tok_other_task",
+          captureMode: true,
+        }),
       },
     }));
-    expect(await createHostRoutinesStore(wrongIdClient).setWebhookCaptureMode?.("task-1", true)).toMatchObject({
+    expect(await createHostRoutinesStore(wrongIdClient).rotateWebhookSecret?.("r1")).toMatchObject({
+      ok: false,
+      code: "error",
+    });
+    expect(await createHostRoutinesStore(wrongIdClient).setWebhookCaptureMode?.("r1", true)).toMatchObject({
       ok: false,
       code: "error",
     });
 
-    const { client: conflictingTopLevelClient } = makeClient(async () => ({
-      ok: true,
-      value: {
-        captureMode: false,
-        scheduledTask: {
-          ...makeTaskView({ scheduledTaskId: "task-conflict", schedule: { type: "webhook" } }),
-          captureMode: true,
-        },
-      },
-    }));
+    // Rejected delivery fetched after replay_webhook_delivery or test_webhook_task fails closed.
+    const { client: rejectedDeliveryClient } = makeClient(async (body) => {
+      if (body.type === "replay_webhook_delivery" || body.type === "test_webhook_task") {
+        return { ok: true, value: { webhookDeliveryId: "wh-bad-1" } };
+      }
+      if (body.type === "list_webhook_deliveries") {
+        return {
+          ok: true,
+          value: {
+            webhookDeliveries: [
+              makeDeliveryRow({
+                id: "wh-bad-1",
+                taskId: "r1",
+                outcome: "rejected_signature",
+                signatureVerified: false,
+                error: "Invalid HMAC signature",
+              }),
+            ],
+          },
+        };
+      }
+      return { ok: true, value: {} };
+    });
     expect(
-      await createHostRoutinesStore(conflictingTopLevelClient).setWebhookCaptureMode?.("task-conflict", true),
+      await createHostRoutinesStore(rejectedDeliveryClient).replayWebhookDelivery?.("r1", "d2"),
     ).toMatchObject({
       ok: false,
       code: "error",
+      message: "Invalid HMAC signature",
+    });
+    expect(await createHostRoutinesStore(rejectedDeliveryClient).sendWebhookTestEvent?.("r1")).toMatchObject({
+      ok: false,
+      code: "error",
+      message: "Invalid HMAC signature",
     });
 
-    const { client: topLevelCaptureClient } = makeClient(async () => ({
+    // Queued replay/test whose follow-up delivery detail is not stored yet succeeds cleanly.
+    const { client: asyncQueuedClient } = makeClient(async (body) => {
+      if (body.type === "replay_webhook_delivery" || body.type === "test_webhook_task") {
+        return { ok: true, value: { webhookDeliveryId: "wh-queued-1" } };
+      }
+      return { ok: true, value: { webhookDeliveries: [] } };
+    });
+    expect(await createHostRoutinesStore(asyncQueuedClient).replayWebhookDelivery?.("r1", "d2")).toMatchObject({
       ok: true,
-      value: {
-        captureMode: true,
-        scheduledTask: makeTaskView({ scheduledTaskId: "task-top", schedule: { type: "webhook" } }),
-      },
-    }));
-    const propagated = await createHostRoutinesStore(topLevelCaptureClient).setWebhookCaptureMode?.("task-top", true);
-    expect(propagated?.ok).toBe(true);
-    if (propagated?.ok && propagated.routine?.schedule.type === "webhook") {
-      expect(propagated.routine.schedule.captureMode).toBe(true);
-    }
+    });
+    expect(await createHostRoutinesStore(asyncQueuedClient).sendWebhookTestEvent?.("r1")).toMatchObject({
+      ok: true,
+    });
 
+    // Lossless schedule serialization for Slack + dedupe + maxDeliveryAgeMinutes + allowChecksWithoutPullRequest.
     const { client: losslessClient, command } = makeClient(async () => ({
       ok: true,
       value: {
-        scheduledTask: {
-          ...makeTaskView({
-            scheduledTaskId: "task-slack",
-            schedule: {
-              type: "webhook",
-              signature: {
-                header: "X-Slack-Signature",
-                prefix: "v0=",
-                encoding: "hex",
-                required: true,
-                secretSet: true,
-                secretRef: "sec-slack-1",
-              },
-              maxDeliveryAgeMinutes: 15,
-              dedupe: { replayKey: "{{headers.x-slack-request-id}}", coalesceWindowSeconds: 60 },
-              allowChecksWithoutPullRequest: true,
-            },
-          }),
+        scheduledTask: makeTaskView({
+          scheduledTaskId: "task-slack",
+          webhookAuth: "slack",
           captureMode: true,
-        },
+          schedule: {
+            type: "webhook",
+            signature: {
+              header: "X-Slack-Signature",
+              prefix: "v0=",
+              encoding: "hex",
+              required: true,
+              secretSet: true,
+              secretRef: "sec-slack-1",
+            },
+            maxDeliveryAgeMinutes: 15,
+            dedupe: { replayKey: "{{headers.x-slack-request-id}}", coalesceWindowSeconds: 60 },
+            allowChecksWithoutPullRequest: true,
+          },
+        }),
       },
     }));
-    const store = createHostRoutinesStore(losslessClient);
-    const updated = await store.setWebhookCaptureMode?.("task-slack", true, {
+    const updated = await createHostRoutinesStore(losslessClient).setWebhookCaptureMode?.("task-slack", true, {
       type: "webhook",
+      preset: "slack",
       scheme: "HmacSha256",
       signatureSet: true,
       signatureRequired: true,
@@ -403,9 +524,7 @@ describe("createHostRoutinesStore webhook extensions (W1-A/W1-D compatibility)",
       scheduledTaskId: "task-slack",
       schedule: {
         type: "webhook",
-        scheme: "HmacSha256",
         captureMode: true,
-        timestampHeader: "X-Slack-Request-Timestamp",
         maxDeliveryAgeMinutes: 15,
         dedupe: { replayKey: "{{headers.x-slack-request-id}}", coalesceWindowSeconds: 60 },
         allowChecksWithoutPullRequest: true,
@@ -416,97 +535,9 @@ describe("createHostRoutinesStore webhook extensions (W1-A/W1-D compatibility)",
           required: true,
           secretSet: true,
           secretRef: "sec-slack-1",
+          scheme: "slack",
         },
       },
-    });
-  });
-
-  it("rejects cross-task rotate_webhook_secret responses and fails closed on rejected or unconfirmed replay_webhook_delivery replies", async () => {
-    // Top-level mismatched scheduledTaskId on rotate must be rejected.
-    const { client: topMismatchRotateClient } = makeClient(async () => ({
-      ok: true,
-      value: {
-        scheduledTaskId: "r2",
-        webhookSecretRotation: {
-          secret: "whsec_wrong_task_1111",
-          webhook_url: "https://hooks.example.test/r2",
-        },
-      },
-    }));
-    expect(await createHostRoutinesStore(topMismatchRotateClient).rotateWebhookSecret?.("r1")).toMatchObject({
-      ok: false,
-      code: "error",
-    });
-
-    // Nested mismatched scheduledTaskId inside webhookSecretRotation must also be rejected.
-    const { client: nestedMismatchRotateClient } = makeClient(async () => ({
-      ok: true,
-      value: {
-        webhookSecretRotation: {
-          scheduledTaskId: "r2",
-          secret: "whsec_wrong_nested_2222",
-          webhook_url: "https://hooks.example.test/r2",
-        },
-      },
-    }));
-    expect(await createHostRoutinesStore(nestedMismatchRotateClient).rotateWebhookSecret?.("r1")).toMatchObject({
-      ok: false,
-      code: "error",
-    });
-
-    // Matching scheduledTaskId on rotate succeeds cleanly.
-    const { client: matchingRotateClient } = makeClient(async () => ({
-      ok: true,
-      value: {
-        scheduledTaskId: "r1",
-        webhookSecretRotation: {
-          scheduledTaskId: "r1",
-          secret: "whsec_right_task_3333",
-          webhook_url: "https://hooks.example.test/r1",
-        },
-      },
-    }));
-    expect(await createHostRoutinesStore(matchingRotateClient).rotateWebhookSecret?.("r1")).toMatchObject({
-      ok: true,
-      routine: { secret: "whsec_right_task_3333", secretPreview: "••••••••3333" },
-    });
-
-    // Replay transport ok:true with rejected_signature + signatureVerified:false must fail closed.
-    const { client: rejectedReplayClient } = makeClient(async () => ({
-      ok: true,
-      value: {
-        delivery: {
-          deliveryId: "d2",
-          receivedAt: "2026-12-18T10:00:00Z",
-          outcome: "rejected_signature",
-          signatureVerified: false,
-          reason: "Invalid HMAC signature",
-        },
-      },
-    }));
-    expect(await createHostRoutinesStore(rejectedReplayClient).replayWebhookDelivery?.("r1", "d2")).toMatchObject({
-      ok: false,
-      code: "error",
-      message: "Invalid HMAC signature",
-    });
-
-    // Replay transport ok:true with empty unconfirmed payload must fail closed.
-    const { client: emptyReplayClient } = makeClient(async () => ({
-      ok: true,
-      value: {},
-    }));
-    expect(await createHostRoutinesStore(emptyReplayClient).replayWebhookDelivery?.("r1", "d2")).toMatchObject({
-      ok: false,
-      code: "error",
-    });
-
-    // Replay transport ok:true with explicit queued:true confirmation (no failure flags) succeeds.
-    const { client: queuedReplayClient } = makeClient(async () => ({
-      ok: true,
-      value: { ok: true, queued: true },
-    }));
-    expect(await createHostRoutinesStore(queuedReplayClient).replayWebhookDelivery?.("r1", "d2")).toMatchObject({
-      ok: true,
     });
   });
 });

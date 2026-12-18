@@ -15,6 +15,7 @@ import {
   parseWebhookDeliveriesPayload,
   parseWebhookDeliveryRecord,
   parseWebhookFilterDraftRows,
+  parseWebhookReplayPayload,
   parseWebhookSecretRotatePayload,
   parseWebhookTestEventPayload,
   removeWebhookFilterDraft,
@@ -569,6 +570,25 @@ describe("webhook wire parsers", () => {
         signatureVerified: false,
       }),
     ).toMatchObject({ verified: false });
+    // Explicit negative replay acknowledgments must fail closed even alongside positive aliases or delivery records.
+    expect(parseWebhookReplayPayload({ ok: true, queued: false })).toMatchObject({ ok: false });
+    expect(parseWebhookReplayPayload({ ok: true, accepted: false })).toMatchObject({ ok: false });
+    expect(parseWebhookReplayPayload({ ok: true, replayed: false })).toMatchObject({ ok: false });
+    expect(
+      parseWebhookReplayPayload({
+        queued: false,
+        delivery: {
+          id: "d-ok",
+          receivedAt: "2026-12-18T10:00:00Z",
+          outcome: "accepted",
+          signatureVerified: true,
+        },
+      }),
+    ).toMatchObject({ ok: false });
+    expect(parseWebhookReplayPayload({ webhookDeliveryId: "whreplay-1" })).toMatchObject({ ok: true });
+    expect(parseWebhookReplayPayload({ webhookDeliveryId: "whreplay-1", queued: false })).toMatchObject({
+      ok: false,
+    });
     expect(parseWebhookTestEventPayload({
       captured_sample: { received_at: "2026-12-18T00:00:00Z", verified: true, payload: "{}" },
     }).ok).toBe(true);

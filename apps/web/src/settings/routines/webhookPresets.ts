@@ -626,6 +626,10 @@ export function parseWebhookDeliveryRecord(raw: unknown): WebhookDeliveryRecord 
   const preview = readJsonishString(
     readField(record, ["payloadPreview", "payload_preview", "preview", "body", "payload"]),
   );
+  const headers = isRecord(record.headers) ? readHeaders(record.headers) : null;
+  const replayFromHeader = headers
+    ? (headers["x-goat-replay-of"] ?? headers["X-Goat-Replay-Of"] ?? null)
+    : null;
   return {
     deliveryId,
     receivedAt,
@@ -634,12 +638,13 @@ export function parseWebhookDeliveryRecord(raw: unknown): WebhookDeliveryRecord 
     reason: readNonEmptyString(record, ["reason", "error", "failureReason", "failure_reason"]),
     payloadPreview: preview,
     eventType: readNonEmptyString(record, ["eventType", "event_type"]),
-    replayedFromDeliveryId: readNonEmptyString(record, [
-      "replayedFromDeliveryId",
-      "replayed_from_delivery_id",
-      "replayedFrom",
-      "replayed_from",
-    ]),
+    replayedFromDeliveryId:
+      readNonEmptyString(record, [
+        "replayedFromDeliveryId",
+        "replayed_from_delivery_id",
+        "replayedFrom",
+        "replayed_from",
+      ]) ?? (replayFromHeader && replayFromHeader.trim().length > 0 ? replayFromHeader.trim() : null),
     runThreadId: readNonEmptyString(record, ["runThreadId", "run_thread_id", "threadId", "thread_id"]),
   };
 }
@@ -869,10 +874,12 @@ export function parseWebhookReplayPayload(raw: unknown): WebhookReplayResult {
   const deliveryFailed =
     (delivery !== null && !delivery.ok) || hasExplicitFailureSignal(rawDelivery);
   const explicitConfirmed = readStrictBoolean(raw, ["ok", "success", "queued", "accepted", "replayed"]);
+  const deliveryId = readNonEmptyString(raw, ["webhookDeliveryId", "webhook_delivery_id"]);
   const ok =
     !topLevelFailed &&
     !deliveryFailed &&
-    (delivery !== null ? delivery.ok : explicitConfirmed === true);
+    explicitConfirmed !== false &&
+    (delivery !== null ? delivery.ok : explicitConfirmed === true || deliveryId !== null);
   const message =
     readTestMessage(raw) ??
     (!ok
