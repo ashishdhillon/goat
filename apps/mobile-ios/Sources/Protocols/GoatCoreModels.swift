@@ -278,6 +278,8 @@ public struct InboxDecisionItem: Identifiable, Sendable, Equatable, Hashable {
 
 public enum InboxDecisionAction: String, Sendable, Equatable {
     case approve
+    /// RN "Allow session" (`ProviderApprovalDecision` `acceptForSession`, `PendingApprovalCard.tsx:48-52`).
+    case approveForSession
     case deny
 }
 

@@ -1,0 +1,63 @@
+import SwiftUI
+import XCTest
+@testable import GoatMobileiOSCore
+
+private struct PendingTestAuthorizer: BiometricApprovalAuthorizer {
+    let outcome: BiometricAuthorizationOutcome
+    func authorizeApproval(reason: String) async -> BiometricAuthorizationOutcome { outcome }
+}
+
+/// TICKET-10 / U3-17 / U3-18: pending approvals and questions sit above the composer, not inside a message.
+final class ThreadPendingRequestsTests: XCTestCase {
+    private func message(approval: ThreadInlineApprovalCard? = nil, ask: ThreadAskRequestCard? = nil) -> ThreadMessageItem {
+        ThreadMessageItem(id: "m", role: .assistant, authorLabel: "GOAT", body: "Needs a decision.", timestampLabel: "9:41", isStreaming: false, inlineApproval: approval, askRequest: ask)
+    }
+
+    func testOnlyOpenRequestsArePending() {
+        let open = ThreadInlineApprovalCard(decisionID: "a1", title: "Run a command", summary: "swift test", requiresBiometricApproval: false)
+        let closed = ThreadInlineApprovalCard(decisionID: "a2", title: "Run", summary: "", requiresBiometricApproval: false, resolutionLabel: "Approved")
+        let asked = ThreadAskRequestCard(decisionID: "q1", question: "Pick one", options: ["A", "B"])
+        let answered = ThreadAskRequestCard(decisionID: "q2", question: "Pick", options: ["A"], answeredText: "A")
+        let messages = [message(approval: open), message(approval: closed), message(ask: asked), message(ask: answered)]
+        XCTAssertEqual(ThreadPendingRequests.approvals(in: messages).map(\.decisionID), ["a1"])
+        XCTAssertEqual(ThreadPendingRequests.questions(in: messages).map(\.decisionID), ["q1"])
+    }
+
+    @MainActor
+    func testMessageNoLongerDrawsApprovalOrQuestionCards() throws {
+        func height(_ item: ThreadMessageItem) throws -> Int {
+            let view = ThreadMessageCardView(message: item, streamingTail: nil, askDraftText: .constant(""), onResolveApproval: { _, _ in }, onAnswerAsk: { _, _ in })
+                .frame(width: 390)
+                .environment(\.goatPalette, .light)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 1
+            return try XCTUnwrap(renderer.cgImage).height
+        }
+        let withRequests = message(
+            approval: ThreadInlineApprovalCard(decisionID: "a1", title: "Run a command", summary: "swift test", requiresBiometricApproval: false),
+            ask: ThreadAskRequestCard(decisionID: "q1", question: "Pick one", options: ["A", "B"])
+        )
+        XCTAssertEqual(try height(withRequests), try height(message()))
+    }
+
+    @MainActor
+    func testAllowSessionNeedsBiometricsAndResolvesTheApproval() async {
+        let denied = ThreadDetailViewModel(
+            threadID: "thr-keychain", machineID: "mac-studio", client: PreviewGoatCoreClient(),
+            biometricAuthorizer: PendingTestAuthorizer(outcome: .denied("Biometric check failed"))
+        )
+        await denied.load()
+        await denied.resolveInlineApproval(decisionID: "dec-1", action: .approveForSession)
+        XCTAssertNil(denied.messages.first?.inlineApproval?.resolutionLabel, "Allow session must pass the same biometric gate as Allow once")
+
+        let authorized = ThreadDetailViewModel(
+            threadID: "thr-keychain", machineID: "mac-studio", client: PreviewGoatCoreClient(),
+            biometricAuthorizer: PendingTestAuthorizer(outcome: .authorized)
+        )
+        await authorized.load()
+        await authorized.resolveInlineApproval(decisionID: "dec-1", action: .approveForSession)
+        XCTAssertEqual(authorized.messages.first?.inlineApproval?.resolutionLabel, "Approved")
+        XCTAssertTrue(ThreadPendingRequests.approvals(in: authorized.messages).isEmpty)
+    }
+}
+

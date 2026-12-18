@@ -1063,7 +1063,7 @@ public final class ThreadDetailViewModel {
             ThreadDecisionInFlightBridge.shared.end(decisionID, scopeKey: scopeKey)
         }
 
-        if action == .approve && matchingApproval.requiresBiometricApproval {
+        if action != .deny && matchingApproval.requiresBiometricApproval {
             let outcome = await biometricAuthorizer.authorizeApproval(
                 reason: "Authenticate to approve: \(matchingApproval.title)"
             )
@@ -1095,7 +1095,7 @@ public final class ThreadDetailViewModel {
             try await client.resolveDecision(decisionID: decisionID, action: action)
             patchInlineApprovalResolution(
                 decisionID: decisionID,
-                label: action == .approve ? "Approved" : "Denied"
+                label: action == .deny ? "Denied" : "Approved"
             )
             await refreshSilently()
         } catch {
