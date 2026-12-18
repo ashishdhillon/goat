@@ -230,10 +230,15 @@ fn queue_webhook_test(data_dir: &Path, id: &str) -> CliOutcome {
 }
 
 /// Deletes through the running host when there is one, so its webhook gateway drops a deleted
-/// routine's endpoint at once; with no host running, deletes in the database (the next start
-/// reconciles the gateway).
+/// routine's endpoint at once. Only when no host is running does it delete in the database (the
+/// next start reconciles the gateway); any other connection failure is reported.
 async fn execute_delete(data_dir: &Path, id: &str) -> CliOutcome {
-    if let Ok(mut client) = HostClient::connect(data_dir).await {
+    let connected = match HostClient::connect(data_dir).await {
+        Ok(client) => Some(client),
+        Err(CliOutcome::Error { code, .. }) if code == "host_not_running" => None,
+        Err(err) => return err,
+    };
+    if let Some(mut client) = connected {
         let req_id = format!("cli-schedule-delete-{}", uuid::Uuid::new_v4().simple());
         let frame = goat2_contracts::ClientFrame::DeleteScheduledTask {
             req_id: req_id.clone(),

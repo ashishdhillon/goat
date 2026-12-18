@@ -661,16 +661,17 @@ mod tests {
         );
     }
 
-    /// Review fix: a request received before capture was armed runs normally and leaves capture
-    /// armed; the first fresh request after arming is the captured sample.
+    /// Review fix (rounds 1 and 2): request A is queued before capture is armed and B after; both
+    /// wait in the intake and are drained in order. A runs normally (its dispatch moves the task's
+    /// `updated_at_ms`), and B, the first request after arming, is still the captured sample.
     #[tokio::test]
-    async fn a_request_received_before_arming_is_not_the_captured_sample() {
+    async fn the_sample_is_the_first_request_after_arming_even_when_both_were_queued() {
         let rig = rig().await;
         let svc = rig.host.scheduled_tasks();
         let id = create(&rig.host, webhook(None, false), None);
-        let early = crate::scheduled_tasks::owner_test_webhook(
+        let a = crate::scheduled_tasks::owner_test_webhook(
             &id,
-            Some(r#"{"action":"early"}"#.into()),
+            Some(r#"{"action":"before"}"#.into()),
             svc.now_ms() - 60_000,
         );
         svc.update_task(UpdateTaskRequest {
@@ -679,33 +680,51 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        svc.accept_webhook(&rig.host, &early).await.unwrap();
+        let b = crate::scheduled_tasks::owner_test_webhook(
+            &id,
+            Some(r#"{"action":"after"}"#.into()),
+            svc.now_ms() + 1,
+        );
+        svc.accept_webhook(&rig.host, &a).await.unwrap();
         let rows = svc.list_deliveries(&id, None).unwrap();
-        let row = rows.iter().find(|r| r.id == early.delivery_id).unwrap();
+        let row_a = rows.iter().find(|r| r.id == a.delivery_id).unwrap();
         assert_ne!(
-            row.outcome, "captured",
+            row_a.outcome, "captured",
             "a pre-arm request is not the sample"
         );
         assert!(
-            !row.signature_verified,
+            !row_a.signature_verified,
             "an owner test request never claims a verified sender"
         );
         assert!(svc.get_task(&id).unwrap().unwrap().schedule.capture_armed());
 
-        let fresh = crate::scheduled_tasks::owner_test_webhook(
-            &id,
-            Some(r#"{"action":"fresh"}"#.into()),
-            svc.now_ms() + 1,
-        );
-        svc.accept_webhook(&rig.host, &fresh).await.unwrap();
+        svc.accept_webhook(&rig.host, &b).await.unwrap();
         let rows = svc.list_deliveries(&id, None).unwrap();
         assert_eq!(
-            rows.iter()
-                .find(|r| r.id == fresh.delivery_id)
-                .unwrap()
-                .outcome,
-            "captured"
+            rows.iter().find(|r| r.id == b.delivery_id).unwrap().outcome,
+            "captured",
+            "the first request after arming is the sample even after A's dispatch"
         );
         assert!(!svc.get_task(&id).unwrap().unwrap().schedule.capture_armed());
+    }
+
+    /// Review fix (round 2): a team routine definition cannot take a webhook trigger (the webhook
+    /// template would rewrite its step tokens before the team runner parses it).
+    #[tokio::test]
+    async fn a_team_routine_cannot_take_a_webhook_trigger() {
+        let rig = rig().await;
+        let refused = rig.host.scheduled_tasks().create_task(CreateTaskRequest {
+            project_id: "default".into(),
+            title: "Team hook".into(),
+            prompt: "team-routine:ops".into(),
+            enabled: true,
+            schedule: webhook(None, false),
+            notification_policy: StoredNotificationPolicy::AllRuns,
+            ..Default::default()
+        });
+        assert!(
+            matches!(refused, Err(crate::scheduled_tasks::ScheduleError::InvalidRequest(ref m)) if m.contains("team routines")),
+            "{refused:?}"
+        );
     }
 }
