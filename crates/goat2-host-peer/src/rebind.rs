@@ -25,7 +25,7 @@ use sha2::{Digest, Sha256};
 use crate::framing::RemoteOriginBinding;
 
 /// Most notices the outbox keeps; a move that would need more refuses to enqueue (fails closed).
-pub const MAX_REBIND_OUTBOX: usize = 256;
+pub const MAX_REBIND_OUTBOX: usize = 4096;
 const OUTBOX_FILE: &str = "remote-rebind-outbox.json";
 const FIRST_RETRY_MS: i64 = 5_000;
 const MAX_RETRY_MS: i64 = 15 * 60 * 1000;

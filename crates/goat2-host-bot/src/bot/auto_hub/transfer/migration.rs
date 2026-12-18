@@ -144,6 +144,7 @@ pub(super) async fn verify_copy(host: &Host, v: &View) -> Outcome<rank::Rank> {
     Ok(rank)
 }
 
+/// Kept in step with [super::super::archive::install_key_hash], which the G2-11 rebind uses.
 fn install_key(operation: &str, digest: &str) -> String {
     format!("publish-{operation}-{digest}")
 }

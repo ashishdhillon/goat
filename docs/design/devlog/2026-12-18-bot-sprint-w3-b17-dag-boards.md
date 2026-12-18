@@ -77,8 +77,85 @@ unbound. Phases, proofs and open items are recorded here instead.
 
 ## Part A: thread boards
 
-(see the sections below as each slice lands)
+### G2-10: one membership lock and a pure join policy (L4)
 
-## Proofs
+- `crates/goat2-host-ports/src/board/membership.rs`: the host-wide membership lock
+  (`lock_membership`, an owned `MembershipGuard` passed into guarded store calls, so nested locking
+  cannot happen) and the pure `evaluate_board_join_policy` over `BoardJoinPolicyInput`. Before, the lock
+  lived in `goat2-host-mcp-dispatch` and covered only local MCP; peer join, leave and implicit enrolment
+  and the person's WebSocket join did not take it, the peer receiver discarded enrolment errors, and
+  `enrol_remote_child` could create a board before the call failed.
+- Local MCP (`extra_dispatch/board/{access,mod}.rs`), peer `board_call` (`board_rpc.rs` and
+  `HostBoardRuntime::prepare_remote_call`) and WebSocket board actions all take the lock and the policy
+  before any board creation (#6220).
+- The receiver binds the Pen-proved asker, the remote thread and the board owner
+  (`goat2_host_peer::rpc::board_dispatch`); direct-child and runtime-ceiling rules apply, and a missing
+  owner or ceiling refuses membership changes. Dispatch records now carry `caller_runtime_ceiling`
+  (strictest kept across re-records, `cross_thread::merge_dispatch_ceiling`); a legacy record without one
+  still serves an existing member's reads and posts, while join, enrol and leave fail closed.
 
-See "Verification" at the end.
+### G2-11: Hub move rebind of remote-board wake authority
+
+- `crates/goat2-host-peer/src/rebind.rs`: `RebindOriginNotice` (cluster scope, old and new Hub node and
+  epoch, child thread, correlation, old and new origin thread) with a SHA-256 `digest` of its canonical
+  tuple. The child accepts it only from the Pen-proved node its binding names, which must also be the
+  notice's old Hub, for a live binding with the same correlation and origin, at an epoch strictly newer
+  than `binding.scope_epoch` (new field, default 0). The rebound ledger is saved before the answer
+  (`serve`); a failed save restores the old binding and answers retryable. After the rebind the existing
+  `launched_by` check refuses the old Hub's push wakes.
+- `RebindOutbox` (`<dataDir>/remote-rebind-outbox.json`, atomic writes, at most 256 notices, backoff
+  5 s to 15 min) keeps notices for offline children across restarts.
+- Boards archive v2 (`auto_hub/archive/boards.rs`) carries the moved conversations' remote dispatch
+  records; the new Hub installs them under the renamed origin, so it verifies those children's board calls
+  and can rebind them on a later move. v2 is written only when such records exist.
+- `auto_hub/rebind.rs`: while this machine is a transfer's source it queues one notice per remote child of
+  a bot conversation, naming the renamed origin `local("thr", operation, old)` and the epochs (transfer
+  generation, commit generation); it sends them only once that operation committed and installed on the
+  target, drops them when the move was cancelled, and forgets the records the new Hub now holds.
+- Deviations from the approved wording, recorded for review: the notice is authenticated by the Pen
+  channel identity plus its digest, not a signature (no portable signing key exists between peers, so only
+  the old Hub may send it); capability negotiation is by content (a v1-only destination refuses a v2
+  archive and the move fails closed) instead of an explicit exchange; the epochs travel in the notice, not
+  in the archive.
+
+### G2-12: child offline Hub in Fleet status
+
+- `apps/web/src/fleet/{FleetHubStatusNotice.tsx,fleetHubStatus.ts}`: the existing `hub_unreachable` and
+  `hub_too_old` reasons (generated `FleetHostErrorReason`, no new enum) show one quiet line with Check
+  again and the diagnostic behind Details, and "Hub offline" / "Update Hub" on this machine's row only.
+
+## Part B UI: visual DAG editor
+
+- `TeamRoutinesPanel.tsx` (888 to 258 lines) split into `apps/web/src/settings/routines/dag/`
+  (`DagCanvas`, `DagInspector`, `TeamRoutineBuilder`, `TeamRoutineCard`, `TeamRoutineRunsDrawer`,
+  `teamRoutineSave`, `teamRoutinesV2Client`, each under 500 lines): HTML step cards in topological
+  layers with monochrome SVG edges, arrow-key navigation, an ordered stage list below 640 px, an inspector
+  for bot and approval steps, v1 save when there is no approval and `save_team_routine` plus
+  `teamRoutineV2Ref` otherwise, a runs drawer whose optimistic "Deciding..." never unlocks downstream
+  steps before the host's `revision + 1` and rolls back on a conflict, and a 7-day Undo toast. Gated on
+  `HostStatus.teamRoutinesV2` through the client capability feed. All nine locales.
+
+## Review
+
+- Astra 6.3 round 1 on Part B: FAIL with 7 P1. Fixed in `ad7260806f`: one run per firing and no schedule
+  gate on v2 schedules; a gated step whose input never arrived fails closed after a restart; definition,
+  SHA-256 and version re-checked before every settle, answer and recovery; fixed public reason phrases and
+  path scrubbing in questions; sticky cancel for any unfinished run plus a schedule-existence check on every
+  drive and answer (covers deletion paths that skip the scheduler hook); inline headers other than v1
+  refused on create and update; regenerated contracts.
+- Fix forward (P2): nested `StoredSchedule` fields are not closed against unknown keys; the v1 last-run
+  record shows a run that waits for a person as completed (the runs list shows its true state).
+- Not done: a 7-day tombstone and undo for deleting a schedule instance (deleting a schedule cancels its
+  waiting runs; definitions have the 7-day trash). GOAT 1 hard-deletes schedules as well.
+
+## Verification
+
+Red-to-green proofs:
+- v1 unknown fields and unknown routine headers: with the two fixes reverted, 2 of 20 v2 tests fail; with
+  them, 20 of 20 pass.
+- Actor-side `team:` dedup: without the fix the resent step input is admitted twice (two input ids); with
+  it, once.
+- Delegate slices recorded their own red-first runs (G2-10 ceiling direction, G2-12 2 failing then
+  passing, DAG save/decide/undo tests failing before the modules existed).
+
+See the lane report for the final command list and results on the pushed head.

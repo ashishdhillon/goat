@@ -368,7 +368,9 @@ pub(super) fn capture(host: &Host, threads: &BTreeSet<ThreadId>) -> ResultOf<Opt
             },
         );
     }
-    if boards.is_empty() {
+    // Threads the moved conversations launched elsewhere travel even when no board exists yet.
+    let remote = super::super::rebind::captured(host, threads)?;
+    if boards.is_empty() && remote.is_empty() {
         return Ok(None);
     }
     check_expansion(&blobs, remaining)?;
@@ -380,7 +382,6 @@ pub(super) fn capture(host: &Host, threads: &BTreeSet<ThreadId>) -> ResultOf<Opt
     let receipts = BoardWakeReceipts::at(data)
         .export(threads)
         .map_err(|_| "unreadable board wake receipts")?;
-    let remote = super::super::rebind::captured(host, threads)?;
     Ok(Some(Boards {
         v: if remote.is_empty() {
             VERSION
@@ -440,7 +441,7 @@ impl Boards {
     pub(super) fn validate(&self, map: &Mapping) -> ResultOf<()> {
         let format = (self.v == VERSION && self.remote.is_empty())
             || (self.v == VERSION_REMOTE && !self.remote.is_empty());
-        if !format || self.boards.is_empty() {
+        if !format || (self.boards.is_empty() && self.v == VERSION) {
             return Err("unsupported Hub board format".into());
         }
         super::super::rebind::check_carried(&self.remote, map)?;
@@ -507,6 +508,7 @@ impl Boards {
     /// the same name refuses), then the wakes and receipts. Runs before the move's `active` receipt.
     pub(super) fn install(&self, host: &Host, map: &Mapping) -> ResultOf<()> {
         self.validate(map)?;
+        super::super::rebind::precheck_carried(host, &self.remote, map)?;
         let root = &host.options().data_dir;
         for (owner, board) in &self.boards {
             let moved = &map.threads[owner];

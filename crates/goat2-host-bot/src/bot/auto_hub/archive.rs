@@ -279,6 +279,21 @@ pub(super) struct Mapping {
     pub(super) threads: BTreeMap<ThreadId, ThreadId>,
 }
 
+/// The install key a published move stages under (`publish-<operation>-<digest>`), hashed as
+/// [install] names the move's threads with it.
+pub(super) fn install_key_hash(operation: &str, digest: &str) -> String {
+    hash(format!("publish-{operation}-{digest}").as_bytes())
+}
+
+/// The name the destination of published move (`operation`, `digest`) gives conversation `old`.
+pub(super) fn moved_thread(operation: &str, digest: &str, old: &ThreadId) -> ThreadId {
+    ThreadId::new(local(
+        "thr",
+        &install_key_hash(operation, digest),
+        old.as_str(),
+    ))
+}
+
 pub(super) fn local(prefix: &str, operation: &str, key: &str) -> String {
     let digest = hash(format!("hub-v1/{prefix}/{operation}/{key}").as_bytes());
     format!("{prefix}_{}", &digest[..32])

@@ -330,6 +330,8 @@ impl HostBoardRuntime {
                         store.add_child(&board_id, &child, child_partition)?;
                     }
                     BoardJoinDecision::CreateAndEnrol => {
+                        // Refuse before anything is written: a board must not be left behind.
+                        goat2_board::trust::check_join_partition(owner_partition, child_partition)?;
                         let wake = BoardEffectiveWakePolicy::for_new_board(None);
                         store.create_board(&owner, owner_partition, wake)?;
                         store.add_child(&board_id, &child, child_partition)?;

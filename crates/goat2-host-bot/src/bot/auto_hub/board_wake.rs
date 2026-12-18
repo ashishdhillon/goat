@@ -280,6 +280,13 @@ async fn send(host: &Host, outbox: &BoardWakeOutbox, entry: OutboxEntry) -> Resu
     let verdict = match &sent {
         Ok(_) => None,
         Err(BoardPeerError::UnsupportedPeer) => Some(DeadReason::Unsupported),
+        // A child the new Hub took over in a move refuses until its rebind arrives (G2-11).
+        Err(e)
+            if e.reason() == "not_authorized"
+                && super::rebind::awaiting_rebind(host, &entry.node, &wake.thread_id) =>
+        {
+            None
+        }
         Err(e) if !e.retryable() => Some(match e.reason() {
             "stale_generation" => DeadReason::Stale,
             "expired" => DeadReason::Expired,
@@ -299,6 +306,7 @@ async fn send(host: &Host, outbox: &BoardWakeOutbox, entry: OutboxEntry) -> Resu
     if !delivered {
         return Ok(());
     }
+    super::rebind::rebound(host, &entry.node, &wake.thread_id);
     // The receiver holds its receipt: the board stops offering this wake, and the waiters folded
     // into it first, so what a crash leaves owed is this wake's own id.
     let board = wake.board_id.clone();

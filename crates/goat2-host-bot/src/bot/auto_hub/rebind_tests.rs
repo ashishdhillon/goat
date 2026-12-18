@@ -1,44 +1,35 @@
 use super::*;
 use goat2_host_peer::rebind::RebindOutboxEntry;
 
-fn hub(
-    generation: u64,
-    owner: &str,
-    publication: Option<(&str, bool)>,
-    transfer: Option<&str>,
-) -> HubState {
+fn hub(generation: u64, owner: &str, publication: Option<(&str, bool)>) -> HubState {
     serde_json::from_value(serde_json::json!({
         "v": 1, "generation": generation, "rosterRevision": 1, "owner": owner,
         "roster": {}, "tombstones": {}, "main": "", "reservations": {}, "revision": 1,
-        "dirty": null, "clean": null,
-        "transfer": transfer.map(|op| serde_json::json!({
-            "generation": generation, "rosterRevision": 1, "operation": op,
-            "source": "old", "target": "new", "pin": false
-        })),
+        "dirty": null, "clean": null, "transfer": null,
         "grant": null, "assignment": null, "pinned": false,
         "publication": publication.map(|(op, installed)| serde_json::json!({
-            "operation": op, "digest": "d", "installed": installed
+            "operation": op, "digest": "dg", "installed": installed
         })),
         "cancelled": []
     }))
     .expect("hub state")
 }
 
-fn entry(op: &str, new_epoch: u64) -> RebindOutboxEntry {
+fn entry(op: &str, new_hub: &str) -> RebindOutboxEntry {
     RebindOutboxEntry {
         operation: op.into(),
         target_node_id: "child-machine".into(),
         notice: RebindOriginNotice::new(
             "hub:x",
             "old",
-            "new",
-            new_epoch - 1,
-            new_epoch,
+            new_hub,
+            4,
+            5,
             ThreadId::new("child"),
             "corr",
             (
                 ThreadId::new("origin"),
-                ThreadId::new(super::super::archive::local("thr", op, "origin")),
+                super::super::archive::moved_thread(op, "dg", &ThreadId::new("origin")),
             ),
         ),
         attempts: 0,
@@ -47,51 +38,58 @@ fn entry(op: &str, new_epoch: u64) -> RebindOutboxEntry {
 }
 
 #[test]
-fn a_notice_waits_for_its_own_move_to_commit_and_install() {
+fn only_the_next_installed_generation_is_this_machines_move() {
     assert_eq!(
-        due(&entry("op1", 5), &hub(4, "old", None, Some("op1")), "old"),
-        Due::Wait
+        ownership(&hub(4, "old", None), "old", None),
+        Ownership::Owns(4)
     );
     assert_eq!(
-        due(
-            &entry("op1", 5),
-            &hub(5, "new", Some(("op1", false)), None),
-            "old"
-        ),
-        Due::Wait
+        ownership(&hub(5, "new", Some(("op1", false))), "old", Some(4)),
+        Ownership::Wait
     );
     assert_eq!(
-        due(
-            &entry("op1", 5),
-            &hub(5, "new", Some(("op1", true)), None),
-            "old"
-        ),
-        Due::Send
+        ownership(&hub(5, "new", Some(("op1", true))), "old", Some(4)),
+        Ownership::MovedAway
+    );
+    assert_eq!(
+        ownership(&hub(7, "third", Some(("op3", true))), "old", Some(4)),
+        Ownership::Missed
+    );
+    // Never owned (or already handled): nothing.
+    assert_eq!(
+        ownership(&hub(5, "new", Some(("op1", true))), "old", None),
+        Ownership::Wait
     );
 }
 
 #[test]
-fn a_cancelled_move_drops_its_notices_and_a_superseded_one_still_sends() {
+fn a_notice_is_sent_only_while_its_exact_move_is_installed() {
     assert_eq!(
-        due(&entry("op1", 5), &hub(4, "old", None, None), "old"),
+        due(&entry("op1", "new"), &hub(5, "new", Some(("op1", false)))),
+        Due::Wait
+    );
+    assert_eq!(
+        due(&entry("op1", "new"), &hub(5, "new", Some(("op1", true)))),
+        Due::Send
+    );
+    // Superseded (another move published) or the Hub went elsewhere: never redirect the child.
+    assert_eq!(
+        due(&entry("op1", "new"), &hub(6, "third", Some(("op2", true)))),
         Due::Drop
     );
     assert_eq!(
-        due(
-            &entry("op1", 5),
-            &hub(6, "third", Some(("op2", true)), None),
-            "old"
-        ),
-        Due::Send
+        due(&entry("op1", "new"), &hub(5, "other", Some(("op1", true)))),
+        Due::Drop
     );
 }
 
 #[test]
-fn the_renamed_origin_is_the_name_the_destination_gives_the_conversation() {
-    let e = entry("op1", 5);
+fn the_renamed_origin_is_the_name_the_destination_installs() {
+    let moved = super::super::archive::moved_thread("op1", "dg", &ThreadId::new("origin"));
+    let op_key = super::super::archive::install_key_hash("op1", "dg");
     assert_eq!(
-        e.notice.new_origin_thread_id.as_str(),
-        super::super::archive::local("thr", "op1", "origin")
+        moved.as_str(),
+        super::super::archive::local("thr", &op_key, "origin")
     );
-    assert!(e.notice.new_origin_thread_id.as_str().starts_with("thr_"));
+    assert_eq!(entry("op1", "new").notice.new_origin_thread_id, moved);
 }

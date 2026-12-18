@@ -576,7 +576,7 @@ impl RemoteDispatchService {
 
     /// [Self::persist_locked] that tells the caller when the state did not reach the disk (a write
     /// that must be durable before its effect: a keyed local launch's reservation).
-    pub(super) fn persist_checked(&self, persisted: &PersistedState) -> std::io::Result<()> {
+    pub fn persist_checked(&self, persisted: &PersistedState) -> std::io::Result<()> {
         if self.persist_blocked {
             return Err(std::io::Error::other(
                 "remote dispatch state is unreadable; refusing to overwrite it",

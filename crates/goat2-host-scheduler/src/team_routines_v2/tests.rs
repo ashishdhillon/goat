@@ -615,7 +615,7 @@ fn clients_see_fixed_reasons_and_no_paths() {
         step.status = S::WaitingApproval;
         step.approval = Some(super::run_store::ApprovalRecord {
             approval_request_id: approval_id,
-            question: "Ship /home/someone/release/out.tar to prod?".into(),
+            question: "Ship /home/someone/release/out.tar to prod? Then \"/Users/someone/x/y\", (C:\\Users\\me\\a.txt) and '~/notes/a.md'.".into(),
             requested_at_ms: NOW,
             expires_at_ms: NOW + 1,
             receipt: None,
@@ -628,6 +628,9 @@ fn clients_see_fixed_reasons_and_no_paths() {
         "{json}"
     );
     assert!(json.contains("Ship [path] to prod?"), "{json}");
+    for leaked in ["/Users/someone", "C:\\\\Users", "~/notes"] {
+        assert!(!json.contains(leaked), "{leaked} leaked: {json}");
+    }
 }
 
 #[test]

@@ -354,3 +354,85 @@ async fn a_move_carries_remote_dispatch_records_under_the_renamed_origin() {
     a.shutdown().await;
     b.shutdown().await;
 }
+
+fn g211_record(origin: &ThreadId, correlation: &str) -> goat2_host_peer::framing::DispatchedThread {
+    goat2_host_peer::framing::DispatchedThread {
+        correlation_id: correlation.into(),
+        origin_thread_id: origin.clone(),
+        remote_peer_node_id: "peer-x".into(),
+        remote_peer_name: "peer-x".into(),
+        remote_thread_id: Some(ThreadId::new(CHILD)),
+        remote_device_id: None,
+        work_kind: goat2_host_peer::rpc::RemoteWorkKind::Launch,
+        notify_on_completion: false,
+        report_delivery: goat2_host_api::ReportDeliveryMode::Wake,
+        created_at: "2026-12-18T00:00:00Z".into(),
+        caller_runtime_ceiling: None,
+    }
+}
+
+/// B-17 review: a conversation whose remote child never used a board still carries its dispatch
+/// record, and a record that collides with a different one already on the destination refuses the
+/// install.
+#[tokio::test]
+async fn a_move_without_boards_still_carries_remote_records_and_refuses_a_collision() {
+    let (_src, a) = desk().await;
+    let (_dst, b) = desk().await;
+    let owner = a.bot(&BotId::new("goat")).unwrap().session_thread_id;
+    {
+        let svc = a.remote_dispatch();
+        svc.state
+            .lock()
+            .unwrap()
+            .persisted
+            .dispatched
+            .insert("corr-only".into(), g211_record(&owner, "corr-only"));
+    }
+    let bytes = export(&a, &roster()).await.unwrap();
+    let wire: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(wire["boards"]["v"], 2);
+    assert_eq!(wire["boards"]["boards"], json!({}));
+    // A different record under the same correlation is already on the destination.
+    {
+        let svc = b.remote_dispatch();
+        let mut other = g211_record(&ThreadId::new("thr_somebody_else"), "corr-only");
+        other.remote_peer_node_id = "peer-y".into();
+        svc.state
+            .lock()
+            .unwrap()
+            .persisted
+            .dispatched
+            .insert("corr-only".into(), other);
+    }
+    stage(&b, "collide-move", &bytes).await.unwrap();
+    assert!(activate(&b, "collide-move").await.is_err());
+    {
+        let svc = b.remote_dispatch();
+        svc.state
+            .lock()
+            .unwrap()
+            .persisted
+            .dispatched
+            .remove("corr-only");
+    }
+    let map = stage(&b, "carry-move", &bytes).await.unwrap();
+    activate(&b, "carry-move").await.unwrap();
+    let moved = b
+        .bot(&BotId::new(&map["A/goat"]))
+        .unwrap()
+        .session_thread_id;
+    let svc = b.remote_dispatch();
+    let state = svc.state.lock().unwrap();
+    assert_eq!(
+        state.persisted.dispatched["corr-only"].origin_thread_id,
+        moved
+    );
+    drop(state);
+    assert!(super::super::super::rebind::awaiting_rebind(
+        &b,
+        "peer-x",
+        &ThreadId::new(CHILD)
+    ));
+    a.shutdown().await;
+    b.shutdown().await;
+}

@@ -846,3 +846,31 @@ async fn only_channel_writes_notify_listeners() {
         assert_eq!(listener.channels.load(Ordering::Relaxed), 1);
     }
 }
+
+/// B-17 review: a personal child cannot join an external owner's board, and that refusal comes
+/// before the board would be created.
+#[tokio::test]
+async fn a_cross_partition_remote_enrol_is_refused_before_the_board_exists() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = runtime(dir.path());
+    let membership = crate::board::lock_membership().await;
+    let owner = ThreadId::new("thr_owner");
+    let result = runtime
+        .prepare_remote_membership(
+            &membership,
+            owner.clone(),
+            ThreadId::new("thr_child"),
+            (BoardTrustPartition::Personal, BoardTrustPartition::External),
+            remote_evidence(Some(true), Some(true)),
+            crate::board::RemoteBoardMembershipOperation::Enrol,
+        )
+        .await;
+    assert_eq!(result.unwrap_err().code(), BoardErrorCode::Forbidden);
+    assert!(
+        runtime
+            .store()
+            .summary(&BoardId::for_owner(&owner))
+            .unwrap()
+            .is_none()
+    );
+}

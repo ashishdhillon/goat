@@ -60,7 +60,11 @@ fn public_question(question: &str) -> String {
     goat2_secret_redaction::redact_text(question)
         .split_inclusive(char::is_whitespace)
         .map(|word| {
-            let bare = word.trim();
+            // A path quoted, bracketed or followed by punctuation is still a path.
+            let bare = word
+                .trim()
+                .trim_matches(|c: char| "\"'`()[]{}<>,;!?".contains(c))
+                .trim_end_matches(['.', ':']);
             let bytes = bare.as_bytes();
             let path = (bare.starts_with('/') && bare[1..].contains('/'))
                 || bare.starts_with("~/")
