@@ -578,6 +578,7 @@ async fn start_inner(
 
     let (gateway_router, gateway_store) =
         crate::gateway::production(&host, ui_token.clone()).map_err(|e| format!("gateway: {e}"))?;
+    crate::gateway::isolated_webhook_listener::spawn_from_env(&host, gateway_store.clone());
     // Test remotes and the mesh debug routes (debug builds only, logged; R-D S10). Real remotes come from the mesh
     // in a later slice.
     let test_remotes = crate::remote_links::test_remotes_from_env()?;
@@ -798,7 +799,13 @@ async fn start_inner(
             crate::search::catch_up_at_start(index, recovering.store().clone()).await;
         }
         match recovering.start(&settled).await {
-            Ok(()) => recovering.start_scheduler_webhook_consumer(gateway_store),
+            Ok(()) => {
+                goat2_host_bot::bot::auto_hub::webhook_transfer::recover_at_boot(
+                    &recovering.options().data_dir,
+                    &gateway_store,
+                );
+                recovering.start_scheduler_webhook_consumer(gateway_store)
+            }
             Err(err) => tracing::error!(%err, "recovery failed: writes and new runs stay closed"),
         }
     });
