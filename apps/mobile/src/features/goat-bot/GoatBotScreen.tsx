@@ -1162,6 +1162,8 @@ export function GoatBotScreen(props: GoatBotScreenProps & { readonly directRoste
                 <LegendList
               renderScrollComponent={NativeScrollView}
               alwaysBounceVertical
+              // A tap near the transparent header lands on the status bar; scrolling to the oldest row loses the reader's place.
+              scrollsToTop={false}
               {...(effectivePullRefresh
                 ? {
                     refreshing: effectivePullRefresh.refreshing,

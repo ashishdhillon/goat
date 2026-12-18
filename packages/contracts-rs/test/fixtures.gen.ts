@@ -10531,6 +10531,12 @@ export const host_settings_file__example = {
     "memoryEpisodicRetention": "90d",
     "memorySemanticEnabled": true,
     "memorySyncEnabled": true,
+    "modelFavorites": [
+      {
+        "model": "gpt-6-luna",
+        "provider": "codex"
+      }
+    ],
     "newWorktreesStartFromOrigin": false,
     "notifications": {
       "awayAfterSecs": 60,
