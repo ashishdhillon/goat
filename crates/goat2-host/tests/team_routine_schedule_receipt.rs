@@ -157,3 +157,55 @@ async fn a_team_routine_schedule_retry_after_restart_replays_the_first_create() 
         "Run the check"
     )));
 }
+
+/// Round 9: the routine's id is read as the scheduler reads it, an unreadable one is refused, and a
+/// person's edit cannot point a schedule at a routine that already has one.
+#[tokio::test]
+async fn inline_routines_are_known_by_their_parsed_id_for_creates_and_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = open(dir.path()).await;
+    let toml = "goat-team-routine/v1\n\"id\" = \"daily\" # quoted key, comment\nname = \"Daily\"";
+    let json = "goat-team-routine/v1\n{\"id\":\"daily\",\"name\":\"Daily again\"}";
+    host.command(create("t1", "toml-1", "Daily", toml))
+        .await
+        .unwrap();
+    let second = host
+        .command(create("t2", "json-1", "Daily", json))
+        .await
+        .unwrap_err();
+    assert_eq!(second.reason, "invalid_request", "{second:?}");
+    assert_eq!(count(&host, json).await, 0);
+
+    let unreadable = host
+        .command(create(
+            "t3",
+            "noid-1",
+            "No id",
+            "goat-team-routine/v1\nname = \"x\"",
+        ))
+        .await
+        .unwrap_err();
+    assert_eq!(unreadable.reason, "invalid_request", "{unreadable:?}");
+
+    let plain = host
+        .command(create("t4", "plain-1", "Check", "Run the check"))
+        .await
+        .unwrap()
+        .scheduled_task
+        .unwrap();
+    let edit = |key: &str, prompt: &str| -> ClientFrame {
+        serde_json::from_value(serde_json::json!({
+            "type": "update_scheduled_task", "reqId": key, "clientRequestId": key,
+            "scheduledTaskId": plain.scheduled_task_id, "prompt": prompt,
+        }))
+        .unwrap()
+    };
+    let pointed = host.command(edit("e1", json)).await.unwrap_err();
+    assert_eq!(pointed.reason, "invalid_request", "{pointed:?}");
+    assert_eq!(count(&host, json).await, 0);
+    // An edit that keeps the task off team routines is untouched by the rule.
+    host.command(edit("e2", "Run the other check"))
+        .await
+        .unwrap();
+    close(host).await;
+}

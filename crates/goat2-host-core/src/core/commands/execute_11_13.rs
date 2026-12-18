@@ -187,7 +187,7 @@ pub(super) async fn execute_12(host: &Host, frame: Command) -> Executed {
                 ..Default::default()
             };
             let view = svc
-                .update_task_checked(req, |existing, req| {
+                .update_task_checked_once_per_routine(req, |existing, req| {
                     prepare_ws_update_authority(existing, req, |tid| {
                         host.inner
                             .store

@@ -400,6 +400,21 @@ impl ScheduleStore {
         row.transpose()
     }
 
+    /// Every task's id, prompt and v2 routine column, and nothing else (B-17 one-schedule check):
+    /// a row whose other columns cannot be decoded does not block it.
+    pub fn list_task_routines(
+        &self,
+    ) -> Result<Vec<(String, String, Option<String>)>, ScheduleError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, prompt, team_routine_v2_ref FROM scheduled_tasks")
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(db_err)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(db_err)
+    }
+
     pub fn list_tasks(&self, project_id: Option<&str>) -> Result<Vec<TaskRecord>, ScheduleError> {
         let mut out = Vec::new();
         match project_id {

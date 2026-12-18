@@ -226,6 +226,13 @@ Astra 6.3 (high, default tier), one conversation continued across rounds:
   new request that the host refuses if the routine already has a schedule; the same content waits for a
   request in flight and resends it with the same key through the caller's own create, so every open view
   learns the outcome; a create that throws keeps its request and leaves the in-flight state.
+- Round 9: FAIL with 1 P1. The inline TOML id was read by splitting lines, so a quoted `"id"` key or a
+  trailing comment slipped past the rule. Fixed: the id is read with the same JSON and TOML parsers the
+  scheduler uses (`toml` added to `goat2-host-ports`), and a person's inline definition whose id cannot
+  be read is refused. P2 also fixed: a person's edit (`update_task_checked_once_per_routine`) that makes a
+  task run another team routine is refused when that routine already has a schedule (unchanged rows are
+  left alone), and the check reads only the id, prompt and v2 columns (`list_task_routines`), so a row
+  whose other columns cannot be decoded does not block it.
 - The lane ran plan, build, check and review by hand. The cxc loop could not bind to this worktree
   because the session started outside it.
 

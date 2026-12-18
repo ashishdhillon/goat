@@ -16,7 +16,8 @@ use tokio::sync::Notify;
 
 use crate::api::WsHost;
 use crate::scheduled_tasks::edit::{
-    new_task_record, refuse_second_team_schedule, updated_task_record,
+    claimed_team_routine, new_task_record, refuse_second_team_schedule, team_routine_identity,
+    updated_task_record,
 };
 #[cfg(any(test, feature = "test-support"))]
 use crate::scheduled_tasks::guards::DispatchGuard;
@@ -291,14 +292,19 @@ impl ScheduledTaskService {
         once_per_routine: bool,
     ) -> Result<TaskView, ScheduleError> {
         let record = new_task_record(req, || self.now_ms())?;
+        let runs = (
+            record.prompt.as_str(),
+            record.team_routine_v2_ref.as_deref(),
+        );
+        let claimed = if once_per_routine {
+            claimed_team_routine(runs.0, runs.1)?
+        } else {
+            None
+        };
         {
             let mut store = self.store.lock().unwrap_or_else(|p| p.into_inner());
-            if once_per_routine {
-                let runs = (
-                    record.prompt.as_str(),
-                    record.team_routine_v2_ref.as_deref(),
-                );
-                refuse_second_team_schedule(&store.list_tasks(None)?, runs)?;
+            if let Some(identity) = &claimed {
+                refuse_second_team_schedule(identity, &store.list_task_routines()?, None)?;
             }
             store.insert_task(&record)?;
         }
@@ -333,8 +339,28 @@ impl ScheduledTaskService {
     /// the locked existing record before validating and storing the merged record.
     pub fn update_task_checked(
         &self,
+        req: UpdateTaskRequest,
+        check: impl FnOnce(&TaskRecord, &mut UpdateTaskRequest) -> Result<(), ScheduleError>,
+    ) -> Result<TaskView, ScheduleError> {
+        self.update_task_with(req, check, false)
+    }
+
+    /// [Self::update_task_checked] for a person's client (B-17): an edit that makes the task run
+    /// another team routine is refused when that routine already has a schedule. Unchanged rows
+    /// (an older duplicate, an agent's) are left as they are.
+    pub fn update_task_checked_once_per_routine(
+        &self,
+        req: UpdateTaskRequest,
+        check: impl FnOnce(&TaskRecord, &mut UpdateTaskRequest) -> Result<(), ScheduleError>,
+    ) -> Result<TaskView, ScheduleError> {
+        self.update_task_with(req, check, true)
+    }
+
+    fn update_task_with(
+        &self,
         mut req: UpdateTaskRequest,
         check: impl FnOnce(&TaskRecord, &mut UpdateTaskRequest) -> Result<(), ScheduleError>,
+        once_per_routine: bool,
     ) -> Result<TaskView, ScheduleError> {
         let now_ms = self.now_ms();
         let updated = {
@@ -344,7 +370,22 @@ impl ScheduledTaskService {
             })?;
 
             check(&existing, &mut req)?;
+            let before = (
+                existing.prompt.clone(),
+                existing.team_routine_v2_ref.clone(),
+            );
             let updated = updated_task_record(existing, req, now_ms)?;
+            let after = (updated.prompt.clone(), updated.team_routine_v2_ref.clone());
+            if once_per_routine && after != before {
+                let claimed = claimed_team_routine(&after.0, after.1.as_deref())?;
+                if let Some(identity) = claimed
+                    && Some(&identity)
+                        != team_routine_identity(&before.0, before.1.as_deref()).as_ref()
+                {
+                    let rows = store.list_task_routines()?;
+                    refuse_second_team_schedule(&identity, &rows, Some(&updated.id))?;
+                }
+            }
             store.update_task(&updated)?;
             updated
         };

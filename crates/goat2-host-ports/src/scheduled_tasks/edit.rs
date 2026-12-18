@@ -9,8 +9,15 @@ use super::{
     TaskRecord, UpdateTaskRequest, compute_next_run_for, digest_webhook_secret,
 };
 
+/// The id an inline team routine definition declares: the scheduler parses the same body.
+#[derive(serde::Deserialize)]
+struct DeclaredRoutineId {
+    id: String,
+}
+
 /// The team routine a schedule runs (B-17): `v2:<id>`, `v1:<id>` (a file reference) or
-/// `inline:<id>` (the id an inline definition declares). `None` for any other prompt.
+/// `inline:<id>` (the id an inline definition declares, read with the scheduler's JSON or TOML
+/// parser). `None` for any other prompt, and for an inline definition whose id cannot be read.
 pub fn team_routine_identity(prompt: &str, v2_ref: Option<&str>) -> Option<String> {
     if let Some(id) = v2_ref {
         return Some(format!("v2:{id}"));
@@ -23,39 +30,42 @@ pub fn team_routine_identity(prompt: &str, v2_ref: Option<&str>) -> Option<Strin
         return Some(format!("v1:{}", id.trim()));
     }
     let body = trimmed.strip_prefix("goat-team-routine/v1")?.trim();
-    let id = if body.starts_with('{') {
-        let value = serde_json::from_str::<serde_json::Value>(body).ok()?;
-        value.get("id")?.as_str()?.to_owned()
+    let declared: DeclaredRoutineId = if body.starts_with('{') {
+        serde_json::from_str(body).ok()?
     } else {
-        let top = body
-            .lines()
-            .map(str::trim)
-            .take_while(|l| !l.starts_with('['));
-        top.into_iter().find_map(|line| {
-            let (key, value) = line.split_once('=')?;
-            (key.trim() == "id").then(|| value.trim().trim_matches(['"', '\'']).to_owned())
-        })?
+        toml::from_str(body).ok()?
     };
-    Some(format!("inline:{id}"))
+    Some(format!("inline:{}", declared.id))
 }
 
-/// A team routine has one schedule (B-17): a second one for the routine `prompt` runs is refused
-/// (definitively, so a client never retries it), whatever a lost answer or a stale view did.
+/// The routine a person's schedule claims (B-17): an inline definition whose id cannot be read is
+/// refused, so it can never slip past the one-schedule rule.
+pub fn claimed_team_routine(
+    prompt: &str,
+    v2_ref: Option<&str>,
+) -> Result<Option<String>, ScheduleError> {
+    match team_routine_identity(prompt, v2_ref) {
+        None if prompt.trim().starts_with("goat-team-routine/") => Err(
+            ScheduleError::InvalidRequest("the team routine's id could not be read".to_owned()),
+        ),
+        identity => Ok(identity),
+    }
+}
+
+/// A team routine has one schedule (B-17): a second one for `identity` among `rows` (id, prompt,
+/// v2 column), other than `except_id`, is refused definitively, so a client never retries it.
 pub fn refuse_second_team_schedule(
-    existing: &[TaskRecord],
-    (prompt, v2_ref): (&str, Option<&str>),
+    identity: &str,
+    rows: &[(String, String, Option<String>)],
+    except_id: Option<&str>,
 ) -> Result<(), ScheduleError> {
-    let Some(identity) = team_routine_identity(prompt, v2_ref) else {
-        return Ok(());
+    let same = |(id, prompt, v2): &&(String, String, Option<String>)| {
+        Some(id.as_str()) != except_id
+            && team_routine_identity(prompt, v2.as_deref()).as_deref() == Some(identity)
     };
-    let same = |t: &&TaskRecord| {
-        team_routine_identity(&t.prompt, t.team_routine_v2_ref.as_deref()).as_ref()
-            == Some(&identity)
-    };
-    match existing.iter().find(same) {
-        Some(task) => Err(ScheduleError::InvalidRequest(format!(
-            "this team routine already has a schedule ({}); remove it before scheduling the routine again",
-            task.id
+    match rows.iter().find(same) {
+        Some((id, _, _)) => Err(ScheduleError::InvalidRequest(format!(
+            "this team routine already has a schedule ({id}); remove it before scheduling the routine again"
         ))),
         None => Ok(()),
     }
@@ -919,6 +929,15 @@ mod team_routine_v2_ref_tests {
         let toml = "goat-team-routine/v1\nname = \"Daily\"\nid = \"daily\"\n[[steps]]\nid = \"a\"";
         assert_eq!(id(toml, None).as_deref(), Some("inline:daily"));
         assert_eq!(id("Summarize the inbox", None), None);
+        // Round 9: read by the TOML parser, as the scheduler reads it (quoted keys, comments).
+        let quoted = "goat-team-routine/v1\n\"id\" = \"daily\"\nname = \"Daily\"";
+        assert_eq!(id(quoted, None).as_deref(), Some("inline:daily"));
+        let commented = "goat-team-routine/v1\nid = \"daily\" # updated on weekdays\nname = \"D\"";
+        assert_eq!(id(commented, None).as_deref(), Some("inline:daily"));
+        // A person's inline definition without a readable id is refused; other prompts pass.
+        assert!(claimed_team_routine("goat-team-routine/v1\nname = \"x\"", None).is_err());
+        assert!(claimed_team_routine("goat-team-routine/v1\n{\"id\":1}", None).is_err());
+        assert_eq!(claimed_team_routine("Summarize", None).unwrap(), None);
     }
     /// B-17: an approval's question is author text that may name local files, so neither the run
     /// list nor a decided run sent to a phone or temporary web client carries it.
