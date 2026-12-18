@@ -250,3 +250,25 @@ fn a_reused_request_id_on_another_routine_is_refused_and_rotates_nothing() {
     assert_eq!(retry_a.webhook_secret_once, None);
     assert!(retry_a.secret_already_revealed);
 }
+
+/// Review r4 P1: ownership is checked before the routine is looked up, so a missing or non-webhook
+/// target under another routine's pending request id is a conflict too.
+#[test]
+fn a_reused_request_id_conflicts_before_any_lookup() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = service(dir.path());
+    let a = webhook_task(&svc);
+    let interval = interval_task(&svc);
+    rotate_webhook_token(dir.path(), &svc, "req-y", &a).unwrap(); // swapped, no finish()
+    for target in [interval.as_str(), "sched_missing"] {
+        let err = rotate_webhook_token(dir.path(), &svc, "req-y", target).unwrap_err();
+        assert!(
+            matches!(err, RotateError::ConflictingRequest),
+            "{target}: {err:?}"
+        );
+        let refused = rotate_command(dir.path(), &svc, "req-y", target).unwrap_err();
+        assert_eq!(refused.reason, "idempotency_conflict", "{target}");
+    }
+    let blank = rotate_command(dir.path(), &svc, "req-y", " ").unwrap_err();
+    assert_eq!(blank.reason, "idempotency_conflict");
+}

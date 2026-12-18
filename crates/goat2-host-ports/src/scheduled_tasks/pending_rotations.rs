@@ -100,6 +100,23 @@ impl From<ScheduleError> for RotateError {
     }
 }
 
+fn owned_by_another(entries: &[PendingRotation], client_request_id: &str, task_id: &str) -> bool {
+    entries
+        .iter()
+        .any(|e| e.client_request_id == client_request_id && e.task_id != task_id)
+}
+
+/// Whether another routine's pending rotation owns `client_request_id` (checked before anything else).
+fn pending_owner_conflict(
+    data_dir: &Path,
+    client_request_id: &str,
+    task_id: &str,
+) -> Result<bool, RotateError> {
+    let _guard = JOURNAL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let entries = load(&journal_path(data_dir)).map_err(|_| RotateError::Journal)?;
+    Ok(owned_by_another(&entries, client_request_id, task_id))
+}
+
 /// One journal writer per process: rotations and [finish] never interleave their read-modify-write.
 static JOURNAL_LOCK: Mutex<()> = Mutex::new(());
 
@@ -167,6 +184,13 @@ pub fn rotate_webhook_token(
     task_id: &str,
 ) -> Result<RotateWebhookTokenResult, RotateError> {
     let _guard = JOURNAL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    // Ownership first: a request id another routine's pending rotation owns is a conflict whatever
+    // this routine is (missing, not a webhook), so no other refusal is ever recorded under it.
+    let path = journal_path(data_dir);
+    let mut entries = load(&path).map_err(|_| RotateError::Journal)?;
+    if owned_by_another(&entries, client_request_id, task_id) {
+        return Err(RotateError::ConflictingRequest);
+    }
     let task = svc
         .get_task(task_id)?
         .ok_or_else(|| ScheduleError::NotFound(format!("scheduled task '{task_id}' not found")))?;
@@ -175,14 +199,6 @@ pub fn rotate_webhook_token(
             "scheduled task '{task_id}' is not a webhook task"
         ))
         .into());
-    }
-    let path = journal_path(data_dir);
-    let mut entries = load(&path).map_err(|_| RotateError::Journal)?;
-    if entries
-        .iter()
-        .any(|e| e.client_request_id == client_request_id && e.task_id != task_id)
-    {
-        return Err(RotateError::ConflictingRequest);
     }
     if let Some(entry) = entries
         .iter()
@@ -273,19 +289,23 @@ pub fn rotate_command(
     task_id: &str,
 ) -> Result<goat2_contracts::CommandValue, crate::api::CommandError> {
     use crate::api::{Reason, command_error};
+    let to_command_error = |e: RotateError| match e {
+        RotateError::Schedule(e) => super::edit::schedule_command_error(e),
+        RotateError::Journal => command_error(
+            Reason::NotAvailable,
+            "the webhook rotation journal is unavailable; nothing was rotated",
+        ),
+        RotateError::ConflictingRequest => command_error(
+            Reason::IdempotencyConflict,
+            "clientRequestId was already used with different arguments",
+        ),
+    };
+    if pending_owner_conflict(data_dir, client_request_id, task_id).map_err(to_command_error)? {
+        return Err(to_command_error(RotateError::ConflictingRequest));
+    }
     super::edit::validate_ws_task_id(task_id)?;
-    let rotation =
-        rotate_webhook_token(data_dir, svc, client_request_id, task_id).map_err(|e| match e {
-            RotateError::Schedule(e) => super::edit::schedule_command_error(e),
-            RotateError::Journal => command_error(
-                Reason::NotAvailable,
-                "the webhook rotation journal is unavailable; nothing was rotated",
-            ),
-            RotateError::ConflictingRequest => command_error(
-                Reason::IdempotencyConflict,
-                "clientRequestId was already used with different arguments",
-            ),
-        })?;
+    let rotation = rotate_webhook_token(data_dir, svc, client_request_id, task_id)
+        .map_err(to_command_error)?;
     Ok(goat2_contracts::CommandValue {
         scheduled_task_webhook_rotation: Some(Box::new(rotation)),
         ..goat2_contracts::CommandValue::default()
@@ -336,11 +356,14 @@ impl SecretOnce {
         }
     }
 
-    /// A rotation refused because another routine's pending rotation owns this clientRequestId: the
-    /// admission answers it without recording it, so that owner's own retry still completes (Case B).
+    /// A rotation refused because another routine's pending rotation owns this clientRequestId (or the
+    /// journal could not be read): the admission answers it without recording it, so that owner's own
+    /// retry still completes (Case B).
     pub fn is_unrecorded_refusal(&self, error: &crate::api::CommandError) -> bool {
+        // Also an unreadable journal (not_available): nothing happened, and a retry must run again.
         self.client_request_id.is_some()
-            && error.reason == crate::api::Reason::IdempotencyConflict.as_str()
+            && (error.reason == crate::api::Reason::IdempotencyConflict.as_str()
+                || error.reason == crate::api::Reason::NotAvailable.as_str())
     }
 
     /// The scrubbed reply to keep, and the live reply when it carries a secret.

@@ -2208,14 +2208,30 @@ async fn ws_webhook_rotation_conflict_on_another_routine_is_never_recorded() {
     let env = TestEnv::start(dir.path(), clock, true).await;
     let err = env.host.command(rotate(&b)).await.unwrap_err();
     assert_eq!(err.reason, "idempotency_conflict", "{err:?}");
+    // Review r4: a missing, blank or non-webhook target conflicts too, before any lookup or validation.
+    let interval = env
+        .host
+        .scheduled_tasks()
+        .create_task(CreateTaskRequest {
+            schedule: StoredSchedule::Interval { every_ms: 600_000 },
+            ..webhook("Interval")
+        })
+        .unwrap()
+        .scheduled_task_id;
+    for target in [interval.as_str(), "sched_missing", " "] {
+        let err = env.host.command(rotate(target)).await.unwrap_err();
+        assert_eq!(err.reason, "idempotency_conflict", "{target}: {err:?}");
+    }
 
     let done = env.host.command(rotate(&a)).await.unwrap();
     let done = done.scheduled_task_webhook_rotation.expect("rotation");
     assert_eq!(done.webhook_secret_once, None);
     assert!(done.secret_already_revealed);
     let svc = env.host.scheduled_tasks().clone();
-    assert_eq!(svc.get_task(&a).unwrap().unwrap().webhook_secret_digest, a_digest);
+    assert_eq!(
+        svc.get_task(&a).unwrap().unwrap().webhook_secret_digest,
+        a_digest
+    );
     assert!(pending_rotations::pending(dir.path()).unwrap().is_empty());
     env.shutdown().await;
 }
-
