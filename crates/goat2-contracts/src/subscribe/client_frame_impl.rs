@@ -753,6 +753,15 @@ impl ClientFrame {
             | Self::RotateWebhookToken {
                 client_request_id, ..
             }
+            | Self::ListAppEventCatalog {
+                client_request_id, ..
+            }
+            | Self::TestAppEventTask {
+                client_request_id, ..
+            }
+            | Self::ListAppEventAttempts {
+                client_request_id, ..
+            }
             | Self::SshHostPrepare {
                 client_request_id, ..
             }

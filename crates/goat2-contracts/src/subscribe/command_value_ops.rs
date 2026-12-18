@@ -209,6 +209,18 @@ macro_rules! command_value_ops {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             #[ts(optional)]
             pub webhook_delivery_id: Option<String>,
+            /// Result of `list_app_event_catalog`.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            pub app_event_catalog: Option<Vec<crate::AppEventCatalogItem>>,
+            /// Result of `list_app_event_attempts`.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            pub app_event_attempts: Option<Vec<crate::AppEventAttemptView>>,
+            /// Result of `test_app_event_task`: the attempt the test event produced.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            pub app_event_attempt: Option<Box<crate::AppEventAttemptView>>,
             /// Result of `list_secrets`: metadata-only secret entries (never raw values).
             #[serde(
                 default,

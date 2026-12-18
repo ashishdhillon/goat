@@ -4,6 +4,8 @@ import type { AcpRegistryListSessionsResult } from "./AcpRegistryListSessionsRes
 import type { AcpRegistryManagedBinaryUninstallResult } from "./AcpRegistryManagedBinaryUninstallResult.ts";
 import type { AcpRegistryPrepareResult } from "./AcpRegistryPrepareResult.ts";
 import type { AcpRegistrySearchResult } from "./AcpRegistrySearchResult.ts";
+import type { AppEventAttemptView } from "./AppEventAttemptView.ts";
+import type { AppEventCatalogItem } from "./AppEventCatalogItem.ts";
 import type { ArtifactDeletedValue } from "./ArtifactDeletedValue.ts";
 import type { ArtifactDetailValue } from "./ArtifactDetailValue.ts";
 import type { ArtifactListValue } from "./ArtifactListValue.ts";
@@ -588,6 +590,18 @@ webhookDeliveries?: Array<ScheduledTaskWebhookDelivery>,
  * Result of `test_webhook_task` and `replay_webhook_delivery`: the id of the queued request.
  */
 webhookDeliveryId?: string,
+/**
+ * Result of `list_app_event_catalog`.
+ */
+appEventCatalog?: Array<AppEventCatalogItem>,
+/**
+ * Result of `list_app_event_attempts`.
+ */
+appEventAttempts?: Array<AppEventAttemptView>,
+/**
+ * Result of `test_app_event_task`: the attempt the test event produced.
+ */
+appEventAttempt?: AppEventAttemptView,
 /**
  * Result of `list_secrets`: metadata-only secret entries (never raw values).
  */
