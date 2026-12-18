@@ -37,7 +37,7 @@ export interface AppEventRoutinesCopy {
   readonly catalogDisconnected: string;
   readonly catalogUnavailable: string;
   readonly catalogError: string;
-  readonly errors: Readonly<Record<"connectionRequired" | "sendersRequired" | "repositoriesRequired" | "eventTypeRequired" | "coalesceInvalid", string>>;
+  readonly errors: Readonly<Record<"connectionRequired" | "sendersRequired" | "eventTypeRequired" | "coalesceInvalid", string>>;
   readonly attemptsButton: string;
   readonly attemptsTitle: (title: string) => string;
   readonly attemptsSubtitle: string;
@@ -313,7 +313,6 @@ export function getRoutinesCopy(locale: WebLocale): RoutinesCopy {
       errors: {
         connectionRequired: t("settings.routines.appEvent.errors.connectionRequired", undefined, locale),
         sendersRequired: t("settings.routines.appEvent.errors.sendersRequired", undefined, locale),
-        repositoriesRequired: t("settings.routines.appEvent.errors.repositoriesRequired", undefined, locale),
         eventTypeRequired: t("settings.routines.appEvent.errors.eventTypeRequired", undefined, locale),
         coalesceInvalid: t("settings.routines.appEvent.errors.coalesceInvalid", undefined, locale),
       },

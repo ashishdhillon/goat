@@ -20,9 +20,6 @@ pub struct RepoActivityHarvestInput {
     pub issue_watermark_iso: Option<String>,
     /// Page size (`per_page`, `1..=100`, defaults to `30`).
     pub limit: Option<u8>,
-    /// Also return pull requests from the issues endpoint (ascending from the issue watermark),
-    /// marked `is_pull_request`. Default: issues only.
-    pub include_pull_requests_in_issues: bool,
 }
 
 /// One harvested GitHub pull request returned in ascending `(updated_at, number)` order.
@@ -46,10 +43,6 @@ pub struct HarvestedPullRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HarvestedIssue {
     pub number: u64,
-    /// A pull request returned by the issues endpoint (only with
-    /// `include_pull_requests_in_issues`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub is_pull_request: bool,
     pub title: String,
     pub state: String,
     pub updated_at: String,
@@ -192,9 +185,6 @@ impl ForgeHost {
         }
         if let Some(limit) = input.limit {
             params.insert("limit".into(), json!(limit));
-        }
-        if input.include_pull_requests_in_issues {
-            params.insert("includePullRequestsInIssues".into(), json!(true));
         }
         let raw = service
             .dispatch_repo_activity_feed(&request, &snapshot, &Value::Object(params))

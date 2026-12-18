@@ -16,7 +16,7 @@ pub enum AppEventProvider {
     Slack,
     Discord,
     Telegram,
-    /// Repository events: a gateway webhook endpoint (instant) or polling (every 5 minutes).
+    /// Repository events through a gateway webhook endpoint (instant).
     Github,
     /// An external bot sidecar slot on this host.
     Sidecar,
@@ -50,7 +50,8 @@ impl AppEventProvider {
     }
 }
 
-/// How events reach this host: pushed as they happen, or polled every 5 minutes.
+/// How events reach this host. Hosts offer `push` (events arrive as they happen); `poll` is
+/// reserved for polled sources and is refused on save until a host offers one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AppEventTransport {
@@ -113,7 +114,7 @@ pub struct AppEventSourceConfig {
     #[ts(optional)]
     #[schemars(length(max = 32))]
     pub branches: Option<Vec<String>>,
-    /// GitHub: push (gateway webhook, instant) or poll (every 5 minutes). Omitted: push.
+    /// GitHub: `push` (gateway webhook, instant). Omitted: push.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub transport: Option<AppEventTransport>,

@@ -1450,3 +1450,58 @@ async fn workspace_tool_saves_are_write_only_and_never_restart_the_bridge() {
     assert_eq!(h.helper.calls.lock().unwrap().len(), before);
     h.host.shutdown().await;
 }
+
+/// Fleet Hub decision 2a: a message with attachments stores its app event before the ACK,
+/// independent of the attachment delivery that follows it; a retryable failure is redelivered and
+/// the redelivery does not fire twice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_with_attachments_stores_its_app_event_before_the_ack() {
+    let (h, app_events) = harness_with_app_events().await;
+    handle_command(&h.host, configure(true)).await.unwrap();
+    let rt = runtime(&h.host).unwrap();
+    let lease = rt.running_lease(DEFAULT_CONNECTION_ID).unwrap();
+    rt.manager()
+        .auth()
+        .link_user(DEFAULT_CONNECTION_ID, "T0123", "U0FILES", "owner", 1)
+        .unwrap();
+    let mut envelope = mention("EvAppFiles", "1700000402.000001", "U0FILES", lease);
+    envelope["attachments"] = json!([{
+        "id": "F-APP-1",
+        "filename": "report.png",
+        "mimeType": "image/png",
+        "sizeBytes": 128,
+        "downloadUrl": "https://files.slack.com/files-pri/T0123-F1/report.png"
+    }]);
+
+    app_events.fail.store(true, Ordering::SeqCst);
+    let error = super::flow::handle_inbound(&h.host, &rt, DEFAULT_CONNECTION_ID, &envelope)
+        .await
+        .unwrap_err();
+    assert!(error.contains("retry"), "{error}");
+    assert_eq!(app_events.attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        rt.manager().dedup().active_count(super::now_ms()).unwrap(),
+        0,
+        "no chat deduplication before the app event is stored"
+    );
+
+    app_events.fail.store(false, Ordering::SeqCst);
+    super::flow::handle_inbound(&h.host, &rt, DEFAULT_CONNECTION_ID, &envelope)
+        .await
+        .unwrap();
+    assert!(rt.manager().dedup().active_count(super::now_ms()).unwrap() > 0);
+    let events = app_events.snapshot();
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0].dedup_key,
+        "slack:T0123:C0123456789:1700000402.000001"
+    );
+
+    // A Slack retry of the same event is a chat duplicate and offers nothing more.
+    super::flow::handle_inbound(&h.host, &rt, DEFAULT_CONNECTION_ID, &envelope)
+        .await
+        .unwrap();
+    assert_eq!(app_events.attempts.load(Ordering::SeqCst), 2);
+    assert_eq!(app_events.snapshot().len(), 1);
+    h.host.shutdown().await;
+}

@@ -1,5 +1,5 @@
 //! App event routines on the host (B-05): the drain loop that runs queued batches, the gateway
-//! branch for email and GitHub push deliveries, the GitHub polling source and the host catalog.
+//! branch for email and GitHub push deliveries, and the host catalog.
 //!
 //! Durability: a batch is claimed with this process's epoch; only batches a previous process
 //! claimed are reconciled (from the routine's run records and the target chat's log) before a
@@ -29,8 +29,6 @@ use crate::{ScheduleError, StoredSchedule, TaskRecord};
 const DRAIN_MAX_SLEEP: Duration = Duration::from_secs(30);
 /// A busy routine's batch is offered again after this long.
 const BUSY_RETRY_MS: i64 = 5_000;
-/// GitHub polling period.
-pub const GITHUB_POLL_INTERVAL: Duration = Duration::from_secs(5 * 60);
 /// Batches claimed per drain pass.
 const DRAIN_BATCH_LIMIT: usize = 16;
 
@@ -227,7 +225,7 @@ impl Runner {
         Ok(true)
     }
 
-    /// Starts the drain loop and the GitHub poller and installs the host catalog.
+    /// Starts the drain loop and installs the host catalog.
     pub fn start_app_events(&self, host: &Host) {
         if self.app_event_catalog_source().is_none() {
             self.install_app_event_catalog(Arc::new(HostAppEventCatalog::new(host)));
@@ -236,15 +234,6 @@ impl Runner {
         let h = host.clone();
         let drain = tokio::spawn(async move { runner.drain_loop(h).await });
         host.track(&drain);
-        let runner = self.clone();
-        let h = host.clone();
-        let poll = tokio::spawn(async move {
-            while !h.is_shutting_down() {
-                runner.poll_github_once(&h).await;
-                tokio::time::sleep(GITHUB_POLL_INTERVAL).await;
-            }
-        });
-        host.track(&poll);
     }
 
     async fn drain_loop(&self, host: Host) {
@@ -374,16 +363,8 @@ impl Runner {
         let Some(source) = self.app_event_catalog_source() else {
             return Gate::Wait;
         };
-        if matches!(provider, AppEventProvider::Github) && connection_id.starts_with("github:") {
-            return match source.source_health(connection_id) {
-                None => Gate::Wait,
-                Some(false) => Gate::Reject(PERMISSION_REVOKED_BEFORE_RUN),
-                Some(true) => Gate::Run,
-            };
-        }
-        let gateway_connection = matches!(provider, AppEventProvider::Email)
-            || (matches!(provider, AppEventProvider::Github)
-                && !connection_id.starts_with("github:"));
+        let gateway_connection =
+            matches!(provider, AppEventProvider::Email | AppEventProvider::Github);
         if gateway_connection && !source.knows_gateway_endpoints() {
             // The gateway opens after the drain starts: wait instead of refusing.
             return Gate::Wait;
@@ -636,13 +617,11 @@ enum Recorded {
     Unknown,
 }
 
-/// The host's app event connections: chat connections, gateway endpoints (email relay and
-/// GitHub push), and GitHub polling through the signed-in forge account.
+/// The host's app event connections: chat connections and gateway endpoints (email relay and
+/// GitHub webhooks).
 pub struct HostAppEventCatalog {
     host: crate::core::WeakHost,
     gateway: Mutex<Option<Arc<GatewayStore>>>,
-    /// Last GitHub polling result per connection (false: signed out or forge disabled).
-    poll_health: Mutex<std::collections::BTreeMap<String, bool>>,
 }
 
 impl HostAppEventCatalog {
@@ -650,7 +629,6 @@ impl HostAppEventCatalog {
         Self {
             host: host.downgrade(),
             gateway: Mutex::new(None),
-            poll_health: Mutex::new(std::collections::BTreeMap::new()),
         }
     }
 
@@ -775,16 +753,7 @@ impl AppEventCatalogSource for HostAppEventCatalog {
                 ));
             }
         }
-        let github = "github:github.com";
-        let health = self.source_health(github);
-        out.push(item(
-            AppEventProvider::Github,
-            github.to_owned(),
-            "GitHub (github.com, signed-in account)".to_owned(),
-            AppEventTransport::Poll,
-            health != Some(false),
-            Some("GitHub sign-in on this host is not available"),
-        ));
+
         out
     }
 
@@ -799,21 +768,6 @@ impl AppEventCatalogSource for HostAppEventCatalog {
                 .map_err(|e| format!("signature proof unreadable: {}", e.kind())),
             None => Ok(false),
         }
-    }
-
-    fn note_source_health(&self, connection_id: &str, ok: bool) {
-        self.poll_health
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(connection_id.to_owned(), ok);
-    }
-
-    fn source_health(&self, connection_id: &str) -> Option<bool> {
-        self.poll_health
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .get(connection_id)
-            .copied()
     }
 
     fn knows_gateway_endpoints(&self) -> bool {

@@ -832,7 +832,7 @@
         },
         {
           "const": "github",
-          "description": "Repository events: a gateway webhook endpoint (instant) or polling (every 5 minutes).",
+          "description": "Repository events through a gateway webhook endpoint (instant).",
           "type": "string"
         },
         {
@@ -957,13 +957,13 @@
               "type": "null"
             }
           ],
-          "description": "GitHub: push (gateway webhook, instant) or poll (every 5 minutes). Omitted: push."
+          "description": "GitHub: `push` (gateway webhook, instant). Omitted: push."
         }
       },
       "type": "object"
     },
     "AppEventTransport": {
-      "description": "How events reach this host: pushed as they happen, or polled every 5 minutes.",
+      "description": "How events reach this host. Hosts offer `push` (events arrive as they happen); `poll` is\nreserved for polled sources and is refused on save until a host offers one.",
       "enum": [
         "push",
         "poll"

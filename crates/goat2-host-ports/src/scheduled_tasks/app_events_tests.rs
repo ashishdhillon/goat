@@ -89,18 +89,13 @@ fn validation_refuses_foreign_fields_unbounded_windows_and_unscoped_polling() {
         StoredSchedule::AppEvent { config, .. } => assert_eq!(config.emoji.unwrap(), ["eyes"]),
         _ => unreachable!(),
     }
+    // Polling is not offered yet (Stage 2): a polled GitHub trigger is refused.
     let poll = AppEventSourceConfig {
         transport: Some(AppEventTransport::Poll),
+        repositories: Some(vec!["acme/api".into()]),
         ..Default::default()
     };
     assert!(validate_app_event_schedule(parts(AppEventProvider::Github, poll)).is_err());
-    let poll_branches = AppEventSourceConfig {
-        transport: Some(AppEventTransport::Poll),
-        repositories: Some(vec!["acme/api".into()]),
-        branches: Some(vec!["main".into()]),
-        ..Default::default()
-    };
-    assert!(validate_app_event_schedule(parts(AppEventProvider::Github, poll_branches)).is_err());
     let bad_repo = AppEventSourceConfig {
         repositories: Some(vec!["not a repo".into()]),
         ..Default::default()

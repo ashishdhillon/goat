@@ -361,30 +361,21 @@ async fn deliver(
     let cred = blocking(move || Ok::<_, SlackManagerError>(m.socket_credentials(&id).ok()));
     let tok = cred.await.ok().flatten().map(|c| c.bot_token);
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-    let (h2, r2, ev2, acc2, env2) = (h.clone(), rt.clone(), ev.clone(), acc.clone(), env.clone());
+    let (h2, r2, ev2, acc2) = (h.clone(), rt.clone(), ev.clone(), acc.clone());
     let (cid2, mk) = (cid.to_owned(), key.to_owned());
     if !rt.spawn_owned(async move {
         if rx.await.is_err() { return; }
         let (dir, scope) = (staging_dir_for_host(&h2), format!("slack:{cid2}:{mk}"));
         let sink = HostAttachmentStageSink::new(h2.clone(), tid.clone(), scope);
         let ba = ext::download_slack_attachments_with_text(inb, tok.as_deref(), &dir, &sink, framed, CAP).await;
-        match go(&h2, &r2, &tid, (&cid2, &mk, created), (&ev2, &acc2), ba).await {
-            // Attachments are delivered after the ACK, so the app event follows the delivery
-            // and a failure to store it can only be logged.
-            Ok(true) => {
-                let offered = message_app_event(&cid2, &ev2, &env2)
-                    .and_then(|event| offer_app_event(&r2, &cid2, event));
-                if offered.is_err() {
-                    tracing::warn!(connection_id = %cid2, "Slack app event after attachment delivery was not stored");
-                }
-            }
-            Ok(false) => {}
-            Err(e) => {
-                tracing::warn!(connection_id = %cid2, thread_id = %tid, error = %red(&r2, &cid2, e), "Slack inbound with attachments failed after ACK");
-            }
+        // The app event was stored before the ACK; only the chat delivery happens here.
+        if let Err(e) = go(&h2, &r2, &tid, (&cid2, &mk, created), (&ev2, &acc2), ba).await {
+            tracing::warn!(connection_id = %cid2, thread_id = %tid, error = %red(&r2, &cid2, e), "Slack inbound with attachments failed after ACK");
         }
     }) { return Err("Slack runtime is closing".into()); }
-    commit(rt, cid, None, &acc).await?;
+    // The app event does not depend on the attachments: it is stored before the ACK, so a
+    // retryable failure is redelivered by Slack (Fleet Hub decision 2a).
+    commit(rt, cid, Some((ev, env)), &acc).await?;
     let _ = tx.send(());
     Ok(())
 }

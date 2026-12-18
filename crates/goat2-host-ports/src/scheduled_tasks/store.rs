@@ -163,11 +163,6 @@ CREATE TABLE IF NOT EXISTS app_event_attempts (
     summary TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_app_event_attempts_task ON app_event_attempts(task_id, seq DESC);
-CREATE TABLE IF NOT EXISTS app_event_cursors (
-    source_key TEXT PRIMARY KEY NOT NULL,
-    cursor TEXT NOT NULL,
-    updated_at_ms INTEGER NOT NULL
-);
 CREATE TABLE IF NOT EXISTS app_event_threads (
     task_id TEXT NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
     conversation_key TEXT NOT NULL,

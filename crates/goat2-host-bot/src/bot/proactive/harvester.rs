@@ -424,7 +424,6 @@ async fn harvest_github(
             pr_watermark_iso: None,
             issue_watermark_iso: None,
             limit: Some(30),
-            include_pull_requests_in_issues: false,
         };
         let harvest = match forge.harvest_repo_activity(input).await {
             Ok(h) => h,

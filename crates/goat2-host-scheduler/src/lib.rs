@@ -12,7 +12,6 @@ use goat2_host_core::scheduled_tasks::{
     RunNowOutcome, ScheduleError, ScheduledTaskService, SchedulerPort, guards::ScheduleWakes,
 };
 
-mod app_event_poll;
 pub mod app_events;
 pub mod email_trigger;
 pub mod gate_script;

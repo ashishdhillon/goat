@@ -79,29 +79,17 @@ describe("buildAppEventSchedule", () => {
     } } });
 
     const github = buildAppEventSchedule(valueFor("github", {
-      connection: connection("github", { transport: "poll" }),
+      connection: connection("github", { transport: "push" }),
       listText: { repositories: "goat-si/goat, goat-si/goat2", branches: "goat2, main" },
     }));
     expect(github).toMatchObject({ ok: true, schedule: { config: {
-      repositories: ["goat-si/goat", "goat-si/goat2"], transport: "poll",
-    } } });
-    // Polled items carry no branch: the branch filter is kept for instant (webhook) events only.
-    expect(github.ok && github.schedule.config.branches).toBeFalsy();
-    const instant = buildAppEventSchedule(valueFor("github", {
-      connection: connection("github", { transport: "push" }),
-      listText: { repositories: "goat-si/goat", branches: "goat2, main" },
-    }));
-    expect(instant).toMatchObject({ ok: true, schedule: { config: {
-      branches: ["goat2", "main"], transport: "push",
+      repositories: ["goat-si/goat", "goat-si/goat2"], branches: ["goat2", "main"], transport: "push",
     } } });
   });
 
-  it("requires a connection, email senders, and repositories for GitHub polling", () => {
+  it("requires a connection and email senders", () => {
     expect(buildAppEventSchedule(valueFor("email", { connection: null }))).toEqual({ ok: false, errorKey: "connectionRequired" });
     expect(buildAppEventSchedule(valueFor("email", { listText: { allowedSenders: " , " } }))).toEqual({ ok: false, errorKey: "sendersRequired" });
-    expect(buildAppEventSchedule(valueFor("github", {
-      connection: connection("github", { transport: "poll" }),
-    }))).toEqual({ ok: false, errorKey: "repositoriesRequired" });
   });
 
   it("exposes the provider event contract", () => {
@@ -110,13 +98,11 @@ describe("buildAppEventSchedule", () => {
     expect(appEventTypes("discord", null)).toEqual(["message", "message.direct"]);
     expect(appEventTypes("telegram", null)).toEqual(["message", "message.direct"]);
     expect(appEventTypes("github", connection("github"))).toEqual(["push", "pull_request", "issues", "release", "workflow_run"]);
-    expect(appEventTypes("github", connection("github", { transport: "poll" }))).toEqual(["pull_request", "issues"]);
   });
 
   it("localizes transport badges", () => {
     expect(appEventTransportLabel(connection("email"))).toBe("Instant");
     expect(appEventTransportLabel(connection("github"))).toBe("Instant (Webhook)");
-    expect(appEventTransportLabel(connection("github", { transport: "poll" }))).toBe("Polled (5m)");
   });
 });
 

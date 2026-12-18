@@ -88,12 +88,8 @@ export function buildAppEventSchedule(
   } else if (provider === "github") {
     const repositories = normalizedList(value, "repositories");
     const branches = normalizedList(value, "branches");
-    if (connection.transport === "poll" && repositories.length === 0) {
-      return { ok: false, errorKey: "repositoriesRequired" };
-    }
     if (repositories.length > 0) config.repositories = repositories;
-    // Polled items carry no branch, so a branch filter applies to instant (webhook) events only.
-    if (branches.length > 0 && connection.transport !== "poll") config.branches = branches;
+    if (branches.length > 0) config.branches = branches;
     config.transport = connection.transport;
   }
 
@@ -114,7 +110,6 @@ export function buildAppEventSchedule(
 }
 
 export function appEventTransportLabel(item: AppEventCatalogItem, locale: WebLocale = "en"): string {
-  if (item.transport === "poll") return t("settings.routines.appEvent.transportPoll", undefined, locale);
   return t(
     item.provider === "github"
       ? "settings.routines.appEvent.transportWebhook"
@@ -131,11 +126,7 @@ export function appEventTypes(
   if (provider === "email") return ["email.received"];
   if (provider === "slack") return ["message", "message.direct", "app_mention", "reaction_added"];
   if (provider === "discord" || provider === "telegram") return ["message", "message.direct"];
-  if (provider === "github") {
-    return connection?.transport === "poll"
-      ? ["pull_request", "issues"]
-      : ["push", "pull_request", "issues", "release", "workflow_run"];
-  }
+  if (provider === "github") return ["push", "pull_request", "issues", "release", "workflow_run"];
   return connection?.eventTypes.filter((eventType) => eventType !== "*") ?? [];
 }
 
@@ -164,7 +155,7 @@ export function AppEventTriggerForm({
   const listKeys: readonly AppEventListKey[] = value.provider === "email"
     ? ["allowedSenders"]
     : value.provider === "github"
-      ? value.connection?.transport === "poll" ? ["repositories"] : ["repositories", "branches"]
+      ? ["repositories", "branches"]
       : ["slack", "discord", "telegram"].includes(value.provider)
         ? value.provider === "slack" ? ["channelIds", "keywords", "emoji"] : ["channelIds", "keywords"]
         : [];

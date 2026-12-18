@@ -55,10 +55,9 @@ pub fn default_event_types(
         (AppEventProvider::Discord | AppEventProvider::Telegram, _) => {
             &["message", "message.direct"]
         }
-        (AppEventProvider::Github, AppEventTransport::Push) => {
+        (AppEventProvider::Github, _) => {
             &["push", "pull_request", "issues", "release", "workflow_run"]
         }
-        (AppEventProvider::Github, AppEventTransport::Poll) => &["pull_request", "issues"],
         (AppEventProvider::Sidecar | AppEventProvider::Connector, _) => &["event"],
     }
 }
@@ -204,14 +203,9 @@ pub fn validate_app_event_schedule(
             "schedule.config.repositories entries must be owner/repo",
         ));
     }
-    if github && c.transport == Some(AppEventTransport::Poll) && repositories.is_none() {
+    if github && c.transport == Some(AppEventTransport::Poll) {
         return Err(invalid(
-            "polled GitHub routines need schedule.config.repositories",
-        ));
-    }
-    if github && c.transport == Some(AppEventTransport::Poll) && c.branches.is_some() {
-        return Err(invalid(
-            "schedule.config.branches applies to instant (webhook) GitHub events only",
+            "polled GitHub triggers are not available yet; use an instant (webhook) GitHub connection",
         ));
     }
     let config = AppEventSourceConfig {
@@ -569,12 +563,6 @@ pub trait AppEventCatalogSource: Send + Sync {
     /// Whether the source can already list gateway endpoints (false until the gateway opened).
     fn knows_gateway_endpoints(&self) -> bool {
         true
-    }
-    /// A polling source reports whether its last access worked (credentials present).
-    fn note_source_health(&self, _connection_id: &str, _ok: bool) {}
-    /// Last reported health of a polling source: None until it was polled once.
-    fn source_health(&self, _connection_id: &str) -> Option<bool> {
-        None
     }
 }
 

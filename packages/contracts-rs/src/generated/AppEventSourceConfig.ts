@@ -48,6 +48,6 @@ repositories?: Array<string>,
  */
 branches?: Array<string>,
 /**
- * GitHub: push (gateway webhook, instant) or poll (every 5 minutes). Omitted: push.
+ * GitHub: `push` (gateway webhook, instant). Omitted: push.
  */
 transport?: AppEventTransport, };

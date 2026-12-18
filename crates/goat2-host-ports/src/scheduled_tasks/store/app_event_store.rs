@@ -1,5 +1,5 @@
 //! SQLite side of app event routines: deduplication, the coalescing queue, the attempt history
-//! and source cursors. Admission of one event across every matching routine is one transaction.
+//! and per-conversation chats. Admission of one event across every matching routine is one transaction.
 
 use goat2_contracts::{AppEventAttemptOutcome, AppEventAttemptView, AppEventProvider};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -410,44 +410,6 @@ impl ScheduleStore {
         .map_err(db_err)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(db_err)
-    }
-
-    /// A polling source's saved position.
-    pub fn app_event_cursor(&self, source_key: &str) -> Result<Option<String>, ScheduleError> {
-        self.conn
-            .query_row(
-                "SELECT cursor FROM app_event_cursors WHERE source_key = ?1",
-                params![source_key],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(db_err)
-    }
-
-    /// Forgets every cursor whose key starts with `prefix`.
-    pub fn delete_app_event_cursors(&mut self, prefix: &str) -> Result<(), ScheduleError> {
-        self.conn
-            .execute(
-                "DELETE FROM app_event_cursors WHERE substr(source_key, 1, length(?1)) = ?1",
-                params![prefix],
-            )
-            .map_err(db_err)?;
-        Ok(())
-    }
-
-    pub fn set_app_event_cursor(
-        &mut self,
-        source_key: &str,
-        cursor: &str,
-        now_ms: i64,
-    ) -> Result<(), ScheduleError> {
-        self.conn
-            .execute(
-                "INSERT INTO app_event_cursors (source_key, cursor, updated_at_ms) VALUES (?1, ?2, ?3) ON CONFLICT(source_key) DO UPDATE SET cursor = excluded.cursor, updated_at_ms = excluded.updated_at_ms",
-                params![source_key, cursor, now_ms],
-            )
-            .map_err(db_err)?;
-        Ok(())
     }
 
     /// The chat a `sameConversation` routine keeps for one source conversation.
