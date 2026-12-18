@@ -538,6 +538,11 @@ pub fn decide(
             text = email_event_text(&msg, &event.text);
         }
         AppEventProvider::Github => {
+            // A live GitHub delivery runs only with the gateway's per-delivery signature proof.
+            // Owner test events are built by the host itself and are marked verified there.
+            if !event.ingress_signature_verified {
+                return AppEventDecision::Rejected("signature_unverified".into());
+            }
             if let Some(repos) = &config.repositories
                 && !payload_str(&event.payload, "repository")
                     .is_some_and(|r| repos.iter().any(|x| x.eq_ignore_ascii_case(r)))

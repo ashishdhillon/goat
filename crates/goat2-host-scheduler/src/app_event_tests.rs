@@ -471,3 +471,148 @@ async fn email_batches_wait_for_the_gateway_instead_of_being_refused() {
     );
     host.shutdown().await;
 }
+
+/// Signature proof is read per delivery: only deliveries listed in `signed` carry it.
+struct ProofCatalog {
+    signed: Vec<String>,
+    items: Vec<AppEventCatalogItem>,
+}
+
+impl AppEventCatalogSource for ProofCatalog {
+    fn catalog(&self) -> Vec<AppEventCatalogItem> {
+        self.items.clone()
+    }
+    fn delivery_signature_verified(&self, delivery_id: &str) -> Result<bool, String> {
+        Ok(self.signed.iter().any(|d| d == delivery_id))
+    }
+}
+
+fn github_delivery(id: &str, endpoint: &str) -> PendingWebhook {
+    PendingWebhook {
+        delivery_id: id.into(),
+        webhook_id: endpoint.into(),
+        body: serde_json::json!({
+            "ref": "refs/heads/main", "repository": {"full_name": "acme/api"},
+            "sender": {"login": "octo"}, "head_commit": {"message": "Fix login"}
+        })
+        .to_string()
+        .into_bytes(),
+        headers: BTreeMap::from([
+            ("x-github-event".to_owned(), "push".to_owned()),
+            ("x-github-delivery".to_owned(), format!("gh-{id}")),
+        ]),
+        path: format!("/v1/hooks/{endpoint}"),
+        query: String::new(),
+        received_at_ms: 1_000,
+    }
+}
+
+/// Red first: a live GitHub delivery without signature proof was recorded as started and queued
+/// next to the signed one.
+#[tokio::test]
+async fn a_live_github_delivery_without_signature_proof_is_rejected_and_never_queued() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = host_in(dir.path()).await;
+    let svc = host.scheduled_tasks();
+    svc.install_app_event_catalog(Arc::new(ProofCatalog {
+        signed: vec!["signed".into()],
+        items: vec![catalog_item(AppEventProvider::Github, "gh-1")],
+    }));
+    let id = create(
+        &host,
+        AppEventProvider::Github,
+        "gh-1",
+        AppEventSourceConfig::default(),
+    )
+    .await;
+    let runner = svc.runner();
+    runner
+        .accept_webhook(&host, &github_delivery("unsigned", "gh-1"))
+        .await
+        .unwrap();
+    assert_eq!(
+        attempts(&host, &id),
+        [(O::Rejected, Some("signature_unverified".into()))]
+    );
+    assert!(
+        svc.store()
+            .lock()
+            .unwrap()
+            .earliest_app_event_due()
+            .unwrap()
+            .is_none(),
+        "an unsigned delivery must not be queued"
+    );
+    // The signed control is admitted.
+    runner
+        .accept_webhook(&host, &github_delivery("signed", "gh-1"))
+        .await
+        .unwrap();
+    assert_eq!(attempts(&host, &id)[0], (O::Started, None));
+    runner.drain_once(&host, "epoch-1").await;
+    assert_eq!(
+        firings(&host, &id).len(),
+        1,
+        "only the signed delivery runs"
+    );
+    // The owner's synthetic test event stays available for GitHub routines.
+    host.command(goat2_contracts::ClientFrame::TestAppEventTask {
+        req_id: "req-test".into(),
+        client_request_id: "cid-test".into(),
+        scheduled_task_id: id.clone(),
+        text: None,
+    })
+    .await
+    .unwrap();
+    assert_eq!(attempts(&host, &id)[0], (O::Started, None));
+    host.shutdown().await;
+}
+
+/// Red first: every gateway endpoint was listed as a GitHub connection, including token-only ones
+/// whose deliveries carry no signature.
+#[tokio::test]
+async fn only_github_signed_endpoints_are_listed_as_github_connections() {
+    use crate::gateway::webhooks::{WebhookAuthScheme, WebhookEndpoint, WebhookSecret};
+    let dir = tempfile::tempdir().unwrap();
+    let host = host_in(dir.path()).await;
+    let secrets =
+        goat2_host_core::secrets::FileSecretStore::open(dir.path().join("catalog-secrets"))
+            .unwrap();
+    let gateway = Arc::new(
+        crate::gateway::store::GatewayStore::open_with_secrets(
+            dir.path().join("catalog-gateway.sqlite"),
+            secrets,
+        )
+        .unwrap(),
+    );
+    let secret = || WebhookSecret::new(b"a-long-enough-test-secret".to_vec()).unwrap();
+    for endpoint in [
+        WebhookEndpoint::github("gh-signed", secret()),
+        WebhookEndpoint::bearer_or_path_secret("token-only", secret()),
+        WebhookEndpoint::new(
+            WebhookEndpoint::github("standard-hmac", secret()).config,
+            secret(),
+        )
+        .with_scheme(WebhookAuthScheme::Standard),
+    ] {
+        gateway.upsert_webhook_endpoint(&endpoint).unwrap();
+    }
+    let catalog = crate::app_events::HostAppEventCatalog::new(&host);
+    catalog.attach_gateway(gateway);
+    let items = catalog.catalog();
+    let ids = |provider: AppEventProvider| {
+        let mut ids: Vec<String> = items
+            .iter()
+            .filter(|i| i.provider == provider)
+            .map(|i| i.connection_id.clone())
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(ids(AppEventProvider::Github), ["gh-signed"]);
+    assert_eq!(
+        ids(AppEventProvider::Email),
+        ["gh-signed", "standard-hmac", "token-only"]
+    );
+    host.shutdown().await;
+}

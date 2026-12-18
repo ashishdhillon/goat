@@ -199,6 +199,24 @@ production gateway types).
 NOT RUN: Windows, mobile builds and the simulator (no `apps/mobile` change).
 NOT RUN: CI, which runs on the PR with `ci:rust-test`, `ci:rust-full` and `ci:web`.
 
+## Pre-verification fix (2026-12-19): GitHub signature proof
+
+An independent pre-verification on PR #6452 at c9698440d7 found one P1. A live GitHub delivery
+whose gateway delivery carried no signature proof was recorded as started and queued, and the
+catalog listed every gateway endpoint as a GitHub connection, token-only endpoints included.
+
+- `decide` now rejects a live GitHub event without per-delivery signature proof with the reason
+  `signature_unverified`, so it is never queued. Owner test events are built by the host and
+  stay available.
+- The host catalog lists a gateway endpoint as a GitHub connection only when it uses the GitHub
+  signature scheme. Every endpoint is still offered as an email relay.
+- Red first: both new tests in `goat2-host-scheduler/src/app_event_tests.rs` failed on
+  c9698440d7 (unsigned delivery recorded as Started, token-only and Standard endpoints listed as
+  GitHub) and pass after the change.
+- Fresh: `cargo test -p goat2-host-ports -p goat2-host-scheduler` (exit 0), clippy with
+  `-D warnings` on both crates, `cargo fmt --check`, `check-layers --manifests` (74 crates,
+  0 violations), `pnpm check:ratchets` (exit 0), `git diff --check`.
+
 ## Open Gaps
 
 1. Mobile shows no app event routines (lane directive kept `apps/mobile` out).

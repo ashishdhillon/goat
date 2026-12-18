@@ -743,6 +743,10 @@ impl AppEventCatalogSource for HostAppEventCatalog {
                     available,
                     reason,
                 ));
+                // Only endpoints that verify GitHub's delivery signature can feed GitHub routines.
+                if endpoint.scheme != crate::gateway::webhooks::WebhookAuthScheme::GitHub {
+                    continue;
+                }
                 out.push(item(
                     AppEventProvider::Github,
                     id.clone(),
