@@ -41,6 +41,17 @@ pub fn secret(schedule: &ScheduledTaskSchedule) -> Option<String> {
     }
 }
 
+/// `(preserve filters, preserve dedupe)` for a WebSocket schedule update: an omitted `filters` or
+/// `dedupe` keeps the stored one (the contract's "Omitted: keep stored. [] clears.", as MCP does).
+pub fn preserve_flags(schedule: Option<&ScheduledTaskSchedule>) -> (bool, bool) {
+    match schedule {
+        Some(ScheduledTaskSchedule::Webhook {
+            filters, dedupe, ..
+        }) => (filters.is_none(), dedupe.is_none()),
+        _ => (false, false),
+    }
+}
+
 fn check_id(field: &str, value: &str) -> Result<(), ScheduleError> {
     validate_nonblank_bounded(field, value, MAX_ID_UTF16).map_err(ScheduleError::InvalidRequest)
 }

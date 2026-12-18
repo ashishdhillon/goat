@@ -525,6 +525,12 @@ export function useRoutinesController({
                 ...(input.notificationPolicy
                   ? { notificationPolicy: result.routine?.notificationPolicy ?? input.notificationPolicy }
                   : {}),
+                ...(input.gateScript !== undefined
+                  ? { gateScript: result.routine?.gateScript ?? input.gateScript }
+                  : {}),
+                ...(input.gateTimeoutMs !== undefined
+                  ? { gateTimeoutMs: result.routine?.gateTimeoutMs ?? input.gateTimeoutMs }
+                  : {}),
               }
             );
           }),

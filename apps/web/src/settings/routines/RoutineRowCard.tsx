@@ -1,6 +1,6 @@
 import { CardPreview } from "../../CardPreview.tsx";
 import { HostErrorText } from "../../i18n/HostErrorText";
-import { useRef, useState, type CSSProperties } from "react";
+import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { WebLocale } from "../../i18n/index.ts";
 import { FAINT, INK, LINE, MUTED, Toggle, text } from "../../providers/ui.tsx";
 import {
@@ -104,6 +104,8 @@ export interface RoutineRowCardProps {
     id: string,
     deliveryId: string,
   ) => Promise<RoutinesMutationResult<WebhookDeliveryRecord>>;
+  /** Optional single mount slot for routine pre-check configuration (`GateScriptSection`). */
+  readonly preCheckSlot?: ReactNode;
 }
 
 export function RoutineRowCard({
@@ -123,6 +125,7 @@ export function RoutineRowCard({
   onListWebhookDeliveries,
   onGetWebhookDelivery,
   onReplayWebhookDelivery,
+  preCheckSlot,
 }: RoutineRowCardProps) {
   const [togglePending, setTogglePending] = useState(false);
   const [runPending, setRunPending] = useState(false);
@@ -404,6 +407,8 @@ export function RoutineRowCard({
           )}
         </div>
       </div>
+
+      {preCheckSlot ?? null}
 
       {routine.schedule.type === "webhook" ? (
         <WebhookRoutinePanel

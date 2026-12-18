@@ -1161,7 +1161,7 @@ impl ScheduleStore {
         delivery: &WebhookDeliveryRecord,
     ) -> Result<(String, Option<String>), ScheduleError> {
         let tx = self.conn.transaction().map_err(db_err)?;
-        tx.execute("INSERT OR IGNORE INTO webhook_deliveries (id, task_id, received_at_ms, method, content_type, body_bytes, outcome, signature_verified, pending_window, firing_accepted, missing_fields_json, error) VALUES (?1, ?2, ?3, 'POST', NULL, ?4, 'pending', 1, 1, 0, '[]', NULL)", params![delivery.id, delivery.task_id, delivery.received_at_ms, delivery.body_bytes as i64]).map_err(db_err)?;
+        tx.execute("INSERT OR IGNORE INTO webhook_deliveries (id, task_id, received_at_ms, method, content_type, body_bytes, outcome, signature_verified, pending_window, firing_accepted, missing_fields_json, error) VALUES (?1, ?2, ?3, 'POST', NULL, ?4, 'pending', ?5, 1, 0, '[]', NULL)", params![delivery.id, delivery.task_id, delivery.received_at_ms, delivery.body_bytes as i64, bool_to_i64(delivery.signature_verified)]).map_err(db_err)?;
         tx.execute("INSERT OR IGNORE INTO webhook_admissions (delivery_id, task_id, state) VALUES (?1, ?2, 'pending')", params![delivery.id, delivery.task_id]).map_err(db_err)?;
         let state = tx
             .query_row(
@@ -1248,20 +1248,71 @@ impl ScheduleStore {
         Ok(())
     }
 
-    /// Close a delivery that capture mode kept as a sample: no run, outcome `captured`.
-    pub fn finish_webhook_captured(&mut self, id: &str) -> Result<(), ScheduleError> {
+    /// Keep delivery `id` of `task_id` as capture mode's sample in one transaction: store its
+    /// request, settle it as `captured` (no run) and switch capture off on the task's stored
+    /// schedule (re-read here, so an edit made meanwhile is never overwritten).
+    pub fn capture_webhook(
+        &mut self,
+        id: &str,
+        task_id: &str,
+        request: &WebhookRequestLog,
+        missing: &[String],
+        content_type: Option<&str>,
+        now_ms: i64,
+    ) -> Result<(), ScheduleError> {
+        let headers = serde_json::to_string(&request.headers).map_err(ser_err)?;
+        let missing = serde_json::to_string(missing).map_err(ser_err)?;
         let tx = self.conn.transaction().map_err(db_err)?;
+        tx.execute(
+            "UPDATE webhook_deliveries SET request_query = ?2, request_headers_json = ?3,
+                request_body = ?4, request_body_truncated = ?5, rendered_prompt = ?6,
+                missing_fields_json = ?7, content_type = ?8, outcome = 'captured',
+                pending_window = 0, firing_accepted = 0
+             WHERE id = ?1",
+            params![
+                id,
+                request.query,
+                headers,
+                request.body,
+                bool_to_i64(request.body_truncated),
+                request.rendered_prompt,
+                missing,
+                content_type
+            ],
+        )
+        .map_err(db_err)?;
         tx.execute(
             "UPDATE webhook_admissions SET state = 'captured' WHERE delivery_id = ?1",
             params![id],
         )
         .map_err(db_err)?;
-        tx.execute(
-            "UPDATE webhook_deliveries SET outcome = 'captured', pending_window = 0, firing_accepted = 0 WHERE id = ?1",
-            params![id],
-        )
-        .map_err(db_err)?;
+        let stored: Option<String> = tx
+            .query_row(
+                "SELECT schedule_json FROM scheduled_tasks WHERE id = ?1",
+                params![task_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db_err)?;
+        if let Some(json) = stored {
+            let mut schedule: StoredSchedule = serde_json::from_str(&json).map_err(de_err)?;
+            if let StoredSchedule::Webhook { capture_mode, .. } = &mut schedule
+                && capture_mode.is_some()
+            {
+                *capture_mode = None;
+                tx.execute(
+                    "UPDATE scheduled_tasks SET schedule_json = ?2, updated_at_ms = ?3 WHERE id = ?1",
+                    params![
+                        task_id,
+                        serde_json::to_string(&schedule).map_err(ser_err)?,
+                        now_ms
+                    ],
+                )
+                .map_err(db_err)?;
+            }
+        }
         tx.commit().map_err(db_err)?;
+        self.record_write();
         Ok(())
     }
 
