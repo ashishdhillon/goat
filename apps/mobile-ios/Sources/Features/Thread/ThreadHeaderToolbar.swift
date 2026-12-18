@@ -23,18 +23,27 @@ struct ThreadHeaderToolbar: ToolbarContent {
     let threadActionEntries: [ThreadMenuEntry]
     let onAction: (ThreadChromeAction) -> Void
 
+    /// Trailing nav-bar items, laid out leading to trailing in declaration order (RN's visual order).
+    private static var placement: ToolbarItemPlacement {
+        #if os(iOS)
+        .topBarTrailing
+        #else
+        .primaryAction
+        #endif
+    }
+
     private var sharedItems: [ThreadHeaderItem] {
         items.filter { $0 != .threadActions }
     }
 
     var body: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
+        ToolbarItemGroup(placement: Self.placement) {
             ForEach(sharedItems) { item in
                 itemView(item)
             }
         }
         if items.contains(.threadActions) {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItem(placement: Self.placement) {
                 Menu {
                     ThreadMenuEntriesView(title: "Thread actions", entries: threadActionEntries, onAction: onAction)
                 } label: {
