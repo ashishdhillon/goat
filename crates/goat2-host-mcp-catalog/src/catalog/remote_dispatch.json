@@ -104,7 +104,7 @@
         "reportDelivery": {
           "type": "string",
           "enum": ["wake", "inbox", "none"],
-          "description": "inbox: reports and completed runs go to this thread's board (board.read), no wake; failures and questions still wake."
+          "description": "inbox: reports go to this thread's board without a wake; failures and questions still wake."
         },
         "clientRequestId": { "type": "string" },
         "botWorkKind": { "type": "string", "enum": ["coding", "general"], "description": "Bot threads only: what this work is for. coding: code changes (the Threads list shows a bot's running coding threads); general: anything else. Omitted by a bot: coding when the new thread gets its own worktree, else general. Other callers leave it out." },

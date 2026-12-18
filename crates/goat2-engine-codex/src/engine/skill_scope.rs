@@ -9,7 +9,7 @@ use super::start::{
     SKILLS_EXTRA_ROOTS_SET, SKILLS_EXTRA_ROOTS_TIMEOUT, collect_codex_skill_extra_roots, initialize,
 };
 use super::*;
-use goat2_engine_api::{SessionSkills, SkillScope};
+use goat2_engine_api::SessionSkills;
 
 /// The skills Codex loads for `spec` on `conn` (after `initialized`): GOAT's extra roots are set
 /// first, as the session sets them, then `skills/list` for its folder. `(name, path)` of the
@@ -134,6 +134,7 @@ pub(super) async fn check_scope(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use goat2_engine_api::SkillScope;
 
     fn scope_only(names: &[&str]) -> SkillScope {
         SkillScope::Only(names.iter().map(|n| (*n).to_owned()).collect())
@@ -338,7 +339,7 @@ mod tests {
             ("daily".to_owned(), goat_path.to_string_lossy().into_owned()),
             ("report".to_owned(), "/w/report/SKILL.md".to_owned()),
         ];
-        let goat_off = vec![goat_path.to_string_lossy().into_owned()];
+        let goat_off = [goat_path.to_string_lossy().into_owned()];
         let scoped = |skill_scope: SkillScope| SessionSkills {
             skill_scope,
             goat_skills_dir: Some(goat.clone()),
@@ -370,7 +371,7 @@ mod tests {
             let listed = [("daily".to_owned(), linked.clone())];
             for name in ["report", "goat:report"] {
                 let off = not_allowed(&scoped(SkillScope::Except(set(name))), &listed);
-                assert_eq!(off, [linked.clone()], "{name}");
+                assert_eq!(off, std::slice::from_ref(&linked), "{name}");
             }
             let off = not_allowed(&scoped(SkillScope::Only(set("goat:report"))), &listed);
             assert!(off.is_empty(), "{off:?}");
@@ -380,10 +381,10 @@ mod tests {
             let listed = [("daily".to_owned(), inside.clone())];
             for name in ["report", "goat:report"] {
                 let off = not_allowed(&scoped(SkillScope::Except(set(name))), &listed);
-                assert_eq!(off, [inside.clone()], "{name}");
+                assert_eq!(off, std::slice::from_ref(&inside), "{name}");
             }
             let off = not_allowed(&scoped(SkillScope::Only(set("goat:alias"))), &listed);
-            assert_eq!(off, [inside.clone()]);
+            assert_eq!(off, std::slice::from_ref(&inside));
             let off = not_allowed(&scoped(SkillScope::Only(set("goat:report"))), &listed);
             assert!(off.is_empty(), "{off:?}");
         }
