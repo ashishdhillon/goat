@@ -1,0 +1,13 @@
+name = "goat2-published-apps"
+main = "src/index.ts"
+compatibility_date = "2026-12-18"
+
+# Owner provisioning replaces these placeholders locally before deployment.
+r2_buckets = [
+  { binding = "SNAPSHOTS", bucket_name = "REPLACE_WITH_R2_BUCKET_NAME" },
+]
+kv_namespaces = [
+  { binding = "META", id = "REPLACE_WITH_KV_NAMESPACE_ID" },
+]
+
+# COOKIE_KEY is provisioned with `wrangler secret put COOKIE_KEY`.

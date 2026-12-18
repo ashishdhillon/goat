@@ -1,0 +1,52 @@
+export interface KVNamespace {
+  get(key: string): Promise<string | null>;
+  put(
+    key: string,
+    value: string,
+    options?: { expirationTtl?: number },
+  ): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+export interface R2ObjectBody {
+  arrayBuffer(): Promise<ArrayBuffer>;
+}
+
+export interface R2Bucket {
+  put(key: string, value: ArrayBuffer | Uint8Array): Promise<void>;
+  get(key: string): Promise<R2ObjectBody | null>;
+  delete(key: string): Promise<void>;
+}
+
+export interface Env {
+  SNAPSHOTS: R2Bucket;
+  META: KVNamespace;
+  COOKIE_KEY: string;
+}
+
+export type Visibility =
+  | "any_with_link"
+  | "private_owner_only"
+  | "passcode_protected";
+
+export interface PasscodeRecord {
+  saltHex: string;
+  hashHex: string;
+}
+
+export interface SnapshotRecord {
+  snapshotId: string;
+  accountId: string;
+  manifest: Record<string, unknown>;
+  publishedSha256: string;
+  bytes: number;
+  visibility: Visibility;
+  createdAtMs: number;
+  expiresAtMs: number;
+  passcode?: PasscodeRecord;
+}
+
+export interface AccountUsage {
+  count: number;
+  bytes: number;
+}
