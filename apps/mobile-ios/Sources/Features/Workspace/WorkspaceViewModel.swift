@@ -102,7 +102,7 @@ public final class WorkspaceViewModel {
     /// Notice shown when a Pull request has no uniquely linked thread to open its diff.
     public private(set) var pullRequestDiffNotice: (message: String, externalURL: URL?)?
     /// Library's selected segment, kept here so it survives tab switches (RN keeps the tab mounted).
-    public var librarySegment: LibrarySegment = .files
+    public var librarySegment: LibrarySegment = .memory
     /// Device settings (Appearance, Notification privacy, Storage, Diagnostics) opened from the account menu.
     public let deviceSettings: LibraryViewModel
     public var appearancePreference: AppearancePreference = .system

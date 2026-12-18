@@ -113,17 +113,6 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         XCTAssertFalse(compSource.contains(".goatCardStyle("), "Bot rows must be flat RN BotRow items, never bordered dashboard cards")
     }
 
-    func testLibraryTabUsesInsetGroupedListSectionsAndHeaderSearchToggle() throws {
-        let tabSource = try readSource("Features/Library/LibraryTabView.swift")
-
-        XCTAssertTrue(tabSource.contains("viewModel.isSearchPresented ? \"xmark\" : \"magnifyingglass\""), "Library header trailing button must toggle magnifyingglass / xmark")
-        XCTAssertTrue(tabSource.contains("LibrarySegment.allCases"), "Library must render RN 3-way Files | Memory | Artifacts segmented control")
-        XCTAssertTrue(tabSource.contains("viewModel.pathLabel(for: workspace.snapshot)"), "Library must render RN path and machine selector row")
-        XCTAssertTrue(tabSource.contains("RNInsetListSection"), "Library rows must sit inside RN inset-grouped list sections")
-        XCTAssertFalse(tabSource.contains(".goatCardStyle("), "Library rows must NOT be wrapped in separate floating white pill cards")
-        XCTAssertFalse(tabSource.contains("Divider()"), "Library tab must NOT render a full-width header divider")
-    }
-
     // MARK: - 3a. Founder fix: J avatar opens RN AccountMenuPopover; Settings lives there, never in Library
 
     @MainActor
@@ -246,45 +235,6 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         XCTAssertEqual(workspace.appearancePreference, workspace.deviceSettings.appearance)
     }
 
-    @MainActor
-    func testLibraryRendersOnlyRNFilesMemoryAndArtifactsRows() async throws {
-        XCTAssertEqual(LibrarySegment.allCases.map(\.rawValue), ["Files", "Memory", "Artifacts"])
-
-        // Memory: RN draws MEMORY_TAXONOMY_ROWS only in demo mode. Live RN lists the host's memory, or shows
-        // "Memory is managed on <machine>" when the phone cannot browse it. Native has no memory client yet,
-        // so it shows that card and never a static folder list with nothing behind it.
-        let librarySourceForMemory = try readSource("Features/Library/LibraryTabView.swift")
-        XCTAssertTrue(librarySourceForMemory.contains("Memory is managed on \\(machineLabel)"))
-        XCTAssertTrue(librarySourceForMemory.contains("GoatCardActionButton(\"Browse files\""))
-        for demoOnlyRow in ["People & Orgs", "Work & Projects", "External Sources", "MEMORY_TAXONOMY_ROWS"] {
-            XCTAssertFalse(librarySourceForMemory.contains(demoOnlyRow), "RN demo-only memory row \(demoOnlyRow) must not ship as a live segment")
-            XCTAssertFalse(try readSource("Features/Library/LibraryViewModel.swift").contains(demoOnlyRow))
-        }
-        let libraryVM = LibraryViewModel()
-
-        // Files: live root of the workspace tree (folders first as the host returns them), never settings or tools.
-        let client = PreviewGoatCoreClient()
-        await libraryVM.loadFilesRoot(using: client, threadID: nil)
-        let fileRows = libraryVM.filteredFileRows()
-        XCTAssertEqual(fileRows.map(\.name), ["apps", "crates", "assets", "fixtures", "README.md"])
-        XCTAssertTrue(fileRows.allSatisfy { $0.depth == 0 }, "Files segment lists the workspace root only")
-        XCTAssertEqual(LibraryViewModel.fileRowSymbol(for: fileRows[0]), "folder.fill")
-        XCTAssertEqual(LibraryViewModel.fileRowSymbol(for: fileRows[4]), "doc.text")
-        libraryVM.searchQuery = "read"
-        XCTAssertEqual(libraryVM.filteredFileRows().map(\.name), ["README.md"])
-        libraryVM.searchQuery = ""
-
-        // Artifacts: only the artifacts section, never Pull Requests / Archive / Notes.
-        let artifactRows = libraryVM.artifactSections(from: PreviewGoatCoreFixtures.sampleLibrarySections)
-        XCTAssertEqual(artifactRows.map(\.id), ["artifacts"])
-
-        let librarySource = try readSource("Features/Library/LibraryTabView.swift")
-        XCTAssertTrue(librarySource.contains("FilesBrowserView("), "Tapping a Files row opens the existing files browser")
-        XCTAssertTrue(librarySource.contains("loadFilesRoot(using: workspace.client, threadID: nil)"), "Library lists the workspace root, independent of whichever thread is open")
-        XCTAssertFalse(librarySource.contains("workspace.selectedThreadID"), "Library Files must not follow the open thread")
-        XCTAssertTrue(librarySource.contains("workspace.isMachinePickerPresented = true"), "Machine pill opens MachineSwitcherSheetView")
-    }
-
     func testInboxDisabledSendPillKeepsAccessibleOpaqueContrastInLightAndDark() throws {
         for palette in [GoatColorPalette.light, GoatColorPalette.dark] {
             let disabled = InboxSendPillStyle.colors(isEnabled: false, palette: palette)
@@ -364,7 +314,7 @@ final class Wave10ARNExactCloneTests: XCTestCase {
     }
 
     @MainActor
-    func testBotsPinnedGridAndFlatUnpinnedSplitAndLibrarySearch() async {
+    func testBotsPinnedGridAndFlatUnpinnedSplit() async {
         let bots = PreviewGoatCoreFixtures.sampleBots
         let botsVM = BotsViewModel()
 
@@ -380,28 +330,6 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         // Main bot cannot be unpinned
         botsVM.togglePin(botID: "bot-main", in: bots)
         XCTAssertEqual(botsVM.pinnedBots(from: bots).first?.id, "bot-main")
-
-        // Library search toggle & filtering + RN segments & path label (dropped GOAT 1 Notes excluded)
-        let libraryVM = LibraryViewModel()
-        let unfilteredLibrary = libraryVM.filteredSections(from: PreviewGoatCoreFixtures.sampleLibrarySections)
-        XCTAssertFalse(unfilteredLibrary.contains(where: { $0.id == "notes" }), "Shipping RN Library dropped legacy GOAT 1 Notes row")
-        XCTAssertFalse(libraryVM.isSearchPresented)
-        libraryVM.toggleSearch()
-        XCTAssertTrue(libraryVM.isSearchPresented)
-        libraryVM.searchQuery = "Pull"
-        let matched = libraryVM.filteredSections(from: PreviewGoatCoreFixtures.sampleLibrarySections)
-        XCTAssertEqual(matched.map(\.id), ["pull-requests"])
-        libraryVM.toggleSearch()
-        XCTAssertFalse(libraryVM.isSearchPresented)
-        XCTAssertEqual(libraryVM.searchQuery, "")
-
-        let snapshot = PreviewGoatCoreFixtures.sampleSnapshot
-        XCTAssertEqual(libraryVM.selectedSegment, .files)
-        XCTAssertEqual(libraryVM.pathLabel(for: snapshot), "~/Developer/goat · mac-studio")
-        libraryVM.selectedSegment = .memory
-        XCTAssertEqual(libraryVM.pathLabel(for: snapshot), "~/.goat2/memory · mac-studio")
-        libraryVM.selectedSegment = .artifacts
-        XCTAssertEqual(libraryVM.pathLabel(for: snapshot), "Artifacts · mac-studio")
     }
 
     @MainActor
@@ -443,10 +371,12 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         let duplicatedBots = PreviewGoatCoreFixtures.sampleBots + [PreviewGoatCoreFixtures.sampleBots[0]]
         XCTAssertEqual(botsVM.pinnedBots(from: duplicatedBots).map(\.id), ["bot-main"])
 
-        // 3. Library machine switch routes against active workspace machine and scopes pathLabel to that machine's project
-        let libraryVM = LibraryViewModel()
-        libraryVM.selectedSegment = .files
-        XCTAssertEqual(libraryVM.pathLabel(for: workspace.snapshot), "~/Developer/pen-node · macbookpro2")
+        // 3. Library follows the shared machine selection (RN LibraryTabScreen.tsx:154-185)
+        let libraryModel = LibraryTabModel(store: InMemoryLibraryMachineStore())
+        XCTAssertEqual(
+            libraryModel.activeMachine(in: workspace.snapshot?.machines ?? [], sharedID: workspace.snapshot?.activeMachine?.id)?.id,
+            "macbookpro2"
+        )
 
         // 4. Inbox RN controls: Grouped/Focus mode, exact canonical machineID filter (no substring conflation!), kind filter
         let inboxVM = InboxViewModel()

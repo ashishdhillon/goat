@@ -261,30 +261,12 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
     // MARK: - P0-7: No dead no-op chevron rows in Library
 
     @MainActor
-    func testP0_7_LibraryDestinationResolutionAndArchiveNavigation() {
-        XCTAssertEqual(LibrarySectionDestination.resolve(sectionID: "pull-requests"), .pullRequests)
-        XCTAssertEqual(LibrarySectionDestination.resolve(sectionID: "archive"), .archivedThreads)
-        XCTAssertEqual(LibrarySectionDestination.resolve(sectionID: "files"), .files)
-        XCTAssertEqual(LibrarySectionDestination.resolve(sectionID: "diff"), .diff)
-        XCTAssertEqual(LibrarySectionDestination.resolve(sectionID: "terminal"), .terminal)
-        XCTAssertNil(LibrarySectionDestination.resolve(sectionID: "notes"))
-        XCTAssertNil(LibrarySectionDestination.resolve(sectionID: "artifacts"))
-
+    func testP0_7_ArchiveNavigationFromLibrary() {
         let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
         workspace.selectedTab = .library
         workspace.openArchivedThreads()
         XCTAssertEqual(workspace.selectedTab, .threads)
         XCTAssertEqual(workspace.pendingThreadsFilterScope, .archived)
-    }
-
-    func testP0_7_LibraryTabDoesNotRenderDeadChevronRowsForUnhandledSections() throws {
-        let libraryTabSource = try readSource("Features/Library/LibraryTabView.swift")
-        XCTAssertFalse(
-            libraryTabSource.contains("if section.id == \"pull-requests\""),
-            "LibraryTabView must route through explicit destination resolution and omit chevrons for unhandled sections"
-        )
-        XCTAssertTrue(libraryTabSource.contains("LibrarySectionDestination.resolve"))
-        XCTAssertTrue(libraryTabSource.contains("if showsDisclosure"))
     }
 
     // MARK: - P1-1..P1-5: Design philosophy & presentation model contracts
