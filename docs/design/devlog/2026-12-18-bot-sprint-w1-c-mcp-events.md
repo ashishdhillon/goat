@@ -11,7 +11,9 @@ routine is created through the WebSocket contract (`ScheduledTaskSchedule`) or t
 
 ## Baseline & Audit Evidence
 
-- Baseline: `origin/goat2` at `441e3b2f40` (2026-12-18).
+- Baseline: `origin/goat2` at `441e3b2f40` (2026-12-18); rebased onto `d23ee581b5` before delivery
+  (two new commits, neither touching a Rust crate, `Cargo.lock`, `packages/` or any file of this
+  branch).
 - Observed (read on the baseline): `crates/goat2-host-mcp/src/mcp/events.rs` already has a bounded,
   redacting, process-wide bus (`global_mcp_event_bus`) with cursor poll and long-poll `wait`, fed
   in-process (`process_supervisor.rs`, `mcp_servers.rs` in goat2-host-mcp-dispatch) and from the
@@ -111,11 +113,50 @@ routine is created through the WebSocket contract (`ScheduledTaskSchedule`) or t
 
 | Branch | Owner (lane/thread) | Scope | Tip or landed SHA (date) |
 |---|---|---|---|
-| `feat/bot-sprint-w1-c-mcp-events` | W1-C | B-15 | see Verification Proofs (2026-12-18) |
+| `feat/bot-sprint-w1-c-mcp-events` | W1-C | B-15 | code `3902489ef689`, base `d23ee581b5` (2026-12-18), not landed |
 
 ## Verification Proofs
 
-Recorded at the end of the lane on the final head (see the PR description for the exact SHA).
+Code head `3902489ef689` (the devlog commit on top changes only this file). The commands below ran
+on the same commits before the rebase onto `d23ee581b5` (pre-rebase `fdeac0998267`,
+`c3d950e1c165`, `c63867d922ea`, same order); the rebase changed no file of this branch. Observed on the lane VM
+(Linux, 4 cores), 2026-12-18:
+
+- `cargo test -p <crate>` (every test binary of the crate): goat2-contracts 911 passed (154
+  binaries); goat2-host-ports 410 passed; goat2-host-scheduler 90 passed; goat2-host-core 651 passed,
+  1 ignored (pre-existing `real_hc_launches_...`, needs an external binary); goat2-host-bot 343
+  passed; goat2-host-mcp-catalog 36 passed; goat2-host-mcp 325 passed (includes the 7,500 B
+  `goat_describe` full ratchet). goat2-contracts ran on `85f255c7c97d`; the later commit does not
+  touch it or its dependencies.
+- Flake proof: the 23 `mcp_event_trigger` tests (unit and whole-Host end-to-end) 50/50 passes at
+  `3902489ef689` with `RUST_TEST_THREADS=4` and one busy loop per core. An earlier batch showed
+  1 failure in 190 runs, traced to the test's random hex server name being rewritten by the bus's
+  redaction (probe: 4 of 2000 names); the test now uses a fixed name.
+- Red proofs (each guard disabled, then restored byte for byte): filter ignored ->
+  `server_kind_method_uri_and_payload_mismatches_never_fire` fails; replay guard off ->
+  `event_stamped_long_before_trigger_start_never_fires` fails; dedup keyed by seq ->
+  `identical_event_published_twice_fires_once` fails; last-firing check off ->
+  `event_stamped_during_the_last_run_but_read_late_does_not_fire_again` fails.
+- `cargo clippy --locked -p goat2-contracts -p goat2-host-ports -p goat2-host-scheduler -p goat2-host-core -p goat2-host-bot -p goat2-host-mcp-catalog --all-targets -- -D warnings`: clean.
+- `cargo check --locked -p goat2-host-mcp-dispatch -p goat2-host-cli -p goat2-host -p goat2-host-mcp --all-targets`: clean.
+- `cargo fmt --all --check`, `python3 scripts/check-layers.py --manifests` (0 violations),
+  `pnpm check:ratchets` (exit 0), `node scripts/check-surface-parity.ts --no-diff` (0 findings),
+  `node scripts/check-discipline.ts origin/goat2` (0 findings), `git diff --check`: clean.
+- `GOAT2_CONTRACTS_BLESS=1 cargo test -p goat2-contracts --test generated` regenerated
+  `packages/contracts-rs`; the plain test passes in the contracts run above.
+- TypeScript on `85f255c7c97d` (later commits change no TypeScript): `pnpm -r typecheck` exit 0
+  (all packages, including apps/web and apps/mobile); vitest `packages/contracts/src/scheduledTask.test.ts`
+  29 passed and `packages/client-runtime/src/goat2/scheduledTasksMethods.test.ts` 7 passed (Node 26.12.1).
+  `pnpm -r typecheck` re-run on the rebased tree (on `d23ee581b5`): exit 0.
+- C-gate (Astra 6.3, high, default tier): round 1 on `322957ae17dd` BLOCK with 3 P1 (TypeScript
+  breakage, late spool event, team routine prompts) plus P2s; round 2 on `85f255c7c97d` PASS
+  (0 P0/P1). Its round-2 P2 (SQLite step errors in `list_readable_tasks`) is fixed in
+  `3902489ef689`.
+
+NOT RUN: `cargo test --workspace` and the goat2-host integration test suites (the CI opt-in
+`ci:rust-test` jobs cover the changed crates); a third review round on `3902489ef689` (AGENTS.md
+allows two rounds and round 2 passed); `scripts/disk-preflight.sh` passes its disk check but exits 1
+on the machine check because kache is not installed on the lane VM.
 
 ## Open Gaps
 
