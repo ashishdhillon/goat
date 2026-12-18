@@ -27,15 +27,24 @@ public enum GoatDeepLinkRouter {
 
     public static func resolve(urlString raw: String) -> GoatDeepLinkDestination? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowered = trimmed.lowercased()
         guard !trimmed.isEmpty,
               !trimmed.contains("\\"),
-              !trimmed.contains("..") else {
+              !trimmed.contains(".."),
+              !lowered.contains("%2e"),
+              !lowered.contains("%5c"),
+              !lowered.contains("%00"),
+              !trimmed.contains("\0") else {
             return nil
         }
         guard let components = URLComponents(string: trimmed),
               let scheme = components.scheme?.lowercased(),
               components.user == nil,
               components.password == nil else {
+            return nil
+        }
+        let decodedPath = components.path
+        if decodedPath.contains("..") || decodedPath.contains("\\") || decodedPath.contains("\0") {
             return nil
         }
 
@@ -84,13 +93,18 @@ public enum GoatDeepLinkRouter {
                 return .tab(.threads)
             }
             if pathParts.count == 2 {
+                guard !pathParts.contains("."), !pathParts.contains("..") else { return nil }
                 let scoped = HostScopedThreadID(machineID: pathParts[0], threadID: pathParts[1])
                 return scoped.threadID.isEmpty ? nil : .thread(scoped)
             }
             if pathParts.count == 1 {
+                guard pathParts[0] != ".", pathParts[0] != ".." else { return nil }
                 let machineID = components.queryItems?
                     .first(where: { $0.name == "machineId" || $0.name == "environmentId" })?
                     .value ?? ""
+                guard !machineID.contains(".."), !machineID.contains("\\"), !machineID.contains("/") else {
+                    return nil
+                }
                 let scoped = HostScopedThreadID(machineID: machineID, threadID: pathParts[0])
                 return scoped.threadID.isEmpty ? nil : .thread(scoped)
             }

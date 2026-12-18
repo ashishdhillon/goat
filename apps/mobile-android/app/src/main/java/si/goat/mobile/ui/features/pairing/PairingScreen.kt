@@ -37,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -68,6 +69,7 @@ fun PairingScreen(
     onNavigateBack: () -> Unit,
     isPreviewDemoActive: Boolean = false,
     onTogglePreviewDemo: (() -> Unit)? = null,
+    initialPairingInput: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val vmScope = remember(coreClient, cutoverStateFlow, isPreviewDemoActive) {
@@ -84,6 +86,13 @@ fun PairingScreen(
             isPreviewDemoActive = isPreviewDemoActive,
             scope = vmScope,
         )
+    }
+    LaunchedEffect(initialPairingInput) {
+        val prefill = initialPairingInput?.trim().orEmpty()
+        if (prefill.isNotEmpty()) {
+            viewModel.selectInputMode(PairingInputMode.PAIRING_URL)
+            viewModel.updateRawInput(prefill)
+        }
     }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = GoatTheme.colors

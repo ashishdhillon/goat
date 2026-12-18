@@ -171,6 +171,9 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
             }
             let threadID = "thr-\(bot.id)-\(snapshot.threads.count + 1)"
             let title = String(trimmed.prefix(48))
+            let resolvedMachineID = snapshot.machines.first(where: {
+                $0.id == bot.machineName || $0.name == bot.machineName
+            })?.id ?? snapshot.activeMachine?.id ?? ""
             let thread = ThreadSummary(
                 id: threadID,
                 title: title,
@@ -183,7 +186,7 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
                 isPinned: false,
                 isArchived: false,
                 isOwnedAgent: bot.isOwnedAgent,
-                machineID: bot.machineName
+                machineID: resolvedMachineID
             )
             snapshot = copySnapshot(threads: [thread] + snapshot.threads)
             messagesByThreadID[threadID] = [

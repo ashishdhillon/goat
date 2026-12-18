@@ -20,6 +20,13 @@ sealed interface PairingParseResult {
 /**
  * Exact Kotlin port of `apps/mobile/src/features/connection/pairing.ts:13-34` and 1:1 mirror of
  * iOS SSOT `PairingParser.swift` for pairing URLs, QR payloads, and manual codes.
+ *
+ * Security invariants:
+ * - Rejects embedded credentials (`user:pass@`), control characters (`\r`, `\n`, `\`, `\0`) both
+ *   before and after URL decoding, and non-http(s) nested `url=` / `pairingUrl=` targets
+ *   (preventing `file://`, `javascript:`, or public `http://` scheme smuggling).
+ * - Supports `?pen=`, `#token=`, `?token=`, `?code=`, `?url=`, `?pairingUrl=`, and all current +
+ *   legacy `-dev`/`-preview` schemes (`goat2*`, `goat*`, `t3code*`).
  */
 object PairingParser {
     const val MOBILE_PAIRING_URL_PARAM = "pairingUrl"
@@ -31,7 +38,11 @@ object PairingParser {
         "goat2-native",
         "goat2-native-dev",
         "goat",
+        "goat-dev",
+        "goat-preview",
         "t3code",
+        "t3code-dev",
+        "t3code-preview",
     )
 
     private val ipv4Regex = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
@@ -52,18 +63,20 @@ object PairingParser {
 
     fun looksLikeGoat2Pairing(raw: String): Boolean {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return false
-        val extracted = extractPairingUrlFromQrPayload(trimmed)
-        if (extracted != null) return true
+        if (trimmed.isEmpty() || containsForbiddenControlChars(trimmed)) return false
+        if (extractPairingUrlFromQrPayload(trimmed) != null) return true
         val uri = parseSafeUri(trimmed) ?: return false
         val scheme = uri.scheme?.lowercase() ?: return false
         if (scheme in pairingLinkSchemes) return true
         if (scheme == "http" || scheme == "https") {
             val query = parseQueryParams(uri.rawQuery)
+            val hash = parseQueryParams(uri.rawFragment)
             return query.containsKey("code") ||
                 query.containsKey("pair") ||
                 query.containsKey("token") ||
+                query.containsKey("pen") ||
                 query.containsKey(MOBILE_PAIRING_URL_PARAM) ||
+                hash.containsKey("token") ||
                 uri.path.orEmpty().lowercase().contains("/pair")
         }
         return false
@@ -71,42 +84,42 @@ object PairingParser {
 
     fun extractPairingUrlFromQrPayload(raw: String): String? {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return null
+        if (trimmed.isEmpty() || containsForbiddenControlChars(trimmed)) return null
         val uri = parseSafeUri(trimmed) ?: return null
         val scheme = uri.scheme?.lowercase() ?: return null
         val params = parseQueryParams(uri.rawQuery)
-        params[MOBILE_PAIRING_URL_PARAM]?.takeIf { it.isNotBlank() }?.let { embedded ->
-            return embedded.trim()
+        params[MOBILE_PAIRING_URL_PARAM]?.trim()?.takeIf { it.isNotEmpty() }?.let { embedded ->
+            return embedded
         }
         if (scheme in pairingLinkSchemes && uri.host?.lowercase() == "pair") {
-            params["url"]?.takeIf { it.isNotBlank() }?.let { return it.trim() }
+            params["url"]?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
             return trimmed
         }
         return null
     }
 
-    fun parsePairingInput(raw: String): PairingParseResult {
+    fun parsePairingInput(raw: String): PairingParseResult =
+        parsePairingInputInternal(raw, remainingUnwrapDepth = 1)
+
+    private fun parsePairingInputInternal(raw: String, remainingUnwrapDepth: Int): PairingParseResult {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) {
             return PairingParseResult.Invalid("Enter a GOAT 2 pairing URL, QR payload, or pairing code.")
         }
-        if (trimmed.contains('\n') || trimmed.contains('\r') || trimmed.contains('\\')) {
+        if (containsForbiddenControlChars(trimmed)) {
             return PairingParseResult.Invalid("Pairing payload contains unsupported control characters.")
         }
 
-        // Unwrap QR wrapper if present (`goat2://pair?pairingUrl=...`).
-        val candidate = extractPairingUrlFromQrPayload(trimmed) ?: trimmed
-        val uri = parseSafeUri(candidate)
+        val uri = parseSafeUri(trimmed)
         if (uri != null && !uri.scheme.isNullOrBlank()) {
-            return parseUri(uri, candidate)
+            return parseUri(uri, trimmed, remainingUnwrapDepth)
         }
 
-        // Manual pairing code fallback (e.g. "ABCD-1234").
-        if (manualCodeRegex.matches(candidate)) {
+        if (manualCodeRegex.matches(trimmed)) {
             return PairingParseResult.Valid(
                 ParsedPairingLink(
                     hostUrl = "",
-                    code = candidate,
+                    code = trimmed,
                     token = null,
                     label = null,
                     isLanOrIp = false,
@@ -118,59 +131,94 @@ object PairingParser {
         )
     }
 
-    private fun parseUri(uri: URI, raw: String): PairingParseResult {
+    private fun parseUri(uri: URI, raw: String, remainingUnwrapDepth: Int): PairingParseResult {
         val scheme = uri.scheme?.lowercase().orEmpty()
         if (uri.rawUserInfo != null) {
             return PairingParseResult.Invalid("Pairing URLs must not contain embedded user credentials.")
         }
         val params = parseQueryParams(uri.rawQuery)
+        val hashParams = parseQueryParams(uri.rawFragment)
+
         if (scheme in pairingLinkSchemes) {
             val host = uri.host?.lowercase().orEmpty()
-            if (host != "pair" && !params.containsKey("url") && !params.containsKey("code") && !params.containsKey("token")) {
-                return PairingParseResult.Invalid("Unsupported $scheme:// pairing link format.")
+            if (host != "pair") {
+                return PairingParseResult.Invalid("Unsupported $scheme:// pairing link format (expected $scheme://pair).")
             }
-            val targetUrl = params["url"]?.trim().orEmpty()
+            val nestedTarget = params[MOBILE_PAIRING_URL_PARAM]?.trim()?.takeIf { it.isNotEmpty() }
+                ?: params["url"]?.trim()?.takeIf { it.isNotEmpty() }
+            if (nestedTarget != null) {
+                if (remainingUnwrapDepth <= 0) {
+                    return PairingParseResult.Invalid("Nested pairing URL depth exceeded.")
+                }
+                if (containsForbiddenControlChars(nestedTarget)) {
+                    return PairingParseResult.Invalid("Embedded pairing URL contains forbidden characters.")
+                }
+                val nestedUri = parseSafeUri(nestedTarget)
+                    ?: return PairingParseResult.Invalid("Embedded pairing URL is malformed.")
+                val nestedScheme = nestedUri.scheme?.lowercase().orEmpty()
+                if (nestedScheme != "http" && nestedScheme != "https") {
+                    return PairingParseResult.Invalid("Embedded pairing URL must use http:// or https://.")
+                }
+                return parseHttpUri(nestedUri, nestedTarget)
+            }
+
             val code = params["code"]?.trim()?.takeIf { it.isNotEmpty() }
-            val token = params["token"]?.trim()?.takeIf { it.isNotEmpty() }
+            val token = hashParams["token"]?.trim()?.takeIf { it.isNotEmpty() }
+                ?: params["token"]?.trim()?.takeIf { it.isNotEmpty() }
+                ?: params["pen"]?.trim()?.takeIf { it.isNotEmpty() }
             val label = params["label"]?.trim()?.takeIf { it.isNotEmpty() }
                 ?: params["name"]?.trim()?.takeIf { it.isNotEmpty() }
-            if (targetUrl.isEmpty() && code == null && token == null) {
-                return PairingParseResult.Invalid("Pairing link is missing a host URL or pairing code.")
+            if (code == null && token == null) {
+                return PairingParseResult.Invalid("Pairing link is missing a host URL, pen token, or pairing code.")
             }
-            val targetHost = if (targetUrl.isNotEmpty()) parseSafeUri(targetUrl)?.host.orEmpty() else ""
             return PairingParseResult.Valid(
                 ParsedPairingLink(
-                    hostUrl = targetUrl.ifEmpty { raw },
+                    hostUrl = raw,
                     code = code,
                     token = token,
                     label = label,
-                    isLanOrIp = targetHost.isNotEmpty() && (isIpLiteral(targetHost) || targetHost.endsWith(".local")),
+                    isLanOrIp = false,
                 ),
             )
         }
 
         if (scheme == "http" || scheme == "https") {
-            val host = uri.host?.trim().orEmpty()
-            if (host.isEmpty()) {
-                return PairingParseResult.Invalid("Pairing URL is missing a hostname.")
-            }
-            val lanOrIp = isIpLiteral(host) || host.equals("localhost", ignoreCase = true) || host.endsWith(".local")
-            if (scheme == "http" && !lanOrIp && !host.endsWith(".ts.net")) {
-                return PairingParseResult.Invalid("Public pairing hosts must use https:// (http:// is allowed only on LAN/Tailnet).")
-            }
-            return PairingParseResult.Valid(
-                ParsedPairingLink(
-                    hostUrl = raw,
-                    code = params["code"]?.trim()?.takeIf { it.isNotEmpty() },
-                    token = params["token"]?.trim()?.takeIf { it.isNotEmpty() },
-                    label = params["label"]?.trim()?.takeIf { it.isNotEmpty() },
-                    isLanOrIp = lanOrIp,
-                ),
-            )
+            return parseHttpUri(uri, raw)
         }
 
         return PairingParseResult.Invalid("Unsupported URL scheme '$scheme' for pairing.")
     }
+
+    private fun parseHttpUri(uri: URI, raw: String): PairingParseResult {
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        if (uri.rawUserInfo != null) {
+            return PairingParseResult.Invalid("Pairing URLs must not contain embedded user credentials.")
+        }
+        val host = uri.host?.trim().orEmpty()
+        if (host.isEmpty()) {
+            return PairingParseResult.Invalid("Pairing URL is missing a hostname.")
+        }
+        val lanOrIp = isIpLiteral(host) || host.equals("localhost", ignoreCase = true) || host.endsWith(".local")
+        if (scheme == "http" && !lanOrIp && !host.endsWith(".ts.net")) {
+            return PairingParseResult.Invalid("Public pairing hosts must use https:// (http:// is allowed only on LAN/Tailnet).")
+        }
+        val params = parseQueryParams(uri.rawQuery)
+        val hashParams = parseQueryParams(uri.rawFragment)
+        return PairingParseResult.Valid(
+            ParsedPairingLink(
+                hostUrl = raw,
+                code = params["code"]?.trim()?.takeIf { it.isNotEmpty() },
+                token = hashParams["token"]?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: params["token"]?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: params["pen"]?.trim()?.takeIf { it.isNotEmpty() },
+                label = params["label"]?.trim()?.takeIf { it.isNotEmpty() },
+                isLanOrIp = lanOrIp,
+            ),
+        )
+    }
+
+    private fun containsForbiddenControlChars(value: String): Boolean =
+        value.any { it == '\n' || it == '\r' || it == '\\' || it == '\u0000' }
 
     private fun parseSafeUri(raw: String): URI? = try {
         URI(raw)

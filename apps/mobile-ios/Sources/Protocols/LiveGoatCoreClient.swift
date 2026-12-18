@@ -33,6 +33,7 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, FfiMetricsProvide
     let lock = NSLock()
     private var wakeSubscriptionID: UInt64?
     private var drainScheduled = false
+    private var drainPending = false
     var attachedSockets: [String: AttachedSocketState] = [:]
     var activeEnvironmentID: String?
     var machines: [MachineSummary] = []
@@ -41,7 +42,7 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, FfiMetricsProvide
     private var latestVisibleDeltas: [HostScopedThreadID: String] = [:]
     var notificationPrivacy: NotificationPrivacyMode = .safeGeneric
     var appearancePreference: AppearancePreference = .system
-    private var pendingRPCs: [String: CheckedContinuation<Result<String?, GoatCoreError>, Never>] = [:]
+    private var pendingRPCs: [String: (environmentID: String, continuation: CheckedContinuation<Result<String?, GoatCoreError>, Never>)] = [:]
     private var earlyRPCResponses: [String: Result<String?, GoatCoreError>] = [:]
     private var observedChangeCount: UInt64 = 0
 
@@ -178,6 +179,7 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, FfiMetricsProvide
 
     private func scheduleDrain() {
         let shouldDispatch = lock.withLock { () -> Bool in
+            drainPending = true
             guard !drainScheduled else { return false }
             drainScheduled = true
             return true
@@ -189,22 +191,32 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, FfiMetricsProvide
     }
 
     private func drainLoop() {
-        defer {
-            lock.withLock { drainScheduled = false }
-        }
         while true {
-            guard let batch = try? bridge.drainChanges(byteBudget: 0) else { break }
-            for change in batch.changes {
-                applyChange(change)
+            let shouldRun = lock.withLock { () -> Bool in
+                if drainPending {
+                    drainPending = false
+                    return true
+                }
+                drainScheduled = false
+                return false
             }
-            if !batch.hasMore {
-                break
+            guard shouldRun else { return }
+            while true {
+                guard let batch = try? bridge.drainChanges(byteBudget: 0) else { break }
+                for change in batch.changes {
+                    applyChange(change)
+                }
+                if !batch.hasMore {
+                    break
+                }
             }
         }
     }
 
     private func applyChange(_ change: NativeClientChangeEvent) {
         var rpcToResolve: (CheckedContinuation<Result<String?, GoatCoreError>, Never>, Result<String?, GoatCoreError>)?
+        var disconnectedPending: [CheckedContinuation<Result<String?, GoatCoreError>, Never>] = []
+        var disconnectedEnvID: String?
         lock.withLock {
             observedChangeCount &+= 1
             switch change {
@@ -222,6 +234,15 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, FfiMetricsProvide
                     attachmentEpoch: epoch,
                     connected: connected
                 )
+                if !connected {
+                    disconnectedEnvID = envID
+                    let doomedKeys = pendingRPCs.compactMap { $0.value.environmentID == envID ? $0.key : nil }
+                    for key in doomedKeys {
+                        if let entry = pendingRPCs.removeValue(forKey: key) {
+                            disconnectedPending.append(entry.continuation)
+                        }
+                    }
+                }
                 if let idx = machines.firstIndex(where: { $0.id == envID }) {
                     let existing = machines[idx]
                     machines[idx] = MachineSummary(
@@ -243,8 +264,8 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, FfiMetricsProvide
                     let codeSuffix = errorCode.map { " (code \($0))" } ?? ""
                     result = .failure(.rpcFailure(message: "RPC \(method) failed\(codeSuffix)."))
                 }
-                if let cont = pendingRPCs.removeValue(forKey: requestID) {
-                    rpcToResolve = (cont, result)
+                if let entry = pendingRPCs.removeValue(forKey: requestID) {
+                    rpcToResolve = (entry.continuation, result)
                 } else {
                     if earlyRPCResponses.count >= 128 {
                         earlyRPCResponses.removeAll(keepingCapacity: true)
@@ -258,11 +279,16 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, FfiMetricsProvide
         if let (cont, result) = rpcToResolve {
             cont.resume(returning: result)
         }
+        if let envID = disconnectedEnvID {
+            for cont in disconnectedPending {
+                cont.resume(returning: .failure(.environmentOffline(environmentID: envID)))
+            }
+        }
     }
 
     private func failAllPendingRPCs(with error: GoatCoreError) {
         let pending = lock.withLock { () -> [CheckedContinuation<Result<String?, GoatCoreError>, Never>] in
-            let list = Array(pendingRPCs.values)
+            let list = pendingRPCs.values.map(\.continuation)
             pendingRPCs.removeAll()
             return list
         }
@@ -271,12 +297,23 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, FfiMetricsProvide
         }
     }
 
+    private func completePendingRPC(requestID: String, with result: Result<String?, GoatCoreError>) {
+        let cont = lock.withLock { pendingRPCs.removeValue(forKey: requestID)?.continuation }
+        cont?.resume(returning: result)
+    }
+
     // MARK: - Canonical RPC Dispatch Helper
 
     private func requireAttachedSocket(environmentID explicitEnvID: String? = nil) throws -> AttachedSocketState {
         let resolved: AttachedSocketState? = lock.withLock {
-            let envID = explicitEnvID ?? activeEnvironmentID
-            if let envID, let sock = attachedSockets[envID], sock.connected {
+            if let explicitEnvID, !explicitEnvID.isEmpty {
+                // Never fall back to a different host when a specific environment was requested.
+                if let sock = attachedSockets[explicitEnvID], sock.connected {
+                    return sock
+                }
+                return nil
+            }
+            if let activeEnvironmentID, let sock = attachedSockets[activeEnvironmentID], sock.connected {
                 return sock
             }
             return attachedSockets.values.first(where: \.connected)
@@ -288,12 +325,14 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, FfiMetricsProvide
         return resolved
     }
 
-    /// Sends a canonicalized RPC frame through `NativeClientHandle.send_rpc_request` and awaits its response.
+    /// Sends a canonicalized RPC frame through `NativeClientHandle.send_rpc_request` and awaits its response
+    /// with cancellation and timeout protection so disconnected or stale RPCs never hang.
     public func performCanonicalRPC(
         method: String,
         params: [String: Any] = [:],
         environmentID: String? = nil,
-        sendViaPen: Bool = true
+        sendViaPen: Bool = true,
+        timeoutMs: UInt64 = 15_000
     ) async throws -> String? {
         let socket = try requireAttachedSocket(environmentID: environmentID)
         let canonical = bridge.canonicalHostWsMethod(method)
@@ -302,7 +341,8 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, FfiMetricsProvide
         let spec = NativeRpcRequestSpec(
             environmentID: socket.environmentID,
             method: canonical,
-            paramsJSON: paramsJSON
+            paramsJSON: paramsJSON,
+            timeoutMs: timeoutMs
         )
         let outbound = try bridge.sendRpcRequest(
             spec,
@@ -316,18 +356,35 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, FfiMetricsProvide
             return nil
         }
 
-        let outcome: Result<String?, GoatCoreError> = await withCheckedContinuation { continuation in
-            let early: Result<String?, GoatCoreError>? = lock.withLock {
-                if let existing = earlyRPCResponses.removeValue(forKey: requestID) {
-                    return existing
-                }
-                pendingRPCs[requestID] = continuation
-                return nil
-            }
-            if let early {
-                continuation.resume(returning: early)
-            }
+        let timeoutTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(timeoutMs))
+            self?.completePendingRPC(
+                requestID: requestID,
+                with: .failure(.rpcFailure(message: "RPC \(canonical) timed out after \(timeoutMs)ms."))
+            )
         }
+        defer { timeoutTask.cancel() }
+
+        let outcome: Result<String?, GoatCoreError> = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let early: Result<String?, GoatCoreError>? = lock.withLock {
+                    if let existing = earlyRPCResponses.removeValue(forKey: requestID) {
+                        return existing
+                    }
+                    pendingRPCs[requestID] = (environmentID: socket.environmentID, continuation: continuation)
+                    return nil
+                }
+                if let early {
+                    continuation.resume(returning: early)
+                }
+            }
+        } onCancel: { [weak self] in
+            self?.completePendingRPC(
+                requestID: requestID,
+                with: .failure(.rpcFailure(message: "RPC \(canonical) was cancelled."))
+            )
+        }
+
         switch outcome {
         case .success(let payload):
             return payload

@@ -351,6 +351,31 @@ final class M3IntWiringAndParityTests: XCTestCase {
         XCTAssertEqual(vm.snapshot?.ffiMetrics?.ffiCallsTotal, 11)
         XCTAssertEqual(vm.snapshot?.ffiMetrics?.offscreenSuppressedEventsTotal, 420)
     }
+
+    func testRound1C4SecurityAndHostIsolationFixes() async throws {
+        // P1-6: Reject percent-encoded traversal and nested non-http(s) pairing URL smuggling.
+        XCTAssertNil(GoatDeepLinkRouter.resolve(urlString: "goat2://thread/%2e%2e/secret"))
+        XCTAssertNotNil(PairingParser.validate(.pairingURI("goat2://pair?url=file:///etc/passwd"), urlScheme: "goat2"))
+        XCTAssertNotNil(PairingParser.validate(.pairingURI("http://public.example.com/pair"), urlScheme: "goat2"))
+        XCTAssertNil(PairingParser.validate(.pairingURI("http://192.168.1.10:3773/pair"), urlScheme: "goat2"))
+
+        // P0-5: Unconfigured M4-B Release clients fail closed rather than returning fake fixtures.
+        let unconfiguredM4B = M4BParityClients.unconfigured()
+        do {
+            _ = try await unconfiguredM4B.gitWrite.loadSnapshot()
+            XCTFail("Expected UnconfiguredM4BError")
+        } catch is UnconfiguredM4BError {
+            // Expected fail-closed behavior.
+        }
+
+        // Design Audit: PreviewGoatCoreClient.launchBotPrompt sets real machineID instead of machineName.
+        let preview = PreviewGoatCoreClient()
+        let snap = try await preview.loadWorkspaceSnapshot()
+        if let firstBot = snap.bots.first {
+            let created = try await preview.launchBotPrompt(botID: firstBot.id, prompt: "Check PR", modelID: nil)
+            XCTAssertTrue(snap.machines.contains(where: { $0.id == created.machineID }))
+        }
+    }
 }
 
 private struct StubFfiMetricsProvider: FfiMetricsProvider, Sendable {

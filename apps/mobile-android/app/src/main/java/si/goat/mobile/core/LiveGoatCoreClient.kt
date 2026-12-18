@@ -14,15 +14,18 @@ import org.json.JSONObject
 import si.goat.mobile.lifecycle.GoatLifecycleParticipant
 import si.goat.mobile.lifecycle.GoatMemoryTrimParticipant
 import si.goat.mobile.lifecycle.MemoryPressureLevel
+import si.goat.mobile.ui.features.pairing.PairingParseResult
+import si.goat.mobile.ui.features.pairing.PairingParser
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Live M1-INT UniFFI Megazord runtime client (1:1 mirror of iOS SSOT `LiveGoatCoreClient.swift`):
- * - Zero-ping-pong wake + pull-drain loop bounded by 64 KiB batches.
- * - Race-free RPC correlation with early-response buffering (if a response arrives in `drainChanges`
- *   before the caller registers its `CompletableDeferred`, it is buffered and delivered immediately).
+ * - Zero-ping-pong wake + pull-drain loop bounded by 64 KiB batches (re-arms on cap if `hasMore`).
+ * - Race-free RPC correlation with bounded early-response buffering (cap 128) and explicit
+ *   `rpcOk == false` error propagation + per-environment disconnect failure cleanup.
+ * - Per-environment socket tracking: explicit `environmentId` never falls back across hosts.
  * - Coordinated dual-SQLite `0xdead10cc` lifecycle via [GoatLifecycleParticipant] (`ON_STOP` ->
  *   `quiesceAndClose`, `ON_START`/`ON_RESUME` -> `resumeWrites`) and [GoatMemoryTrimParticipant].
  * - Surfacing lock-free atomic [FfiBoundaryMetricsSnapshot] via [FfiMetricsProvider].
@@ -33,6 +36,18 @@ class LiveGoatCoreClient(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) : GoatCoreClient, FfiMetricsProvider, GoatLifecycleParticipant, GoatMemoryTrimParticipant {
+
+    private data class AttachedSocket(
+        val environmentId: String,
+        val socketId: String,
+        val attachmentEpoch: Long,
+        val connected: Boolean,
+    )
+
+    private data class PendingRpc(
+        val environmentId: String,
+        val deferred: CompletableDeferred<Result<String>>,
+    )
 
     private val _workspace = MutableStateFlow(
         WorkspaceSnapshot(
@@ -57,21 +72,26 @@ class LiveGoatCoreClient(
 
     private val threadFlows = ConcurrentHashMap<String, MutableStateFlow<ThreadDetailSnapshot?>>()
     private val deltaFlows = ConcurrentHashMap<String, MutableStateFlow<String>>()
+    private val attachedSockets = ConcurrentHashMap<String, AttachedSocket>()
 
     private val rpcLock = Any()
-    private val pendingRpc = HashMap<String, CompletableDeferred<String>>()
-    private val earlyResponses = HashMap<String, String>()
+    private val pendingRpc = HashMap<String, PendingRpc>()
+    private val earlyResponses = LinkedHashMap<String, Result<String>>()
     private val draining = AtomicBoolean(false)
     private val wakePending = AtomicBoolean(false)
 
     @Volatile private var wakeSubscriptionId: Long? = null
     @Volatile private var activeEnvironmentId: String = "default"
-    @Volatile private var activeSocketId: String = "pen-primary"
-    @Volatile private var activeAttachmentEpoch: Long = 1L
     @Volatile var lastQuiesceReport: NativeClientQuiesceReport? = null
         private set
 
     init {
+        attachedSockets["default"] = AttachedSocket(
+            environmentId = "default",
+            socketId = "pen-primary",
+            attachmentEpoch = 1L,
+            connected = true,
+        )
         wakeSubscriptionId = runCatching {
             bridge.subscribeWake { scheduleDrain() }
         }.getOrNull()
@@ -84,15 +104,24 @@ class LiveGoatCoreClient(
         runCatching { bridge.setActiveSurface(surface, clockMs()) }
     }
 
-    fun updateActiveSession(environmentId: String, socketId: String, attachmentEpoch: Long) {
-        if (environmentId.isNotBlank()) activeEnvironmentId = environmentId
-        if (socketId.isNotBlank()) activeSocketId = socketId
-        activeAttachmentEpoch = attachmentEpoch
+    fun updateActiveSession(environmentId: String, socketId: String, attachmentEpoch: Long, connected: Boolean = true) {
+        if (environmentId.isBlank()) return
+        activeEnvironmentId = environmentId
+        attachedSockets[environmentId] = AttachedSocket(
+            environmentId = environmentId,
+            socketId = socketId,
+            attachmentEpoch = attachmentEpoch,
+            connected = connected,
+        )
+        if (!connected) {
+            failPendingRpcsForEnvironment(environmentId, "Environment '$environmentId' disconnected.")
+        }
     }
 
     fun close() {
         wakeSubscriptionId?.let { id -> runCatching { bridge.unsubscribeWake(id) } }
         wakeSubscriptionId = null
+        failAllPendingRpcs("LiveGoatCoreClient closed.")
         lastQuiesceReport = runCatching { bridge.shutdown(clockMs()) }.getOrNull()
     }
 
@@ -115,26 +144,37 @@ class LiveGoatCoreClient(
 
     private fun drainAllPendingBatches() {
         var safetyIterations = 0
-        while (safetyIterations < 64) {
+        while (safetyIterations < MAX_DRAIN_BATCHES_PER_PASS) {
             safetyIterations++
-            val batch = runCatching { bridge.drainChanges(65_536L) }.getOrNull() ?: break
+            val batch = runCatching { bridge.drainChanges(65_536L) }.getOrNull() ?: return
             batch.changes.forEach(::applyChange)
-            if (!batch.hasMore) break
+            if (!batch.hasMore) return
         }
+        // Re-arm wake when exiting at batch cap with more changes waiting so drain never wedges.
+        wakePending.set(true)
     }
 
     private fun applyChange(change: NativeClientChange) {
         when (change.kind) {
             NativeClientChangeKind.RPC_RESPONSE -> {
                 val reqId = change.requestId ?: return
+                val result: Result<String> = if (change.rpcOk) {
+                    Result.success(change.payloadJson)
+                } else {
+                    val code = change.rpcErrorCode?.let { " ($it)" }.orEmpty()
+                    Result.failure(IllegalStateException("Host RPC failed$code."))
+                }
                 val waiter = synchronized(rpcLock) {
                     val existing = pendingRpc.remove(reqId)
                     if (existing == null) {
-                        earlyResponses[reqId] = change.payloadJson
+                        if (earlyResponses.size >= MAX_EARLY_RPC_RESPONSES) {
+                            earlyResponses.iterator().let { it.next(); it.remove() }
+                        }
+                        earlyResponses[reqId] = result
                     }
                     existing
                 }
-                waiter?.complete(change.payloadJson)
+                waiter?.deferred?.complete(result)
             }
             NativeClientChangeKind.THREAD_FEED_DELTA -> {
                 val tid = change.threadId ?: return
@@ -143,13 +183,62 @@ class LiveGoatCoreClient(
                 deltaFlows.computeIfAbsent(scopedKey) { MutableStateFlow("") }.value = change.payloadJson
             }
             NativeClientChangeKind.SUPERVISOR_STATE -> {
-                val envId = change.environmentId
-                if (!envId.isNullOrBlank()) {
+                val envId = change.environmentId?.takeIf { it.isNotBlank() } ?: return
+                val connected = change.socketConnected ?: true
+                val sockId = change.socketId?.takeIf { it.isNotBlank() }
+                    ?: attachedSockets[envId]?.socketId
+                    ?: "pen-primary"
+                attachedSockets[envId] = AttachedSocket(
+                    environmentId = envId,
+                    socketId = sockId,
+                    attachmentEpoch = change.attachmentEpoch.takeIf { it > 0L }
+                        ?: attachedSockets[envId]?.attachmentEpoch
+                        ?: 1L,
+                    connected = connected,
+                )
+                if (connected) {
                     activeEnvironmentId = envId
+                } else {
+                    failPendingRpcsForEnvironment(envId, "Host '$envId' disconnected.")
                 }
             }
             else -> Unit
         }
+    }
+
+    private fun failPendingRpcsForEnvironment(environmentId: String, reason: String) {
+        val doomed = synchronized(rpcLock) {
+            val matching = pendingRpc.entries.filter { it.value.environmentId == environmentId }
+            matching.forEach { pendingRpc.remove(it.key) }
+            matching.map { it.value.deferred }
+        }
+        val failure = Result.failure<String>(IllegalStateException(reason))
+        doomed.forEach { it.complete(failure) }
+    }
+
+    private fun failAllPendingRpcs(reason: String) {
+        val all = synchronized(rpcLock) {
+            val list = pendingRpc.values.map { it.deferred }
+            pendingRpc.clear()
+            list
+        }
+        val failure = Result.failure<String>(IllegalStateException(reason))
+        all.forEach { it.complete(failure) }
+    }
+
+    private fun resolveSocketForRpc(explicitEnvironmentId: String?): Result<AttachedSocket> {
+        if (!explicitEnvironmentId.isNullOrBlank()) {
+            val sock = attachedSockets[explicitEnvironmentId]
+            return if (sock != null && sock.connected) {
+                Result.success(sock)
+            } else {
+                Result.failure(IllegalStateException("Host '$explicitEnvironmentId' is offline."))
+            }
+        }
+        val active = attachedSockets[activeEnvironmentId]?.takeIf { it.connected }
+            ?: attachedSockets.values.firstOrNull { it.connected }
+            ?: return Result.failure(IllegalStateException("No connected host socket available."))
+        return Result.success(active)
     }
 
     internal suspend fun invokeCanonicalRpc(
@@ -157,37 +246,41 @@ class LiveGoatCoreClient(
         params: Map<String, Any?> = emptyMap(),
         environmentId: String? = null,
         timeoutMs: Long = 12_000L,
-    ): Result<String> = runCatching {
-        val canonical = bridge.canonicalMethod(method)
-        val env = environmentId?.takeIf { it.isNotBlank() } ?: activeEnvironmentId
-        val paramsJson = JSONObject(params.filterValues { it != null }).toString()
-        val clientReqId = "rpc-${UUID.randomUUID()}"
-        val frame = bridge.sendRpcRequest(
-            spec = NativeClientRpcSpec(
-                environmentId = env,
-                method = canonical,
-                paramsJson = paramsJson,
-                timeoutMs = timeoutMs,
-            ),
-            socketId = activeSocketId,
-            attachmentEpoch = activeAttachmentEpoch,
-            clientRequestId = clientReqId,
-            sendViaPen = true,
-            nowMs = clockMs(),
-        )
-        val corrId = frame.requestId ?: frame.clientRequestId ?: clientReqId
-        val deferred = synchronized(rpcLock) {
-            val early = earlyResponses.remove(corrId)
-            if (early != null) {
-                CompletableDeferred(early)
-            } else {
-                CompletableDeferred<String>().also { pendingRpc[corrId] = it }
+    ): Result<String> {
+        val socket = resolveSocketForRpc(environmentId).getOrElse { return Result.failure(it) }
+        return runCatching {
+            val canonical = bridge.canonicalMethod(method)
+            val paramsJson = JSONObject(params.filterValues { it != null }).toString()
+            val clientReqId = "rpc-${UUID.randomUUID()}"
+            val frame = bridge.sendRpcRequest(
+                spec = NativeClientRpcSpec(
+                    environmentId = socket.environmentId,
+                    method = canonical,
+                    paramsJson = paramsJson,
+                    timeoutMs = timeoutMs,
+                ),
+                socketId = socket.socketId,
+                attachmentEpoch = socket.attachmentEpoch,
+                clientRequestId = clientReqId,
+                sendViaPen = true,
+                nowMs = clockMs(),
+            )
+            val corrId = frame.requestId ?: frame.clientRequestId ?: clientReqId
+            val deferred = synchronized(rpcLock) {
+                val early = earlyResponses.remove(corrId)
+                if (early != null) {
+                    CompletableDeferred(early)
+                } else {
+                    CompletableDeferred<Result<String>>().also {
+                        pendingRpc[corrId] = PendingRpc(socket.environmentId, it)
+                    }
+                }
             }
-        }
-        try {
-            withTimeout(timeoutMs) { deferred.await() }
-        } finally {
-            synchronized(rpcLock) { pendingRpc.remove(corrId) }
+            try {
+                withTimeout(timeoutMs) { deferred.await() }.getOrThrow()
+            } finally {
+                synchronized(rpcLock) { pendingRpc.remove(corrId) }
+            }
         }
     }
 
@@ -200,7 +293,9 @@ class LiveGoatCoreClient(
         runCatching { bridge.setActiveSurface(NativeClientSurface.Background, clockMs()) }
         lastQuiesceReport = runCatching {
             bridge.quiesceAndClose(deadlineMs = 1_500L, nowMs = clockMs())
-        }.getOrNull()
+        }.getOrElse {
+            NativeClientQuiesceReport(lifecycleGeneration = 0L, safeToSuspend = false, totalOpenConnectionsAfter = 1)
+        }
     }
 
     override fun willEnterForeground() {
@@ -243,9 +338,16 @@ class LiveGoatCoreClient(
         runActionRpc("workspace.snapshot")
 
     override suspend fun submitPairingLink(rawLink: String): CoreActionResult {
-        if (rawLink.isBlank()) return CoreActionResult.Rejected("Enter a GOAT 2 pairing URL or code.")
-        _pairingState.value = PairingState.Submitting(rawLink.trim())
-        return runActionRpc("pairing.connect", mapOf("url" to rawLink.trim())).also { result ->
+        when (val parsed = PairingParser.parsePairingInput(rawLink)) {
+            is PairingParseResult.Invalid -> {
+                _pairingState.value = PairingState.Failed(parsed.reason)
+                return CoreActionResult.Rejected(parsed.reason)
+            }
+            is PairingParseResult.Valid -> Unit
+        }
+        val normalized = PairingParser.extractPairingUrlFromQrPayload(rawLink.trim()) ?: rawLink.trim()
+        _pairingState.value = PairingState.Submitting(normalized)
+        return runActionRpc("pairing.connect", mapOf("url" to normalized)).also { result ->
             _pairingState.value = when (result) {
                 CoreActionResult.Accepted -> PairingState.Paired("Host connected")
                 is CoreActionResult.Rejected -> PairingState.Failed(result.message)
@@ -256,8 +358,11 @@ class LiveGoatCoreClient(
     }
 
     override suspend fun switchActiveHost(hostId: String): CoreActionResult {
-        activeEnvironmentId = hostId
-        return runActionRpc("host.select", mapOf("environmentId" to hostId), environmentId = hostId)
+        val res = runActionRpc("host.select", mapOf("environmentId" to hostId), environmentId = hostId)
+        if (res == CoreActionResult.Accepted) {
+            activeEnvironmentId = hostId
+        }
+        return res
     }
 
     override suspend fun reconnectActiveHost(): CoreActionResult =
@@ -405,64 +510,30 @@ class LiveGoatCoreClient(
         return CoreActionResult.Accepted
     }
 
-    // M4-A Developer Surfaces delegated cleanly to LiveGoatCoreClientDevSurfaces.kt
-    override suspend fun loadDiffSnapshot(threadId: String?, scope: DiffScope) =
-        liveLoadDiffSnapshot(threadId, scope)
+    // M4-A Developer Surfaces
+    override suspend fun loadDiffSnapshot(threadId: String?, scope: DiffScope) = liveLoadDiffSnapshot(threadId, scope)
+    override suspend fun loadDiffFile(threadId: String?, scope: DiffScope, path: String) = liveLoadDiffFile(threadId, scope, path)
+    override suspend fun toggleDiffFileReviewed(threadId: String?, scope: DiffScope, path: String) = liveToggleDiffFileReviewed(threadId, scope, path)
+    override suspend fun loadDiffReviewComments(threadId: String?, path: String) = liveLoadDiffReviewComments(threadId, path)
+    override suspend fun loadFilesSnapshot(threadId: String?, dirPath: String) = liveLoadFilesSnapshot(threadId, dirPath)
+    override suspend fun setDirectoryExpanded(threadId: String?, dirPath: String, expanded: Boolean) = liveSetDirectoryExpanded(threadId, dirPath, expanded)
+    override suspend fun loadFilePreview(threadId: String?, path: String, startLine: Int, endLine: Int) = liveLoadFilePreview(threadId, path, startLine, endLine)
+    override suspend fun searchFiles(threadId: String?, query: String, limit: Int) = liveSearchFiles(threadId, query, limit)
+    override suspend fun invalidateFilePath(threadId: String?, path: String) = liveInvalidateFilePath(threadId, path)
+    override suspend fun loadTerminalSnapshot(threadId: String?) = liveLoadTerminalSnapshot(threadId)
+    override suspend fun selectTerminalSession(sessionId: String) = liveSelectTerminalSession(sessionId)
+    override suspend fun createTerminalSession(threadId: String?, cwd: String?, title: String?) = liveCreateTerminalSession(threadId, cwd, title)
+    override suspend fun sendTerminalInput(sessionId: String, input: String) = liveSendTerminalInput(sessionId, input)
+    override suspend fun clearTerminalScrollback(sessionId: String) = liveClearTerminalScrollback(sessionId)
+    override suspend fun reconnectTerminalSession(sessionId: String) = liveReconnectTerminalSession(sessionId)
+    override suspend fun closeTerminalSession(sessionId: String) = liveCloseTerminalSession(sessionId)
+    override suspend fun loadPullRequests(filter: PrFilter) = liveLoadPullRequests(filter)
+    override suspend fun loadPullRequestDetail(prId: String) = liveLoadPullRequestDetail(prId)
+    override suspend fun setPullRequestWatched(prId: String, watched: Boolean) = liveSetPullRequestWatched(prId, watched)
+    override suspend fun performPullRequestAction(prId: String, action: PrActionKind) = livePerformPullRequestAction(prId, action)
 
-    override suspend fun loadDiffFile(threadId: String?, scope: DiffScope, path: String) =
-        liveLoadDiffFile(threadId, scope, path)
-
-    override suspend fun toggleDiffFileReviewed(threadId: String?, scope: DiffScope, path: String) =
-        liveToggleDiffFileReviewed(threadId, scope, path)
-
-    override suspend fun loadDiffReviewComments(threadId: String?, path: String) =
-        liveLoadDiffReviewComments(threadId, path)
-
-    override suspend fun loadFilesSnapshot(threadId: String?, dirPath: String) =
-        liveLoadFilesSnapshot(threadId, dirPath)
-
-    override suspend fun setDirectoryExpanded(threadId: String?, dirPath: String, expanded: Boolean) =
-        liveSetDirectoryExpanded(threadId, dirPath, expanded)
-
-    override suspend fun loadFilePreview(threadId: String?, path: String, startLine: Int, endLine: Int) =
-        liveLoadFilePreview(threadId, path, startLine, endLine)
-
-    override suspend fun searchFiles(threadId: String?, query: String, limit: Int) =
-        liveSearchFiles(threadId, query, limit)
-
-    override suspend fun invalidateFilePath(threadId: String?, path: String) =
-        liveInvalidateFilePath(threadId, path)
-
-    override suspend fun loadTerminalSnapshot(threadId: String?) =
-        liveLoadTerminalSnapshot(threadId)
-
-    override suspend fun selectTerminalSession(sessionId: String) =
-        liveSelectTerminalSession(sessionId)
-
-    override suspend fun createTerminalSession(threadId: String?, cwd: String?, title: String?) =
-        liveCreateTerminalSession(threadId, cwd, title)
-
-    override suspend fun sendTerminalInput(sessionId: String, input: String) =
-        liveSendTerminalInput(sessionId, input)
-
-    override suspend fun clearTerminalScrollback(sessionId: String) =
-        liveClearTerminalScrollback(sessionId)
-
-    override suspend fun reconnectTerminalSession(sessionId: String) =
-        liveReconnectTerminalSession(sessionId)
-
-    override suspend fun closeTerminalSession(sessionId: String) =
-        liveCloseTerminalSession(sessionId)
-
-    override suspend fun loadPullRequests(filter: PrFilter) =
-        liveLoadPullRequests(filter)
-
-    override suspend fun loadPullRequestDetail(prId: String) =
-        liveLoadPullRequestDetail(prId)
-
-    override suspend fun setPullRequestWatched(prId: String, watched: Boolean) =
-        liveSetPullRequestWatched(prId, watched)
-
-    override suspend fun performPullRequestAction(prId: String, action: PrActionKind) =
-        livePerformPullRequestAction(prId, action)
+    companion object {
+        private const val MAX_DRAIN_BATCHES_PER_PASS = 64
+        private const val MAX_EARLY_RPC_RESPONSES = 128
+    }
 }

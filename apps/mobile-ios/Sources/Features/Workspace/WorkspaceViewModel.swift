@@ -97,9 +97,9 @@ public final class WorkspaceViewModel {
         let resolvedBiometric: any BiometricApprovalAuthorizer = biometricAuthorizer ?? FailClosedBiometricAuthorizer()
         #endif
         self.biometricAuthorizer = resolvedBiometric
+        let metricsProvider = client as? any FfiMetricsProvider
         #if DEBUG
         let defaultM4B = M4BParityClients.preview()
-        let metricsProvider = client as? any FfiMetricsProvider
         let defaultM4C = M4CServiceContainer(
             settings: PreviewSettingsService(),
             machines: PreviewMachinesService(),
@@ -110,8 +110,16 @@ public final class WorkspaceViewModel {
             identity: identity
         )
         #else
-        let defaultM4B = M4BParityClients.preview(isOffline: true)
-        let defaultM4C = M4CServiceContainer.unconfigured(identity: identity)
+        let defaultM4B = M4BParityClients.unconfigured(cutoverGate: resolvedGate)
+        let defaultM4C = M4CServiceContainer(
+            settings: UnconfiguredSettingsService(),
+            machines: UnconfiguredMachinesService(),
+            fleetControl: UnconfiguredFleetControlService(),
+            notifications: UnconfiguredNotificationsService(),
+            diagnostics: LiveDiagnosticsService(ffiMetricsProvider: metricsProvider),
+            biometricAuthorizer: resolvedBiometric,
+            identity: identity
+        )
         #endif
         self.m4bClients = m4bClients ?? defaultM4B
         let baseM4C = m4cServices ?? defaultM4C

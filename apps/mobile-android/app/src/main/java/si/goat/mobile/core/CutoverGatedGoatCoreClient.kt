@@ -12,10 +12,23 @@ import si.goat.mobile.CutoverMigrationState
  * users can recover or adjust UI settings even while cutover requires retry.
  */
 class CutoverGatedGoatCoreClient(
-    private val underlying: GoatCoreClient,
+    private val underlyingProvider: () -> GoatCoreClient,
     private val cutoverStateFlow: StateFlow<CutoverMigrationState>,
     private val awaitCutoverSettlement: suspend () -> CutoverMigrationState = { cutoverStateFlow.value },
 ) : GoatCoreClient {
+
+    constructor(
+        underlying: GoatCoreClient,
+        cutoverStateFlow: StateFlow<CutoverMigrationState>,
+        awaitCutoverSettlement: suspend () -> CutoverMigrationState = { cutoverStateFlow.value },
+    ) : this(
+        underlyingProvider = { underlying },
+        cutoverStateFlow = cutoverStateFlow,
+        awaitCutoverSettlement = awaitCutoverSettlement,
+    )
+
+    private val underlying: GoatCoreClient
+        get() = underlyingProvider()
 
     override val penChannel: PenChannel
         get() = underlying.penChannel

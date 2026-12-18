@@ -110,6 +110,10 @@ class PreviewGoatCoreClient(
         val bot = _workspace.value.bots.find { it.id == botId }
             ?: return CoreActionResult.Rejected("Bot not found.") to null
 
+        val resolvedEnvId = _workspace.value.hosts
+            .firstOrNull { it.name == bot.environmentName || it.id == bot.environmentName }
+            ?.id
+            ?: _workspace.value.hosts.firstOrNull { it.isActive }?.id.orEmpty()
         val threadId = "thread-bot-${sequence.incrementAndGet()}"
         val summary = ThreadSummary(
             id = threadId,
@@ -118,6 +122,7 @@ class PreviewGoatCoreClient(
             environmentName = bot.environmentName,
             updatedRelativeLabel = "now",
             isRunning = true,
+            environmentId = resolvedEnvId,
             isOwnedByMe = true,
             botId = bot.id,
             lastMessagePreview = trimmed,
@@ -177,13 +182,16 @@ class PreviewGoatCoreClient(
     ): Pair<CoreActionResult, String?> {
         val threadId = "thread-new-${sequence.incrementAndGet()}"
         val resolvedTitle = title?.trim()?.takeIf { it.isNotEmpty() } ?: "New thread"
-        val envName = _workspace.value.activeEnvironmentName ?: "Mac Studio (Office)"
+        val activeHost = _workspace.value.hosts.firstOrNull { it.isActive }
+        val envName = _workspace.value.activeEnvironmentName ?: activeHost?.name ?: "Mac Studio (Office)"
+        val envId = activeHost?.id.orEmpty()
         val summary = ThreadSummary(
             id = threadId,
             title = resolvedTitle,
             projectName = "goat",
             environmentName = envName,
             updatedRelativeLabel = "now",
+            environmentId = envId,
             isOwnedByMe = true,
             botId = botId,
             updatedEpochMs = 1_700_001_000_000L + sequence.get(),

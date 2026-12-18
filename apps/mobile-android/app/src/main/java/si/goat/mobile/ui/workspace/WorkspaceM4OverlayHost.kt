@@ -4,17 +4,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.flow.StateFlow
+import si.goat.mobile.BuildConfig
 import si.goat.mobile.CutoverMigrationState
 import si.goat.mobile.core.AppThemeMode
 import si.goat.mobile.core.DiffScope
 import si.goat.mobile.core.FfiMetricsProvider
 import si.goat.mobile.core.GoatCoreClient
+import si.goat.mobile.features.diagnostics.LiveDiagnosticsService
 import si.goat.mobile.features.diagnostics.PreviewDiagnosticsService
 import si.goat.mobile.features.diffviewer.DiffViewerScreen
 import si.goat.mobile.features.filesbrowser.FilesBrowserScreen
 import si.goat.mobile.features.gitwrite.M4BParityClients
 import si.goat.mobile.features.gitwrite.M4BRoute
 import si.goat.mobile.features.gitwrite.M4BScreenFactory
+import si.goat.mobile.features.gitwrite.unconfigured
 import si.goat.mobile.features.notifications.NotificationDeepLinkTarget
 import si.goat.mobile.features.pullrequests.PullRequestsScreen
 import si.goat.mobile.features.settings.M4CBiometricAuthorizer
@@ -83,9 +86,31 @@ internal fun WorkspaceM4OverlayHost(
         return true
     }
 
+    val cutoverGate = remember(cutoverStateFlow) {
+        object : M4CCutoverGateProvider {
+            override suspend fun evaluate(operation: String): M4CCutoverGateStatus =
+                when (val state = cutoverStateFlow.value) {
+                    is CutoverMigrationState.NoLegacyData,
+                    is CutoverMigrationState.Completed,
+                    -> M4CCutoverGateStatus.Allowed
+                    is CutoverMigrationState.Pending,
+                    is CutoverMigrationState.Running,
+                    -> M4CCutoverGateStatus.Blocked("Credential migration is still running before $operation.")
+                    is CutoverMigrationState.Incomplete ->
+                        M4CCutoverGateStatus.Blocked("Credential migration incomplete (${state.report.failures.size} key(s)).")
+                    is CutoverMigrationState.Failed ->
+                        M4CCutoverGateStatus.Blocked("Credential migration failed (${state.errorCategory}).")
+                }
+        }
+    }
+
     if (activeM4BRoute != null) {
-        val m4bClients = remember(isPreviewDemoActive) {
-            M4BParityClients.preview(isOffline = !isPreviewDemoActive)
+        val m4bClients = remember(isPreviewDemoActive, cutoverGate) {
+            if (BuildConfig.DEBUG && isPreviewDemoActive) {
+                M4BParityClients.preview(isOffline = false)
+            } else {
+                M4BParityClients.unconfigured(cutoverGate = cutoverGate)
+            }
         }
         M4BScreenFactory.Screen(
             route = activeM4BRoute,
@@ -97,7 +122,7 @@ internal fun WorkspaceM4OverlayHost(
     }
 
     if (activeM4CRoute != null) {
-        val m4cServices = remember(isPreviewDemoActive, cutoverStateFlow, biometricAuthorizer, ffiMetricsProvider) {
+        val m4cServices = remember(isPreviewDemoActive, cutoverGate, biometricAuthorizer, ffiMetricsProvider) {
             val bridgedBio = object : M4CBiometricAuthorizer {
                 override suspend fun authorize(reason: String): M4CBiometricOutcome =
                     when (val outcome = biometricAuthorizer.authorize(reason)) {
@@ -105,33 +130,18 @@ internal fun WorkspaceM4OverlayHost(
                         is BiometricApprovalOutcome.Denied -> M4CBiometricOutcome.Denied(outcome.reason)
                     }
             }
-            val base = if (isPreviewDemoActive) {
+            val base = if (BuildConfig.DEBUG && isPreviewDemoActive) {
                 M4CServiceContainer.preview(biometricAuthorizer = bridgedBio).copy(
                     diagnostics = PreviewDiagnosticsService(ffiMetricsProvider = ffiMetricsProvider),
                 )
             } else {
                 M4CServiceContainer.unconfigured().copy(
                     biometricAuthorizer = bridgedBio,
-                    diagnostics = PreviewDiagnosticsService(
-                        isOffline = true,
+                    diagnostics = LiveDiagnosticsService(
                         ffiMetricsProvider = ffiMetricsProvider,
+                        penChannel = coreClient.penChannel,
                     ),
                 )
-            }
-            val cutoverGate = object : M4CCutoverGateProvider {
-                override suspend fun evaluate(operation: String): M4CCutoverGateStatus =
-                    when (val state = cutoverStateFlow.value) {
-                        is CutoverMigrationState.NoLegacyData,
-                        is CutoverMigrationState.Completed,
-                        -> M4CCutoverGateStatus.Allowed
-                        is CutoverMigrationState.Pending,
-                        is CutoverMigrationState.Running,
-                        -> M4CCutoverGateStatus.Blocked("Credential migration is still running before $operation.")
-                        is CutoverMigrationState.Incomplete ->
-                            M4CCutoverGateStatus.Blocked("Credential migration incomplete (${state.report.failures.size} key(s)).")
-                        is CutoverMigrationState.Failed ->
-                            M4CCutoverGateStatus.Blocked("Credential migration failed (${state.errorCategory}).")
-                    }
             }
             base.cutoverGated(cutoverGate)
         }

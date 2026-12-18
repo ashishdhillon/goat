@@ -33,7 +33,15 @@ object GoatDeepLinkRouter {
 
     fun resolve(rawUrl: String): GoatDeepLinkDestination? {
         val trimmed = rawUrl.trim()
-        if (trimmed.isEmpty() || trimmed.contains('\\') || trimmed.contains("..")) {
+        val lowered = trimmed.lowercase()
+        if (trimmed.isEmpty() ||
+            trimmed.contains('\\') ||
+            trimmed.contains("..") ||
+            trimmed.contains('\u0000') ||
+            lowered.contains("%2e") ||
+            lowered.contains("%5c") ||
+            lowered.contains("%00")
+        ) {
             return null
         }
         val uri = try {
@@ -43,6 +51,10 @@ object GoatDeepLinkRouter {
         }
         val scheme = uri.scheme?.lowercase() ?: return null
         if (uri.rawUserInfo != null) return null
+        val decodedPath = uri.path.orEmpty()
+        if (decodedPath.contains("..") || decodedPath.contains('\\') || decodedPath.contains('\u0000')) {
+            return null
+        }
 
         // 1. Pairing links across both current and legacy QR schemes.
         if (scheme in PairingParser.pairingLinkSchemes) {
@@ -75,6 +87,7 @@ object GoatDeepLinkRouter {
         //    - `goat2://thread/<machineId>/<threadId>`
         if (host == "thread" || host == "threads") {
             if (pathParts.isEmpty()) return GoatDeepLinkDestination.Tab(WorkspaceTab.THREADS)
+            if (pathParts.any { it == "." || it == ".." }) return null
             if (pathParts.size == 2) {
                 val scoped = HostScopedThreadId(machineId = pathParts[0], threadId = pathParts[1])
                 return if (scoped.trimmedThreadId.isEmpty()) null else GoatDeepLinkDestination.Thread(scoped)
@@ -83,6 +96,9 @@ object GoatDeepLinkRouter {
                 val machineId = extractQueryParam(uri.rawQuery, "machineId")
                     ?: extractQueryParam(uri.rawQuery, "environmentId")
                     ?: ""
+                if (machineId.contains("..") || machineId.contains('\\') || machineId.contains('/')) {
+                    return null
+                }
                 val scoped = HostScopedThreadId(machineId = machineId, threadId = pathParts[0])
                 return if (scoped.trimmedThreadId.isEmpty()) null else GoatDeepLinkDestination.Thread(scoped)
             }

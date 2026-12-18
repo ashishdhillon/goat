@@ -67,6 +67,7 @@ fun GoatWorkspaceApp(
     var activeM4BRoute by rememberSaveable { mutableStateOf<M4BRoute?>(null) }
     var activeM4CRoute by rememberSaveable { mutableStateOf<M4CRoute?>(null) }
     var selectedThreadKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingPairingUrl by rememberSaveable { mutableStateOf<String?>(null) }
     var activeLibrarySection by rememberSaveable { mutableStateOf<LibrarySectionId?>(null) }
     var workspaceNotice by remember(coreClient) { mutableStateOf<String?>(null) }
 
@@ -88,6 +89,7 @@ fun GoatWorkspaceApp(
                 activeM4ARoute = null
                 activeM4BRoute = null
                 activeM4CRoute = null
+                pendingPairingUrl = destination.rawUrl
                 activeOverlay = ActiveOverlay.PAIRING
             }
             is GoatDeepLinkDestination.Thread -> {
@@ -158,6 +160,7 @@ fun GoatWorkspaceApp(
             activeM4ARoute = null
             activeM4BRoute = null
             activeM4CRoute = null
+            pendingPairingUrl = null
         }
 
         BackHandler(enabled = effectiveOverlay != ActiveOverlay.NONE) {
@@ -218,9 +221,10 @@ fun GoatWorkspaceApp(
                 coreClient = coreClient,
                 cutoverStateFlow = cutoverStateFlow,
                 onRetryCutover = onRetryCutover,
-                onNavigateBack = { activeOverlay = ActiveOverlay.NONE },
+                onNavigateBack = dismissOverlays,
                 isPreviewDemoActive = isPreviewDemoActive,
                 onTogglePreviewDemo = onTogglePreviewDemo,
+                initialPairingInput = pendingPairingUrl,
             )
             return@BoxWithConstraints
         }

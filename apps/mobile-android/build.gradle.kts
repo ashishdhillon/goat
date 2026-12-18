@@ -13,9 +13,9 @@ plugins {
 // Mirror native/android/libs/build.gradle.kts shared SDK/NDK defaults so
 // -PgoatIncludeSharedNativeLibs=true configures included M2-A library modules
 // cleanly without modifying standalone native/android/libs builds.
-val goatSharedCompileSdk = 35
+val goatSharedCompileSdk = 36
 val goatSharedMinSdk = 24
-val goatSharedTargetSdk = 35
+val goatSharedTargetSdk = 36
 val goatSharedNdkVersion = "27.1.12297006"
 
 extra["compileSdkVersion"] = goatSharedCompileSdk

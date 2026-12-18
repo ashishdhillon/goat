@@ -35,12 +35,12 @@ val generatedUniFfiKotlinDir = layout.projectDirectory.dir("src/generated/kotlin
 
 android {
     namespace = "si.goat.mobile"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "si.goat.goat2.native"
         minSdk = 24
-        targetSdk = 35
+        targetSdk = 36
         versionCode = configuredVersionCode
         versionName = configuredVersionName
 
@@ -53,7 +53,9 @@ android {
 
     sourceSets {
         getByName("main") {
-            if (generatedUniFfiKotlinDir.isDirectory) {
+            // Avoid duplicate expo.modules.goatpenrs.core classes when :goat-pen-core already
+            // compiles the generated UniFFI Kotlin bindings under -PgoatIncludeSharedNativeLibs=true.
+            if (!includeSharedNativeLibs && generatedUniFfiKotlinDir.isDirectory) {
                 java.srcDir(generatedUniFfiKotlinDir)
             }
         }

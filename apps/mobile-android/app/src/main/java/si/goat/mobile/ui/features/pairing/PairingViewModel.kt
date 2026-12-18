@@ -92,21 +92,25 @@ class PairingViewModel(
 
     fun submitPairingPayload(overridePayload: String? = null) {
         val payload = (overridePayload ?: local.value.rawInput).trim()
-        when (val parsed = PairingParser.parsePairingInput(payload)) {
-            is PairingParseResult.Invalid -> {
-                local.update {
-                    it.copy(
-                        feedbackMessage = parsed.reason,
-                        feedbackIsError = true,
-                    )
-                }
-                return
+        if (payload.isEmpty()) {
+            local.update {
+                it.copy(
+                    feedbackMessage = "Enter a GOAT 2 pairing URL, QR payload, or manual code.",
+                    feedbackIsError = true,
+                )
             }
-            is PairingParseResult.Valid -> Unit
+            return
         }
-        val normalizedPayload = PairingParser.extractPairingUrlFromQrPayload(payload) ?: payload
+        val parseResult = PairingParser.parsePairingInput(payload)
+        val normalizedPayload = if (parseResult is PairingParseResult.Valid) {
+            PairingParser.extractPairingUrlFromQrPayload(payload) ?: payload
+        } else {
+            payload
+        }
         scope.launch {
             local.update { it.copy(isSubmitting = true, feedbackMessage = null) }
+            // Keep coreClient.pairingState synchronized (e.g., PairingState.Failed on invalid links)
+            // while LiveGoatCoreClient enforces PairingParser fail-closed before any network RPC.
             when (val result = coreClient.submitPairingLink(normalizedPayload)) {
                 CoreActionResult.Accepted -> local.update {
                     it.copy(

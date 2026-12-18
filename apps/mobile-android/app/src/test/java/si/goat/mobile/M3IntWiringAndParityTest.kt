@@ -11,6 +11,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import si.goat.mobile.core.AppThemeMode
 import si.goat.mobile.core.CoreActionResult
 import si.goat.mobile.core.CutoverGatedGoatCoreClient
@@ -33,8 +36,13 @@ import si.goat.mobile.core.PreviewGoatCoreClient
 import si.goat.mobile.cutover.BiometricApprovalAuthorizer
 import si.goat.mobile.cutover.BiometricApprovalOutcome
 import si.goat.mobile.cutover.CatalogSchemaValidator
+import si.goat.mobile.features.diagnostics.LiveDiagnosticsService
 import si.goat.mobile.features.diagnostics.PreviewDiagnosticsService
+import si.goat.mobile.features.gitwrite.M4BParityClients
 import si.goat.mobile.features.gitwrite.M4BRoute
+import si.goat.mobile.features.gitwrite.UnconfiguredM4BException
+import si.goat.mobile.features.gitwrite.unconfigured
+import si.goat.mobile.features.settings.M4CResult
 import si.goat.mobile.features.settings.M4CRoute
 import si.goat.mobile.ui.features.inbox.InboxViewModel
 import si.goat.mobile.ui.features.library.LibraryViewModel
@@ -47,6 +55,8 @@ import si.goat.mobile.ui.workspace.M4ARoute
 import si.goat.mobile.ui.workspace.M4ARouteRegistry
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class M3IntWiringAndParityTest {
 
     @Test
@@ -73,7 +83,7 @@ class M3IntWiringAndParityTest {
     }
 
     @Test
-    fun liveClientPullDrainEarlyRpcLifecycleQuiesceAndFfiTelemetryWorkEndToEnd() =
+    fun liveClientPullDrainEarlyRpcErrorPropagationHostIsolationQuiesceAndTelemetryWork() =
         runTest(UnconfinedTestDispatcher()) {
             val fakeBridge = FakeNativeClientBridge()
             val client = LiveGoatCoreClient(
@@ -87,23 +97,37 @@ class M3IntWiringAndParityTest {
             assertEquals(CoreActionResult.Accepted, sendResult)
             assertEquals("thread_send", fakeBridge.lastMethod)
 
+            // Explicit offline environment NEVER falls back to another connected host.
+            val crossHost = client.switchActiveHost("offline-host")
+            assertTrue(crossHost is CoreActionResult.Unavailable)
+
+            // RPC error (ok == false) propagates as Unavailable, never fake Accepted.
+            fakeBridge.nextRpcOk = false
+            val failedSend = client.sendMessage("thread-1", "should fail")
+            assertTrue(failedSend is CoreActionResult.Unavailable)
+            fakeBridge.nextRpcOk = true
+
             // Lifecycle background quiesce closes both SQLite handles cleanly.
             client.didEnterBackground()
-            assertTrue(fakeBridge.quiesceCount == 1)
+            assertEquals(1, fakeBridge.quiesceCount)
             assertEquals(true, client.lastQuiesceReport?.safeToSuspend)
+            assertEquals(0, client.lastQuiesceReport?.totalOpenConnectionsAfter)
 
             client.willEnterForeground()
             assertTrue(fakeBridge.resumeCount >= 1)
 
-            // FFI metrics flow into M4-C Diagnostics export.
-            val metrics = client.currentFfiMetrics()
-            assertEquals(42L, metrics.rustInternalEventsTotal)
-            assertEquals(7L, metrics.ffiCallsTotal)
+            // LiveDiagnosticsService surfaces real FFI metrics without fake logs.
+            val liveDiag = LiveDiagnosticsService(ffiMetricsProvider = client)
+            val liveSnap = liveDiag.loadDiagnostics()
+            assertTrue(liveSnap is M4CResult.Success)
+            val loaded = (liveSnap as M4CResult.Success).value
+            assertTrue(loaded.recentLogs.isEmpty())
+            assertEquals(42L, loaded.ffiMetrics?.rustInternalEventsTotal)
 
             val diagService = PreviewDiagnosticsService(ffiMetricsProvider = client)
             val bundle = diagService.buildRedactedExport()
-            assertTrue(bundle is si.goat.mobile.features.settings.M4CResult.Success)
-            val payload = (bundle as si.goat.mobile.features.settings.M4CResult.Success).value.payload
+            assertTrue(bundle is M4CResult.Success)
+            val payload = (bundle as M4CResult.Success).value.payload
             assertTrue(payload.contains("ffi_rust_internal_events: 42"))
             assertTrue(payload.contains("ffi_calls_total: 7"))
         }
@@ -131,7 +155,6 @@ class M3IntWiringAndParityTest {
                 biometricAuthorizer = suspendingBio,
             )
             threadVm.respondToApproval("appr-release-1", approve = true)
-            // Another device denies concurrently before user finishes biometric scan.
             client.respondToInlineApproval("thread-m3b", "appr-release-1", approve = false)
             bioGate.complete(BiometricApprovalOutcome.Authorized)
 
@@ -141,57 +164,75 @@ class M3IntWiringAndParityTest {
         }
 
     @Test
-    fun pairingParserDeepLinksPenChannelHostScopedIdAndCatalogValidatorMatchContract() {
-        assertTrue(PairingParser.isIpLiteral("192.168.1.42"))
-        assertFalse(PairingParser.isIpLiteral("999.168.1.42"))
-        assertTrue(
-            PairingParser.parsePairingInput("goat2://pair?code=ABCD-1234") is PairingParseResult.Valid,
-        )
-        assertTrue(
-            PairingParser.parsePairingInput("http://public.example.com/pair") is PairingParseResult.Invalid,
-        )
-        assertTrue(
-            PairingParser.parsePairingInput("https://user:pass@host.example.com/pair") is PairingParseResult.Invalid,
-        )
-        assertTrue(
-            PairingParser.parsePairingInput("http://192.168.1.10:3773/pair?code=1234") is PairingParseResult.Valid,
-        )
+    fun pairingParserDeepLinksPenChannelHostScopedIdAndCatalogValidatorEnforceSecurity() =
+        runTest(UnconfinedTestDispatcher()) {
+            assertTrue(PairingParser.isIpLiteral("192.168.1.42"))
+            assertFalse(PairingParser.isIpLiteral("999.168.1.42"))
+            assertTrue(PairingParser.parsePairingInput("goat2://pair?code=ABCD-1234") is PairingParseResult.Valid)
+            assertTrue(PairingParser.parsePairingInput("goat2-native://pair?pen=token_abc&route=tailscale") is PairingParseResult.Valid)
+            assertTrue(PairingParser.parsePairingInput("https://host.example.com/pair#token=xyz") is PairingParseResult.Valid)
+            assertTrue(PairingParser.parsePairingInput("http://192.168.1.10:3773/pair?code=1234") is PairingParseResult.Valid)
 
-        // Deep link router covers pairing, host-scoped threads, and all M4-A/B/C registries.
-        assertTrue(GoatDeepLinkRouter.resolve("t3code://pair?code=LEGACY") is GoatDeepLinkDestination.Pairing)
-        assertEquals(
-            GoatDeepLinkDestination.Thread(HostScopedThreadId("mac-studio", "thr-9")),
-            GoatDeepLinkRouter.resolve("goat2://thread/mac-studio/thr-9"),
-        )
-        assertEquals(GoatDeepLinkDestination.M4A(M4ARoute.DIFF), GoatDeepLinkRouter.resolve("goat2://diff"))
-        assertEquals(GoatDeepLinkDestination.M4A(M4ARoute.FILES), GoatDeepLinkRouter.resolve("goat2://files"))
-        assertEquals(GoatDeepLinkDestination.M4A(M4ARoute.TERMINAL), GoatDeepLinkRouter.resolve("goat2://terminal"))
-        assertEquals(GoatDeepLinkDestination.M4A(M4ARoute.PULL_REQUESTS), GoatDeepLinkRouter.resolve("goat2://prs"))
-        assertEquals(GoatDeepLinkDestination.M4B(M4BRoute.GIT_WRITE), GoatDeepLinkRouter.resolve("goat2://git-write"))
-        assertEquals(GoatDeepLinkDestination.M4B(M4BRoute.LIVE_VIEW), GoatDeepLinkRouter.resolve("goat2://live-view"))
-        assertEquals(GoatDeepLinkDestination.M4C(M4CRoute.DIAGNOSTICS), GoatDeepLinkRouter.resolve("goat2://diagnostics"))
-        assertNull(GoatDeepLinkRouter.resolve("goat2://thread/../../etc/passwd"))
-        assertEquals(4, M4ARouteRegistry.allRoutes.size)
+            // Reject public HTTP, embedded credentials, and nested scheme smuggling.
+            assertTrue(PairingParser.parsePairingInput("http://public.example.com/pair") is PairingParseResult.Invalid)
+            assertTrue(PairingParser.parsePairingInput("https://user:pass@host.example.com/pair") is PairingParseResult.Invalid)
+            assertTrue(PairingParser.parsePairingInput("goat2://pair?url=file:///etc/passwd") is PairingParseResult.Invalid)
+            assertTrue(PairingParser.parsePairingInput("goat2://host?url=javascript:alert(1)") is PairingParseResult.Invalid)
 
-        // PenChannel resolution matches GoatPenChannelResolver 1:1.
-        assertEquals(PenChannel.DEV, PenChannel.resolve("si.goat.goat2.native.dev"))
-        assertEquals(PenChannel.RELEASE, PenChannel.resolve("si.goat.goat2.native"))
-        assertEquals(PenChannel.DEV, PenChannel.resolve("si.goat.goat2.native", explicitChannel = "dev"))
+            // Deep link router covers pairing, host-scoped threads, and all M4-A/B/C registries,
+            // while rejecting raw and percent-encoded path traversal.
+            assertTrue(GoatDeepLinkRouter.resolve("t3code://pair?code=LEGACY") is GoatDeepLinkDestination.Pairing)
+            assertEquals(
+                GoatDeepLinkDestination.Thread(HostScopedThreadId("mac-studio", "thr-9")),
+                GoatDeepLinkRouter.resolve("goat2://thread/mac-studio/thr-9"),
+            )
+            assertEquals(GoatDeepLinkDestination.M4A(M4ARoute.DIFF), GoatDeepLinkRouter.resolve("goat2://diff"))
+            assertEquals(GoatDeepLinkDestination.M4A(M4ARoute.FILES), GoatDeepLinkRouter.resolve("goat2://files"))
+            assertEquals(GoatDeepLinkDestination.M4A(M4ARoute.TERMINAL), GoatDeepLinkRouter.resolve("goat2://terminal"))
+            assertEquals(GoatDeepLinkDestination.M4A(M4ARoute.PULL_REQUESTS), GoatDeepLinkRouter.resolve("goat2://prs"))
+            assertEquals(GoatDeepLinkDestination.M4B(M4BRoute.GIT_WRITE), GoatDeepLinkRouter.resolve("goat2://git-write"))
+            assertEquals(GoatDeepLinkDestination.M4B(M4BRoute.LIVE_VIEW), GoatDeepLinkRouter.resolve("goat2://live-view"))
+            assertEquals(GoatDeepLinkDestination.M4C(M4CRoute.DIAGNOSTICS), GoatDeepLinkRouter.resolve("goat2://diagnostics"))
+            assertNull(GoatDeepLinkRouter.resolve("goat2://thread/../../etc/passwd"))
+            assertNull(GoatDeepLinkRouter.resolve("goat2://thread/%2e%2e/secret"))
+            assertNull(M4ARouteRegistry.resolve("goat2://diff/extra?evil=1"))
+            assertEquals(4, M4ARouteRegistry.allRoutes.size)
 
-        // CatalogSchemaValidator rejects unsupported versions and malformed payloads.
-        assertTrue(
-            CatalogSchemaValidator.validate(
-                CatalogSchemaValidator.CONNECTION_CATALOG_V1_KEY,
-                """{"version":1,"connections":[{"id":"host-1"}]}""",
-            ) is CatalogSchemaValidator.ValidationResult.Valid,
-        )
-        assertTrue(
-            CatalogSchemaValidator.validate(
-                CatalogSchemaValidator.CONNECTION_CATALOG_V1_KEY,
-                """{"version":2,"connections":[]}""",
-            ) is CatalogSchemaValidator.ValidationResult.Invalid,
-        )
-    }
+            // PenChannel resolution matches GoatPenChannelResolver 1:1.
+            assertEquals(PenChannel.DEV, PenChannel.resolve("si.goat.goat2.native.dev"))
+            assertEquals(PenChannel.RELEASE, PenChannel.resolve("si.goat.goat2.native"))
+            assertEquals(PenChannel.DEV, PenChannel.resolve("si.goat.goat2.native", explicitChannel = "dev"))
+
+            // CatalogSchemaValidator accepts real RN schemaVersion == 1 + cloud meta v2, rejects future versions.
+            assertTrue(
+                CatalogSchemaValidator.validate(
+                    CatalogSchemaValidator.CONNECTION_CATALOG_V1_KEY,
+                    """{"schemaVersion":1,"targets":[{"environmentId":"env-1"}],"profiles":[],"credentials":[],"remoteDpopTokens":[]}""",
+                ) is CatalogSchemaValidator.ValidationResult.Valid,
+            )
+            assertTrue(
+                CatalogSchemaValidator.validate(
+                    CatalogSchemaValidator.CONNECTION_CATALOG_V1_KEY,
+                    """{"schemaVersion":2,"targets":[],"profiles":[],"credentials":[],"remoteDpopTokens":[]}""",
+                ) is CatalogSchemaValidator.ValidationResult.Invalid,
+            )
+            assertTrue(
+                CatalogSchemaValidator.validate(
+                    CatalogSchemaValidator.CLOUD_META_V1_KEY,
+                    """{"v":2,"slot":0,"parts":3}""",
+                ) is CatalogSchemaValidator.ValidationResult.Valid,
+            )
+
+            // Release unconfigured M4-B clients fail closed rather than returning fake fixtures.
+            val unconfiguredM4B = M4BParityClients.unconfigured()
+            var threw = false
+            try {
+                unconfiguredM4B.gitWrite.loadSnapshot()
+            } catch (_: UnconfiguredM4BException) {
+                threw = true
+            }
+            assertTrue(threw)
+        }
 
     @Test
     fun libraryPrivacyPreferenceWritesAreSerializedByGeneration() = runTest(UnconfinedTestDispatcher()) {
@@ -211,6 +252,7 @@ class M3IntWiringAndParityTest {
         private var wakeCallback: (() -> Unit)? = null
         private val pending = ArrayDeque<NativeClientChange>()
         var lastMethod: String? = null
+        var nextRpcOk: Boolean = true
         var quiesceCount: Int = 0
         var resumeCount: Int = 0
 
@@ -227,7 +269,7 @@ class M3IntWiringAndParityTest {
         override fun drainChanges(byteBudget: Long): NativeClientChangeBatch {
             val out = mutableListOf<NativeClientChange>()
             while (pending.isNotEmpty()) out.add(pending.removeFirst())
-            return NativeClientChangeBatch(changes = out, hasMore = false, bytesOut = out.size * 64L)
+            return NativeClientChangeBatch(changes = out, hasMore = false, approxBytes = out.size * 64L)
         }
 
         override fun setActiveSurface(surface: NativeClientSurface, nowMs: Long) = Unit
@@ -242,14 +284,15 @@ class M3IntWiringAndParityTest {
         ): NativeClientOutboundFrame {
             lastMethod = spec.method
             val reqId = clientRequestId ?: "req-1"
-            // Queue RPC response and trigger wake immediately (tests early-response buffering too!)
             pending.addLast(
                 NativeClientChange(
                     kind = NativeClientChangeKind.RPC_RESPONSE,
                     environmentId = spec.environmentId,
                     threadId = null,
                     requestId = reqId,
-                    payloadJson = """{"ok":true}""",
+                    payloadJson = if (nextRpcOk) """{"ok":true}""" else "",
+                    rpcOk = nextRpcOk,
+                    rpcErrorCode = if (nextRpcOk) null else "ERR_TEST",
                 ),
             )
             wakeCallback?.invoke()
@@ -270,7 +313,7 @@ class M3IntWiringAndParityTest {
 
         override fun quiesceAndClose(deadlineMs: Long, nowMs: Long): NativeClientQuiesceReport {
             quiesceCount++
-            return NativeClientQuiesceReport(1L, safeToSuspend = true, remainingOpenHandles = 0)
+            return NativeClientQuiesceReport(1L, safeToSuspend = true, totalOpenConnectionsAfter = 0)
         }
 
         override fun resumeWrites(nowMs: Long): NativeClientLifecycleReport {
@@ -289,6 +332,7 @@ class M3IntWiringAndParityTest {
             offscreenSuppressedEventsTotal = 18L,
         )
 
-        override fun shutdown(nowMs: Long) = NativeClientQuiesceReport(2L, safeToSuspend = true, remainingOpenHandles = 0)
+        override fun shutdown(nowMs: Long) =
+            NativeClientQuiesceReport(2L, safeToSuspend = true, totalOpenConnectionsAfter = 0)
     }
 }

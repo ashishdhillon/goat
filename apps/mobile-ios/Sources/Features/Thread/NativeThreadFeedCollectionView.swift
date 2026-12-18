@@ -99,6 +99,7 @@ public struct NativeThreadFeedCollectionView: UIViewRepresentable {
         self.onResolveApproval = onResolveApproval
     }
 
+    @MainActor
     public final class Coordinator {
         var lastSignature: String = ""
         var lastScrollNonce: Int = 0
@@ -129,19 +130,20 @@ public struct NativeThreadFeedCollectionView: UIViewRepresentable {
         view.setKeyboardDismissMode("interactive")
         view.setThemeJson(Self.encodeFeedThemeJSON(palette: palette, isDark: isDark))
         view.onScrollPositionChange = { [weak coordinator = context.coordinator] event in
-            if let pinned = event["pinned"] as? Bool {
-                DispatchQueue.main.async {
-                    coordinator?.onPinnedStateChanged(pinned)
-                }
+            guard let pinned = event["pinned"] as? Bool else { return }
+            Task { @MainActor [weak coordinator] in
+                coordinator?.onPinnedStateChanged(pinned)
             }
         }
         view.onApprovalDecision = { [weak coordinator = context.coordinator] event in
-            guard let decisionID = (event["decisionId"] as? String) ?? (event["rowId"] as? String),
+            guard let decisionID = (event["requestId"] as? String)
+                ?? (event["decisionId"] as? String)
+                ?? (event["rowId"] as? String),
                   let decision = event["decision"] as? String else {
                 return
             }
             let action: InboxDecisionAction = (decision == "accept" || decision == "acceptForSession") ? .approve : .deny
-            DispatchQueue.main.async {
+            Task { @MainActor [weak coordinator] in
                 coordinator?.onResolveApproval(decisionID, action)
             }
         }
@@ -202,6 +204,7 @@ public struct NativeThreadFeedCollectionView: UIViewRepresentable {
                     "id": "\(message.id)-approval-\(approval.decisionID)",
                     "kind": "approval",
                     "fields": [
+                        "requestId": approval.decisionID,
                         "decisionId": approval.decisionID,
                         "title": approval.title,
                         "summary": approval.summary,

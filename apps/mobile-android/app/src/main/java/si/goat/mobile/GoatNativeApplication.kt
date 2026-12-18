@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import si.goat.mobile.core.CutoverGatedGoatCoreClient
+import si.goat.mobile.core.FfiBoundaryMetricsSnapshot
 import si.goat.mobile.core.FfiMetricsProvider
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.core.LiveGoatCoreClient
@@ -42,10 +43,6 @@ sealed interface CutoverMigrationState {
 
     data class Completed(val report: MigrationReport) : CutoverMigrationState
 
-    /**
-     * Non-throwing migration finished with one or more failed/unmigrated keys or an unpersisted
-     * completion marker (`report.isCleanSuccess == false`).
-     */
     data class Incomplete(
         val report: MigrationReport,
         val retryable: Boolean = true,
@@ -63,6 +60,7 @@ class GoatNativeApplication : Application() {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val migrationRunning = AtomicBoolean(false)
+    private val liveClientInitStarted = AtomicBoolean(false)
 
     private val _cutoverMigrationState = MutableStateFlow<CutoverMigrationState>(
         CutoverMigrationState.Pending,
@@ -70,32 +68,37 @@ class GoatNativeApplication : Application() {
     val cutoverMigrationState: StateFlow<CutoverMigrationState> =
         _cutoverMigrationState.asStateFlow()
 
-    private val rawCoreClient: GoatCoreClient by lazy {
-        val channel = PenChannel.fromBuildConfig()
-        val liveClient = createLiveClientIfAvailable(channel)
-        if (liveClient != null) {
-            lifecycleDriver.registerLifecycleParticipant(liveClient)
-            lifecycleDriver.registerMemoryParticipant(liveClient)
-            liveClient
-        } else {
-            UnboundGoatCoreClient(penChannel = channel)
-        }
+    @Volatile
+    private var liveCoreClient: LiveGoatCoreClient? = null
+
+    private val unboundCoreClient: UnboundGoatCoreClient by lazy {
+        UnboundGoatCoreClient(penChannel = PenChannel.fromBuildConfig())
     }
 
     /**
      * All app-level core operations pass through [CutoverGatedGoatCoreClient] (matching iOS SSOT
      * `CutoverGatedGoatCoreClient.swift`) so legacy credential migration settles before host reads.
+     *
+     * SQLite opening (`conversations.sqlite` + `shell-store.sqlite` inside `no_backup/goat-conversation-cache`)
+     * runs strictly off the main thread AFTER cutover settles (`maybeAttachLiveRuntimePostCutover`),
+     * never blocking [MainActivity.onCreate] or racing pre-cutover storage reads.
      */
     val coreClient: GoatCoreClient by lazy {
         CutoverGatedGoatCoreClient(
-            underlying = rawCoreClient,
+            underlyingProvider = { liveCoreClient ?: unboundCoreClient },
             cutoverStateFlow = cutoverMigrationState,
             awaitCutoverSettlement = { awaitCutoverMigration() },
         )
     }
 
-    val ffiMetricsProvider: FfiMetricsProvider?
-        get() = rawCoreClient as? FfiMetricsProvider
+    /**
+     * Non-blocking FFI metrics provider that reads live counters ONLY once the post-cutover
+     * background initializer has opened [LiveGoatCoreClient] — never triggers SQLite open on Main Thread.
+     */
+    val ffiMetricsProvider: FfiMetricsProvider = object : FfiMetricsProvider {
+        override fun currentFfiMetrics(): FfiBoundaryMetricsSnapshot? =
+            liveCoreClient?.currentFfiMetrics()
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -103,9 +106,17 @@ class GoatNativeApplication : Application() {
         scheduleLegacySecureStoreMigration()
     }
 
-    private fun createLiveClientIfAvailable(channel: PenChannel): LiveGoatCoreClient? {
-        if (!UniFFINativeClientBridge.isAvailable()) return null
-        val cacheDir = File(noBackupFilesDir, "goat2-native-cache").apply { mkdirs() }
+    private fun maybeAttachLiveRuntimePostCutover() {
+        val state = _cutoverMigrationState.value
+        if (state !is CutoverMigrationState.NoLegacyData && state !is CutoverMigrationState.Completed) {
+            return
+        }
+        if (!UniFFINativeClientBridge.isAvailable()) return
+        if (!liveClientInitStarted.compareAndSet(false, true)) return
+
+        val channel = PenChannel.fromBuildConfig()
+        // Matches backup_rules.xml (`root:no_backup/goat-conversation-cache`) & RN cutover path.
+        val cacheDir = File(noBackupFilesDir, CONVERSATION_CACHE_DIR_NAME).apply { mkdirs() }
         val config = NativeClientRuntimeConfig(
             conversationDbPath = File(cacheDir, "conversations.sqlite").absolutePath,
             shellDbPath = File(cacheDir, "shell-store.sqlite").absolutePath,
@@ -113,18 +124,17 @@ class GoatNativeApplication : Application() {
             deviceName = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android",
             penChannel = channel.wireName,
         )
-        val bridge = UniFFINativeClientBridge.tryOpen(config).getOrNull() ?: return null
-        return LiveGoatCoreClient(
+        val bridge = UniFFINativeClientBridge.tryOpen(config).getOrNull() ?: return
+        val live = LiveGoatCoreClient(
             bridge = bridge,
             penChannel = channel,
             scope = appScope,
         )
+        liveCoreClient = live
+        lifecycleDriver.registerLifecycleParticipant(live)
+        lifecycleDriver.registerMemoryParticipant(live)
     }
 
-    /**
-     * Suspends until startup cutover migration settles to a terminal state
-     * (`NoLegacyData`, `Completed`, `Incomplete`, or `Failed`), gating `M1-A`/`M1-INT` secret reads.
-     */
     suspend fun awaitCutoverMigration(): CutoverMigrationState =
         cutoverMigrationState.first { state ->
             state !is CutoverMigrationState.Pending && state !is CutoverMigrationState.Running
@@ -152,13 +162,13 @@ class GoatNativeApplication : Application() {
 
         appScope.launch(dispatcher) {
             try {
-                // All SharedPreferences and KeyStore disk IO runs strictly off the main thread.
                 val legacyPrefs = getSharedPreferences(
                     LegacyExpoSecureStoreMigrator.LEGACY_PREFS_NAME,
                     MODE_PRIVATE,
                 )
                 if (legacyPrefs.all.isEmpty()) {
                     _cutoverMigrationState.value = CutoverMigrationState.NoLegacyData
+                    maybeAttachLiveRuntimePostCutover()
                     return@launch
                 }
 
@@ -174,6 +184,7 @@ class GoatNativeApplication : Application() {
                 } else {
                     CutoverMigrationState.Incomplete(report = report, retryable = true)
                 }
+                maybeAttachLiveRuntimePostCutover()
             } catch (error: Throwable) {
                 val category = error::class.simpleName ?: "CutoverMigrationException"
                 _cutoverMigrationState.value = CutoverMigrationState.Failed(
@@ -184,5 +195,9 @@ class GoatNativeApplication : Application() {
                 migrationRunning.set(false)
             }
         }
+    }
+
+    companion object {
+        const val CONVERSATION_CACHE_DIR_NAME = "goat-conversation-cache"
     }
 }

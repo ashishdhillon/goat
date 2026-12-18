@@ -255,10 +255,16 @@ public final class NativeClientSuspensionParticipant: SuspensionQuiesceParticipa
 
     public func quiesceAndClose(generation: UInt64, deadlineMs: Int) {
         let clamped = UInt64(max(0, deadlineMs))
-        if let report = try? bridge.quiesceAndClose(deadlineMs: clamped, nowMs: nowMsProvider()) {
+        do {
+            let report = try bridge.quiesceAndClose(deadlineMs: clamped, nowMs: nowMsProvider())
             lock.withLock {
                 lastQuiesceReport = report
-                openConnections = Int(report.totalOpenConnectionsAfter)
+                let reportedOpen = Int(report.totalOpenConnectionsAfter)
+                openConnections = report.safeToSuspend ? reportedOpen : max(1, reportedOpen)
+            }
+        } catch {
+            lock.withLock {
+                openConnections = max(1, openConnections)
             }
         }
         if let dir = bridge.storageDirectory {
@@ -267,10 +273,16 @@ public final class NativeClientSuspensionParticipant: SuspensionQuiesceParticipa
     }
 
     public func interruptActiveDrain(generation: UInt64) {
-        if let report = try? bridge.backgroundTimeExpiring(nowMs: nowMsProvider()) {
+        do {
+            let report = try bridge.backgroundTimeExpiring(nowMs: nowMsProvider())
             lock.withLock {
                 lastQuiesceReport = report
-                openConnections = Int(report.totalOpenConnectionsAfter)
+                let reportedOpen = Int(report.totalOpenConnectionsAfter)
+                openConnections = report.safeToSuspend ? reportedOpen : max(1, reportedOpen)
+            }
+        } catch {
+            lock.withLock {
+                openConnections = max(1, openConnections)
             }
         }
         if let dir = bridge.storageDirectory {

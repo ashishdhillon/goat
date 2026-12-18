@@ -54,12 +54,17 @@ data class NativeClientChange(
     val requestId: String?,
     val payloadJson: String,
     val sequence: Long = 0L,
+    val rpcOk: Boolean = true,
+    val rpcErrorCode: String? = null,
+    val socketId: String? = null,
+    val socketConnected: Boolean? = null,
+    val attachmentEpoch: Long = 0L,
 )
 
 data class NativeClientChangeBatch(
     val changes: List<NativeClientChange>,
     val hasMore: Boolean,
-    val bytesOut: Long = 0L,
+    val approxBytes: Long = 0L,
 )
 
 data class NativeClientRpcSpec(
@@ -82,7 +87,7 @@ data class NativeClientOutboundFrame(
 data class NativeClientQuiesceReport(
     val lifecycleGeneration: Long,
     val safeToSuspend: Boolean,
-    val remainingOpenHandles: Int,
+    val totalOpenConnectionsAfter: Int,
 )
 
 data class NativeClientLifecycleReport(
