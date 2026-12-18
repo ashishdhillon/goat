@@ -199,6 +199,7 @@ export type HostCapabilityField =
   | "remoteUsageLedger"
   | "botModelPolicy"
   | "botTools"
+  | "botSkillsDenylist"
   | "botWorkLedger"
   | "botStallAlerts"
   | "botStallStop"
@@ -240,6 +241,7 @@ const EMPTY_CAPABILITIES: Record<HostCapabilityField, boolean | null> = {
   remoteUsageLedger: null,
   botModelPolicy: null,
   botTools: null,
+  botSkillsDenylist: null,
   botWorkLedger: null,
   botStallAlerts: null,
   botStallStop: null,
@@ -379,6 +381,8 @@ export class HostCapabilityFeed {
       botModelPolicy: value === null ? null : hostStatusBotModelPolicy(value),
       // goat2_p7_host_events S1: BotProfile.tools and update_bot.tools (GOAT2_BOT_TOOLS on the host).
       botTools: value === null ? null : value.botTools === true,
+      // B-14: tools.skills may be {"except": [...]} (every skill but the named ones).
+      botSkillsDenylist: value === null ? null : value.botSkillsDenylist === true,
       // goat2_p7_host_events S5 / S2 (GOAT2_BOT_WATCHDOG on the host): ledger rows and the stall Stop/Wait line.
       botWorkLedger: value === null ? null : value.botWorkLedger === true,
       botStallAlerts: value === null ? null : value.botStallAlerts === true,
