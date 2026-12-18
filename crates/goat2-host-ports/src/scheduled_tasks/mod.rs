@@ -247,15 +247,6 @@ impl StoredSchedule {
         matches!(self, Self::Webhook { .. })
     }
 
-    pub fn is_app_event(&self) -> bool {
-        matches!(self, Self::AppEvent { .. })
-    }
-
-    /// Webhook and app event schedules fire on incoming events, never on a clock.
-    pub fn is_event_driven(&self) -> bool {
-        self.is_webhook() || self.is_app_event()
-    }
-
     pub fn webhook_signature(&self) -> Option<&StoredWebhookSignature> {
         match self {
             Self::Webhook { signature, .. } => signature.as_ref(),
@@ -351,25 +342,7 @@ impl StoredSchedule {
                     capture_mode,
                 })
             }
-            Self::AppEvent {
-                provider,
-                connection_id,
-                account_id,
-                event_type,
-                config,
-                filters,
-                coalesce_window_seconds,
-                same_conversation,
-            } => app_events::validate_app_event_schedule(app_events::AppEventScheduleParts {
-                provider,
-                connection_id,
-                account_id,
-                event_type,
-                config,
-                filters,
-                coalesce_window_seconds,
-                same_conversation,
-            }),
+            s @ Self::AppEvent { .. } => app_events::validate_stored(s),
         }
     }
 }
@@ -876,29 +849,9 @@ impl From<goat2_contracts::ScheduledTaskSchedule> for StoredSchedule {
                 allow_checks_without_pull_request,
                 capture_mode,
             },
-            goat2_contracts::ScheduledTaskSchedule::AppEvent {
-                provider,
-                connection_id,
-                account_id,
-                event_type,
-                config,
-                filters,
-                coalesce_window_seconds,
-                same_conversation,
-            } => Self::AppEvent {
-                provider,
-                connection_id,
-                account_id,
-                event_type,
-                config,
-                filters: filters.map(|list| {
-                    list.into_iter()
-                        .map(app_events::filter_from_contract)
-                        .collect()
-                }),
-                coalesce_window_seconds,
-                same_conversation,
-            },
+            s @ goat2_contracts::ScheduledTaskSchedule::AppEvent { .. } => {
+                app_events::stored_from_contract(s)
+            }
         }
     }
 }
@@ -968,29 +921,7 @@ impl From<StoredSchedule> for goat2_contracts::ScheduledTaskSchedule {
                 allow_checks_without_pull_request,
                 capture_mode: None,
             },
-            StoredSchedule::AppEvent {
-                provider,
-                connection_id,
-                account_id,
-                event_type,
-                config,
-                filters,
-                coalesce_window_seconds,
-                same_conversation,
-            } => Self::AppEvent {
-                provider,
-                connection_id,
-                account_id,
-                event_type,
-                config,
-                filters: filters.map(|list| {
-                    list.into_iter()
-                        .map(app_events::filter_to_contract)
-                        .collect()
-                }),
-                coalesce_window_seconds,
-                same_conversation,
-            },
+            s @ StoredSchedule::AppEvent { .. } => app_events::contract_from_stored(s),
         }
     }
 }

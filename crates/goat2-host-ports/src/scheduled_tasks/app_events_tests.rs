@@ -429,3 +429,25 @@ fn a_queue_created_without_scope_and_target_columns_is_migrated() {
     assert_eq!(batch.len(), 1);
     assert!(!batch[0].scope.is_empty());
 }
+
+#[test]
+fn a_team_routine_cannot_use_an_app_event_trigger() {
+    let svc = ScheduledTaskService::in_memory(None).unwrap();
+    let err = svc
+        .create_task(CreateTaskRequest {
+            project_id: "default".into(),
+            title: "Team".into(),
+            prompt: "team-routine:nightly".into(),
+            enabled: true,
+            schedule: schedule(
+                AppEventProvider::Slack,
+                "slack-1",
+                AppEventSourceConfig::default(),
+                None,
+            ),
+            notification_policy: StoredNotificationPolicy::AllRuns,
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert!(err.to_string().contains("app event trigger"), "{err}");
+}

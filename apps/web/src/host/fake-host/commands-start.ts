@@ -30,7 +30,6 @@ export type StartCommandType =
   | "memory_semantic_action" | "memory_effective_prompt" | "memory_remove_file" | "list_scheduled_tasks"
   | "memory_external_sources" | "memory_external_source_add" | "memory_external_source_refresh" | "memory_external_source_remove"
   | "create_scheduled_task" | "update_scheduled_task" | "delete_scheduled_task" | "run_scheduled_task"
-  | "list_webhook_deliveries" | "test_webhook_task" | "replay_webhook_delivery" | "rotate_webhook_token"
   | "list_app_event_catalog" | "test_app_event_task" | "list_app_event_attempts"
   | "list_bot_waits" | "cancel_bot_wait" | "list_team_routines"
   | "list_secrets" | "create_secret" | "rotate_secret" | "revoke_secret" | "slack_channel" | "bot_channel" | "proactive_action" | "import_from_dev"

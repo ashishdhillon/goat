@@ -238,6 +238,95 @@ pub fn validate_app_event_schedule(
     })
 }
 
+impl StoredSchedule {
+    pub fn is_app_event(&self) -> bool {
+        matches!(self, Self::AppEvent { .. })
+    }
+
+    /// Webhook and app event schedules fire on incoming events, never on a clock.
+    pub fn is_event_driven(&self) -> bool {
+        self.is_webhook() || self.is_app_event()
+    }
+}
+
+/// Validates a stored `AppEvent` schedule (any other schedule is returned unchanged).
+pub fn validate_stored(schedule: StoredSchedule) -> Result<StoredSchedule, ScheduleError> {
+    match schedule {
+        StoredSchedule::AppEvent {
+            provider,
+            connection_id,
+            account_id,
+            event_type,
+            config,
+            filters,
+            coalesce_window_seconds,
+            same_conversation,
+        } => validate_app_event_schedule(AppEventScheduleParts {
+            provider,
+            connection_id,
+            account_id,
+            event_type,
+            config,
+            filters,
+            coalesce_window_seconds,
+            same_conversation,
+        }),
+        other => Ok(other),
+    }
+}
+
+/// The stored form of a wire `app_event` schedule.
+pub fn stored_from_contract(schedule: goat2_contracts::ScheduledTaskSchedule) -> StoredSchedule {
+    match schedule {
+        goat2_contracts::ScheduledTaskSchedule::AppEvent {
+            provider,
+            connection_id,
+            account_id,
+            event_type,
+            config,
+            filters,
+            coalesce_window_seconds,
+            same_conversation,
+        } => StoredSchedule::AppEvent {
+            provider,
+            connection_id,
+            account_id,
+            event_type,
+            config,
+            filters: filters.map(|list| list.into_iter().map(filter_from_contract).collect()),
+            coalesce_window_seconds,
+            same_conversation,
+        },
+        other => StoredSchedule::from(other),
+    }
+}
+
+/// The wire form of a stored `AppEvent` schedule.
+pub fn contract_from_stored(schedule: StoredSchedule) -> goat2_contracts::ScheduledTaskSchedule {
+    match schedule {
+        StoredSchedule::AppEvent {
+            provider,
+            connection_id,
+            account_id,
+            event_type,
+            config,
+            filters,
+            coalesce_window_seconds,
+            same_conversation,
+        } => goat2_contracts::ScheduledTaskSchedule::AppEvent {
+            provider,
+            connection_id,
+            account_id,
+            event_type,
+            config,
+            filters: filters.map(|list| list.into_iter().map(filter_to_contract).collect()),
+            coalesce_window_seconds,
+            same_conversation,
+        },
+        other => goat2_contracts::ScheduledTaskSchedule::from(other),
+    }
+}
+
 pub fn filter_from_contract(f: ScheduledTaskWebhookFilter) -> StoredWebhookFilter {
     StoredWebhookFilter {
         path: f.path,
