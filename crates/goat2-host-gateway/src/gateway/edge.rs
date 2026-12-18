@@ -134,6 +134,11 @@ pub fn handle_edge_delivery(
     if delivery.hub_epoch != current_epoch {
         return (WebhookEdgeAck::HubOffline, Some("hub_epoch_mismatch"));
     }
+    // No gateway endpoint declares a URL secret yet (Stage 1): a delivery that carries one is not for any
+    // endpoint here, so it is refused like an unknown route instead of being accepted without the check.
+    if delivery.url_secret.is_some() {
+        return (WebhookEdgeAck::Rejected(404), None);
+    }
     let Ok(body) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(&delivery.body_b64)
     else {
         return (WebhookEdgeAck::Rejected(400), None);

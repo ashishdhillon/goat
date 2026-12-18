@@ -167,4 +167,10 @@ fn framed_delivery_is_stored_then_duplicate_and_fenced_by_epoch() {
         handle_edge_delivery(&gw, &unknown, 5).0,
         WebhookEdgeAck::Rejected(404)
     );
+    let mut with_url_secret = framed(&secret, 5, None);
+    with_url_secret.url_secret = Some("abcdefghijklmnop".into());
+    assert_eq!(
+        handle_edge_delivery(&gw, &with_url_secret, 5).0,
+        WebhookEdgeAck::Rejected(404)
+    );
 }
