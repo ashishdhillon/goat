@@ -561,3 +561,127 @@ async fn retry_6212_retains_lagging_established_learner() {
     );
     shutdown(&network, [a, b, c]).await;
 }
+
+#[tokio::test]
+async fn explicit_voter_demote_shrinks_3_to_1_with_offline_peer_and_repromotes_safely() {
+    use crate::state::HubCommand;
+    let data = tempfile::tempdir().unwrap();
+    let dirs = ["A", "B", "C"].map(|name| ControlDir::open(&data.path().join(name)).unwrap());
+    let network = Arc::new(Network::default());
+    let [a, b, c] = fleet(&network, &dirs).await;
+    retry(async || b.record_entry_format().await).await;
+    retry(async || c.record_entry_format().await).await;
+    for cmd in [
+        Command::SetHome {
+            machine: "A".into(),
+        },
+        Command::PoolMainClaim {
+            machine: "A".into(),
+            bot_id: "goat".into(),
+            node: 1,
+        },
+        HubCommand::Initialize {
+            owner: "A".into(),
+            node: 1,
+            roster: [("A/goat".into(), "goat".into())].into(),
+        }
+        .into(),
+        HubCommand::Assign {
+            generation: 1,
+            digest: "a".repeat(64),
+        }
+        .into(),
+    ] {
+        a.propose(cmd).await.unwrap();
+    }
+    for (name, id) in [("B", 2u64), ("C", 3u64)] {
+        a.propose(
+            HubCommand::Reserve {
+                generation: 1,
+                machine: name.into(),
+                candidate: id,
+            }
+            .into(),
+        )
+        .await
+        .unwrap();
+    }
+    // Promote A -> {A, B, C}.
+    let pending = a
+        .auto_begin_voters([1, 2, 3].into())
+        .await
+        .unwrap()
+        .unwrap();
+    let ack_b = retry(async || b.auto_ack_voters("A", &pending["B"]).await).await;
+    let ack_c = retry(async || c.auto_ack_voters("A", &pending["C"]).await).await;
+    a.auto_finish_voters(BTreeMap::from([("B".into(), ack_b), ("C".into(), ack_c)]))
+        .await
+        .unwrap();
+    assert_eq!(a.metrics_view().voters, ["A", "B", "C"]);
+
+    // Background automatic API still refuses shrinking voters.
+    assert!(a.auto_begin_voters([1].into()).await.is_err());
+    // Explicit API refuses even counts, non-members, and demoting the active Hub owner.
+    assert!(matches!(
+        a.auto_begin_explicit_voters([1, 2].into()).await,
+        Err(ProposeError::VoterCount(2))
+    ));
+    assert!(
+        a.auto_begin_explicit_voters([1, 2, 4].into())
+            .await
+            .is_err()
+    );
+    assert!(a.auto_begin_explicit_voters([2].into()).await.is_err());
+
+    // Simulate sleeping/stopped EC2 VM (C offline) while A + B still hold 2/3 quorum.
+    network.disconnect(3);
+    let shrink = a
+        .auto_begin_explicit_voters([1].into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(shrink.keys().map(String::as_str).collect::<Vec<_>>(), ["A"]);
+    let ack_a = retry(async || a.auto_ack_voters("A", &shrink["A"]).await).await;
+    a.auto_finish_voters(BTreeMap::from([("A".into(), ack_a)]))
+        .await
+        .unwrap();
+    assert_eq!(a.metrics_view().voters, ["A"]);
+    assert_eq!(a.metrics_view().learners, ["B", "C"]);
+
+    // Now B sleeps too (both sleep-prone peers offline). A keeps 1/1 quorum and commits writes!
+    network.disconnect(2);
+    let (_, resp) = a
+        .propose(Command::DesiredSet {
+            key: VOTER_STANDBY_KEY.into(),
+            spec_json: encode_voter_standby_machines(&["B".into(), "C".into()].into()).unwrap(),
+            expected: None,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(resp, Response::Desired { .. }));
+    assert_eq!(
+        a.read(voter_standby_machines).await,
+        std::collections::BTreeSet::from(["B".to_owned(), "C".to_owned()])
+    );
+
+    // Reverse promote: bring B & C back online and promote {A, B, C} back cleanly.
+    network.connect(&b);
+    network.connect(&c);
+    let repromote = a
+        .auto_begin_explicit_voters([1, 2, 3].into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        repromote.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["B", "C"]
+    );
+    let ack_b = retry(async || b.auto_ack_voters("A", &repromote["B"]).await).await;
+    let ack_c = retry(async || c.auto_ack_voters("A", &repromote["C"]).await).await;
+    a.auto_finish_voters(BTreeMap::from([("B".into(), ack_b), ("C".into(), ack_c)]))
+        .await
+        .unwrap();
+    assert_eq!(a.metrics_view().voters, ["A", "B", "C"]);
+    assert!(a.metrics_view().learners.is_empty());
+    shutdown(&network, [a, b, c]).await;
+}

@@ -1,98 +1,33 @@
 //! One durable intent per automatic fleet. Its desired-state generation is the unique
 //! transition ID. A uniform target is the completion record, including after a lost reply.
 //! Only the coordinator can submit this reserved key. Peers supply format claims for themselves.
+use super::auto_view::{
+    Bindings, INTENT_KEY, Intent, Leader, LogId, Messages, View, Voters, refused,
+};
 use super::*;
-use crate::state::{HubCommand, HubDirty, HubTransfer};
+use crate::state::{HubCommand, HubDirty};
 use openraft::storage::RaftStateMachine;
-use openraft::type_config::alias::{CommittedLeaderIdOf, LogIdOf, StoredMembershipOf};
+use openraft::type_config::alias::StoredMembershipOf;
 use openraft::{EntryPayload, Membership, Precondition};
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-const INTENT_KEY: &str = "control/auto-membership";
-type Voters = BTreeSet<NodeId>;
-type Bindings = BTreeMap<NodeId, BasicNode>;
-type Messages = BTreeMap<MachineId, String>;
-type Leader = CommittedLeaderIdOf<TypeConfig>;
-type LogId = LogIdOf<TypeConfig>;
-
-fn refused(reason: impl fmt::Display) -> ProposeError {
-    ProposeError::NotConfirmed(reason.to_string())
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Intent {
-    base: LogId,
-    old: Voters,
-    new: Voters,
-    nodes: Bindings,
-    replacement: Option<HubTransfer>,
-}
-
-struct View {
-    leader: Leader,
-    log: LogId,
-    sets: Vec<Voters>,
-    nodes: Bindings,
-    generation: Option<u64>,
-    pending: Option<Intent>,
-    transfer: Option<HubTransfer>,
-}
-
-impl View {
-    fn validate(&self, target: &Voters) -> Result<(), ProposeError> {
-        if !matches!(target.len(), 1 | 3 | 5) {
-            return Err(ProposeError::VoterCount(target.len()));
-        }
-        if target.len() < self.sets[0].len() {
-            return Err(refused("automatic voter shrink is prohibited"));
-        }
-        if !target.iter().all(|id| self.nodes.contains_key(id)) {
-            return Err(refused("voter must already be admitted"));
-        }
-        Ok(())
-    }
-
-    fn joint(&self) -> Result<&Intent, ProposeError> {
-        self.pending
-            .as_ref()
-            .filter(|_| self.sets.len() == 2)
-            .ok_or_else(|| refused("joint entry not applied"))
-    }
-
-    // Never trust fields supplied by a remote caller. Reconstruct the complete expected
-    // message from local applied state. The coordinator authenticates the transport identity.
-    fn messages(&self, lineage: &LineageId, kind: &str) -> Result<Messages, ProposeError> {
-        let intent = self.joint()?;
-        intent
-            .new
-            .difference(&intent.old)
-            .map(|id| {
-                let message = serde_json::to_string(&(
-                    kind,
-                    lineage,
-                    self.leader,
-                    self.generation,
-                    self.log,
-                    intent,
-                    id,
-                ))
-                .map_err(refused)?;
-                Ok((self.nodes[id].addr.clone(), message))
-            })
-            .collect()
-    }
-}
-
 impl ControlNode {
-    /// Begin one promotion or replacement. A returned map contains a challenge per incoming
-    /// voter, keyed by authenticated machine. None means the target is already uniform.
+    /// Begin one automatic promotion or Hub-transfer replacement. Never shrinks voters.
     pub async fn auto_begin_voters(
         &self,
         voters: BTreeSet<NodeId>,
     ) -> Result<Option<BTreeMap<String, String>>, ProposeError> {
-        self.auto_change(Some(voters)).await
+        self.auto_change(Some(voters), false).await
+    }
+
+    /// Begin an explicit operator-requested voter change (demote/shrink, swap, or promote).
+    /// Preserves odd quorum (1, 3, or 5), keeps the active Hub owner voting, refuses workers
+    /// and in-flight Hub transfers, and requires durable joint acks before committing uniform.
+    pub async fn auto_begin_explicit_voters(
+        &self,
+        voters: BTreeSet<NodeId>,
+    ) -> Result<Option<BTreeMap<String, String>>, ProposeError> {
+        self.auto_change(Some(voters), true).await
     }
 
     /// Recover the committed intent even if the leader crashed before appending joint.
@@ -100,12 +35,13 @@ impl ControlNode {
     pub async fn auto_resume_voters(
         &self,
     ) -> Result<Option<BTreeMap<String, String>>, ProposeError> {
-        self.auto_change(None).await
+        self.auto_change(None, false).await
     }
 
     async fn auto_change(
         &self,
         requested: Option<Voters>,
+        explicit: bool,
     ) -> Result<Option<Messages>, ProposeError> {
         let _gate = self.format_gate.lock().await;
         let mut view = self.auto_leader_view().await?;
@@ -120,14 +56,20 @@ impl ControlNode {
             let Some(new) = requested else {
                 return Ok(None);
             };
-            view.validate(&new)?;
+            view.validate(&new, explicit)?;
             let old = &view.sets[0];
             if *old == new {
                 return Ok(None);
             }
+            if explicit {
+                if view.transfer.is_some() {
+                    return Err(refused("Hub transfer in progress"));
+                }
+                self.check_explicit_voter_targets(&view, &new).await?;
+            }
             self.formats_at_least(old.union(&new).copied(), ENTRY_VERSION)
                 .await?;
-            let replacement = if old.is_subset(&new) {
+            let replacement = if old.is_subset(&new) || explicit {
                 None
             } else {
                 let transfer = view
@@ -138,7 +80,7 @@ impl ControlNode {
                             && new.difference(old).count() == 1
                             && new
                                 .difference(old)
-                                .any(|id| view.nodes[id].addr == t.target)
+                                .any(|id| view.nodes.get(id).is_some_and(|n| n.addr == t.target))
                     })
                     .ok_or_else(|| refused("voter replacement requires a prepared Hub transfer"))?;
                 Some(transfer.clone())
@@ -557,8 +499,39 @@ impl ControlNode {
         if view.nodes != intent.nodes {
             return Err(refused("voter bindings changed during transition"));
         }
-        view.validate(&intent.new)?;
+        view.validate(&intent.new, true)?;
         view.pending = Some(intent);
         Ok(view)
+    }
+
+    async fn check_explicit_voter_targets(
+        &self,
+        view: &View,
+        target: &Voters,
+    ) -> Result<(), ProposeError> {
+        self.read(|s| {
+            for id in target {
+                let Some(node) = view.nodes.get(id) else {
+                    return Err(refused("voter must already be admitted"));
+                };
+                if s.pool_is_worker(&node.addr) {
+                    return Err(refused("worker machine cannot be a voter"));
+                }
+                if let Some(hub) = &s.hub
+                    && hub.reservations.get(&node.addr) != Some(id)
+                {
+                    return Err(refused("voter reservation mismatch"));
+                }
+            }
+            if let Some(hub) = &s.hub
+                && !target
+                    .iter()
+                    .any(|id| view.nodes.get(id).is_some_and(|n| n.addr == hub.owner))
+            {
+                return Err(refused("cannot demote the active Hub owner"));
+            }
+            Ok(())
+        })
+        .await
     }
 }
