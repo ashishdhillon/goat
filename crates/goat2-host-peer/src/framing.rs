@@ -87,6 +87,8 @@ use crate::rpc::RemoteWorkKind;
 pub struct RemoteOriginBinding {
     pub thread_id: ThreadId,
     pub origin_peer_node_id: String,
+    #[serde(default)]
+    pub scope_epoch: u64,
     pub origin_peer_name: String,
     pub origin_thread_id: ThreadId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -213,4 +215,35 @@ pub const CANCEL_RETRY_MAX_MS: i64 = 30 * 60_000;
 pub fn cancel_retry_at(now_ms: i64, attempts: u32) -> i64 {
     let doubled = CANCEL_RETRY_FIRST_MS.saturating_mul(1_i64 << attempts.saturating_sub(1).min(16));
     now_ms.saturating_add(doubled.min(CANCEL_RETRY_MAX_MS))
+}
+
+#[cfg(test)]
+mod scope_epoch_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_origin_binding_defaults_scope_epoch() {
+        let mut value = serde_json::to_value(RemoteOriginBinding {
+            thread_id: ThreadId::new("child"),
+            origin_peer_node_id: "old".into(),
+            origin_peer_name: "old".into(),
+            origin_thread_id: ThreadId::new("origin"),
+            origin_thread_title: None,
+            correlation_id: "correlation".into(),
+            notify_on_completion: false,
+            report_delivery: Default::default(),
+            work_kind: RemoteWorkKind::Launch,
+            runtime_mode_ceiling: RuntimeMode::FullAccess,
+            next_report_seq: 0,
+            report_receipts: HashMap::new(),
+            created_at: "now".into(),
+            completion_seq: None,
+            personal_origin: false,
+            scope_epoch: 7,
+        })
+        .unwrap();
+        value.as_object_mut().unwrap().remove("scopeEpoch");
+        let binding: RemoteOriginBinding = serde_json::from_value(value).unwrap();
+        assert_eq!(binding.scope_epoch, 0);
+    }
 }

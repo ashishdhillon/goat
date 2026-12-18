@@ -58,6 +58,7 @@ fn launched_by_peer(host: &Host, thread: &ThreadId) {
     guard.persisted.origin_bindings.insert(
         thread.as_str().to_owned(),
         RemoteOriginBinding {
+            scope_epoch: 0,
             thread_id: thread.clone(),
             origin_peer_node_id: PEER.into(),
             origin_peer_name: "Origin".into(),

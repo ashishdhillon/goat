@@ -426,6 +426,7 @@ async fn c08_d_full() {
         .insert(
             correlation.clone(),
             RemoteOriginBinding {
+                scope_epoch: 0,
                 thread_id: member.clone(),
                 origin_peer_node_id: second.access.self_id().to_owned(),
                 origin_peer_name: B.into(),

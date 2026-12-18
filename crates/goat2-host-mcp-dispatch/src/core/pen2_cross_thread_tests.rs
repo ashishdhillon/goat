@@ -208,6 +208,7 @@ pub(super) fn create_remote_launched(
             .insert(
                 card.id.as_str().to_owned(),
                 RemoteOriginBinding {
+                    scope_epoch: 0,
                     thread_id: card.id.clone(),
                     origin_peer_node_id: HUB_NODE.into(),
                     origin_peer_name: "mbp-hub".into(),

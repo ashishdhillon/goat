@@ -356,6 +356,7 @@ async fn remote_send_refuses_owned_thread_after_runtime_mode_is_raised_above_cei
         guard.persisted.origin_bindings.insert(
             target.id.as_str().to_owned(),
             RemoteOriginBinding {
+                scope_epoch: 0,
                 thread_id: target.id.clone(),
                 origin_peer_node_id: peer.node_id.clone(),
                 origin_peer_name: peer.name.clone(),

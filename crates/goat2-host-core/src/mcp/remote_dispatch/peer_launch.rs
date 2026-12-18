@@ -733,6 +733,7 @@ pub(super) async fn execute_remote_launch(
         .flatten();
     let correlation_id = kept.clone().unwrap_or(correlation_id);
     let binding = RemoteOriginBinding {
+        scope_epoch: 0,
         thread_id: card.id.clone(),
         origin_peer_node_id: peer.node_id.clone(),
         origin_peer_name,

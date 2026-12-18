@@ -121,6 +121,7 @@ fn bind_origin(host: &Host, id: &ThreadId, personal_origin: Option<bool>) {
         .insert(
             id.as_str().to_owned(),
             RemoteOriginBinding {
+                scope_epoch: 0,
                 thread_id: id.clone(),
                 origin_peer_node_id: "home-mac".into(),
                 origin_peer_name: "Home Mac".into(),

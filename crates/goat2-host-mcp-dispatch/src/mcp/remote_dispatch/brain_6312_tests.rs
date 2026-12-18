@@ -659,6 +659,7 @@ async fn a_remote_force_stop_tears_down_only_the_named_live_run_inside_its_fence
         state.persisted.origin_bindings.insert(
             fx.child.as_str().to_owned(),
             RemoteOriginBinding {
+                scope_epoch: 0,
                 thread_id: fx.child.clone(),
                 origin_peer_node_id: SENDER_PEN.into(),
                 origin_peer_name: SENDER.into(),
