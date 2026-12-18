@@ -48,6 +48,14 @@ fn local_me(host: &Host) -> Result<String> {
         .ok_or_else(|| "device identity not ready".into())
 }
 
+fn is_transient_joint_ack_lag(err: &str) -> bool {
+    err.contains("leadership or membership not confirmed")
+        || err.contains("joint entry not applied")
+        || err.contains("joint log not durable")
+        || err.contains("unexpected joint challenge")
+        || err.contains("joint configuration changed during snapshot")
+}
+
 pub(super) async fn finish_voters(
     host: &Host,
     n: &ControlNode,
@@ -62,23 +70,34 @@ pub(super) async fn finish_voters(
     };
     let mut receipts = BTreeMap::new();
     for (device, challenge) in requests {
-        let reply = if device == me {
-            n.auto_ack_voters(&me, &challenge)
+        let mut attempt = 0u32;
+        let reply = loop {
+            let res = if device == me {
+                n.auto_ack_voters(&me, &challenge)
+                    .await
+                    .map_err(|e| e.to_string())
+            } else {
+                let Some(m) = &mesh else {
+                    return Err("Hub mesh unavailable".into());
+                };
+                m.ask(
+                    host,
+                    &device,
+                    Request::Joint {
+                        cluster: n.lineage().id.clone(),
+                        challenge: challenge.clone(),
+                    },
+                )
                 .await
-                .map_err(|e| e.to_string())?
-        } else {
-            let Some(m) = &mesh else {
-                return Err("Hub mesh unavailable".into());
             };
-            m.ask(
-                host,
-                &device,
-                Request::Joint {
-                    cluster: n.lineage().id.clone(),
-                    challenge,
-                },
-            )
-            .await?
+            match res {
+                Ok(reply) => break reply,
+                Err(err) if attempt < 30 && is_transient_joint_ack_lag(&err) => {
+                    attempt += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+                Err(err) => return Err(err),
+            }
         };
         receipts.insert(device, reply);
     }
@@ -367,8 +386,8 @@ pub(super) async fn set_voters_local(
     checked?;
 
     let changed = validated.target_machine_ids != validated.previous_voter_ids;
-    if changed {
-        if let Some(requests) = n
+    if changed
+        && let Some(requests) = n
             .auto_begin_explicit_voters(validated.target_node_ids.clone())
             .await
             .map_err(|e| {
@@ -378,11 +397,10 @@ pub(super) async fn set_voters_local(
                     e.to_string(),
                 )
             })?
-        {
-            finish_voters(host, &n, requests).await.map_err(|msg| {
-                HubOpError::new(HubOpErrorKind::Unavailable, "voter_ack_failed", msg)
-            })?;
-        }
+    {
+        finish_voters(host, &n, requests)
+            .await
+            .map_err(|msg| HubOpError::new(HubOpErrorKind::Unavailable, "voter_ack_failed", msg))?;
     }
 
     host.notify_host_status();

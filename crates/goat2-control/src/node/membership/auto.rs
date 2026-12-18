@@ -62,9 +62,11 @@ impl ControlNode {
     }
 
     /// Returns true if an automatic or explicit voter membership transition is currently pending
-    /// (either committed as an intent pre-joint or actively in joint consensus).
+    /// (including an un-cancelled stale pre-joint explicit intent awaiting durable cancellation).
     pub async fn auto_has_pending_voters(&self) -> bool {
-        self.auto_view().await.is_ok_and(|v| v.pending.is_some())
+        self.auto_view()
+            .await
+            .is_ok_and(|v| v.pending.is_some() || v.stale_explicit_intent)
     }
 
     async fn auto_change(
@@ -74,6 +76,20 @@ impl ControlNode {
     ) -> Result<Option<Messages>, ProposeError> {
         let _gate = self.format_gate.lock().await;
         let mut view = self.auto_leader_view().await?;
+        if view.stale_explicit_intent {
+            let cmd = Command::DesiredSet {
+                key: INTENT_KEY.into(),
+                spec_json: serde_json::to_string(&Intent::cancelled(&view)).map_err(refused)?,
+                expected: view.generation,
+            };
+            let (_, Response::Desired { generation }) = self.propose(cmd).await? else {
+                return Err(refused("stale voter intent cancellation was not committed"));
+            };
+            view = self.auto_leader_view().await?;
+            if view.generation != Some(generation) || view.stale_explicit_intent {
+                return Err(refused("voter intent changed during cancellation"));
+            }
+        }
         if let Some(intent) = &view.pending {
             if requested
                 .as_ref()
@@ -94,7 +110,7 @@ impl ControlNode {
                 if view.transfer.is_some() {
                     return Err(refused("Hub transfer in progress"));
                 }
-                self.check_explicit_voter_targets(&view, &new).await?;
+                self.read(|s| view.check_explicit_targets(s, &new)).await?;
             }
             if explicit && !old.is_subset(&new) {
                 self.formats_at_least(new.iter().copied(), ENTRY_VERSION)
@@ -251,6 +267,7 @@ impl ControlNode {
         let gate = self.format_gate.lock().await;
         let view = self.auto_leader_view().await?;
         if view.pending.is_some()
+            || view.stale_explicit_intent
             || machine.trim().is_empty()
             || machine.len() > MAX_METADATA_STRING_BYTES
             || self
@@ -330,7 +347,10 @@ impl ControlNode {
             let Some(node) = view.nodes.get(&id) else {
                 return Ok(false);
             };
-            if view.sets.iter().any(|set| set.contains(&id)) || view.pending.is_some() {
+            if view.sets.iter().any(|set| set.contains(&id))
+                || view.pending.is_some()
+                || view.stale_explicit_intent
+            {
                 return Err(refused("voter or pending voter transition"));
             }
             let release = self.learner_release(&view, &node.addr).await?;
@@ -512,6 +532,7 @@ impl ControlNode {
             nodes,
             generation: record.as_ref().map(|d| d.generation),
             pending: None,
+            stale_explicit_intent: false,
             transfer,
         };
         let Some(record) = record else {
@@ -525,24 +546,25 @@ impl ControlNode {
         if record.generation <= intent.base.index() {
             return Err(refused("voter intent predates its base"));
         }
-        let explicit_cancelled = intent.replacement.is_none()
-            && view.sets.len() == 1
-            && view.sets[0] == intent.old
-            && view.log == intent.base
-            && ((!intent.old.is_subset(&intent.new) && view.transfer.is_some())
-                || self
-                    .check_explicit_voter_targets(&view, &intent.new)
-                    .await
-                    .is_err());
-        let cancelled = (intent.replacement.is_some() && intent.replacement != view.transfer)
-            || explicit_cancelled;
+        let cancelled = intent.replacement.is_some() && intent.replacement != view.transfer;
         match view.sets.as_slice() {
             // Completed and aborted operations stay terminal even if more learners join.
             [current] if *current == intent.new && log.index() > record.generation => {
                 return Ok(view);
             }
             [current] if *current == intent.old && cancelled => return Ok(view),
-            [current] if *current == intent.old && log == intent.base => {}
+            [current] if *current == intent.old && log == intent.base => {
+                if intent.replacement.is_none()
+                    && ((!intent.old.is_subset(&intent.new) && view.transfer.is_some())
+                        || self
+                            .read(|s| view.check_explicit_targets(s, &intent.new))
+                            .await
+                            .is_err())
+                {
+                    view.stale_explicit_intent = true;
+                    return Ok(view);
+                }
+            }
             [old, new]
                 if *old == intent.old
                     && *new == intent.new
@@ -556,36 +578,5 @@ impl ControlNode {
         view.validate(&intent.new, true)?;
         view.pending = Some(intent);
         Ok(view)
-    }
-
-    async fn check_explicit_voter_targets(
-        &self,
-        view: &View,
-        target: &Voters,
-    ) -> Result<(), ProposeError> {
-        self.read(|s| {
-            for id in target {
-                let Some(node) = view.nodes.get(id) else {
-                    return Err(refused("voter must already be admitted"));
-                };
-                if s.pool_is_worker(&node.addr) {
-                    return Err(refused("worker machine cannot be a voter"));
-                }
-                if let Some(hub) = &s.hub
-                    && hub.reservations.get(&node.addr) != Some(id)
-                {
-                    return Err(refused("voter reservation mismatch"));
-                }
-            }
-            if let Some(hub) = &s.hub
-                && !target
-                    .iter()
-                    .any(|id| view.nodes.get(id).is_some_and(|n| n.addr == hub.owner))
-            {
-                return Err(refused("cannot demote the active Hub owner"));
-            }
-            Ok(())
-        })
-        .await
     }
 }

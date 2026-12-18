@@ -30,6 +30,29 @@ pub(super) struct Intent {
     pub(super) replacement: Option<HubTransfer>,
 }
 
+impl Intent {
+    /// Monotonically cancelled tombstone for a pre-joint explicit intent whose invariants no
+    /// longer hold. Because live `HubTransfer.generation` is always >= 1, `replacement.is_some()
+    /// && replacement != view.transfer` stays true permanently across `Abort`, `Commit`, and
+    /// subsequent learner joins/removals, with zero schema change.
+    pub(super) fn cancelled(view: &View) -> Self {
+        Self {
+            base: view.log,
+            old: view.sets[0].clone(),
+            new: view.sets[0].clone(),
+            nodes: view.nodes.clone(),
+            replacement: Some(HubTransfer {
+                generation: 0,
+                roster_revision: 0,
+                operation: "cancelled".into(),
+                source: String::new(),
+                target: String::new(),
+                pin: false,
+            }),
+        }
+    }
+}
+
 pub(super) struct View {
     pub(super) leader: Leader,
     pub(super) log: LogId,
@@ -37,6 +60,7 @@ pub(super) struct View {
     pub(super) nodes: Bindings,
     pub(super) generation: Option<u64>,
     pub(super) pending: Option<Intent>,
+    pub(super) stale_explicit_intent: bool,
     pub(super) transfer: Option<HubTransfer>,
 }
 
@@ -50,6 +74,34 @@ impl View {
         }
         if !target.iter().all(|id| self.nodes.contains_key(id)) {
             return Err(refused("voter must already be admitted"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_explicit_targets(
+        &self,
+        s: &ControlState,
+        target: &Voters,
+    ) -> Result<(), ProposeError> {
+        for id in target {
+            let Some(node) = self.nodes.get(id) else {
+                return Err(refused("voter must already be admitted"));
+            };
+            if s.pool_is_worker(&node.addr) {
+                return Err(refused("worker machine cannot be a voter"));
+            }
+            if let Some(hub) = &s.hub
+                && hub.reservations.get(&node.addr) != Some(id)
+            {
+                return Err(refused("voter reservation mismatch"));
+            }
+        }
+        if let Some(hub) = &s.hub
+            && !target
+                .iter()
+                .any(|id| self.nodes.get(id).is_some_and(|n| n.addr == hub.owner))
+        {
+            return Err(refused("cannot demote the active Hub owner"));
         }
         Ok(())
     }

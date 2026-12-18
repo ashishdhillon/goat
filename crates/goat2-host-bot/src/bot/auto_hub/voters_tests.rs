@@ -425,6 +425,7 @@ pub(crate) async fn issue_6394_voter_policy_demote_and_repromote(hosts: &BTreeMa
 
     // 8. P1-1 regression: resuming a post-joint explicit shrink via auto_resume_voters +
     //    finish_voters durably persists standby pins even if the original caller crashed.
+    let _owner_lock = owner.bot_services().auto_hub.transitions.lock().await;
     let _started = n
         .auto_begin_explicit_voters([n.id()].into())
         .await
@@ -432,6 +433,7 @@ pub(crate) async fn issue_6394_voter_policy_demote_and_repromote(hosts: &BTreeMa
         .unwrap();
     let resumed = n.auto_resume_voters().await.unwrap().unwrap();
     finish_voters(owner, &n, resumed).await.unwrap();
+    drop(_owner_lock);
     assert_eq!(n.metrics_view().voters, ["first"]);
     assert_eq!(
         n.read(voter_standby_machines).await,

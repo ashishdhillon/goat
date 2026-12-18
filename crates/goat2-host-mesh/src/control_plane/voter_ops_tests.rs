@@ -287,3 +287,55 @@ fn validate_voter_target_enforces_quorum_odd_count_home_and_confirm_shrink() {
     .unwrap_err();
     assert_eq!(err.reason, "quorum_lost");
 }
+
+#[test]
+fn static_voter_error_reason_preserves_every_eligibility_and_pause_reason() {
+    let mut low_disk_machine = machine(
+        "disk-full",
+        MachineState::Online,
+        Some(HostAvailability::AlwaysOn),
+    );
+    if let Some(sample) = low_disk_machine.sample.as_mut() {
+        sample.disk.level = HostPressureLevel::Critical;
+    }
+    let snap = FleetSnapshot {
+        machines: vec![
+            machine(
+                "off",
+                MachineState::GoatOff,
+                Some(HostAvailability::AlwaysOn),
+            ),
+            machine(
+                "old",
+                MachineState::UpdateNeeded,
+                Some(HostAvailability::AlwaysOn),
+            ),
+            machine(
+                "down",
+                MachineState::Offline,
+                Some(HostAvailability::AlwaysOn),
+            ),
+            low_disk_machine,
+        ],
+        alerts: Vec::new(),
+        relay: None,
+        control_plane: None,
+        home: None,
+    };
+    for id in ["missing", "off", "old", "down", "disk-full"] {
+        let err = check_machine_eligibility(&snap, id).unwrap_err();
+        assert_eq!(static_voter_error_reason(err.reason), err.reason);
+    }
+    for pause in [
+        PauseReason::TooFewAnswering,
+        PauseReason::Superseded,
+        PauseReason::NoLeader,
+    ] {
+        let err = map_voter_writes_paused(pause);
+        assert_eq!(static_voter_error_reason(err.reason), err.reason);
+    }
+    assert_eq!(
+        static_voter_error_reason("not_current_leader"),
+        "not_current_leader"
+    );
+}

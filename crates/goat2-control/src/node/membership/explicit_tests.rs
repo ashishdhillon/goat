@@ -149,8 +149,10 @@ async fn explicit_shrink_crash_recovery_and_pre_joint_invalidation_cancellation(
     assert!(a.auto_has_pending_voters().await);
     assert_eq!(a.metrics_view().voters, ["A", "B", "C"]);
 
-    // Part 2 (P0-2): Before joint is appended, start a Hub transfer A -> B; auto_resume_voters
-    // must treat the stale pre-joint shrink intent as cancelled instead of demoting B or racing.
+    // Part 2 (P0-2 + Round 2 P0-1): Before joint is appended, start a Hub transfer A -> B;
+    // learner admission stays blocked until auto_resume_voters() durably commits monotonic
+    // cancellation, after which Abort does NOT resurrect the shrink, add_learner advances log
+    // past intent.base safely, and a different explicit target succeeds.
     let (_, prep) = a
         .propose(
             HubCommand::Prepare {
@@ -168,6 +170,9 @@ async fn explicit_shrink_crash_recovery_and_pre_joint_invalidation_cancellation(
         .await
         .unwrap();
     assert!(matches!(prep, Response::HubApplied { .. }), "got {prep:?}");
+    // Stale pre-joint intent blocks add_learner until durably cancelled.
+    assert!(a.auto_has_pending_voters().await);
+    assert!(a.add_learner(4, "D").await.is_err());
     assert!(a.auto_resume_voters().await.unwrap().is_none());
     assert!(!a.auto_has_pending_voters().await);
     assert_eq!(a.metrics_view().voters, ["A", "B", "C"]);
@@ -175,7 +180,7 @@ async fn explicit_shrink_crash_recovery_and_pre_joint_invalidation_cancellation(
     // Explicit voter mutation also refuses while the Hub transfer is active.
     assert!(a.auto_begin_explicit_voters([1].into()).await.is_err());
 
-    // Abort the transfer and test normal post-joint crash recovery via auto_resume_voters.
+    // Abort the transfer: the durably cancelled shrink MUST NOT resurrect as a zombie intent!
     let (_, aborted) = a
         .propose(
             HubCommand::Abort {
@@ -190,9 +195,29 @@ async fn explicit_shrink_crash_recovery_and_pre_joint_invalidation_cancellation(
         matches!(aborted, Response::HubApplied { .. }),
         "got {aborted:?}"
     );
+    assert!(a.auto_resume_voters().await.unwrap().is_none());
+    assert!(!a.auto_has_pending_voters().await);
+
+    // Admit learner D (advances membership log past intent.base) — cluster MUST NOT brick!
+    let dir_d = ControlDir::open(&data.path().join("D")).unwrap();
+    let d = network.start(&dir_d, 4).await;
+    a.propose(
+        HubCommand::Reserve {
+            generation: 1,
+            machine: "D".into(),
+            candidate: 4,
+        }
+        .into(),
+    )
+    .await
+    .unwrap();
+    retry(async || a.add_learner(4, "D").await).await;
+    retry(async || d.record_entry_format().await).await;
+
+    // A DIFFERENT explicit voter target ({A, B, D}) succeeds cleanly after cancellation + add_learner!
     network.disconnect(3);
     let _first_challenges = a
-        .auto_begin_explicit_voters([1].into())
+        .auto_begin_explicit_voters([1, 2, 4].into())
         .await
         .unwrap()
         .unwrap();
@@ -200,17 +225,27 @@ async fn explicit_shrink_crash_recovery_and_pre_joint_invalidation_cancellation(
     let resumed = a.auto_resume_voters().await.unwrap().unwrap();
     assert_eq!(
         resumed.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["A"]
+        ["A", "B", "D"]
     );
     let delta = a.auto_pending_voter_standby_delta().await.unwrap().unwrap();
-    assert_eq!(delta.0, BTreeSet::from(["B".to_owned(), "C".to_owned()]));
-    assert_eq!(delta.1, BTreeSet::from(["A".to_owned()]));
+    assert_eq!(delta.0, BTreeSet::from(["C".to_owned()]));
+    assert_eq!(
+        delta.1,
+        BTreeSet::from(["A".to_owned(), "B".to_owned(), "D".to_owned()])
+    );
     let ack_a = retry(async || a.auto_ack_voters("A", &resumed["A"]).await).await;
-    a.auto_finish_voters(BTreeMap::from([("A".into(), ack_a)]))
-        .await
-        .unwrap();
-    assert_eq!(a.metrics_view().voters, ["A"]);
+    let ack_b = retry(async || b.auto_ack_voters("A", &resumed["B"]).await).await;
+    let ack_d = retry(async || d.auto_ack_voters("A", &resumed["D"]).await).await;
+    a.auto_finish_voters(BTreeMap::from([
+        ("A".into(), ack_a),
+        ("B".into(), ack_b),
+        ("D".into(), ack_d),
+    ]))
+    .await
+    .unwrap();
+    assert_eq!(a.metrics_view().voters, ["A", "B", "D"]);
     assert!(a.read(|s| s.desired.contains_key(INTENT_KEY)).await);
+    d.shutdown().await;
     shutdown(&network, [a, b, c]).await;
 }
 
