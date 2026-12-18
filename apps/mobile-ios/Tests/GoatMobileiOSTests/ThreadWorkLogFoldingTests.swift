@@ -157,6 +157,36 @@ final class ThreadWorkLogFoldingTests: XCTestCase {
         XCTAssertEqual(meta.map(\.1), [false, true])
     }
 
+    // RN retainedAnswerIds (lib/threadActivity.toolCallVisibility.ts:76-94, applied at lib/threadActivity.ts:900-901).
+    func testFinalAnswersAndSubstantiveRepliesStayVisibleInAFoldedTurn() {
+        func message(_ id: String, _ body: String, at seconds: Double, phase: ThreadFeedAnswerPhase? = nil) -> ThreadFeedSourceEntry {
+            .message(ThreadFeedMessage(
+                item: ThreadMessageItem(id: id, role: .assistant, authorLabel: "GOAT", body: body, timestampLabel: "9:42", isStreaming: false),
+                runID: "r1",
+                phase: phase,
+                createdAt: at(seconds)
+            ))
+        }
+        let entries = [
+            user("u1", run: "r1", at: 0),
+            tool("a", run: "r1", at: 1),
+            message("thin", "Checking files.", at: 2),
+            message("summary", "## Findings\nThe grace timer outlived its generation.", at: 3),
+            message("marked", "Done.", at: 4, phase: .finalAnswer),
+            message("note", "## Plan\nNext.", at: 5, phase: .commentary),
+            tool("b", run: "r1", at: 6),
+            reply("final", run: "r1", at: 7),
+        ]
+        XCTAssertEqual(
+            kinds(rows(entries, run: settled("r1", start: 0, end: 7))),
+            ["message:u1", "fold:Worked for 7.0s", "message:summary", "message:marked", "message:final"]
+        )
+        XCTAssertFalse(ThreadFeedRunFolds.isSubstantiveReply(String(repeating: "word ", count: 52)), "259 characters once trimmed")
+        XCTAssertTrue(ThreadFeedRunFolds.isSubstantiveReply(String(repeating: "word ", count: 52) + "x"))
+        XCTAssertFalse(ThreadFeedRunFolds.isSubstantiveReply("Checking files."))
+        XCTAssertTrue(ThreadFeedRunFolds.isSubstantiveReply("Steps:\n1. Build"))
+    }
+
     func testOpeningAGroupListsItsItemsBelowTheHeader() {
         let entries = [user("u1", run: "r1", at: 0), tool("a", run: "r1", at: 1), tool("b", run: "r1", at: 2), reply("final", run: "r1", at: 3)]
         let open = rows(entries, run: settled("r1", start: 0, end: 3), disclosure: ThreadFeedDisclosure(expandedRunIDs: ["r1"], expandedWorkGroupIDs: ["work-group:a"]))

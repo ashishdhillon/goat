@@ -272,6 +272,12 @@ public enum ThreadFeedInputIntent: String, Sendable, Equatable, Hashable, Codabl
     case steer
 }
 
+/// The provider's phase for an assistant reply (RN `assistant_message.phase`); nil when the engine sends none.
+public enum ThreadFeedAnswerPhase: String, Sendable, Equatable, Hashable, Codable {
+    case finalAnswer
+    case commentary
+}
+
 /// Files a turn changed, for its +N −N stat (RN `ThreadCheckpointSummary`).
 public struct ThreadFeedCheckpoint: Sendable, Equatable, Hashable {
     public let runID: String
@@ -291,6 +297,7 @@ public struct ThreadFeedMessage: Identifiable, Sendable, Equatable, Hashable {
     public let item: ThreadMessageItem
     public let runID: String?
     public let intent: ThreadFeedInputIntent
+    public let phase: ThreadFeedAnswerPhase?
     public let createdAt: Date
     public let updatedAt: Date
     public let checkpoint: ThreadFeedCheckpoint?
@@ -301,6 +308,7 @@ public struct ThreadFeedMessage: Identifiable, Sendable, Equatable, Hashable {
         item: ThreadMessageItem,
         runID: String?,
         intent: ThreadFeedInputIntent = .normal,
+        phase: ThreadFeedAnswerPhase? = nil,
         createdAt: Date,
         updatedAt: Date? = nil,
         checkpoint: ThreadFeedCheckpoint? = nil
@@ -308,6 +316,7 @@ public struct ThreadFeedMessage: Identifiable, Sendable, Equatable, Hashable {
         self.item = item
         self.runID = runID
         self.intent = intent
+        self.phase = phase
         self.createdAt = createdAt
         self.updatedAt = updatedAt ?? createdAt
         self.checkpoint = checkpoint
