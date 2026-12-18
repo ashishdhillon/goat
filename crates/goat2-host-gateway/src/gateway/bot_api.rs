@@ -869,24 +869,29 @@ fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-/// The bot API of the host whose data directory is `data_dir` (opens `bot-api.json` once).
+/// The bot API of the host whose data directory is `data_dir`. Users of the same directory (by its
+/// canonical path) share one while any of them holds it; once the last holder (the host's HTTP
+/// routes) drops it, the next use opens `bot-api.json` again.
 pub fn service(data_dir: &Path) -> Arc<BotApiService> {
-    static SERVICES: OnceLock<Mutex<HashMap<PathBuf, Arc<BotApiService>>>> = OnceLock::new();
+    static SERVICES: OnceLock<Mutex<HashMap<PathBuf, std::sync::Weak<BotApiService>>>> =
+        OnceLock::new();
+    let key = std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
     let mut services = SERVICES
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|p| p.into_inner());
-    services
-        .entry(data_dir.to_path_buf())
-        .or_insert_with(|| {
-            let clock: ClockFn = Arc::new(now_ms);
-            Arc::new(BotApiService {
-                store: BotApiKeyStore::open(data_dir, clock.clone()),
-                ips: IpLimiter::new(clock),
-                waits: LongWaits::default(),
-            })
-        })
-        .clone()
+    services.retain(|_, held| held.strong_count() > 0);
+    if let Some(held) = services.get(&key).and_then(std::sync::Weak::upgrade) {
+        return held;
+    }
+    let clock: ClockFn = Arc::new(now_ms);
+    let opened = Arc::new(BotApiService {
+        store: BotApiKeyStore::open(data_dir, clock.clone()),
+        ips: IpLimiter::new(clock),
+        waits: LongWaits::default(),
+    });
+    services.insert(key, Arc::downgrade(&opened));
+    opened
 }
 
 /// What the stamp of an API thread says now.

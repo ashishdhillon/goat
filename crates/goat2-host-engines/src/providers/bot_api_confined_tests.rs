@@ -79,3 +79,65 @@ fn confine_strips_every_tool_source() {
     assert!(spec.external_mcp_servers.is_empty());
     assert!(spec.skills == SessionSkills::default());
 }
+
+/// A card stamped by the key of `bot` in `dir`, owner or confined.
+fn stamped_card(dir: &std::path::Path, owner: bool) -> goat2_contracts::ThreadCard {
+    use goat2_host_gateway::gateway::bot_api::service;
+    let bot = goat2_contracts::BotId::new("bot_1");
+    let store = &service(dir).store;
+    let (_, key) = store.enable(&bot, "device:test").unwrap();
+    store.set_acts_as_owner(&bot, owner).unwrap();
+    let stamp = store.verify(&bot, Some(&key)).unwrap().stamp();
+    let mut card: goat2_contracts::ThreadCard = serde_json::from_str(include_str!(
+        "../../../goat2-contracts/tests/fixtures/thread_card/example.json"
+    ))
+    .unwrap();
+    card.bot_id = Some(bot);
+    card.bot_api_origin = Some(stamp);
+    if !owner {
+        card.execution_fence = goat2_contracts::bot_api::ExecutionFence::BotApiConfined;
+    }
+    card
+}
+
+/// Review round 2 (P1): the stamp is checked again at the launch itself, for owner and confined
+/// API threads alike; a refused launch starts nothing.
+#[tokio::test]
+async fn the_launch_rechecks_the_stamp_for_every_api_thread() {
+    use goat2_host_gateway::gateway::bot_api::service;
+    let dir = tempfile::tempdir().unwrap();
+    let bot = goat2_contracts::BotId::new("bot_1");
+    let fake = FakeEngine::new(FakeScript::default());
+    fake.set_bot_api_confinement(true);
+    let gate = |card| ApiGateFactory {
+        inner: Arc::new(fake.clone()),
+        data_dir: dir.path().to_path_buf(),
+        card,
+    };
+    // Owner mode: starts while the grant holds.
+    let owner = gate(stamped_card(dir.path(), true));
+    assert!(owner.prewarm_new_thread(&spec()).is_none());
+    assert!(owner.start(spec()).await.is_ok());
+    let started = fake.calls().len();
+    // The grant is withdrawn while the next session is prepared: the launch refuses.
+    service(dir.path())
+        .store
+        .set_acts_as_owner(&bot, false)
+        .unwrap();
+    match owner.start_gated(spec(), None).await {
+        Err(EngineError::NotAllowed(why)) => assert!(why.contains("act as the owner"), "{why}"),
+        Err(other) => panic!("{other:?}"),
+        Ok(_) => panic!("started after the grant was withdrawn"),
+    }
+    assert_eq!(fake.calls().len(), started, "nothing started");
+    // Confined: a replaced key refuses the confined launch too, inside ConfinedFactory.
+    let confined = ConfinedFactory::new(Arc::new(gate(stamped_card(dir.path(), false))));
+    assert!(confined.start(spec()).await.is_ok());
+    service(dir.path()).store.disable(&bot).unwrap();
+    let before = fake.confined_starts().len();
+    assert!(matches!(
+        confined.start(spec()).await,
+        Err(EngineError::NotAllowed(_))
+    ));
+    assert_eq!(fake.confined_starts().len(), before);
+}

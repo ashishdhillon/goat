@@ -371,32 +371,37 @@ fn new_api_thread(
     host.store().card(&id).ok_or_else(failed)
 }
 
-/// The newest input the API sent on `thread`, from the log (admission order).
-async fn latest_api_input(host: &Host, thread: &ThreadId) -> Option<InputId> {
+/// The newest input the API sent on `thread`, from the log (admission order). `Err` when the
+/// log cannot be read; `Ok(None)` when the API never sent one.
+async fn latest_api_input(host: &Host, thread: &ThreadId) -> Result<Option<InputId>, ()> {
     let store = host.store().clone();
     let id = thread.clone();
     let lines = tokio::task::spawn_blocking(move || store.read_after(&id, 0))
         .await
-        .ok()?
-        .ok()?;
-    lines.into_iter().rev().find_map(|line| match line.event {
+        .map_err(|_| ())?
+        .map_err(|_| ())?;
+    Ok(lines.into_iter().rev().find_map(|line| match line.event {
         LogEvent::InputAccepted(accepted)
             if accepted.client_request_id.starts_with(API_REQUEST_PREFIX) =>
         {
             Some(accepted.input_id)
         }
         _ => None,
-    })
+    }))
 }
 
 /// Records which run answered the newest API input on the stamp (informational: the log decides).
+/// Written once per answer: an unchanged stamp is not written again.
 async fn stamp_reply(host: &Host, thread: &ThreadId, input: &InputId, run: Option<RunId>) {
-    if latest_api_input(host, thread).await.as_ref() != Some(input) {
-        return;
-    }
     let Some(mut stamp) = host.store().card(thread).and_then(|c| c.bot_api_origin) else {
         return;
     };
+    if stamp.last_api_input_id.as_ref() == Some(input) && stamp.last_api_run_id == run {
+        return;
+    }
+    if latest_api_input(host, thread).await != Ok(Some(input.clone())) {
+        return;
+    }
     stamp.last_api_input_id = Some(input.clone());
     stamp.last_api_run_id = run;
     let _ = host.append(
@@ -460,12 +465,6 @@ async fn answer_for_input(
     };
     match waited.outcome {
         ThreadReplyOutcome::Replied => {
-            // Check point 4: the grant may have been withdrawn while the caller waited.
-            if let Some(card) = s.host.store().card(thread)
-                && let Some(refused) = stamp_answer(s, &card)
-            {
-                return refused.because("withdrawn while the reply was being prepared");
-            }
             let text = match waited.reply_seq {
                 Some(seq) => reply_text_at(&s.host, thread, seq).await,
                 None => Ok(String::new()),
@@ -479,12 +478,27 @@ async fn answer_for_input(
                 .owner(as_owner);
             };
             stamp_reply(&s.host, thread, input, waited.run_id.clone()).await;
+            let reply = keys::public_reply(&text);
+            // Check point 4, the last step before the answer leaves: the thread must still be a
+            // stamped API thread, and its key and owner grant must still hold.
+            let Some(card) = s
+                .host
+                .store()
+                .card(thread)
+                .filter(|card| card.bot_api_origin.is_some())
+            else {
+                return Answer::error(StatusCode::NOT_FOUND, "thread_not_found", None)
+                    .owner(as_owner);
+            };
+            if let Some(refused) = stamp_answer(s, &card) {
+                return refused.because("withdrawn while the reply was being prepared");
+            }
             Answer::turn(
                 StatusCode::OK,
                 "ok",
                 BotApiMessageResponse {
                     thread: thread.clone(),
-                    reply: Some(keys::public_reply(&text)),
+                    reply: Some(reply),
                     status: None,
                 },
             )
@@ -671,8 +685,19 @@ async fn get_inner(
     if let Some(refused) = stamp_answer(s, &card) {
         return refused;
     }
-    let Some(input) = latest_api_input(&s.host, &card.id).await else {
-        return Answer::error(StatusCode::NOT_FOUND, "thread_not_found", None).owner(as_owner);
+    let input = match latest_api_input(&s.host, &card.id).await {
+        Ok(Some(input)) => input,
+        Ok(None) => {
+            return Answer::error(StatusCode::NOT_FOUND, "thread_not_found", None).owner(as_owner);
+        }
+        Err(()) => {
+            return Answer::error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "unavailable",
+                Some(card.id),
+            )
+            .owner(as_owner);
+        }
     };
     answer_for_input(s, &card.id, &input, GET_LOOK, as_owner).await
 }

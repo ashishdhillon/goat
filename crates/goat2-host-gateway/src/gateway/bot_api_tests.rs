@@ -458,3 +458,24 @@ fn rfc3339_formats_utc_seconds() {
     assert_eq!(rfc3339(1_766_052_000_000), "2025-12-18T10:00:00Z");
     assert_eq!(rfc3339(951_782_400_000), "2000-02-29T00:00:00Z");
 }
+
+#[test]
+fn the_shared_service_is_one_per_directory_while_held_and_reopens_after() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let first = service(a.path());
+    // The same directory by another spelling is the same service.
+    let again = service(&a.path().join("."));
+    assert!(Arc::ptr_eq(&first, &again));
+    assert!(!Arc::ptr_eq(&first, &service(b.path())));
+    let (_, key) = first.store.enable(&bot("b1"), "o").unwrap();
+    for _ in 0..PER_BOT_PER_WINDOW {
+        first.store.take_bot_slot(&bot("b1")).unwrap();
+    }
+    drop(again);
+    drop(first);
+    // Released: the next use reads the file again (keys kept, in-memory limits fresh).
+    let reopened = service(a.path());
+    assert!(reopened.store.verify(&bot("b1"), Some(&key)).is_ok());
+    assert!(reopened.store.take_bot_slot(&bot("b1")).is_ok());
+}

@@ -42,6 +42,33 @@ function shellQuote(value: string): string {
 
 const CURL_LINE_CONTINUATION = " \u005C";
 
+// The owner dialog's focus: Cancel when it opens (the dialog itself while its buttons are
+// disabled), back to what had it (the toggle) when it closes, and Tab kept inside. Module level, so
+// the ref callback keeps one identity across renders.
+function holdDialogFocus(node: HTMLDivElement | null) {
+  if (!node) return;
+  const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  (node.querySelector<HTMLButtonElement>("button:not([disabled])") ?? node).focus();
+  return () => previous?.focus();
+}
+
+function keepDialogTab(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.key !== "Tab") return;
+  const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not([disabled])")];
+  const first = buttons.at(0);
+  const last = buttons.at(-1);
+  if (!first || !last) {
+    event.preventDefault();
+    event.currentTarget.focus();
+  } else if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
 function formatTime(value: string): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
@@ -57,28 +84,6 @@ function OwnerAccessDialog({ allowed, busy, error, onCancel, onConfirm }: {
   const tr = useWebT();
   const titleId = useId();
   const descriptionId = useId();
-  // Focus moves to Cancel when the dialog opens and returns to what had it (the toggle) when it
-  // closes; Tab stays inside the dialog.
-  const holdFocus = (node: HTMLDivElement | null) => {
-    if (!node) return;
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    node.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus();
-    return () => previous?.focus();
-  };
-  const keepTab = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Tab") return;
-    const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not([disabled])")];
-    const first = buttons.at(0);
-    const last = buttons.at(-1);
-    if (!first || !last) return;
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
 
   useEscapeLayer({
     tier: "modalDialog",
@@ -103,14 +108,15 @@ function OwnerAccessDialog({ allowed, busy, error, onCancel, onConfirm }: {
       }}
     >
       <div
-        ref={holdFocus}
+        ref={holdDialogFocus}
+        tabIndex={-1}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={descriptionId}
         data-bot-api-owner-dialog=""
         onClick={(event) => event.stopPropagation()}
-        onKeyDown={keepTab}
+        onKeyDown={keepDialogTab}
         style={{
           backgroundColor: "var(--surface-popover)",
           border: "var(--hairline-width) solid var(--border-bevel-inner)",

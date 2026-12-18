@@ -503,7 +503,7 @@ async fn a_rotation_stops_a_queued_api_turn_before_it_runs() {
     )
     .await;
     assert_eq!(queued.status, StatusCode::ACCEPTED);
-    let queued_input = latest_api_input(&host, &thread).await.unwrap();
+    let queued_input = latest_api_input(&host, &thread).await.unwrap().unwrap();
     let new_key = match settings(
         &host,
         BotApiOp::RotateKey {
@@ -815,7 +815,7 @@ async fn a_read_follows_the_newest_api_input_in_admission_order() {
     .await;
     let thread = thread_of(&first);
     active_turn(&fake, &thread).await;
-    let first_input = latest_api_input(&host, &thread).await.unwrap();
+    let first_input = latest_api_input(&host, &thread).await.unwrap().unwrap();
     let second = post(
         &s,
         &bot.bot_id,
@@ -824,7 +824,7 @@ async fn a_read_follows_the_newest_api_input_in_admission_order() {
     )
     .await;
     assert_eq!(second.status, StatusCode::ACCEPTED);
-    let second_input = latest_api_input(&host, &thread).await.unwrap();
+    let second_input = latest_api_input(&host, &thread).await.unwrap().unwrap();
     assert_ne!(first_input, second_input);
     assert!(fake.finish_turn(&thread, "answer one"));
     // The first run's answer is not the API's answer any more.
@@ -846,6 +846,13 @@ async fn a_read_follows_the_newest_api_input_in_admission_order() {
     let stamp = host.store().card(&thread).unwrap().bot_api_origin.unwrap();
     assert_eq!(stamp.last_api_input_id.as_ref(), Some(&second_input));
     assert!(stamp.last_api_run_id.is_some());
+    // Review round 2 (P2): reading the same answer again writes nothing to the thread.
+    let seq = host.store().card(&thread).unwrap().applied_seq;
+    for _ in 0..3 {
+        let again = get(&s, &bot.bot_id, &key, &thread).await;
+        assert_eq!(again.body["reply"], "answer two");
+    }
+    assert_eq!(host.store().card(&thread).unwrap().applied_seq, seq);
 }
 
 /// Review P2: the mounted routes over a real socket answer JSON, also above the body limit.

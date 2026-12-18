@@ -2447,6 +2447,7 @@ dependencies = [
  "goat2-engine-cursor",
  "goat2-engine-opencode",
  "goat2-engine-sdk",
+ "goat2-host-gateway",
  "goat2-host-kit",
  "goat2-host-skills",
  "goat2-host-store",
