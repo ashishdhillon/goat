@@ -80,8 +80,8 @@ const CREDENTIAL_ROW: CSSProperties = {
 const CODE_CHIP_STYLE: CSSProperties = {
   ...MONO_TEXT,
   ...text(12, INK),
-  backgroundColor: "var(--surface-well, var(--goat2-surface, #FFFFFF))",
-  border: "1px solid var(--border-subtle, var(--goat2-border, #ECECEC))",
+  backgroundColor: "var(--surface-well)",
+  border: "var(--hairline-width, 1px) solid var(--border-subtle)",
   borderRadius: 6,
   padding: "4px 8px",
   minWidth: 0,
@@ -136,8 +136,10 @@ export function WebhookRoutinePanel({
 
   const actionLockRef = useRef(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
   const deliveriesSeqRef = useRef(0);
   const justOpenedDrawerRef = useRef(false);
+  const deliveriesTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const presetId = inferWebhookPreset({
     preset: schedule.preset ?? null,
@@ -178,6 +180,7 @@ export function WebhookRoutinePanel({
   const handleCopy = async (target: CopyTarget, value: string | null) => {
     if (!value) return;
     const ok = await copyTextToClipboard(value);
+    if (!mountedRef.current) return;
     if (ok) {
       markCopied(target);
     } else {
@@ -326,20 +329,29 @@ export function WebhookRoutinePanel({
   const capturedSample = schedule.capturedSample ?? null;
   const formattedSample = capturedSample ? formatJsonPreview(capturedSample.payload) : "";
 
+  const closeDeliveries = () => {
+    setDrawerOpen(false);
+    deliveriesTriggerRef.current?.focus();
+  };
+
   return (
     <div
-      ref={() => () => {
-        if (copyTimerRef.current) {
-          clearTimeout(copyTimerRef.current);
-          copyTimerRef.current = null;
-        }
+      ref={(node) => {
+        mountedRef.current = node !== null;
+        return () => {
+          mountedRef.current = false;
+          if (copyTimerRef.current) {
+            clearTimeout(copyTimerRef.current);
+            copyTimerRef.current = null;
+          }
+        };
       }}
       data-webhook-panel={routine.id}
       onKeyDown={(event) => {
         if (drawerOpen && event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
-          setDrawerOpen(false);
+          closeDeliveries();
         }
       }}
       style={{ ...SUBTLE_BOX_STYLE, gap: 10 }}
@@ -352,8 +364,8 @@ export function WebhookRoutinePanel({
             alignItems: "center",
             padding: "2px 8px",
             borderRadius: 6,
-            backgroundColor: "var(--surface-well, var(--goat2-surface, #FFFFFF))",
-            border: "1px solid var(--border-subtle, var(--goat2-border, #ECECEC))",
+            backgroundColor: "var(--surface-well)",
+            border: "var(--hairline-width, 1px) solid var(--border-subtle)",
             ...text(12, INK, 600),
           }}
         >
@@ -456,8 +468,8 @@ export function WebhookRoutinePanel({
               gap: 8,
               padding: "8px 10px",
               borderRadius: 8,
-              backgroundColor: "var(--surface-well, var(--goat2-surface, #FFFFFF))",
-              border: "1px solid var(--border-subtle, var(--goat2-border, #ECECEC))",
+              backgroundColor: "var(--surface-well)",
+              border: "var(--hairline-width, 1px) solid var(--border-subtle)",
             }}
           >
             <span style={{ ...text(12, INK), maxWidth: "65ch" }}>{copy.webhook.rotateSecretConfirm}</span>
@@ -547,8 +559,8 @@ export function WebhookRoutinePanel({
               gap: 6,
               padding: "10px 12px",
               borderRadius: 8,
-              backgroundColor: "var(--surface-well, var(--goat2-surface, #FFFFFF))",
-              border: "1px solid var(--border-subtle, var(--goat2-border, #ECECEC))",
+              backgroundColor: "var(--surface-well)",
+              border: "var(--hairline-width, 1px) solid var(--border-subtle)",
             }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -645,6 +657,7 @@ export function WebhookRoutinePanel({
         ) : null}
         {onListDeliveries ? (
           <button
+            ref={deliveriesTriggerRef}
             type="button"
             data-routine-btn="secondary"
             data-webhook-deliveries-toggle=""
@@ -710,7 +723,7 @@ export function WebhookRoutinePanel({
         loading={deliveriesLoading}
         error={deliveriesError}
         deliveries={deliveries}
-        onClose={() => setDrawerOpen(false)}
+        onClose={closeDeliveries}
         onRefresh={() => void loadDeliveries()}
         onReplay={handleReplay}
         {...(onOpenThread

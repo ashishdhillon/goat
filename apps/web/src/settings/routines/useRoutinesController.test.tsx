@@ -257,5 +257,84 @@ describe("useRoutinesController running refresh (#5704)", () => {
     await tick();
     expect(lists).toHaveLength(2);
   });
+
+  it("preserves rotated one-time credentials across same-rotation Capture Mode polling and clears them when replaced", async () => {
+    const { store, lists } = scriptedStore();
+    store.rotateWebhookSecret = vi.fn(async () => ({
+      ok: true as const,
+      routine: {
+        secret: "whsec_rotated_once_4455",
+        secretPreview: "••••••••4455",
+        bearerToken: "tok_rotated_once_4455",
+        webhookUrl: "https://hooks.goat.dev/v1/wh_new_1",
+        rotatedAt: "2026-12-18T10:35:00.000Z",
+      },
+    }));
+    await mount(store);
+    const captureHook = routine({
+      id: "wh-rot",
+      lastRunStatus: "never",
+      schedule: {
+        type: "webhook",
+        signatureSet: true,
+        webhookUrl: "https://hooks.goat.dev/v1/wh_old_0",
+        secretPreview: "••••••••0000",
+        captureMode: true,
+      },
+    });
+    lists[0]?.resolve(ok([captureHook]));
+    await settle();
+
+    await act(async () => {
+      await latest?.handleRotateWebhookSecret("wh-rot");
+    });
+    const afterRotate = latest?.routines[0]?.schedule;
+    expect(afterRotate?.type === "webhook" && afterRotate.secret).toBe("whsec_rotated_once_4455");
+    expect(afterRotate?.type === "webhook" && afterRotate.bearerToken).toBe("tok_rotated_once_4455");
+
+    // Polling returns masked metadata only for the same rotation -> copyable credentials stay hydrated.
+    await tick();
+    expect(lists).toHaveLength(2);
+    lists[1]?.resolve(
+      ok([
+        routine({
+          ...captureHook,
+          schedule: {
+            type: "webhook",
+            signatureSet: true,
+            webhookUrl: "https://hooks.goat.dev/v1/wh_new_1",
+            secretPreview: "••••••••4455",
+            captureMode: true,
+          },
+        }),
+      ]),
+    );
+    await settle();
+    const afterSamePoll = latest?.routines[0]?.schedule;
+    expect(afterSamePoll?.type === "webhook" && afterSamePoll.secret).toBe("whsec_rotated_once_4455");
+    expect(afterSamePoll?.type === "webhook" && afterSamePoll.bearerToken).toBe("tok_rotated_once_4455");
+
+    // Server reports a newer rotation preview from another device -> transient credentials are immediately cleared.
+    await tick();
+    expect(lists).toHaveLength(3);
+    lists[2]?.resolve(
+      ok([
+        routine({
+          ...captureHook,
+          schedule: {
+            type: "webhook",
+            signatureSet: true,
+            webhookUrl: "https://hooks.goat.dev/v1/wh_new_1",
+            secretPreview: "••••••••9999",
+            captureMode: false,
+          },
+        }),
+      ]),
+    );
+    await settle();
+    const afterReplacedPoll = latest?.routines[0]?.schedule;
+    expect(afterReplacedPoll?.type === "webhook" && afterReplacedPoll.secret).toBeUndefined();
+    expect(afterReplacedPoll?.type === "webhook" && afterReplacedPoll.bearerToken).toBeUndefined();
+  });
 });
 

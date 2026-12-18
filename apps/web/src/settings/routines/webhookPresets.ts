@@ -655,6 +655,8 @@ export function parseWebhookDeliveriesPayload(raw: unknown): readonly WebhookDel
 const ROTATE_KEYS: readonly string[] = [
   "secretPreview",
   "secret_preview",
+  "webhookSecret",
+  "webhook_secret",
   "secret",
   "bearerToken",
   "bearer_token",
@@ -667,12 +669,27 @@ const ROTATE_KEYS: readonly string[] = [
 ];
 
 function hasRotateField(record: Record<string, unknown>): boolean {
-  return ROTATE_KEYS.some((key) => hasOwnKey(record, key) && record[key] !== undefined);
+  return ROTATE_KEYS.some((key) => {
+    if (!hasOwnKey(record, key) || record[key] === undefined) return false;
+    // Ignore CommandValue.secret (ManagedSecretEntry object) unless it is a raw string secret.
+    if (key === "secret" && typeof record[key] !== "string") return false;
+    return true;
+  });
 }
 
 function rotateSource(raw: Record<string, unknown>): Record<string, unknown> {
   if (hasRotateField(raw)) return raw;
-  for (const key of ["result", "data", "rotation", "webhook", "task"]) {
+  for (const key of [
+    "webhookSecretRotation",
+    "webhook_secret_rotation",
+    "webhookRotation",
+    "webhook_rotation",
+    "result",
+    "data",
+    "rotation",
+    "webhook",
+    "task",
+  ]) {
     const nested = raw[key];
     if (isRecord(nested) && hasRotateField(nested)) return nested;
   }
@@ -693,9 +710,17 @@ export function parseWebhookSecretRotatePayload(raw: unknown): WebhookSecretRota
   if (!isRecord(raw)) return emptyRotateResult();
   const primary = rotateSource(raw);
   const task = isRecord(raw.task) ? raw.task : isRecord(primary.task) ? primary.task : null;
-  const secret = readNonEmptyString(primary, ["secret"])
-    ?? (task && task !== primary ? readNonEmptyString(task, ["secret"]) : null);
-  const providedPreview = readNonEmptyString(primary, ["secretPreview", "secret_preview"]);
+  const secret =
+    readNonEmptyString(primary, ["webhookSecret", "webhook_secret", "secret"]) ??
+    (task && task !== primary
+      ? readNonEmptyString(task, ["webhookSecret", "webhook_secret", "secret"])
+      : null);
+  const providedPreview = readNonEmptyString(primary, [
+    "secretPreview",
+    "secret_preview",
+    "webhookSecretPreview",
+    "webhook_secret_preview",
+  ]);
   const secretPreview = providedPreview && providedPreview !== secret
     ? providedPreview
     : secret
@@ -707,7 +732,13 @@ export function parseWebhookSecretRotatePayload(raw: unknown): WebhookSecretRota
   return {
     secretPreview,
     secret,
-    bearerToken: readNonEmptyString(primary, ["bearerToken", "bearer_token", "token"]),
+    bearerToken: readNonEmptyString(primary, [
+      "bearerToken",
+      "bearer_token",
+      "webhookBearerToken",
+      "webhook_bearer_token",
+      "token",
+    ]),
     webhookUrl: readNonEmptyString(primary, ["webhookUrl", "webhook_url", "url"]) ?? webhookFromTask,
     rotatedAt: readTimestamp(primary, ["rotatedAt", "rotated_at"]),
   };
@@ -722,22 +753,49 @@ function readTestMessage(record: Record<string, unknown>): string | null {
   return null;
 }
 
+/**
+ * Checks raw nested delivery/sample objects for explicit failure or verification-rejection signals
+ * even when display metadata (`id`, `receivedAt`, `payload`) is omitted.
+ */
+function hasExplicitFailureSignal(raw: unknown): boolean {
+  if (!isRecord(raw)) return false;
+  if (readBoolean(raw, ["ok", "success"]) === false) return true;
+  if (readBoolean(raw, ["verified", "signatureVerified", "signature_verified"]) === false) return true;
+  const statusLabel = readNonEmptyString(raw, ["status"]);
+  if (statusLabel) {
+    const mapped = statusFromLabel(statusLabel);
+    if (mapped === "failed" || mapped === "filtered") return true;
+  }
+  const outcomeLabel = readNonEmptyString(raw, ["outcome"]);
+  if (outcomeLabel) {
+    const mapped = statusFromLabel(outcomeLabel);
+    if (mapped === "failed" || mapped === "filtered") return true;
+  }
+  return false;
+}
+
+function readNestedFailureReason(raw: unknown): string | null {
+  if (!isRecord(raw)) return null;
+  return readNonEmptyString(raw, ["reason", "error", "failureReason", "failure_reason", "message"]);
+}
+
 export function parseWebhookTestEventPayload(raw: unknown): WebhookTestEventResult {
   if (!isRecord(raw)) {
     return { ok: false, delivery: null, capturedSample: null, message: null };
   }
-  const delivery = parseWebhookDeliveryRecord(
-    readField(raw, ["delivery", "delivery_record", "deliveryRecord"]),
-  );
-  const capturedSample = parseWebhookCapturedSample(
-    readField(raw, ["capturedSample", "captured_sample", "sample"]) ?? raw,
-  );
+  const rawDelivery = readField(raw, ["delivery", "delivery_record", "deliveryRecord"]);
+  const rawSample = readField(raw, ["capturedSample", "captured_sample", "sample"]);
+  const delivery = parseWebhookDeliveryRecord(rawDelivery);
+  const capturedSample = parseWebhookCapturedSample(rawSample ?? raw);
   const explicitOk = readBoolean(raw, ["ok", "success"]);
-  const signatureFailed = readBoolean(raw, ["signatureVerified", "signature_verified", "verified"]) === false;
-  const deliveryFailed = delivery !== null && !delivery.ok;
-  const sampleUnverified = capturedSample !== null && !capturedSample.verified;
+  const topLevelFailed =
+    readBoolean(raw, ["signatureVerified", "signature_verified", "verified"]) === false;
+  const deliveryFailed =
+    (delivery !== null && !delivery.ok) || hasExplicitFailureSignal(rawDelivery);
+  const sampleUnverified =
+    (capturedSample !== null && !capturedSample.verified) || hasExplicitFailureSignal(rawSample);
   const ok =
-    !signatureFailed &&
+    !topLevelFailed &&
     !deliveryFailed &&
     !sampleUnverified &&
     (explicitOk !== null
@@ -749,7 +807,13 @@ export function parseWebhookTestEventPayload(raw: unknown): WebhookTestEventResu
           : false);
   const message =
     readTestMessage(raw) ??
-    (!ok ? (delivery?.reason ?? capturedSample?.reason ?? null) : null);
+    (!ok
+      ? (delivery?.reason ??
+        readNestedFailureReason(rawDelivery) ??
+        capturedSample?.reason ??
+        readNestedFailureReason(rawSample) ??
+        null)
+      : null);
   return {
     ok,
     delivery,

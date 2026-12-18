@@ -436,6 +436,22 @@ describe("webhook wire parsers", () => {
       webhookUrl: null,
       rotatedAt: null,
     });
+    expect(
+      parseWebhookSecretRotatePayload({
+        secret: { id: "sec_1", name: "managed" },
+        webhookSecretRotation: {
+          webhookSecret: "whsec_nested_8899",
+          bearerToken: "tok_nested_8899",
+          webhookUrl: "https://example.test/hooks/nested",
+        },
+      }),
+    ).toEqual({
+      secretPreview: BULLETS_8 + "8899",
+      secret: "whsec_nested_8899",
+      bearerToken: "tok_nested_8899",
+      webhookUrl: "https://example.test/hooks/nested",
+      rotatedAt: null,
+    });
   });
 
   it("reads a test event, fails when delivery or sample verification failed, and keeps nested error message", () => {
@@ -495,6 +511,19 @@ describe("webhook wire parsers", () => {
       status: "failed",
       ok: false,
     });
+    // Minimal nested failure objects without display metadata must still fail the test event.
+    expect(
+      parseWebhookTestEventPayload({
+        ok: true,
+        delivery: { ok: false, signatureVerified: false, outcome: "rejected_signature" },
+      }),
+    ).toMatchObject({ ok: false, delivery: null });
+    expect(
+      parseWebhookTestEventPayload({
+        ok: true,
+        capturedSample: { verified: false, reason: "Signature mismatch" },
+      }),
+    ).toMatchObject({ ok: false, capturedSample: null, message: "Signature mismatch" });
     expect(parseWebhookTestEventPayload({
       captured_sample: { received_at: "2026-12-18T00:00:00Z", verified: true, payload: "{}" },
     }).ok).toBe(true);

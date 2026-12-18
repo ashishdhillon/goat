@@ -699,14 +699,43 @@ export function createHostRoutinesStore(client: HostClient | null): RoutinesStor
         };
       }
       const valueRecord = asCommandPayload(result.value);
-      const parsed = valueRecord ? parseRoutineEntry(valueRecord.scheduledTask) : null;
-      if (parsed && parsed.schedule.type === "webhook" && parsed.schedule.captureMode === captureMode) {
-        return { ok: true, routine: parsed };
+      const directCapture = valueRecord?.captureMode ?? valueRecord?.capture_mode;
+      const hasTaskPayload = valueRecord !== null && valueRecord.scheduledTask !== undefined;
+      if (hasTaskPayload) {
+        const parsed = parseRoutineEntry(valueRecord.scheduledTask);
+        if (!parsed || parsed.id !== id || parsed.schedule.type !== "webhook") {
+          return {
+            ok: false,
+            message: webT("settings.routines.webhook.captureModeError"),
+            code: "error",
+          };
+        }
+        if (parsed.schedule.captureMode === captureMode) {
+          return { ok: true, routine: parsed };
+        }
+        if (parsed.schedule.captureMode === undefined && directCapture === captureMode) {
+          return {
+            ok: true,
+            routine: {
+              ...parsed,
+              schedule: {
+                ...parsed.schedule,
+                captureMode,
+              },
+            },
+          };
+        }
+        return {
+          ok: false,
+          message: webT("settings.routines.webhook.captureModeError"),
+          code: "error",
+        };
       }
-      const directCapture =
-        valueRecord?.captureMode ?? valueRecord?.capture_mode;
-      if (directCapture === captureMode) {
-        return parsed ? { ok: true, routine: parsed } : { ok: true };
+      const responseTaskId = valueRecord
+        ? (asString(valueRecord.scheduledTaskId) ?? asString(valueRecord.id))
+        : null;
+      if (directCapture === captureMode && (responseTaskId === null || responseTaskId === id)) {
+        return { ok: true };
       }
       return {
         ok: false,

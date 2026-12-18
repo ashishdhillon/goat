@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ScheduledTaskView } from "@goat2/contracts-rs";
+import type { CommandValue, ScheduledTaskView } from "@goat2/contracts-rs";
 import type { HostClient } from "../../host/client.ts";
 import type { CommandBody, CommandResult } from "../../host/wire.ts";
 import { createHostRoutinesStore } from "./hostAdapter.ts";
@@ -154,11 +154,13 @@ describe("createHostRoutinesStore webhook extensions (W1-A/W1-D compatibility)",
         return {
           ok: true,
           value: {
-            secret: "whsec_live_rotated_7788",
-            bearer_token: "tok_bearer_7788",
-            webhook_url: "https://hooks.example.test/rotated-1",
-            rotated_at: "2026-12-18T10:00:00.000Z",
-          },
+            webhookSecretRotation: {
+              secret: "whsec_live_rotated_7788",
+              bearer_token: "tok_bearer_7788",
+              webhook_url: "https://hooks.example.test/rotated-1",
+              rotated_at: "2026-12-18T10:00:00.000Z",
+            },
+          } as unknown as CommandValue,
         };
       }
       if (type === "update_scheduled_task") {
@@ -307,6 +309,32 @@ describe("createHostRoutinesStore webhook extensions (W1-A/W1-D compatibility)",
     const emptyStore = createHostRoutinesStore(emptyClient);
     expect(await emptyStore.rotateWebhookSecret?.("task-1")).toMatchObject({ ok: false, code: "error" });
     expect(await emptyStore.setWebhookCaptureMode?.("task-1", true)).toMatchObject({ ok: false, code: "error" });
+
+    // Reject conflicting task id and propagate top-level captureMode onto parsed task when schedule omits it.
+    const { client: wrongIdClient } = makeClient(async () => ({
+      ok: true,
+      value: {
+        captureMode: true,
+        scheduledTask: makeTaskView({ scheduledTaskId: "other-task", schedule: { type: "webhook" } }),
+      } as unknown as CommandValue,
+    }));
+    expect(await createHostRoutinesStore(wrongIdClient).setWebhookCaptureMode?.("task-1", true)).toMatchObject({
+      ok: false,
+      code: "error",
+    });
+
+    const { client: topLevelCaptureClient } = makeClient(async () => ({
+      ok: true,
+      value: {
+        captureMode: true,
+        scheduledTask: makeTaskView({ scheduledTaskId: "task-top", schedule: { type: "webhook" } }),
+      } as unknown as CommandValue,
+    }));
+    const propagated = await createHostRoutinesStore(topLevelCaptureClient).setWebhookCaptureMode?.("task-top", true);
+    expect(propagated?.ok).toBe(true);
+    if (propagated?.ok && propagated.routine?.schedule.type === "webhook") {
+      expect(propagated.routine.schedule.captureMode).toBe(true);
+    }
 
     const { client: losslessClient, command } = makeClient(async () => ({
       ok: true,

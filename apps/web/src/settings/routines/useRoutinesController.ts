@@ -169,6 +169,65 @@ export function useRoutinesController({
   );
   // Survives card unmount/remount so switching away and back cannot double-fire in-flight webhook mutations.
   const inFlightWebhookRef = useRef<Map<string, Promise<unknown>>>(new Map());
+  // Scoped one-time credentials returned by create/rotate so polling refreshes during Capture Mode do not wipe
+  // copyable secrets until replaced by a newer rotation, a different URL/preview, deletion, or unmount.
+  const transientCredentialsRef = useRef<
+    Map<
+      string,
+      {
+        readonly secret: string | null;
+        readonly bearerToken: string | null;
+        readonly secretPreview: string | null;
+        readonly webhookUrl: string | null;
+      }
+    >
+  >(new Map());
+  const hydrateTransientCredentials = (items: readonly RoutineEntry[]): readonly RoutineEntry[] => {
+    if (transientCredentialsRef.current.size === 0) return items;
+    const activeIds = new Set(items.map((item) => item.id));
+    for (const storedId of transientCredentialsRef.current.keys()) {
+      if (!activeIds.has(storedId)) transientCredentialsRef.current.delete(storedId);
+    }
+    return items.map((item) => {
+      if (item.schedule.type !== "webhook") {
+        transientCredentialsRef.current.delete(item.id);
+        return item;
+      }
+      const saved = transientCredentialsRef.current.get(item.id);
+      if (!saved) return item;
+      // If the server now reports a different URL or secretPreview (or a fresh plaintext credential),
+      // the stored transient secret is obsolete and must be cleared.
+      const urlChanged =
+        saved.webhookUrl !== null &&
+        item.schedule.webhookUrl !== undefined &&
+        item.schedule.webhookUrl !== null &&
+        item.schedule.webhookUrl !== saved.webhookUrl;
+      const previewChanged =
+        saved.secretPreview !== null &&
+        item.schedule.secretPreview !== undefined &&
+        item.schedule.secretPreview !== null &&
+        item.schedule.secretPreview !== saved.secretPreview;
+      const serverReplacedSecret =
+        typeof item.schedule.secret === "string" && item.schedule.secret !== saved.secret;
+      if (urlChanged || previewChanged || serverReplacedSecret) {
+        transientCredentialsRef.current.delete(item.id);
+        return item;
+      }
+      return {
+        ...item,
+        schedule: {
+          ...item.schedule,
+          ...(item.schedule.secret == null && saved.secret !== null ? { secret: saved.secret } : {}),
+          ...(item.schedule.bearerToken == null && saved.bearerToken !== null
+            ? { bearerToken: saved.bearerToken }
+            : {}),
+          ...(item.schedule.secretPreview == null && saved.secretPreview !== null
+            ? { secretPreview: saved.secretPreview }
+            : {}),
+        },
+      };
+    });
+  };
   const dedupeWebhookMutation = <T,>(key: string, run: () => Promise<T>): Promise<T> => {
     const existing = inFlightWebhookRef.current.get(key);
     if (existing) return existing as Promise<T>;
@@ -195,7 +254,7 @@ export function useRoutinesController({
         if (result.ok) {
           setLoadState({
             kind: "ready",
-            routines: result.routines,
+            routines: hydrateTransientCredentials(result.routines),
             ...(result.timeZone ? { timeZone: result.timeZone } : {}),
           });
         } else {
@@ -222,7 +281,11 @@ export function useRoutinesController({
         if (!active || !result?.ok || generation !== mutationGeneration.current) return;
         setLoadState((prev) =>
           prev.kind === "ready"
-            ? { ...prev, routines: result.routines, ...(result.timeZone ? { timeZone: result.timeZone } : {}) }
+            ? {
+                ...prev,
+                routines: hydrateTransientCredentials(result.routines),
+                ...(result.timeZone ? { timeZone: result.timeZone } : {}),
+              }
             : prev,
         );
       };
@@ -231,6 +294,7 @@ export function useRoutinesController({
     return () => {
       active = false;
       clearInterval(refresh);
+      transientCredentialsRef.current.clear();
     };
   }, [store, hostClient, reloadNonce]);
 
@@ -335,6 +399,7 @@ export function useRoutinesController({
     const existing = loadState.kind === "ready" ? loadState.routines.find((item) => item.id === id) : undefined;
     const result = await mutate(() => activeStore.deleteRoutine(id));
     if (result.ok) {
+      transientCredentialsRef.current.delete(id);
       const deletedTitle = existing?.title ?? id;
       setLoadState((prev) => {
         if (prev.kind !== "ready") return prev;
@@ -365,6 +430,21 @@ export function useRoutinesController({
       const nextBearerToken = rotated.bearerToken ?? null;
       const nextPreview =
         rotated.secretPreview ?? (nextSecret ? maskWebhookSecret(nextSecret) : null);
+      const existing =
+        loadState.kind === "ready" ? loadState.routines.find((item) => item.id === id) : undefined;
+      const existingUrl =
+        existing?.schedule.type === "webhook" ? (existing.schedule.webhookUrl ?? null) : null;
+      const nextUrl = rotated.webhookUrl ?? existingUrl;
+      if (nextSecret !== null || nextBearerToken !== null) {
+        transientCredentialsRef.current.set(id, {
+          secret: nextSecret,
+          bearerToken: nextBearerToken,
+          secretPreview: nextPreview,
+          webhookUrl: nextUrl,
+        });
+      } else {
+        transientCredentialsRef.current.delete(id);
+      }
       setLoadState((prev) => {
         if (prev.kind !== "ready") return prev;
         return {

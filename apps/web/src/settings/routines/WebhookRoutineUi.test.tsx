@@ -221,10 +221,10 @@ function makeWebhookStore(
   const store: RoutinesStorePort = {
     listRoutines: vi.fn(async (): Promise<RoutinesListResult> => ({ ok: true, routines: [...routines] })),
     createRoutine: overrides.createRoutine ?? createSpy,
-    updateRoutine: vi.fn(async () => ({ ok: true })),
-    setRoutineEnabled: vi.fn(async () => ({ ok: true })),
-    runRoutineNow: vi.fn(async () => ({ ok: true })),
-    deleteRoutine: vi.fn(async () => ({ ok: true })),
+    updateRoutine: vi.fn(async (): Promise<RoutinesMutationResult<RoutineEntry>> => ({ ok: true })),
+    setRoutineEnabled: vi.fn(async (): Promise<RoutinesMutationResult<RoutineEntry>> => ({ ok: true })),
+    runRoutineNow: vi.fn(async (): Promise<RoutinesMutationResult<RoutineEntry>> => ({ ok: true })),
+    deleteRoutine: vi.fn(async (): Promise<RoutinesMutationResult> => ({ ok: true })),
     rotateWebhookSecret: overrides.rotateWebhookSecret ?? rotateSpy,
     setWebhookCaptureMode: overrides.setWebhookCaptureMode ?? captureSpy,
     sendWebhookTestEvent: overrides.sendWebhookTestEvent ?? testEventSpy,
@@ -507,16 +507,18 @@ describe("Webhook presets, filter builder, controls, capture mode, and deliverie
       },
     });
     const { store, testEventSpy } = makeWebhookStore([hmacOnlyRoutine], {
-      rotateWebhookSecret: vi.fn(async () => ({
-        ok: true,
-        routine: {
-          secret: null,
-          secretPreview: "••••••••2222",
-          bearerToken: null,
-          webhookUrl: null,
-          rotatedAt: "2026-12-18T11:00:00.000Z",
-        },
-      })),
+      rotateWebhookSecret: vi.fn(
+        async (): Promise<RoutinesMutationResult<WebhookSecretRotateResult>> => ({
+          ok: true,
+          routine: {
+            secret: null,
+            secretPreview: "••••••••2222",
+            bearerToken: null,
+            webhookUrl: null,
+            rotatedAt: "2026-12-18T11:00:00.000Z",
+          },
+        }),
+      ),
       sendWebhookTestEvent: vi.fn(
         () =>
           new Promise<RoutinesMutationResult<WebhookTestEventResult>>((resolve) => {
@@ -551,8 +553,7 @@ describe("Webhook presets, filter builder, controls, capture mode, and deliverie
     expect(container.querySelector('[data-webhook-secret-preview="rt-hmac"]')?.textContent).toBe("••••••••2222");
     expect(container.querySelector<HTMLButtonElement>('[data-webhook-copy="secret"]')?.disabled).toBe(true);
 
-    // Open deliveries drawer (stays loading), then trigger Test Event; Escape from trigger button closes drawer,
-    // and late list response must not overwrite the newer test delivery.
+    // Open deliveries drawer, verify Escape from trigger button closes drawer and returns focus to trigger.
     const deliveriesToggle = container.querySelector<HTMLButtonElement>("[data-webhook-deliveries-toggle]");
     await act(async () => {
       deliveriesToggle?.click();
@@ -562,6 +563,7 @@ describe("Webhook presets, filter builder, controls, capture mode, and deliverie
       deliveriesToggle?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     expect(container.querySelector("[data-webhook-deliveries-drawer]")).toBeNull();
+    expect(document.activeElement).toBe(deliveriesToggle);
 
     // Start deferred Test Event, switch filter tab (unmounting card) and switch back (remounting card),
     // then click Test Event again: controller-level mutex prevents a second host command.
@@ -575,13 +577,16 @@ describe("Webhook presets, filter builder, controls, capture mode, and deliverie
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-routine-filter="active"]')?.click();
     });
+    // Open drawer on the remounted card (starts a fresh pending listWebhookDeliveries), then trigger duplicate Test Event.
     await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-webhook-deliveries-toggle]")?.click();
       container.querySelector<HTMLButtonElement>("[data-webhook-test-event]")?.click();
     });
     expect(store.sendWebhookTestEvent).toHaveBeenCalledTimes(1);
     expect(testEventSpy).not.toHaveBeenCalled();
 
-    // Resolve test event BEFORE resolving the stale listWebhookDeliveries promise -> stale list must be dropped.
+    // Resolve test event BEFORE resolving the stale listWebhookDeliveries promise -> stale list must be dropped
+    // and the open drawer must show only the fresh test delivery.
     await act(async () => {
       resolveTest?.({
         ok: true,
@@ -623,5 +628,9 @@ describe("Webhook presets, filter builder, controls, capture mode, and deliverie
       });
     });
     await flush();
+    const activeDrawer = container.querySelector<HTMLElement>("[data-webhook-deliveries-drawer]");
+    expect(activeDrawer).not.toBeNull();
+    expect(activeDrawer?.textContent).toContain("Fresh test delivery");
+    expect(activeDrawer?.textContent).not.toContain("Stale delivery");
   });
 });
