@@ -91,6 +91,21 @@ impl PublishIndex {
                 .execute("ALTER TABLE snapshots ADD COLUMN destination TEXT", [])
                 .map_err(|_| "publish_index_schema")?;
         }
+        let has_request_snapshot = migration
+            .prepare(
+                "SELECT name FROM pragma_table_info('publish_requests') WHERE name='snapshot_id'",
+            )
+            .map_err(|_| "publish_index_schema")?
+            .exists([])
+            .map_err(|_| "publish_index_schema")?;
+        if !has_request_snapshot {
+            migration
+                .execute(
+                    "ALTER TABLE publish_requests ADD COLUMN snapshot_id TEXT",
+                    [],
+                )
+                .map_err(|_| "publish_index_schema")?;
+        }
         migration.commit().map_err(|_| "publish_index_schema")?;
         let replay_key = Self::load_replay_key(&dir)?;
         Ok(Self {
@@ -163,6 +178,24 @@ impl PublishIndex {
         owner_session_id: &str,
         summary: &PublishedAppSummary,
     ) -> Result<(), String> {
+        self.reserve_for_request(
+            account,
+            destination,
+            approval,
+            owner_session_id,
+            summary,
+            None,
+        )
+    }
+    pub fn reserve_for_request(
+        &self,
+        account: &str,
+        destination: &str,
+        approval: &str,
+        owner_session_id: &str,
+        summary: &PublishedAppSummary,
+        request: Option<&str>,
+    ) -> Result<(), String> {
         if summary.state != PublishedSnapshotState::Pending
             || summary.published_bytes > PUBLISH_MAX_SNAPSHOT_BYTES
         {
@@ -193,6 +226,10 @@ impl PublishIndex {
             ],
         )
         .map_err(|_| "invalid_request")?;
+        if let Some(request) = request
+            && tx.execute("UPDATE publish_requests SET snapshot_id=?2 WHERE client_request_id=?1 AND frame_kind='publish' AND state='in_flight' AND snapshot_id IS NULL", params![request,summary.snapshot_id.as_str()]).map_err(|_| "publish_index_io")? != 1 {
+            return Err("invalid_request".into());
+        }
         tx.commit().map_err(|_| "publish_index_io")?;
         Ok(())
     }
@@ -346,11 +383,19 @@ impl PublishIndex {
         tx.commit().map_err(|_| "publish_index_io")?;
         Ok(())
     }
-    pub fn begin_revocation(&self, summary: &PublishedAppSummary) -> Result<(), String> {
+    pub fn begin_revocation(
+        &self,
+        summary: &PublishedAppSummary,
+        request: Option<&str>,
+    ) -> Result<(), String> {
         let mut c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = c
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| "publish_index_io")?;
+        if let Some(request) = request
+            && tx.execute("UPDATE publish_requests SET snapshot_id=?2 WHERE client_request_id=?1 AND frame_kind='unpublish' AND state='in_flight' AND snapshot_id IS NULL", params![request,summary.snapshot_id.as_str()]).map_err(|_| "publish_index_io")? != 1 {
+            return Err("invalid_request".into());
+        }
         let reply = serde_json::to_string(&Result::<PublishedAppSummary, String>::Err(
             "revoked".into(),
         ))
@@ -432,14 +477,17 @@ impl PublishIndex {
         if !legal {
             return Err("invalid_transition".into());
         }
-        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = c
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "publish_index_io")?;
         let state = |s| match s {
             PublishedSnapshotState::Pending => "pending",
             PublishedSnapshotState::Active => "active",
             PublishedSnapshotState::Revoking => "revoking",
             PublishedSnapshotState::Revoked => "revoked",
         };
-        let n = c
+        let n = tx
             .execute(
                 "UPDATE snapshots SET state=?1, summary_json=?2 WHERE snapshot_id=?3 AND state=?4",
                 params![
@@ -453,6 +501,17 @@ impl PublishIndex {
         if n != 1 {
             return Err("invalid_transition".into());
         }
+        let kind = match summary.state {
+            PublishedSnapshotState::Active => Some("publish"),
+            PublishedSnapshotState::Revoked => Some("unpublish"),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            let reply = serde_json::to_string(&Result::<_, String>::Ok(summary))
+                .map_err(|_| "publish_index_io")?;
+            tx.execute("UPDATE publish_requests SET state='done',reply_json=?3 WHERE snapshot_id=?1 AND frame_kind=?2 AND state='in_flight'", params![summary.snapshot_id.as_str(),kind,reply]).map_err(|_| "publish_index_io")?;
+        }
+        tx.commit().map_err(|_| "publish_index_io")?;
         Ok(())
     }
     /// Reserve a request ID atomically; returns its saved reply, or None while in flight.
@@ -460,7 +519,7 @@ impl PublishIndex {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let inserted = c
             .execute(
-                "INSERT OR IGNORE INTO publish_requests VALUES (?1,?2,?3,'in_flight',NULL)",
+                "INSERT OR IGNORE INTO publish_requests (client_request_id,frame_kind,args_sha256,state,reply_json) VALUES (?1,?2,?3,'in_flight',NULL)",
                 params![id, kind, hash],
             )
             .map_err(|_| "publish_index_io")?;
@@ -476,22 +535,54 @@ impl PublishIndex {
             RequestState::InFlight
         })
     }
-    pub fn interrupt_requests(&self) -> Result<(), String> {
+    pub fn interrupt_requests(&self, account: &str, destination: &str) -> Result<(), String> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let reply = serde_json::to_string(&Result::<PublishedAppSummary, String>::Err(
             "publish_interrupted".into(),
         ))
         .map_err(|_| "publish_index_io")?;
         c.execute(
-            "UPDATE publish_requests SET state='done', reply_json=?1 WHERE state='in_flight' AND client_request_id NOT IN (SELECT request_id FROM visibility_intents)",
-            [reply],
+            "UPDATE publish_requests SET state='done', reply_json=?1 WHERE state='in_flight' AND client_request_id NOT IN (SELECT request_id FROM visibility_intents) AND (snapshot_id IS NULL OR snapshot_id IN (SELECT snapshot_id FROM snapshots WHERE account_id=?2 AND destination=?3))",
+            params![reply,account,destination],
         )
         .map_err(|_| "publish_index_io")?;
         Ok(())
     }
+    pub fn reconcile_terminal_requests(
+        &self,
+        account: &str,
+        destination: &str,
+    ) -> Result<(), String> {
+        let mut c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = c
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "publish_index_io")?;
+        let rows: Vec<(String, String)> = {
+            let mut stmt = tx.prepare("SELECT r.client_request_id,s.summary_json FROM publish_requests r JOIN snapshots s ON s.snapshot_id=r.snapshot_id WHERE r.state='in_flight' AND s.account_id=?1 AND s.destination=?2 AND ((r.frame_kind='publish' AND s.state='active') OR (r.frame_kind='unpublish' AND s.state='revoked'))").map_err(|_| "publish_index_io")?;
+            let rows = stmt
+                .query_map(params![account, destination], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .map_err(|_| "publish_index_io")?;
+            rows.collect::<Result<_, _>>()
+                .map_err(|_| "publish_index_io")?
+        };
+        for (id, json) in rows {
+            let summary: PublishedAppSummary =
+                serde_json::from_str(&json).map_err(|_| "publish_index_corrupt")?;
+            let reply = serde_json::to_string(&Result::<_, String>::Ok(summary))
+                .map_err(|_| "publish_index_io")?;
+            tx.execute("UPDATE publish_requests SET state='done',reply_json=?2 WHERE client_request_id=?1 AND state='in_flight'", params![id,reply]).map_err(|_| "publish_index_io")?;
+        }
+        tx.commit().map_err(|_| "publish_index_io")?;
+        Ok(())
+    }
     pub fn finish_request(&self, id: &str, reply: &str) -> Result<(), String> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        if c.execute("UPDATE publish_requests SET state='done',reply_json=?2 WHERE client_request_id=?1 AND state='in_flight'", params![id,reply]).map_err(|_| "publish_index_io")? != 1 { return Err("invalid_request".into()); }
+        if c.execute("UPDATE publish_requests SET state='done',reply_json=?2 WHERE client_request_id=?1 AND state='in_flight'", params![id,reply]).map_err(|_| "publish_index_io")? != 1 {
+            let same: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM publish_requests WHERE client_request_id=?1 AND state='done' AND reply_json=?2)", params![id,reply], |r| r.get(0)).map_err(|_| "publish_index_io")?;
+            if !same { return Err("invalid_request".into()); }
+        }
         Ok(())
     }
     pub fn by_approval(

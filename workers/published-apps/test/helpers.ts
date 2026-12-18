@@ -93,6 +93,7 @@ export interface Harness {
   env: Env;
   kv: MemoryKV;
   r2: MemoryR2;
+  waitForMirrors(): Promise<void>;
   fetch(path: string, init?: RequestInit): Promise<Response>;
   api(
     path: string,
@@ -107,6 +108,7 @@ export function makeHarness(): Harness {
   const kv = new MemoryKV();
   const r2 = new MemoryR2();
   const instances = new Map<string, SnapshotCoordinator>();
+  const pending = new Set<Promise<unknown>>();
   const env: Env = {
     SNAPSHOTS: r2, META: kv, COOKIE_KEY,
     COORDINATOR: {
@@ -116,7 +118,10 @@ export function makeHarness(): Harness {
         let instance = instances.get(name);
         if (!instance) {
           const values = new Map<string, unknown>();
-          instance = new SnapshotCoordinator({ storage: {
+          instance = new SnapshotCoordinator({ waitUntil: promise => {
+            pending.add(promise);
+            void promise.finally(() => pending.delete(promise));
+          }, storage: {
             get: async <T>(key: string) => values.get(key) as T | undefined,
             list: async <T>({ prefix }: { prefix: string }) => new Map([...values].filter(([key]) => key.startsWith(prefix))) as Map<string, T>,
             put: async <T>(key: string, value: T) => { values.set(key, value); },
@@ -132,6 +137,7 @@ export function makeHarness(): Harness {
     env,
     kv,
     r2,
+    waitForMirrors: async () => { while (pending.size) await Promise.all([...pending]); },
     fetch: (path, init) =>
       worker.fetch(new Request(`https://apps.example.test${path}`, init), env),
     api: (path, token = TOKEN_A, init = {}) => {

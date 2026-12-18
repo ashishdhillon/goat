@@ -349,6 +349,7 @@ it("records every concurrent rejected passcode attempt", async () => {
   const id = await createSnapshot(h, { visibility: "passcode_protected", passcode: "a-secure-passcode" });
   const results = await Promise.all(Array.from({ length: 8 }, () => h.fetch(`/p/${id}`, { method: "POST", headers: { "CF-Connecting-IP": "192.0.2.44" }, body: new URLSearchParams({ passcode: "wrong-passcode" }) })));
   expect(results.every(r => r.status === 401 || r.status === 429)).toBe(true);
+  await h.waitForMirrors();
   const entry = [...h.kv.values.entries()].find(([key]) => key.includes(":lock:"));
   expect(JSON.parse(entry?.[1].value ?? "{}").failures).toBe(8);
 });

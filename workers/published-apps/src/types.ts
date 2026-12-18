@@ -58,7 +58,7 @@ export interface DurableObjectStorage {
   put<T>(key: string, value: T): Promise<void>;
   delete(key: string): Promise<boolean>;
 }
-export interface DurableObjectState { storage: DurableObjectStorage }
+export interface DurableObjectState { storage: DurableObjectStorage; waitUntil(promise: Promise<unknown>): void }
 export interface DurableObjectNamespace {
   idFromName(name: string): unknown;
   get(id: unknown): { fetch(request: Request): Promise<Response> };

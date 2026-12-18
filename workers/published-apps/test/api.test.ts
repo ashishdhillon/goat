@@ -265,6 +265,58 @@ describe("account API", () => {
     expect(JSON.stringify([...h.kv.values.values()])).toContain("anyone_with_link");
   });
 
+  it("returns committed visibility when the KV mirror never resolves", async () => {
+    const h = await readyHarness();
+    const id = await createSnapshot(h, { visibility: "private_owner_only" });
+    const put = h.kv.put.bind(h.kv);
+    let stalled = true;
+    vi.spyOn(h.kv, "put").mockImplementation((key, value, options) =>
+      stalled && key.includes(`:meta:${id}`) ? new Promise<void>(() => {}) : put(key, value, options),
+    );
+    vi.useRealTimers();
+    const response = await Promise.race([
+      h.api(`/v1/snapshots/${id}/visibility`, TOKEN_A, {
+        method: "POST", body: JSON.stringify({ visibility: "anyone_with_link" }),
+      }),
+      new Promise<null>(resolve => setTimeout(() => resolve(null), 500)),
+    ]);
+    expect(response?.status).toBe(200);
+    await new Promise(resolve => setTimeout(resolve, 150));
+    stalled = false;
+    expect((await h.fetch(`/a/${id}`)).status).toBe(200);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(JSON.stringify([...h.kv.values.values()])).toContain("anyone_with_link");
+  });
+
+  it("repairs a newer mirror if an older stalled write completes late", async () => {
+    const h = await readyHarness();
+    const id = await createSnapshot(h, { visibility: "private_owner_only" });
+    await h.waitForMirrors();
+    const put = h.kv.put.bind(h.kv);
+    let release: (() => void) | undefined;
+    let first = true;
+    vi.spyOn(h.kv, "put").mockImplementation((key, value, options) => {
+      if (first && key.includes(`:meta:${id}`)) {
+        first = false;
+        return new Promise<void>(resolve => { release = () => { void put(key, value, options).then(resolve); }; });
+      }
+      return put(key, value, options);
+    });
+    vi.useRealTimers();
+    expect((await h.api(`/v1/snapshots/${id}/visibility`, TOKEN_A, {
+      method: "POST", body: JSON.stringify({ visibility: "anyone_with_link" }),
+    })).status).toBe(200);
+    await new Promise(resolve => setTimeout(resolve, 150));
+    expect((await h.api(`/v1/snapshots/${id}/visibility`, TOKEN_A, {
+      method: "POST", body: JSON.stringify({ visibility: "private_owner_only" }),
+    })).status).toBe(200);
+    expect(release).toBeDefined();
+    release?.();
+    await h.waitForMirrors();
+    const entry = [...h.kv.values.entries()].find(([key]) => key.includes(`:meta:${id}`));
+    expect(JSON.parse(entry?.[1].value ?? "{}").visibility).toBe("private_owner_only");
+  });
+
   it("returns account-scoped authoritative snapshot state", async () => {
     const h = await readyHarness();
     const id = await createSnapshot(h, { visibility: "private_owner_only" });

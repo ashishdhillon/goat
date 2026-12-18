@@ -11,6 +11,7 @@ export class SnapshotCoordinator {
   private tail: Promise<void> = Promise.resolve();
   private readonly state: DurableObjectState;
   private readonly env: Env;
+  private readonly mirrors = new Map<string, object>();
   constructor(state: DurableObjectState, env: Env) { this.state = state; this.env = env; }
 
   fetch(request: Request): Promise<Response> {
@@ -73,14 +74,43 @@ export class SnapshotCoordinator {
           const ttl = saved.expiresAt === undefined ? undefined : Math.max(1, Math.ceil((saved.expiresAt - Date.now()) / 1000));
           await original.put(key, saved.value, ttl === undefined ? undefined : { expirationTtl: ttl });
         }
-        await storage.put(`kv:${key}`, { ...saved, dirty: false });
+        // Serialize the acknowledgement with requests so an old mirror cannot
+        // replace a newer authoritative value while clearing its dirty bit.
+        const acknowledge = this.tail.then(async () => {
+          const current = await storage.get<Stored>(`kv:${key}`);
+          if (current?.value === saved.value && current.expiresAt === saved.expiresAt) {
+            await storage.put(`kv:${key}`, { ...saved, dirty: false });
+          } else if (current !== undefined && !current.dirty) {
+            // A delayed older write may have overwritten a newer mirror.
+            await storage.put(`kv:${key}`, { ...current, dirty: true });
+          }
+        });
+        this.tail = acknowledge.then(() => undefined, () => undefined);
+        await acknowledge;
       } catch {
         // The durable value remains authoritative; the next read retries the mirror.
       }
     };
+    const scheduleMirror = (key: string, saved: Stored): void => {
+      if (!saved.dirty || this.mirrors.has(key)) return;
+      const attempt = {};
+      const task = (async () => {
+        await mirror(key, saved);
+        if (this.mirrors.get(key) === attempt) this.mirrors.delete(key);
+        const latest = await storage.get<Stored>(`kv:${key}`);
+        if (latest?.dirty && (latest.value !== saved.value || latest.expiresAt !== saved.expiresAt)) {
+          scheduleMirror(key, latest);
+        }
+      })().catch(() => { if (this.mirrors.get(key) === attempt) this.mirrors.delete(key); });
+      this.mirrors.set(key, attempt);
+      // A stalled mirror must not prevent a later access from retrying it.
+      const timeout = setTimeout(() => { if (this.mirrors.get(key) === attempt) this.mirrors.delete(key); }, 100);
+      void task.finally(() => clearTimeout(timeout));
+      this.state.waitUntil(task);
+    };
     try {
       for (const [key, saved] of await storage.list<Stored>({ prefix: "kv:" })) {
-        if (saved.dirty) await mirror(key.slice(3), saved);
+        scheduleMirror(key.slice(3), saved);
       }
     } catch {
       // A repair scan must not change the result of an authoritative operation.
@@ -90,20 +120,20 @@ export class SnapshotCoordinator {
       get: async key => {
         if (!scoped(key)) return original.get(key);
         const saved = await storage.get<Stored>(`kv:${key}`);
-        if (saved !== undefined) await mirror(key, saved);
+        if (saved !== undefined) scheduleMirror(key, saved);
         return saved === undefined ? original.get(key) : saved.expiresAt !== undefined && saved.expiresAt <= Date.now() ? null : saved.value;
       },
       put: async (key, value, options) => {
         if (!scoped(key)) return original.put(key, value, options);
         const saved = { value, dirty: true, ...(options?.expirationTtl === undefined ? {} : { expiresAt: Date.now() + options.expirationTtl * 1000 }) };
         await storage.put(`kv:${key}`, saved);
-        await mirror(key, saved);
+        scheduleMirror(key, saved);
       },
       delete: async key => {
         if (!scoped(key)) return original.delete(key);
         const saved = { value: null, dirty: true };
         await storage.put(`kv:${key}`, saved);
-        await mirror(key, saved);
+        scheduleMirror(key, saved);
       },
     };
     const scopedEnv = { ...this.env, META: meta };

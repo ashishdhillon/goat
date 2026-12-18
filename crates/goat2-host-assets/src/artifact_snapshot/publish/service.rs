@@ -80,6 +80,8 @@ pub struct PublishService {
     pub account_id: String,
     in_flight: std::sync::Mutex<HashSet<String>>,
     mismatch_logged: AtomicBool,
+    #[cfg(test)]
+    crash_at: std::sync::atomic::AtomicU8,
 }
 struct UploadGuard<'a> {
     active: &'a std::sync::Mutex<HashSet<String>>,
@@ -114,6 +116,14 @@ impl PublishService {
             account_id: String::new(),
             in_flight: std::sync::Mutex::new(HashSet::new()),
             mismatch_logged: AtomicBool::new(false),
+            #[cfg(test)]
+            crash_at: std::sync::atomic::AtomicU8::new(0),
+        }
+    }
+    #[cfg(test)]
+    fn inject_crash(&self, point: u8) {
+        if self.crash_at.load(Ordering::Relaxed) == point {
+            panic!("injected interruption at {point}");
         }
     }
     pub fn with_account_id(mut self, account_id: String) -> Self {
@@ -166,33 +176,45 @@ impl PublishService {
             Err("publish_unavailable".into())
         }
     }
-    async fn revoke_locked(
+    async fn revoke_locked(&self, s: PublishedAppSummary) -> Result<PublishedAppSummary, String> {
+        self.revoke_locked_for_request(s, None).await
+    }
+    async fn revoke_locked_for_request(
         &self,
         mut s: PublishedAppSummary,
+        request: Option<&str>,
     ) -> Result<PublishedAppSummary, String> {
-        self.index.begin_revocation(&s)?;
+        self.index.begin_revocation(&s, request)?;
         match s.state {
             PublishedSnapshotState::Pending => {
                 self.transport.fence_revoked(s.snapshot_id.as_str()).await?;
+                self.release(&s)?;
                 s.state = PublishedSnapshotState::Revoked;
                 self.index.transition(&s, PublishedSnapshotState::Pending)?;
             }
             PublishedSnapshotState::Active => {
                 s.state = PublishedSnapshotState::Revoking;
                 self.transport.delete(s.snapshot_id.as_str()).await?;
+                #[cfg(test)]
+                self.inject_crash(3);
+                self.release(&s)?;
                 s.state = PublishedSnapshotState::Revoked;
                 self.index
                     .transition(&s, PublishedSnapshotState::Revoking)?;
+                #[cfg(test)]
+                self.inject_crash(4);
             }
             PublishedSnapshotState::Revoking => {
                 self.transport.delete(s.snapshot_id.as_str()).await?;
+                self.release(&s)?;
                 s.state = PublishedSnapshotState::Revoked;
                 self.index
                     .transition(&s, PublishedSnapshotState::Revoking)?;
             }
-            PublishedSnapshotState::Revoked => {}
+            PublishedSnapshotState::Revoked => {
+                self.release(&s)?;
+            }
         }
-        self.release(&s)?;
         self.index.clear_cleanup(s.snapshot_id.as_str())?;
         Ok(s)
     }
@@ -365,6 +387,7 @@ impl PublishService {
                                 Ok((manifest, body)) => {
                                     self.publish_started(
                                         guard,
+                                        request_id,
                                         session,
                                         approval,
                                         challenge_hash,
@@ -393,6 +416,7 @@ impl PublishService {
     async fn publish_started(
         &self,
         guard: tokio::sync::MutexGuard<'_, ()>,
+        request_id: &str,
         session: &str,
         approval: &str,
         challenge_hash: &str,
@@ -449,12 +473,13 @@ impl PublishService {
         if reviewed.account_id != self.account_id || self.account_id.is_empty() {
             return Err("publish_unavailable".into());
         }
-        self.index.reserve(
+        self.index.reserve_for_request(
             &reviewed.account_id,
             &self.destination,
             approval,
             session,
             &summary,
+            Some(request_id),
         )?;
         let (hold, _) = Self::keys(&summary);
         if let Err(error) = self
@@ -497,11 +522,15 @@ impl PublishService {
         }
         match uploaded {
             Ok(receipt) => {
+                #[cfg(test)]
+                self.inject_crash(1);
                 summary.state = PublishedSnapshotState::Active;
                 summary.url = (summary.visibility != ArtifactPublishVisibility::PrivateOwnerOnly)
                     .then_some(receipt.url);
                 self.index
                     .transition(&summary, PublishedSnapshotState::Pending)?;
+                #[cfg(test)]
+                self.inject_crash(2);
                 Ok(summary)
             }
             Err(error) => {
@@ -514,6 +543,10 @@ impl PublishService {
     pub async fn recover(&self) -> Result<(), String> {
         let _guard = self.gate.lock().await;
         let mut failure = None;
+        if !self.is_recovered() {
+            self.index
+                .reconcile_terminal_requests(&self.account_id, &self.destination)?;
+        }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| "clock_unavailable")?
@@ -536,7 +569,10 @@ impl PublishService {
             return Err(error);
         }
         if !self.is_recovered() {
-            self.index.interrupt_requests()?;
+            self.index
+                .reconcile_terminal_requests(&self.account_id, &self.destination)?;
+            self.index
+                .interrupt_requests(&self.account_id, &self.destination)?;
         }
         self.recovered.store(true, Ordering::Release);
         Ok(())
@@ -669,7 +705,19 @@ impl PublishService {
             request_id,
             "unpublish",
             serde_json::json!([account, snapshot]),
-            || self.unpublish(account, snapshot),
+            || async {
+                let _guard = self.gate.lock().await;
+                let s = self
+                    .index
+                    .list(account)?
+                    .into_iter()
+                    .find(|s| s.snapshot_id.as_str() == snapshot)
+                    .ok_or("not_found")?;
+                if !self.matches_transport(&s)? {
+                    return Err("publish_unavailable".into());
+                }
+                self.revoke_locked_for_request(s, Some(request_id)).await
+            },
         )
         .await
     }

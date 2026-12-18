@@ -75,6 +75,352 @@ fn fixture() -> (ExternalPublishedManifest, ArtifactPublishReviewChallenge) {
     };
     (manifest, challenge)
 }
+
+#[tokio::test]
+async fn injected_service_interruptions_recover_and_replay() {
+    for point in 1..=4 {
+        let dir = tempfile::tempdir().unwrap();
+        let index = Arc::new(PublishIndex::open(dir.path()).unwrap());
+        let holds = Arc::new(Holds::default());
+        let transport = Arc::new(FakeTransport::default());
+        let make_service = || {
+            Arc::new(
+                PublishService::new(
+                    index.clone(),
+                    holds.clone(),
+                    transport.clone(),
+                    true,
+                    "https://example.invalid".into(),
+                )
+                .with_account_id("account".into()),
+            )
+        };
+        let service = make_service();
+        service.recover().await.unwrap();
+        let (mut manifest, mut challenge) = fixture();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        manifest.expires_at_ms = now + 100_000;
+        challenge.expires_at_ms = manifest.expires_at_ms;
+        challenge.external_manifest_sha256 =
+            canonical_sha256(&serde_json::to_value(&manifest).unwrap()).unwrap();
+        let challenge = service
+            .challenges
+            .issue(challenge, &ArtifactCapabilities::default(), now)
+            .unwrap();
+        let snapshot = manifest.snapshot_id.as_str().to_owned();
+        service
+            .challenges
+            .attach_payload(&challenge.approval_id, manifest, "body".into())
+            .unwrap();
+        if point >= 3 {
+            service
+                .publish(
+                    "initial",
+                    "session",
+                    &challenge.approval_id,
+                    &challenge.challenge_sha256,
+                    None,
+                    false,
+                    false,
+                    now + 1,
+                )
+                .await
+                .unwrap();
+        }
+        service.crash_at.store(point, Ordering::Relaxed);
+        let child = service.clone();
+        let approval = challenge.approval_id.clone();
+        let challenge_hash = challenge.challenge_sha256.clone();
+        let child_snapshot = snapshot.clone();
+        let task = tokio::spawn(async move {
+            if point <= 2 {
+                child
+                    .publish(
+                        "request",
+                        "session",
+                        &approval,
+                        &challenge_hash,
+                        None,
+                        false,
+                        false,
+                        now + 1,
+                    )
+                    .await
+            } else {
+                child
+                    .unpublish_request("request", "account", &child_snapshot)
+                    .await
+            }
+        });
+        assert!(task.await.unwrap_err().is_panic());
+        drop(service);
+        let recovered = make_service();
+        recovered.recover().await.unwrap();
+        let replay = if point <= 2 {
+            recovered
+                .publish(
+                    "request",
+                    "session",
+                    &challenge.approval_id,
+                    &challenge.challenge_sha256,
+                    None,
+                    false,
+                    false,
+                    now + 1,
+                )
+                .await
+        } else {
+            recovered
+                .unpublish_request("request", "account", &snapshot)
+                .await
+        };
+        if point == 1 {
+            assert_eq!(replay.unwrap_err(), "publish_interrupted");
+        } else {
+            assert_eq!(
+                replay.unwrap().state,
+                if point == 2 {
+                    PublishedSnapshotState::Active
+                } else {
+                    PublishedSnapshotState::Revoked
+                }
+            );
+        }
+        assert_eq!(
+            holds.0.lock().unwrap().0.len(),
+            usize::from(point == 2),
+            "point {point}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn replay_after_remote_and_local_commit_boundaries() {
+    for kind in ["publish", "unpublish"] {
+        for committed in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let index = Arc::new(PublishIndex::open(dir.path()).unwrap());
+            let holds = Arc::new(Holds::default());
+            let transport = Arc::new(FakeTransport::default());
+            let (mut manifest, challenge) = fixture();
+            manifest.expires_at_ms = u64::MAX;
+            let mut summary = PublishedAppSummary {
+                snapshot_id: manifest.snapshot_id.clone(),
+                artifact_id: manifest.artifact_id.clone(),
+                version_id: challenge.version_id,
+                version: 1,
+                title: manifest.title.clone(),
+                visibility: manifest.visibility,
+                state: PublishedSnapshotState::Pending,
+                url: None,
+                created_at_ms: 1,
+                expires_at_ms: u64::MAX,
+                published_bytes: 4,
+            };
+            let args = if kind == "publish" {
+                serde_json::json!({"approval":"approval","challenge":"challenge","passcodeSha256":null,"redacted":false,"paths":false})
+            } else {
+                serde_json::json!(["account", summary.snapshot_id.as_str()])
+            };
+            let hash = canonical_sha256(&args).unwrap();
+            index.begin_request("request", kind, &hash).unwrap();
+            index
+                .reserve_for_request(
+                    "account",
+                    "https://example.invalid",
+                    "approval",
+                    "session",
+                    &summary,
+                    (kind == "publish").then_some("request"),
+                )
+                .unwrap();
+            holds
+                .increment(
+                    &summary.artifact_id,
+                    &summary.version_id,
+                    &PublishService::keys(&summary).0,
+                )
+                .unwrap();
+            transport
+                .put(UploadRequest {
+                    manifest,
+                    body: b"body".to_vec(),
+                    passcode: None,
+                })
+                .await
+                .unwrap();
+            if kind == "unpublish" || committed {
+                summary.state = PublishedSnapshotState::Active;
+                summary.url = Some(format!(
+                    "https://example.invalid/a/{}",
+                    summary.snapshot_id.as_str()
+                ));
+                index
+                    .transition(&summary, PublishedSnapshotState::Pending)
+                    .unwrap();
+            }
+            if kind == "unpublish" {
+                index.begin_revocation(&summary, Some("request")).unwrap();
+                transport
+                    .delete(summary.snapshot_id.as_str())
+                    .await
+                    .unwrap();
+                if committed {
+                    holds
+                        .release(
+                            &summary.artifact_id,
+                            &summary.version_id,
+                            &PublishService::keys(&summary).1,
+                            &PublishService::keys(&summary).0,
+                        )
+                        .unwrap();
+                    summary.state = PublishedSnapshotState::Revoked;
+                    index
+                        .transition(&summary, PublishedSnapshotState::Revoking)
+                        .unwrap();
+                }
+            }
+            let service = PublishService::new(
+                index,
+                holds.clone(),
+                transport,
+                true,
+                "https://example.invalid".into(),
+            )
+            .with_account_id("account".into());
+            service.recover().await.unwrap();
+            let result = if kind == "publish" {
+                service
+                    .publish(
+                        "request",
+                        "session",
+                        "approval",
+                        "challenge",
+                        None,
+                        false,
+                        false,
+                        1,
+                    )
+                    .await
+            } else {
+                service
+                    .unpublish_request("request", "account", summary.snapshot_id.as_str())
+                    .await
+            };
+            if kind == "publish" && !committed {
+                assert_eq!(result.unwrap_err(), "publish_interrupted");
+            } else {
+                let actual = result.unwrap();
+                assert_eq!(
+                    actual.state,
+                    if kind == "publish" {
+                        PublishedSnapshotState::Active
+                    } else {
+                        PublishedSnapshotState::Revoked
+                    }
+                );
+            }
+            assert_eq!(
+                holds.0.lock().unwrap().0.len(),
+                usize::from(kind == "publish" && committed),
+                "{kind} {committed}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn recovery_replays_associated_terminal_requests() {
+    for (kind, target) in [
+        ("publish", PublishedSnapshotState::Active),
+        ("unpublish", PublishedSnapshotState::Revoked),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let index = Arc::new(PublishIndex::open(dir.path()).unwrap());
+        let holds = Arc::new(Holds::default());
+        let transport = Arc::new(FakeTransport::default());
+        let (manifest, challenge) = fixture();
+        let mut summary = PublishedAppSummary {
+            snapshot_id: manifest.snapshot_id,
+            artifact_id: manifest.artifact_id,
+            version_id: challenge.version_id,
+            version: 1,
+            title: manifest.title,
+            visibility: manifest.visibility,
+            state: PublishedSnapshotState::Pending,
+            url: None,
+            created_at_ms: 1,
+            expires_at_ms: u64::MAX,
+            published_bytes: 4,
+        };
+        index
+            .reserve(
+                "account",
+                "https://example.invalid",
+                "approval",
+                "session",
+                &summary,
+            )
+            .unwrap();
+        holds
+            .increment(
+                &summary.artifact_id,
+                &summary.version_id,
+                &PublishService::keys(&summary).0,
+            )
+            .unwrap();
+        summary.state = PublishedSnapshotState::Active;
+        index
+            .transition(&summary, PublishedSnapshotState::Pending)
+            .unwrap();
+        if target == PublishedSnapshotState::Revoked {
+            summary.state = PublishedSnapshotState::Revoking;
+            index
+                .transition(&summary, PublishedSnapshotState::Active)
+                .unwrap();
+            summary.state = target;
+            index
+                .transition(&summary, PublishedSnapshotState::Revoking)
+                .unwrap();
+        }
+        index.begin_request("request", kind, "hash").unwrap();
+        let conn = rusqlite::Connection::open(dir.path().join("artifacts/published-index.sqlite"))
+            .unwrap();
+        conn.execute(
+            "UPDATE publish_requests SET snapshot_id=?1 WHERE client_request_id='request'",
+            [summary.snapshot_id.as_str()],
+        )
+        .unwrap();
+        drop(conn);
+        let service = PublishService::new(
+            index.clone(),
+            holds.clone(),
+            transport,
+            true,
+            "https://example.invalid".into(),
+        )
+        .with_account_id("account".into());
+        service.recover().await.unwrap();
+        let conn = rusqlite::Connection::open(dir.path().join("artifacts/published-index.sqlite"))
+            .unwrap();
+        let reply: String = conn
+            .query_row(
+                "SELECT reply_json FROM publish_requests WHERE client_request_id='request'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let replay: Result<PublishedAppSummary, String> = serde_json::from_str(&reply).unwrap();
+        assert_eq!(replay.unwrap(), summary, "{kind}");
+        assert_eq!(
+            holds.0.lock().unwrap().0.len(),
+            usize::from(target == PublishedSnapshotState::Active)
+        );
+    }
+}
 #[tokio::test]
 async fn failed_upload_and_fence_are_retried_by_maintenance() {
     let dir = tempfile::tempdir().unwrap();
