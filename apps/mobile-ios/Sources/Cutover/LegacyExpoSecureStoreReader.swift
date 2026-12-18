@@ -114,17 +114,37 @@ public final class LegacyExpoSecureStoreReader: Sendable {
     }
 
     /// Migrates a `.noAuth` key from `expo-secure-store` into native Keychain storage without deleting
-    /// the original Expo entry. Rejects `.biometricAuth` to prevent protection downgrades.
+    /// the original Expo entry and without overwriting an existing authoritative native value unless
+    /// `overwriteExistingNative` is explicitly set. Rejects `.biometricAuth` to prevent protection downgrades.
     public func migrateKeyToNativeStorage(
         forKey key: String,
         namespace: LegacySecureStoreNamespace = .nativeSecretStore,
-        authMode: ExpoSecureStoreAuthMode = .noAuth
+        authMode: ExpoSecureStoreAuthMode = .noAuth,
+        overwriteExistingNative: Bool = false
     ) throws -> LegacyMigrationOutcome {
         guard authMode == .noAuth else {
             throw LegacySecureStoreError.authenticatedMigrationUnsupported(key: key)
         }
-        guard protectedDataGate.isAvailableNow else {
+        guard protectedDataGate.isCurrentlyUnlockedNow else {
             return .postponedInteractionNotAllowed
+        }
+
+        let nativeLookupQuery = LegacyKeychainLookupQuery(
+            service: nativeService,
+            logicalKey: key,
+            accessGroup: accessGroup
+        )
+        if !overwriteExistingNative {
+            switch backend.copyMatching(nativeLookupQuery) {
+            case .found:
+                return .alreadyPresentInNative
+            case .interactionNotAllowed:
+                return .postponedInteractionNotAllowed
+            case .notFound:
+                break
+            case .osError(let status):
+                throw LegacySecureStoreError.keychainStatus(status)
+            }
         }
 
         let resolved: (service: String, matchedKey: String, data: Data)?
@@ -146,7 +166,12 @@ public final class LegacyExpoSecureStoreReader: Sendable {
             accessGroup: accessGroup,
             accessibility: targetAccessibility
         )
-        let writeStatus = backend.upsert(writeItem)
+        let writeStatus: OSStatus = overwriteExistingNative
+            ? backend.upsert(writeItem)
+            : backend.addIfAbsent(writeItem)
+        if writeStatus == errSecDuplicateItem && !overwriteExistingNative {
+            return .alreadyPresentInNative
+        }
         if writeStatus == errSecInteractionNotAllowed {
             return .postponedInteractionNotAllowed
         }
@@ -154,12 +179,7 @@ public final class LegacyExpoSecureStoreReader: Sendable {
             throw LegacySecureStoreError.keychainStatus(writeStatus)
         }
 
-        let verifyQuery = LegacyKeychainLookupQuery(
-            service: nativeService,
-            logicalKey: key,
-            accessGroup: accessGroup
-        )
-        switch backend.copyMatching(verifyQuery) {
+        switch backend.copyMatching(nativeLookupQuery) {
         case .found(let verifiedData):
             guard verifiedData == resolved.data else {
                 throw LegacySecureStoreError.migrationVerificationMismatch(key: key)
@@ -176,6 +196,18 @@ public final class LegacyExpoSecureStoreReader: Sendable {
         case .osError(let status):
             throw LegacySecureStoreError.keychainStatus(status)
         }
+    }
+
+    /// Explicit opt-in Keychain deletion helper for post-cutover cleanup or rollback.
+    /// Never called automatically during migration (legacy Expo entries remain intact until cleanup is requested).
+    @discardableResult
+    public func deleteItem(forKey key: String, service: String) -> OSStatus {
+        let query = LegacyKeychainLookupQuery(
+            service: service,
+            logicalKey: key,
+            accessGroup: accessGroup
+        )
+        return backend.delete(query)
     }
 
     private func resolveEntry(

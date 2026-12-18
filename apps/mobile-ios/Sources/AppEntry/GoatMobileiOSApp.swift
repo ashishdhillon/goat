@@ -13,7 +13,8 @@ struct GoatMobileiOSApp: App {
             GoatAppRootView(
                 client: UnconfiguredGoatCoreClient(),
                 identity: appDelegate.bootstrap.identity,
-                protectedDataGate: appDelegate.bootstrap.protectedDataGate
+                protectedDataGate: appDelegate.bootstrap.protectedDataGate,
+                cutoverGate: appDelegate.bootstrap.cutoverGate
             )
             #else
             GoatAppRootView(
