@@ -1,29 +1,40 @@
 import Foundation
 import Observation
+#if os(iOS)
+import UIKit
+#endif
 
-/// Presentation ViewModel for GOAT 1-style Priority Inbox (`Needs You`, `Running`, `Unread Done`, `Snoozed`)
-/// enforcing verified biometric authorization for protected approvals.
+/// Inbox presentation for RN `InboxTabScreen.tsx`: kind filters, one open row, staged approval undo.
 @Observable
 @MainActor
 public final class InboxViewModel {
-    public var filterSelection: InboxFilterSelection = .allBuckets
     public var viewMode: InboxViewMode = .grouped
     public var kindFilter: InboxKindFilter = .all
     public var selectedMachineID: String?
     public var focusIndex: Int = 0
-    public var inlineAnswerDrafts: [String: String] = [:]
+    public var expandedItemID: String?
+    public var decisionOptionIDs: [String: String] = [:]
+    public var questionSelections: [String: Set<String>] = [:]
+    public var customAnswers: [String: String] = [:]
+    public var secretValues: [String: String] = [:]
+    public var secretUsernames: [String: String] = [:]
+    public var secretPasswords: [String: String] = [:]
+    public var secretAuthenticators: [String: String] = [:]
     public private(set) var inFlightItemIDs: Set<String> = []
     public private(set) var actionErrorMessage: String?
+    public private(set) var itemErrors: [String: String] = [:]
 
-    public init() {}
+    public let staged: InboxStagedApprovals
+
+    public init(scheduler: any InboxUndoScheduling = TaskInboxUndoScheduler()) {
+        staged = InboxStagedApprovals(scheduler: scheduler)
+    }
 
     public enum InboxThreadOpenResolution: Sendable, Equatable {
         case resolved(threadID: String, machineID: String?)
         case ambiguous(message: String)
     }
 
-    /// Resolves the target `(threadID, machineID)` when opening an inbox item's thread.
-    /// Shares exact canonical resolution with filtering and rejects any ambiguous or conflicting host collision.
     public func resolveThreadOpen(
         for item: InboxDecisionItem,
         in snapshot: WorkspaceSnapshot?
@@ -44,7 +55,6 @@ public final class InboxViewModel {
         actionErrorMessage = message
     }
 
-    /// Resolves an inbox item's exact canonical machine ID independent of `snapshot.threads` and `snapshot.machines` order.
     public func resolvedMachineID(
         for item: InboxDecisionItem,
         in snapshot: WorkspaceSnapshot?
@@ -52,10 +62,173 @@ public final class InboxViewModel {
         resolveHostState(for: item, in: snapshot).resolved
     }
 
+    public func filteredItems(
+        from items: [InboxDecisionItem],
+        in snapshot: WorkspaceSnapshot? = nil
+    ) -> [InboxDecisionItem] {
+        items.filter { matchesMachineAndKind($0, in: snapshot) }
+    }
+
+    public func matchesMachineAndKind(
+        _ item: InboxDecisionItem,
+        in snapshot: WorkspaceSnapshot? = nil
+    ) -> Bool {
+        if let selectedMachineID, !selectedMachineID.isEmpty {
+            guard resolvedMachineID(for: item, in: snapshot) == selectedMachineID else {
+                return false
+            }
+        }
+        return kindFilter.matches(item.kind)
+    }
+
+    public func focusedItem(
+        in items: [InboxDecisionItem],
+        snapshot: WorkspaceSnapshot? = nil
+    ) -> (item: InboxDecisionItem, position: Int, total: Int)? {
+        let ordered = filteredItems(from: items, in: snapshot)
+        guard !ordered.isEmpty else { return nil }
+        let safeIndex = focusIndex % ordered.count
+        return (ordered[safeIndex], safeIndex + 1, ordered.count)
+    }
+
+    public func advanceFocus(
+        in items: [InboxDecisionItem],
+        snapshot: WorkspaceSnapshot? = nil
+    ) {
+        let total = filteredItems(from: items, in: snapshot).count
+        guard total > 0 else { return }
+        focusIndex = (focusIndex + 1) % total
+    }
+
+    public func clearFilters() {
+        kindFilter = .all
+        selectedMachineID = nil
+        focusIndex = 0
+    }
+
+    public func toggleRow(_ id: String) {
+        expandedItemID = expandedItemID == id ? nil : id
+    }
+
+    public var stagedUndoLabels: [String: String] { staged.undoLabels }
+
+    public func stageApproval(
+        item: InboxDecisionItem,
+        action: InboxDecisionAction,
+        queue: [InboxDecisionItem],
+        client: any GoatCoreClientProtocol,
+        onCommitted: @escaping @MainActor () async -> Void = {}
+    ) {
+        #if os(iOS)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        #endif
+        staged.stage(item: item, action: action, queue: queue) { [weak self, client] itemID, stagedAction in
+            do {
+                try await client.resolveDecision(decisionID: itemID, action: stagedAction)
+                await onCommitted()
+            } catch {
+                self?.itemErrors[itemID] = error.localizedDescription
+                self?.actionErrorMessage = error.localizedDescription
+            }
+        }
+        expandedItemID = staged.expandedID
+    }
+
+    public func undoStaged(itemID: String) {
+        staged.undo(itemID: itemID)
+        expandedItemID = staged.expandedID
+    }
+
+    public func flushStaged() async {
+        await staged.flush()
+    }
+
+    public func submitDecision(
+        item: InboxDecisionItem,
+        using client: any GoatCoreClientProtocol
+    ) async -> Bool {
+        let optionID = decisionOptionIDs[item.id] ?? item.decision?.recommendedOptionID
+        guard let optionID, !optionID.isEmpty else {
+            itemErrors[item.id] = "Choose an option before submitting."
+            return false
+        }
+        return await perform(itemID: item.id) {
+            try await client.answerDecision(decisionID: item.id, answer: optionID)
+        }
+    }
+
+    public func submitAnswers(
+        item: InboxDecisionItem,
+        routes: InboxRoutes
+    ) async -> Bool {
+        let answers = item.questions.map { question in
+            InboxUserInputAnswer(
+                questionID: question.id,
+                selectedLabels: Array(questionSelections[question.id] ?? []).sorted(),
+                customAnswer: customAnswers[question.id]
+            )
+        }
+        let hasAnswer = answers.contains { answer in
+            !answer.selectedLabels.isEmpty || !(answer.customAnswer ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        guard hasAnswer else {
+            itemErrors[item.id] = "Choose or type an answer before submitting."
+            return false
+        }
+        return await perform(itemID: item.id) {
+            try await routes.answerUserInput(item.id, answers)
+        }
+    }
+
+    public func submitSecret(
+        item: InboxDecisionItem,
+        routes: InboxRoutes,
+        declined: Bool
+    ) async -> Bool {
+        let submission = InboxSecretSubmission(
+            value: secretValues[item.id],
+            username: secretUsernames[item.id],
+            password: secretPasswords[item.id],
+            authenticatorKey: secretAuthenticators[item.id],
+            declined: declined
+        )
+        return await perform(itemID: item.id) {
+            try await routes.answerSecretRequest(item.id, submission)
+        }
+    }
+
+    public func respondHandoff(
+        item: InboxDecisionItem,
+        response: InboxHandoffResponse,
+        routes: InboxRoutes
+    ) async -> Bool {
+        await perform(itemID: item.id) {
+            try await routes.respondHandoff(item.id, response)
+        }
+    }
+
+    private func perform(itemID: String, operation: () async throws -> Void) async -> Bool {
+        guard !inFlightItemIDs.contains(itemID) else { return false }
+        inFlightItemIDs.insert(itemID)
+        itemErrors[itemID] = nil
+        defer { inFlightItemIDs.remove(itemID) }
+        do {
+            try await operation()
+            return true
+        } catch {
+            itemErrors[itemID] = error.localizedDescription
+            actionErrorMessage = error.localizedDescription
+            return false
+        }
+    }
+
     private func resolveHostState(
         for item: InboxDecisionItem,
         in snapshot: WorkspaceSnapshot?
     ) -> (resolved: String?, isAmbiguous: Bool) {
+        if let machineID = item.machineID?.trimmingCharacters(in: .whitespacesAndNewlines), !machineID.isEmpty {
+            return (machineID, false)
+        }
         let machines = snapshot?.machines ?? []
         let threads = snapshot?.threads ?? []
 
@@ -76,8 +249,6 @@ public final class InboxViewModel {
 
         var sourceMachineIDs = Set<String>()
         for segment in segments {
-            // sourceLabel carries display text, so union every machine whose id OR name equals the segment
-            // (preserving mixed ID+name collisions such as id="mac-studio" vs id="paired-mac-studio", name="mac-studio").
             let matched = machines
                 .filter { $0.id == segment || $0.name == segment }
                 .map(\.id)
@@ -114,220 +285,5 @@ public final class InboxViewModel {
         }
         return (nil, false)
     }
-
-    public func matchesMachineAndKind(
-        _ item: InboxDecisionItem,
-        in snapshot: WorkspaceSnapshot? = nil
-    ) -> Bool {
-        if let selectedMachineID, !selectedMachineID.isEmpty {
-            guard resolvedMachineID(for: item, in: snapshot) == selectedMachineID else {
-                return false
-            }
-        }
-        return kindFilter.matches(item.kind)
-    }
-
-    public func filteredItems(
-        from items: [InboxDecisionItem],
-        in snapshot: WorkspaceSnapshot? = nil
-    ) -> [InboxDecisionItem] {
-        items.filter { item in
-            guard matchesMachineAndKind(item, in: snapshot) else { return false }
-            switch filterSelection {
-            case .allBuckets:
-                return true
-            case .bucket(let bucket):
-                return item.bucket == bucket
-            }
-        }
-    }
-
-    public func sections(
-        from items: [InboxDecisionItem],
-        in snapshot: WorkspaceSnapshot? = nil
-    ) -> [InboxBucketSection] {
-        let base = items.filter { matchesMachineAndKind($0, in: snapshot) }
-        let orderedBuckets: [InboxPriorityBucket]
-        switch filterSelection {
-        case .allBuckets:
-            orderedBuckets = [.needsYou, .running, .unreadDone, .snoozed]
-        case .bucket(let bucket):
-            orderedBuckets = [bucket]
-        }
-        return orderedBuckets.compactMap { bucket in
-            let matching = base.filter { $0.bucket == bucket }
-            guard !matching.isEmpty else { return nil }
-            return InboxBucketSection(bucket: bucket, items: matching)
-        }
-    }
-
-    public func count(
-        for bucket: InboxPriorityBucket,
-        in items: [InboxDecisionItem],
-        snapshot: WorkspaceSnapshot? = nil
-    ) -> Int {
-        items.filter { matchesMachineAndKind($0, in: snapshot) && $0.bucket == bucket }.count
-    }
-
-    public func count(
-        for kind: InboxKindFilter,
-        in items: [InboxDecisionItem],
-        snapshot: WorkspaceSnapshot? = nil
-    ) -> Int {
-        items.filter { item in
-            if let selectedMachineID, !selectedMachineID.isEmpty,
-               resolvedMachineID(for: item, in: snapshot) != selectedMachineID {
-                return false
-            }
-            return kind.matches(item.kind)
-        }.count
-    }
-
-    public func focusedItem(
-        in items: [InboxDecisionItem],
-        snapshot: WorkspaceSnapshot? = nil
-    ) -> (item: InboxDecisionItem, position: Int, total: Int)? {
-        let ordered = sections(from: items, in: snapshot).flatMap(\.items)
-        guard !ordered.isEmpty else { return nil }
-        let safeIndex = focusIndex % ordered.count
-        return (ordered[safeIndex], safeIndex + 1, ordered.count)
-    }
-
-    public func advanceFocus(
-        in items: [InboxDecisionItem],
-        snapshot: WorkspaceSnapshot? = nil
-    ) {
-        let total = sections(from: items, in: snapshot).flatMap(\.items).count
-        guard total > 1 else { return }
-        focusIndex = (focusIndex + 1) % total
-    }
-
-    public func clearFilters() {
-        filterSelection = .allBuckets
-        kindFilter = .all
-        selectedMachineID = nil
-        focusIndex = 0
-    }
-
-    public func unreadCount(in items: [InboxDecisionItem]) -> Int {
-        items.filter(\.isUnread).count
-    }
-
-    public func draftAnswer(for itemID: String) -> String {
-        inlineAnswerDrafts[itemID] ?? ""
-    }
-
-    public func setDraftAnswer(_ text: String, for itemID: String) {
-        inlineAnswerDrafts[itemID] = text
-    }
-
-    /// Resolves an approval decision. Requires full `InboxDecisionItem` metadata (never accepts bare IDs)
-    /// so biometric-protected decisions always enforce verified biometric authorization AND re-verify
-    /// live decision identity before dispatching (preventing stale approvals after concurrent denial/changes).
-    public func resolve(
-        item: InboxDecisionItem,
-        action: InboxDecisionAction,
-        using client: any GoatCoreClientProtocol,
-        authorizer: any BiometricApprovalAuthorizer = FailClosedBiometricAuthorizer()
-    ) async -> Bool {
-        await performItemAction(itemID: item.id) {
-            if action == .approve && item.requiresBiometricApproval {
-                let authOutcome = await authorizer.authorizeApproval(
-                    reason: "Authenticate to approve: \(item.title)"
-                )
-                switch authOutcome {
-                case .authorized:
-                    break
-                case .cancelled:
-                    throw GoatCoreError.rpcFailure(message: "Biometric approval cancelled.")
-                case .denied(let reason), .unavailable(let reason):
-                    throw GoatCoreError.rpcFailure(message: reason)
-                }
-
-                // Revalidate against live snapshot after biometric prompt so a concurrent denial or
-                // state change cannot be overwritten with Approved.
-                let latestSnapshot = try await client.loadWorkspaceSnapshot()
-                guard let latest = latestSnapshot.inboxItems.first(where: { $0.id == item.id }),
-                      latest == item else {
-                    throw GoatCoreError.rpcFailure(
-                        message: "Decision \(item.id) changed or was already resolved before approval completed."
-                    )
-                }
-            }
-            try await client.resolveDecision(decisionID: item.id, action: action)
-        }
-    }
-
-    public func submitAnswer(
-        itemID: String,
-        answer: String? = nil,
-        using client: any GoatCoreClientProtocol
-    ) async -> Bool {
-        let resolved = (answer ?? inlineAnswerDrafts[itemID] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !resolved.isEmpty else {
-            actionErrorMessage = "Enter or choose an answer before submitting."
-            return false
-        }
-        let ok = await performItemAction(itemID: itemID) {
-            try await client.answerDecision(decisionID: itemID, answer: resolved)
-        }
-        if ok {
-            inlineAnswerDrafts.removeValue(forKey: itemID)
-        }
-        return ok
-    }
-
-    public func snooze(
-        itemID: String,
-        durationLabel: String = "1h",
-        using client: any GoatCoreClientProtocol
-    ) async -> Bool {
-        await performItemAction(itemID: itemID) {
-            try await client.snoozeInboxItem(itemID: itemID, durationLabel: durationLabel)
-        }
-    }
-
-    public func unsnooze(
-        itemID: String,
-        using client: any GoatCoreClientProtocol
-    ) async -> Bool {
-        await performItemAction(itemID: itemID) {
-            try await client.unsnoozeInboxItem(itemID: itemID)
-        }
-    }
-
-    public func markRead(
-        itemID: String,
-        using client: any GoatCoreClientProtocol
-    ) async -> Bool {
-        await performItemAction(itemID: itemID) {
-            try await client.markInboxItemRead(itemID: itemID)
-        }
-    }
-
-    public func markAllRead(using client: any GoatCoreClientProtocol) async -> Bool {
-        actionErrorMessage = nil
-        do {
-            try await client.markAllInboxRead()
-            return true
-        } catch {
-            actionErrorMessage = error.localizedDescription
-            return false
-        }
-    }
-
-    private func performItemAction(itemID: String, operation: () async throws -> Void) async -> Bool {
-        guard !inFlightItemIDs.contains(itemID) else { return false }
-        inFlightItemIDs.insert(itemID)
-        actionErrorMessage = nil
-        defer { inFlightItemIDs.remove(itemID) }
-
-        do {
-            try await operation()
-            return true
-        } catch {
-            actionErrorMessage = error.localizedDescription
-            return false
-        }
-    }
 }
+

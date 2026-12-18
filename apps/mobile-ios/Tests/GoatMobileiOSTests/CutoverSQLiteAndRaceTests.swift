@@ -213,38 +213,22 @@ final class CutoverSQLiteAndRaceTests: XCTestCase {
     }
 
     @MainActor
-    func testInboxBiometricPostAuthRevalidationBlocksOverwriteAfterConcurrentDenial() async {
+    func testInboxApprovalCommitsWithoutABiometricPrompt() async throws {
         let client = PreviewGoatCoreClient()
-        let inboxVM = InboxViewModel()
-        let authorizer = PausableBiometricAuthorizer()
-
-        let initial = try? await client.loadWorkspaceSnapshot()
-        guard let protectedItem = initial?.inboxItems.first(where: { $0.id == "dec-1" }) else {
+        let scheduler = ManualInboxUndoScheduler()
+        let inboxVM = InboxViewModel(scheduler: scheduler)
+        let initial = try await client.loadWorkspaceSnapshot()
+        guard let item = initial.inboxItems.first(where: { $0.id == "dec-1" }) else {
             return XCTFail("Missing dec-1")
         }
-
-        // Start biometric approval flow and pause while Face ID prompt is active
-        let approveTask = Task { @MainActor in
-            await inboxVM.resolve(
-                item: protectedItem,
-                action: .approve,
-                using: client,
-                authorizer: authorizer
-            )
-        }
-        await authorizer.waitUntilPromptShown()
-
-        // Concurrently deny dec-1 from another surface/device while prompt is open!
-        try? await client.resolveDecision(decisionID: "dec-1", action: .deny)
-        authorizer.finish(with: .authorized)
-
-        let approved = await approveTask.value
-        XCTAssertFalse(approved)
-        XCTAssertTrue(inboxVM.actionErrorMessage?.contains("changed or was already resolved") == true)
-
-        // Confirm the concurrent denial in thread detail was NOT overwritten with Approved!
-        let detail = try? await client.loadThreadDetail(threadID: "thr-keychain", machineID: "mac-studio")
-        XCTAssertEqual(detail?.messages.first?.inlineApproval?.resolutionLabel, "Denied")
+        XCTAssertTrue(item.requiresBiometricApproval)
+        inboxVM.stageApproval(item: item, action: .approve, queue: [item], client: client)
+        XCTAssertEqual(inboxVM.stagedUndoLabels["dec-1"], "Approved · Undo")
+        await scheduler.fireAll()
+        let after = try await client.loadWorkspaceSnapshot()
+        XCTAssertFalse(after.inboxItems.contains { $0.id == "dec-1" })
+        let detail = try await client.loadThreadDetail(threadID: "thr-keychain", machineID: "mac-studio")
+        XCTAssertEqual(detail.messages.first?.inlineApproval?.resolutionLabel, "Approved")
     }
 
     @MainActor

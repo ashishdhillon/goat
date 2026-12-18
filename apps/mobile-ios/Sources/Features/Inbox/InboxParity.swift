@@ -1,6 +1,6 @@
 import Foundation
 
-/// RN kind chip (`InboxTabScreen.tsx` kindChips). Red-first signatures: bodies stay empty until the parity commit.
+/// RN kind chip (`InboxTabScreen.tsx` kindChips, around the filter strip).
 public struct InboxKindChip: Sendable, Equatable, Identifiable {
     public let id: String
     public let label: String
@@ -25,27 +25,75 @@ public struct InboxMachineGroup: Sendable, Equatable, Identifiable {
     }
 }
 
+/// Empty copy from `InboxTabScreen.tsx` centered empty state.
 public enum InboxEmptyCopy {
-    public static let title = ""
-    public static let detail = ""
+    public static let title = "Nothing needs you"
+    public static let detail = "Approvals, questions and sign-in codes from every machine land here."
 }
+
+private let inboxChipOrder: [(id: String, label: String, kind: InboxDecisionKind?)] = [
+    ("all", "All", nil),
+    ("approval", "Approvals", .approval),
+    ("userInput", "Questions", .userInput),
+    ("decision", "Decisions", .decision),
+    ("handoff", "Handoffs", .handoff),
+    ("secret", "Secrets", .secret),
+]
 
 public func inboxKindChips(in items: [InboxDecisionItem]) -> [InboxKindChip] {
-    _ = items
-    return []
+    inboxChipOrder.compactMap { spec in
+        let count = spec.kind.map { kind in items.filter { $0.kind == kind }.count } ?? items.count
+        if spec.kind != nil && count == 0 { return nil }
+        return InboxKindChip(id: spec.id, label: spec.label, count: count)
+    }
 }
 
+/// Shown only for a non-empty queue when there is more than one item or more than one machine.
 public func inboxFilterStripVisible(queueCount: Int, machineCount: Int) -> Bool {
-    _ = (queueCount, machineCount)
-    return false
+    queueCount > 0 && (queueCount > 1 || machineCount > 1)
+}
+
+public func inboxMachineKey(
+    for item: InboxDecisionItem,
+    machines: [MachineSummary]
+) -> (id: String, label: String) {
+    if let machineID = item.machineID?.trimmingCharacters(in: .whitespacesAndNewlines), !machineID.isEmpty {
+        let name = machines.first { $0.id == machineID }?.name
+        let label = (name?.isEmpty == false) ? name! : machineID
+        return (machineID, label)
+    }
+    let segments = item.sourceLabel
+        .components(separatedBy: "·")
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty }
+    for segment in segments.reversed() {
+        if let machine = machines.first(where: { $0.id == segment || $0.name == segment }) {
+            return (machine.id, machine.name)
+        }
+    }
+    let fallback = segments.last ?? item.sourceLabel
+    return (fallback, fallback)
 }
 
 public func inboxMachineGroups(
     items: [InboxDecisionItem],
     machines: [MachineSummary]
 ) -> [InboxMachineGroup] {
-    _ = (items, machines)
-    return []
+    var order: [String] = []
+    var grouped: [String: (label: String, items: [InboxDecisionItem])] = [:]
+    for item in items {
+        let key = inboxMachineKey(for: item, machines: machines)
+        if grouped[key.id] == nil {
+            order.append(key.id)
+            grouped[key.id] = (key.label, [item])
+        } else {
+            grouped[key.id]?.items.append(item)
+        }
+    }
+    return order.compactMap { id in
+        guard let group = grouped[id] else { return nil }
+        return InboxMachineGroup(id: id, label: group.label, items: group.items)
+    }
 }
 
 public func inboxFilteredQueue(
@@ -54,43 +102,93 @@ public func inboxFilteredQueue(
     machineID: String?,
     kindID: String
 ) -> [InboxDecisionItem] {
-    _ = (items, machines, machineID, kindID)
-    return []
+    items.filter { item in
+        if let machineID, !machineID.isEmpty {
+            guard inboxMachineKey(for: item, machines: machines).id == machineID else { return false }
+        }
+        if kindID == "all" || kindID.isEmpty { return true }
+        return inboxKindID(item.kind) == kindID
+    }
 }
 
+public func inboxKindID(_ kind: InboxDecisionKind) -> String {
+    switch kind {
+    case .approval: return "approval"
+    case .userInput: return "userInput"
+    case .decision: return "decision"
+    case .handoff: return "handoff"
+    case .secret: return "secret"
+    }
+}
+
+/// Count line from `InboxTabScreen.tsx`: partial queue, then person-routed waiting, then parent-routed agents.
 public func inboxCountLine(isPartial: Bool, queueCount: Int, waitingCount: Int) -> String? {
-    _ = (isPartial, queueCount, waitingCount)
+    if isPartial && queueCount > 0 { return "\(queueCount) loaded" }
+    if waitingCount > 0 { return "\(waitingCount) need you" }
+    if queueCount > 0 { return "\(queueCount) with agents" }
     return nil
 }
 
 public func inboxShowsModeSwitch(queueCount: Int) -> Bool {
-    _ = queueCount
-    return false
+    queueCount > 0
 }
 
 public func inboxActionLabels(for item: InboxDecisionItem) -> [String] {
-    _ = item
-    return []
+    switch item.kind {
+    case .approval:
+        let options = item.approval?.options ?? []
+        let labels = options.map(\.label)
+        return labels.isEmpty ? InboxApprovalRequest.defaultOptions.map(\.label) : labels
+    case .userInput:
+        return ["Submit answers"]
+    case .decision:
+        return ["Submit decision"]
+    case .secret:
+        return ["Save securely", "Decline"]
+    case .handoff:
+        var labels = ["Review request", "Decline"]
+        if item.handoff?.canCancel == true {
+            labels.append("Cancel request")
+        }
+        return labels
+    }
 }
 
+/// Row title (`InboxTabScreen.tsx` itemTitleOf).
 public func inboxItemTitle(_ item: InboxDecisionItem) -> String {
-    _ = item
-    return ""
+    switch item.kind {
+    case .approval:
+        return item.approval?.appName ?? item.approval?.detail ?? "Approval needed"
+    case .userInput:
+        return item.questions.first?.question ?? "Question waiting"
+    case .decision:
+        return item.decision?.title ?? item.title
+    case .secret:
+        return item.secret?.label ?? item.title
+    case .handoff:
+        return item.handoff?.title ?? item.title
+    }
 }
 
+/// Subtitle kind (`InboxTabScreen.tsx` itemKindLabelOf).
 public func inboxKindLabel(for item: InboxDecisionItem) -> String {
-    _ = item
-    return ""
+    switch item.kind {
+    case .approval: return "Approval"
+    case .userInput: return "Question"
+    case .decision: return "Decision"
+    case .secret: return "Secret"
+    case .handoff:
+        return item.handoff?.target == .desktop ? "Desktop handoff" : "Handoff"
+    }
 }
 
+/// Focus position (`InboxTabScreen.tsx`: position > 0 shows "{position} of {total}", else "Checking…").
 public func inboxFocusStatusLabel(position: Int, total: Int) -> String {
-    _ = (position, total)
-    return ""
+    position > 0 ? "\(position) of \(total)" : "Checking…"
 }
 
 public func inboxFocusShowsNext(position: Int, queueCount: Int) -> Bool {
-    _ = (position, queueCount)
-    return false
+    queueCount > 1 || (position == 0 && queueCount > 0)
 }
 
 @MainActor
@@ -100,40 +198,72 @@ public final class InboxAccordion {
     public init() {}
 
     public func toggle(_ id: String) {
-        _ = id
-        expandedID = nil
+        expandedID = expandedID == id ? nil : id
     }
 }
 
 @MainActor
 public protocol InboxUndoScheduling: AnyObject {
-    func schedule(token: UUID, fire: @escaping @MainActor () -> Void)
+    func schedule(token: UUID, fire: @escaping @MainActor () async -> Void)
     func cancel(token: UUID)
 }
 
-/// Test scheduler. `fire` invokes the scheduled closure even after `cancel`, so a stale timer can be proven inert.
+/// Test scheduler. `fire` still runs a cancelled closure so a stale timer cannot commit twice.
 @MainActor
 public final class ManualInboxUndoScheduler: InboxUndoScheduling {
-    private var pending: [UUID: @MainActor () -> Void] = [:]
+    private var pending: [UUID: @MainActor () async -> Void] = [:]
 
     public init() {}
 
-    public func schedule(token: UUID, fire: @escaping @MainActor () -> Void) {
-        _ = (token, fire)
+    public func schedule(token: UUID, fire: @escaping @MainActor () async -> Void) {
+        pending[token] = fire
     }
 
     public func cancel(token: UUID) {
         _ = token
     }
 
-    public func fire(token: UUID) {
-        pending[token]?()
+    public func fire(token: UUID) async {
+        if let fire = pending.removeValue(forKey: token) {
+            await fire()
+        }
     }
 
-    public func fireAll() {
+    public func fireAll() async {
         let fires = Array(pending.values)
         pending.removeAll()
-        fires.forEach { $0() }
+        for fire in fires {
+            await fire()
+        }
+    }
+}
+
+/// Production undo window. `INLINE_APPROVAL_UNDO_MS` is 3_500 (`InboxTabScreen.tsx`).
+@MainActor
+public final class TaskInboxUndoScheduler: InboxUndoScheduling {
+    private var tasks: [UUID: Task<Void, Never>] = [:]
+    private let delay: Duration
+
+    public init(delay: Duration = .milliseconds(3_500)) {
+        self.delay = delay
+    }
+
+    public func schedule(token: UUID, fire: @escaping @MainActor () async -> Void) {
+        tasks[token]?.cancel()
+        tasks[token] = Task { @MainActor in
+            do {
+                try await Task.sleep(for: delay)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            await fire()
+        }
+    }
+
+    public func cancel(token: UUID) {
+        tasks[token]?.cancel()
+        tasks[token] = nil
     }
 }
 
@@ -142,8 +272,19 @@ public final class InboxStagedApprovals {
     public private(set) var expandedID: String?
     public private(set) var undoLabels: [String: String] = [:]
 
+    private let scheduler: any InboxUndoScheduling
+    private var entries: [String: Entry] = [:]
+    private var order: [String] = []
+
+    private struct Entry {
+        let token: UUID
+        let itemID: String
+        let action: InboxDecisionAction
+        let resolve: @MainActor (String, InboxDecisionAction) async -> Void
+    }
+
     public init(scheduler: any InboxUndoScheduling) {
-        _ = scheduler
+        self.scheduler = scheduler
     }
 
     public func stage(
@@ -152,12 +293,51 @@ public final class InboxStagedApprovals {
         queue: [InboxDecisionItem],
         resolve: @escaping @MainActor (String, InboxDecisionAction) async -> Void
     ) {
-        _ = (item, action, queue, resolve)
+        if let existing = entries.removeValue(forKey: item.id) {
+            scheduler.cancel(token: existing.token)
+        }
+        let token = UUID()
+        entries[item.id] = Entry(token: token, itemID: item.id, action: action, resolve: resolve)
+        if !order.contains(item.id) {
+            order.append(item.id)
+        }
+        undoLabels[item.id] = action == .deny ? "Declined · Undo" : "Approved · Undo"
+        if let index = queue.firstIndex(where: { $0.id == item.id }) {
+            let next = queue.dropFirst(index + 1).first { entries[$0.id] == nil }
+            expandedID = next?.id
+        } else {
+            expandedID = nil
+        }
+        let itemID = item.id
+        scheduler.schedule(token: token) { [weak self] in
+            await self?.commitIfCurrent(itemID: itemID, token: token)
+        }
     }
 
     public func undo(itemID: String) {
-        _ = itemID
+        guard let entry = entries.removeValue(forKey: itemID) else { return }
+        order.removeAll { $0 == itemID }
+        scheduler.cancel(token: entry.token)
+        undoLabels[itemID] = nil
+        expandedID = itemID
     }
 
-    public func flush() {}
+    public func flush() async {
+        let pending = order.compactMap { entries[$0] }
+        entries.removeAll()
+        order.removeAll()
+        undoLabels.removeAll()
+        for entry in pending {
+            scheduler.cancel(token: entry.token)
+            await entry.resolve(entry.itemID, entry.action)
+        }
+    }
+
+    private func commitIfCurrent(itemID: String, token: UUID) async {
+        guard let entry = entries[itemID], entry.token == token else { return }
+        entries[itemID] = nil
+        order.removeAll { $0 == itemID }
+        undoLabels[itemID] = nil
+        await entry.resolve(itemID, entry.action)
+    }
 }

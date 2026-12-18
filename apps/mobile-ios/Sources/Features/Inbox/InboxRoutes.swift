@@ -1,0 +1,99 @@
+import Foundation
+
+/// One selected option, or a typed custom answer, for an RN user-input question.
+public struct InboxUserInputAnswer: Sendable, Equatable {
+    public let questionID: String
+    public let selectedLabels: [String]
+    public let customAnswer: String?
+
+    public init(questionID: String, selectedLabels: [String], customAnswer: String?) {
+        self.questionID = questionID
+        self.selectedLabels = selectedLabels
+        self.customAnswer = customAnswer
+    }
+}
+
+/// Fields from `SecretRequestCard.tsx`. `declined` is the text Decline action.
+public struct InboxSecretSubmission: Sendable, Equatable {
+    public let value: String?
+    public let username: String?
+    public let password: String?
+    public let authenticatorKey: String?
+    public let declined: Bool
+
+    public init(
+        value: String? = nil,
+        username: String? = nil,
+        password: String? = nil,
+        authenticatorKey: String? = nil,
+        declined: Bool = false
+    ) {
+        self.value = value
+        self.username = username
+        self.password = password
+        self.authenticatorKey = authenticatorKey
+        self.declined = declined
+    }
+}
+
+public enum InboxHandoffResponse: String, Sendable, Equatable {
+    case review
+    case decline
+    case cancel
+}
+
+/// Destinations and client calls the Inbox tab does not own.
+/// Missing calls throw `GoatCoreError.coreBindingNotAttached` instead of inventing a result.
+public struct InboxRoutes {
+    public var openDecisionInbox: (@MainActor () -> Void)?
+    public var openMachines: (@MainActor () -> Void)?
+    public var openAddEnvironment: (@MainActor () -> Void)?
+    public var openThread: @MainActor (String, String?) -> Void
+    public var machineFilterID: @MainActor () -> String?
+    public var answerUserInput: @MainActor (String, [InboxUserInputAnswer]) async throws -> Void
+    public var answerSecretRequest: @MainActor (String, InboxSecretSubmission) async throws -> Void
+    public var respondHandoff: @MainActor (String, InboxHandoffResponse) async throws -> Void
+
+    public init(
+        openDecisionInbox: (@MainActor () -> Void)?,
+        openMachines: (@MainActor () -> Void)?,
+        openAddEnvironment: (@MainActor () -> Void)?,
+        openThread: @escaping @MainActor (String, String?) -> Void,
+        machineFilterID: @escaping @MainActor () -> String?,
+        answerUserInput: @escaping @MainActor (String, [InboxUserInputAnswer]) async throws -> Void,
+        answerSecretRequest: @escaping @MainActor (String, InboxSecretSubmission) async throws -> Void,
+        respondHandoff: @escaping @MainActor (String, InboxHandoffResponse) async throws -> Void
+    ) {
+        self.openDecisionInbox = openDecisionInbox
+        self.openMachines = openMachines
+        self.openAddEnvironment = openAddEnvironment
+        self.openThread = openThread
+        self.machineFilterID = machineFilterID
+        self.answerUserInput = answerUserInput
+        self.answerSecretRequest = answerSecretRequest
+        self.respondHandoff = respondHandoff
+    }
+
+    /// Maps only destinations that already exist on this trunk. Decision inbox stays nil until that screen lands.
+    @MainActor
+    public static func workspaceDefault(_ workspace: WorkspaceViewModel) -> InboxRoutes {
+        InboxRoutes(
+            openDecisionInbox: nil,
+            openMachines: { workspace.isMachinePickerPresented = true },
+            openAddEnvironment: { workspace.presentPairing() },
+            openThread: { threadID, machineID in
+                workspace.openThread(id: threadID, machineID: machineID)
+            },
+            machineFilterID: { nil },
+            answerUserInput: { itemID, _ in
+                throw GoatCoreError.coreBindingNotAttached(operation: "answerUserInput(\(itemID))")
+            },
+            answerSecretRequest: { itemID, _ in
+                throw GoatCoreError.coreBindingNotAttached(operation: "answerSecretRequest(\(itemID))")
+            },
+            respondHandoff: { itemID, _ in
+                throw GoatCoreError.coreBindingNotAttached(operation: "respondHandoff(\(itemID))")
+            }
+        )
+    }
+}

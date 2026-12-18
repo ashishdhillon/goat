@@ -212,23 +212,9 @@ public struct ThreadSummary: Identifiable, Sendable, Equatable, Hashable {
     }
 }
 
-public enum InboxPriorityBucket: String, CaseIterable, Identifiable, Sendable, Equatable, Codable {
-    case needsYou = "Needs You"
-    case running = "Running"
-    case unreadDone = "Unread Done"
-    case snoozed = "Snoozed"
-
-    public var id: String { rawValue }
-}
-
 public enum InboxDecisionKind: String, Sendable, Equatable, Codable {
+    /// RN `DecisionItem` kinds (`apps/mobile/src/features/workspace/InboxTabScreen.tsx`).
     case approval
-    case question
-    case pullRequestReview
-    case runFailure
-    case runningUpdate
-    case completedResult
-    /// RN `DecisionItem.kind` (`InboxTabScreen.tsx` kind union).
     case userInput
     case decision
     case handoff
@@ -239,18 +225,16 @@ public struct InboxDecisionItem: Identifiable, Sendable, Equatable, Hashable {
     public let id: String
     public let threadID: String
     public let kind: InboxDecisionKind
-    public let bucket: InboxPriorityBucket
     public let title: String
     public let summary: String
     public let sourceLabel: String
     public let ageLabel: String
+    /// Read by `WorkspaceViewModel.resolveDecision`. The Inbox tab does not prompt for it.
     public let requiresBiometricApproval: Bool
-    public let isUnread: Bool
-    public let snoozeUntilLabel: String?
-    public let questionPrompt: String?
-    public let quickAnswerOptions: [String]
+    /// RN `threadMachineKey`. Nil falls back to the source-label machine resolver.
     public let machineID: String?
     public let threadTitle: String?
+    /// RN `routing.routedTo == "parent"`.
     public let routedToParent: Bool
     public let parentTitle: String?
     public let escalation: InboxEscalation?
@@ -269,11 +253,6 @@ public struct InboxDecisionItem: Identifiable, Sendable, Equatable, Hashable {
         sourceLabel: String,
         ageLabel: String,
         requiresBiometricApproval: Bool,
-        bucket: InboxPriorityBucket = .needsYou,
-        isUnread: Bool = true,
-        snoozeUntilLabel: String? = nil,
-        questionPrompt: String? = nil,
-        quickAnswerOptions: [String] = [],
         machineID: String? = nil,
         threadTitle: String? = nil,
         routedToParent: Bool = false,
@@ -288,16 +267,11 @@ public struct InboxDecisionItem: Identifiable, Sendable, Equatable, Hashable {
         self.id = id
         self.threadID = threadID
         self.kind = kind
-        self.bucket = bucket
         self.title = title
         self.summary = summary
         self.sourceLabel = sourceLabel
         self.ageLabel = ageLabel
         self.requiresBiometricApproval = requiresBiometricApproval
-        self.isUnread = isUnread
-        self.snoozeUntilLabel = snoozeUntilLabel
-        self.questionPrompt = questionPrompt
-        self.quickAnswerOptions = quickAnswerOptions
         self.machineID = machineID
         self.threadTitle = threadTitle
         self.routedToParent = routedToParent
@@ -351,9 +325,9 @@ public struct WorkspaceSnapshot: Sendable, Equatable {
     public let hasMoreThreads: Bool
     public let nextThreadsCursor: String?
 
-    /// Tab badge count synced strictly to `Needs You` priority bucket.
+    /// Header capsule and dock dot. RN person-routed queue (`inboxBadge.ts` waiting count).
     public var needsYouCount: Int {
-        inboxItems.filter { $0.bucket == .needsYou }.count
+        inboxItems.filter { !$0.routedToParent }.count
     }
 
     public init(

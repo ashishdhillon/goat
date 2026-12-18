@@ -107,7 +107,7 @@ final class InboxTabParityTests: XCTestCase {
         XCTAssertEqual(staged.undoLabels["a"], "Approved · Undo")
         XCTAssertEqual(staged.expandedID, "b")
         XCTAssertEqual(calls, [])
-        scheduler.fireAll()
+        await scheduler.fireAll()
         await flushMain()
         XCTAssertEqual(calls, [.approve])
     }
@@ -124,7 +124,7 @@ final class InboxTabParityTests: XCTestCase {
         staged.undo(itemID: "a")
         XCTAssertNil(staged.undoLabels["a"])
         XCTAssertEqual(staged.expandedID, "a")
-        scheduler.fireAll()
+        await scheduler.fireAll()
         await flushMain()
         XCTAssertEqual(calls, [])
     }
@@ -138,7 +138,7 @@ final class InboxTabParityTests: XCTestCase {
             declineCalls.append(action)
         }
         XCTAssertEqual(decline.undoLabels["a"], "Declined · Undo")
-        declineScheduler.fireAll()
+        await declineScheduler.fireAll()
         await flushMain()
         XCTAssertEqual(declineCalls, [.deny])
 
@@ -149,7 +149,7 @@ final class InboxTabParityTests: XCTestCase {
             sessionCalls.append(action)
         }
         XCTAssertEqual(session.undoLabels["a"], "Approved · Undo")
-        sessionScheduler.fireAll()
+        await sessionScheduler.fireAll()
         await flushMain()
         XCTAssertEqual(sessionCalls, [.approveForSession])
     }
@@ -166,11 +166,11 @@ final class InboxTabParityTests: XCTestCase {
         staged.stage(item: second, action: .deny, queue: [first, second]) { id, action in
             calls.append((id, action))
         }
-        staged.flush()
+        await staged.flush()
         await flushMain()
         XCTAssertEqual(calls.map(\.0), ["a", "b"])
         XCTAssertEqual(calls.map(\.1), [.approve, .deny])
-        scheduler.fireAll()
+        await scheduler.fireAll()
         await flushMain()
         XCTAssertEqual(calls.count, 2)
     }
@@ -226,10 +226,15 @@ final class InboxTabParityTests: XCTestCase {
         XCTAssertFalse(files.isEmpty)
         let source = try files.map { try String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
         let lowered = source.lowercased()
-        XCTAssertFalse(source.contains("snoozeInboxItem"), files.map(\.lastPathComponent).joined(separator: ","))
-        XCTAssertFalse(source.contains("unsnoozeInboxItem"))
-        XCTAssertFalse(source.contains("markInboxItemRead"))
-        XCTAssertFalse(source.contains("markAllInboxRead"))
+        let banned = [
+            "snooze" + "InboxItem",
+            "unsnooze" + "InboxItem",
+            "mark" + "InboxItemRead",
+            "mark" + "AllInboxRead",
+        ]
+        for name in banned {
+            XCTAssertFalse(source.contains(name), name)
+        }
         XCTAssertFalse(source.contains(".refreshable"))
         XCTAssertFalse(source.contains("Decision History"))
         XCTAssertFalse(source.contains("All caught up"))
