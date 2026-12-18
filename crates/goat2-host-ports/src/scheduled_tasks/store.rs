@@ -396,9 +396,10 @@ impl ScheduleStore {
         row.transpose()
     }
 
-    /// Every task whose row decodes, oldest first. Unlike [Self::list_tasks], an unreadable row
-    /// is skipped (logged with its id) instead of failing the whole listing, so one corrupt row
-    /// cannot stop the event-triggered routines.
+    /// Every task whose row decodes, oldest first. Unlike [Self::list_tasks], a row whose columns
+    /// do not decode is skipped (logged with its id), so one corrupt row cannot stop the
+    /// event-triggered routines. A SQLite error while stepping still fails the call, so a caller
+    /// never mistakes a partial read for the full list.
     pub fn list_readable_tasks(&self) -> Result<Vec<TaskRecord>, ScheduleError> {
         let sql = format!(
             "SELECT {SELECT_TASK_COLUMNS} FROM scheduled_tasks
@@ -418,7 +419,7 @@ impl ScheduleStore {
                 Ok((id, Err(err))) => {
                     tracing::warn!(task_id = id.as_deref().unwrap_or("?"), %err, "skipping unreadable scheduled task row");
                 }
-                Err(err) => tracing::warn!(%err, "skipping unreadable scheduled task row"),
+                Err(err) => return Err(db_err(err)),
             }
         }
         Ok(out)

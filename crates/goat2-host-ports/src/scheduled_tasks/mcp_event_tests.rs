@@ -314,11 +314,12 @@ fn app_listing_leaves_mcp_event_routines_to_agents() {
         .map(|t| t.scheduled_task_id)
         .collect();
     assert_eq!(app, vec![interval.clone()]);
-    let all: Vec<_> = service
+    // Tasks created in the same millisecond list in id order: compare as sets.
+    let all: std::collections::BTreeSet<_> = service
         .list_tasks(None)
         .unwrap()
         .into_iter()
         .map(|t| t.scheduled_task_id)
         .collect();
-    assert_eq!(all, vec![event, interval]);
+    assert_eq!(all, [event, interval].into_iter().collect());
 }

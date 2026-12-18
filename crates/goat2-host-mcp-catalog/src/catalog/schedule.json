@@ -16,7 +16,7 @@
     },
     "summary": "Schedule a recurring task",
     "description": "Create persistent recurring timer, webhook or MCP event work in the host scheduler; runs continue without holding an active turn. Reconcile retries with schedule.list or clientRequestId.",
-    "guide": "Create a recurring scheduled task in the caller's project (or projectId). Triggers:\n- interval: {type:'interval', everyMs} with everyMs >= 60000.\n- fixed_time: {type:'fixed_time', timeOfDay:'HH:MM', weekdays?:[0..6]} (0=Sunday..6=Saturday).\n- webhook: accepted for GOAT 1 parity; returns not_available until webhook ingress lands.\n- mcp_event: {type:'mcp_event', server, eventKind, filter?}. server is 1-128 of [A-Za-z0-9._:-] with no '..'. filter may set method, uriPrefix, and up to 16 payload predicates (dot paths; in accepts numbers and booleans). On update, filter:null clears and omitting filter keeps it.\n\nnotificationPolicy: all_runs (default), failed_runs_only, or important_updates (bound threads only). Runs post here by default; bindToCurrentThread:false starts a fresh thread per run. freshSession:true returns not_available. Pass clientRequestId and reconcile with schedule.list. With host, a full peer creates the task there (a worker is not_authorized): projectId is required and bindToCurrentThread cannot be true. An older host answers remote_outdated; a lost answer is unknown_outcome, so read schedule.list with host before retrying.",
+    "guide": "Create a recurring scheduled task in the caller's project (or projectId). Triggers:\n- interval: {type:'interval', everyMs} with everyMs >= 60000.\n- fixed_time: {type:'fixed_time', timeOfDay:'HH:MM', weekdays?:[0..6]} (0=Sunday..6=Saturday).\n- webhook: accepted for GOAT 1 parity; returns not_available until webhook ingress lands.\n- mcp_event: {type:'mcp_event', server, eventKind, filter?:{method?, uriPrefix?, payload?}} runs on each matching event from this host's MCP server; payload is webhook-style filters on event payload dot paths.\n\nnotificationPolicy: all_runs (default), failed_runs_only, or important_updates (bound threads only). Runs post here by default; bindToCurrentThread:false starts a fresh thread per run. freshSession:true returns not_available. Pass clientRequestId and reconcile with schedule.list. With host, a full peer creates the task there (a worker is not_authorized): projectId is required and bindToCurrentThread cannot be true. An older host answers remote_outdated; a lost answer is unknown_outcome, so read schedule.list with host before retrying.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -145,9 +145,7 @@
             "server": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 128,
-              "pattern": "^(?!.*\\.\\.)[A-Za-z0-9._:-]+$",
-              "description": "Required for mcp_event."
+              "maxLength": 128
             },
             "eventKind": {
               "type": "string",
@@ -159,34 +157,10 @@
                 "server_state_changed",
                 "tool_approval_blocked",
                 "notification"
-              ],
-              "description": "Required for mcp_event."
+              ]
             },
             "filter": {
-              "type": ["object", "null"],
-              "description": "Null clears on update.",
-              "properties": {
-                "method": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 128
-                },
-                "uriPrefix": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 512
-                },
-                "payload": {
-                  "type": "array",
-                  "maxItems": 16,
-                  "description": "All must match. Dot paths into the event payload; webhook filter ops.",
-                  "items": {
-                    "type": "object",
-                    "required": ["path", "op"]
-                  }
-                }
-              },
-              "additionalProperties": false
+              "type": "object"
             }
           },
           "required": ["type"],
