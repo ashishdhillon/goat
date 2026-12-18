@@ -1,0 +1,129 @@
+import XCTest
+@testable import GoatMobileiOSCore
+
+/// Threads tab view model behaviour against RN (`ThreadsTabHeader.tsx:40-118`, `HomeRouteScreen.tsx:120-132`,
+/// `useThreadListActions.ts`, `thread-undo-notice.ts`).
+@MainActor
+final class ThreadsViewModelTests: XCTestCase {
+    private typealias F = ThreadListFixtures
+    private let destinations = ThreadsTabDestinations(openMachines: {}, addConnection: {})
+
+    private func row(_ id: String, client: PreviewGoatCoreClient, vm: ThreadsViewModel) async throws -> ThreadListRowModel {
+        let snapshot = try await client.loadWorkspaceSnapshot()
+        await vm.loadOlderThreads(snapshot: snapshot, client: client)
+        let threads = vm.allThreads(snapshot: snapshot)
+        await vm.loadLifecycle(threads: threads, client: client)
+        for shelf in ThreadListShelf.allCases { vm.toggleShelf(shelf) }
+        return try XCTUnwrap(vm.layout(threads: threads, selectedThreadID: nil).rows.first { $0.id == id })
+    }
+
+    func testOpeningSearchTurnsTerminalsOffAndCancelReturnsTheEntryRow() {
+        let vm = F.viewModel()
+        vm.toggleTerminals()
+        XCTAssertTrue(vm.showsTerminals)
+        vm.openSearch(topRowID: "row:b")
+        XCTAssertFalse(vm.showsTerminals)
+        vm.searchQuery = "fix"
+        XCTAssertEqual(vm.cancelSearch(), "row:b")
+        XCTAssertEqual(vm.searchQuery, "")
+        XCTAssertFalse(vm.isSearchPresented)
+    }
+
+    func testOpeningAThreadOnAPhoneCancelsAnActiveSearchOnly() {
+        let vm = F.viewModel()
+        vm.openSearch(topRowID: "row:a")
+        XCTAssertNil(vm.threadWillOpen(stackedLayout: true), "an empty query keeps search open")
+        vm.searchQuery = "fix"
+        XCTAssertNil(vm.threadWillOpen(stackedLayout: false), "split layouts keep the query")
+        XCTAssertEqual(vm.threadWillOpen(stackedLayout: true), "row:a")
+        XCTAssertFalse(vm.isSearchPresented)
+    }
+
+    func testResetKeepsTheProjectWhileTerminalsAreShown() {
+        let vm = F.viewModel()
+        vm.selectProject("goat")
+        vm.selectMachine("mac-studio")
+        vm.toggleTerminals()
+        XCTAssertTrue(vm.showsResetFilters)
+        vm.resetFilters()
+        XCTAssertNil(vm.selectedMachineID)
+        XCTAssertEqual(vm.selectedProjectName, "goat")
+        XCTAssertFalse(vm.showsResetFilters, "projects are hidden while Terminals is on")
+    }
+
+    func testRenameRejectsEmptyAndRenamesThroughTheClient() async throws {
+        let client = PreviewGoatCoreClient()
+        let vm = F.viewModel()
+        let target = try await row("thr-pen-route", client: client, vm: vm)
+        await vm.perform(.rename, on: target, client: client, destinations: destinations, refresh: {})
+        XCTAssertEqual(vm.renameText, target.thread.title)
+        vm.renameText = "   "
+        await vm.commitRename(client: client, refresh: {})
+        XCTAssertEqual(vm.alert, ThreadsAlert(title: "Could not rename thread", message: "Thread title cannot be empty."))
+        vm.alert = nil
+        await vm.perform(.rename, on: target, client: client, destinations: destinations, refresh: {})
+        vm.renameText = "Route table"
+        await vm.commitRename(client: client, refresh: {})
+        let renamed = try await client.loadWorkspaceSnapshot().threads.first { $0.id == "thr-pen-route" }
+        XCTAssertEqual(renamed?.title, "Route table")
+    }
+
+    func testDeleteConfirmsWithRNWordingThenRemovesTheThread() async throws {
+        let client = PreviewGoatCoreClient()
+        let vm = F.viewModel()
+        let target = try await row("thr-pen-route", client: client, vm: vm)
+        await vm.perform(.delete, on: target, client: client, destinations: destinations, refresh: {})
+        XCTAssertEqual(vm.deleteTarget?.id, "thr-pen-route")
+        XCTAssertTrue(vm.deletionMessage(for: target.thread).hasSuffix(
+            "moves to Recently deleted. You can restore it for 7 days from Settings › Memory & Storage › Archived threads on your computer."))
+        await vm.confirmDelete(client: client, refresh: {})
+        let threads = try await client.loadWorkspaceSnapshot().threads
+        XCTAssertFalse(threads.contains { $0.id == "thr-pen-route" })
+    }
+
+    func testSettleOffersUndoThatUnsettles() async throws {
+        let client = PreviewGoatCoreClient()
+        let vm = F.viewModel()
+        let target = try await row("thr-page2-push", client: client, vm: vm)
+        await vm.perform(.settle, on: target, client: client, destinations: destinations, refresh: {})
+        XCTAssertEqual(vm.undoNotice?.message, "Settled thread")
+        await vm.loadLifecycle(threads: [target.thread], client: client)
+        XCTAssertTrue(vm.lifecycle.lifecycle(for: "thr-page2-push").settled)
+        await vm.undo(client: client, refresh: {})
+        XCTAssertNil(vm.undoNotice)
+        await vm.loadLifecycle(threads: [target.thread], client: client)
+        XCTAssertFalse(vm.lifecycle.lifecycle(for: "thr-page2-push").settled)
+    }
+
+    func testPastSnoozeTimeAlertsWithRNCopy() async {
+        let vm = F.viewModel()
+        await vm.snooze(F.thread("a"), until: F.now.addingTimeInterval(-60), client: PreviewGoatCoreClient(), refresh: {})
+        XCTAssertEqual(vm.alert, ThreadsAlert(title: "Could not snooze thread",
+                                              message: "That snooze time has passed. Choose another time."))
+    }
+
+    func testCopyThreadWritesTheComposerReference() async {
+        var copied: [String] = []
+        let vm = F.viewModel(copied: { copied.append($0) })
+        let thread = ThreadSummary(id: "t1", title: "Fix [login]\nflow", projectName: "goat", machineName: "m",
+                                   previewText: "", updatedRelativeLabel: "1m", runState: .idle, unreadCount: 0, isPinned: false)
+        let model = ThreadListRowModel(thread: thread, lifecycle: ThreadListLifecycle(), variant: .card, snoozed: false,
+                                       pinned: false, canMoveUp: false, canMoveDown: false)
+        await vm.perform(.copyThread, on: model, client: PreviewGoatCoreClient(), destinations: destinations, refresh: {})
+        await vm.perform(.copyThreadID, on: model, client: PreviewGoatCoreClient(), destinations: destinations, refresh: {})
+        XCTAssertEqual(copied, ["[Fix login flow](goat-context://v1/thread/thread_t1)", "t1"])
+    }
+
+    func testClientWithoutTheExtensionReportsAnEmptyLifecycle() async {
+        let vm = F.viewModel()
+        await vm.loadLifecycle(threads: [F.thread("a")], client: UnconfiguredGoatCoreClient())
+        XCTAssertEqual(vm.lifecycle, .empty)
+    }
+
+    func testRemovedMachineDropsItsFilterAndPagedThreads() {
+        let vm = F.viewModel()
+        vm.selectMachine("gone")
+        vm.invalidateForMachineChange(validMachineIDs: ["mac-studio"])
+        XCTAssertNil(vm.selectedMachineID)
+    }
+}
