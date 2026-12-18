@@ -230,13 +230,16 @@ describe("BotApiCard", () => {
     await enableAndDismiss(host);
     const toggle = () => host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Act as owner"]')!;
 
+    toggle().focus();
     await click(toggle());
     const dialog = document.querySelector<HTMLElement>("[data-bot-api-owner-dialog]")!;
+    expect(document.activeElement?.textContent).toBe("Cancel");
     expect(dialog.textContent).toContain("using the bot's tools");
     expect(dialog.textContent).toContain("Approval requests still need you in GOAT");
     expect(fake.received.some((frame) => frame.type === "bot_api" && frame.request.op === "set_acts_as_owner")).toBe(false);
     await click(button(dialog, "Cancel"));
     expect(document.querySelector("[data-bot-api-owner-dialog]")).toBeNull();
+    expect(document.activeElement).toBe(toggle());
 
     await click(toggle());
     await click(button(document.querySelector<HTMLElement>("[data-bot-api-owner-dialog]")!, "Turn on owner access"));

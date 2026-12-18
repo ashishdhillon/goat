@@ -679,6 +679,7 @@ async fn start_inner(
     let wire = || axum::middleware::from_fn(goat2_host_ws::http_wire::snapshot);
     let app = Router::new()
         .merge(gateway_router)
+        .merge(goat2_host_ws::bot_api_http::router(&host))
         .route(
             "/health",
             get(move |headers: axum::http::HeaderMap| {

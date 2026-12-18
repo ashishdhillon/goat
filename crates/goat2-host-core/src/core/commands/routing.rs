@@ -480,13 +480,6 @@ pub(crate) fn handle_for_connection<'a>(
         if matches!(frame, Command::BotChannel { .. }) {
             return box_bot_channel_command(host, frame).await;
         }
-        // B-08: answers may carry a one-time key: never cached or logged.
-        if matches!(frame, Command::BotApi { .. }) {
-            return Box::pin(crate::core::bot_api_host::handle_bot_api_command(
-                host, frame,
-            ))
-            .await;
-        }
         if is_managed_secret_command(&frame) {
             return box_managed_secret_command(host, frame).await;
         }
@@ -573,11 +566,6 @@ pub fn handle_merge_back_for<'a>(
     }
     if matches!(frame, Command::BotChannel { .. }) {
         return box_bot_channel_command(host, frame);
-    }
-    if matches!(frame, Command::BotApi { .. }) {
-        return Box::pin(crate::core::bot_api_host::handle_bot_api_command(
-            host, frame,
-        ));
     }
     if is_managed_secret_command(&frame) {
         return box_managed_secret_command(host, frame);

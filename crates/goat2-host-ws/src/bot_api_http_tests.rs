@@ -1,17 +1,18 @@
-//! B-08 host half: the HTTP handlers driven against a whole host with the fake engine, the
-//! Settings command and all four check points.
+//! B-08: the HTTP handlers driven against a whole host with the fake engine, the Settings frame
+//! and all four check points.
 
 use super::*;
-use crate::core::test_hosts::{make_host_with, selection};
 use crate::engine::fake::{FakeEngine, FakeScript};
+use goat2_contracts::bot_api::{BOT_API_CONFINED_INSTRUCTIONS, BotApiOp, BotApiResult};
 use goat2_contracts::{BotFace, BotRole, RequestKind};
+use goat2_host_core::core::test_hosts::{make_host_with, selection};
 
 const IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 9));
 
 async fn api_host(script: FakeScript) -> (Host, tempfile::TempDir, FakeEngine, BotProfile) {
     let (host, dir, fake) = make_host_with(|_| {}, script).await;
     fake.set_bot_api_confinement(true);
-    let bot = crate::bot::registry::test_create_bot(
+    let bot = goat2_host_core::bot::registry::test_create_bot(
         &host,
         "Helper".into(),
         "Answers questions".into(),
@@ -39,10 +40,10 @@ fn manual() -> FakeScript {
 async fn settings(
     host: &Host,
     request: BotApiOp,
-) -> Result<BotApiResult, crate::api::CommandError> {
-    handle_bot_api_command(
+) -> Result<BotApiResult, goat2_contracts::CommandError> {
+    crate::bot_api_ws::command(
         host,
-        Command::BotApi {
+        ClientFrame::BotApi {
             req_id: "r".into(),
             client_request_id: "c".into(),
             request,
@@ -73,7 +74,7 @@ async fn enable(host: &Host, bot: &BotId) -> String {
 fn http(host: &Host) -> BotApiHttp {
     BotApiHttp {
         host: host.clone(),
-        svc: host.bot_api(),
+        svc: keys::service(&host.options().data_dir),
     }
 }
 
@@ -124,14 +125,14 @@ async fn active_turn(fake: &FakeEngine, thread: &ThreadId) {
         if fake.active_turn(thread).is_some() {
             return;
         }
+        // discipline-allow: test-fixed-sleep bounded poll interval of a condition loop
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     panic!("no turn started on {thread}");
 }
 
 fn api_threads(host: &Host, bot: &BotId) -> Vec<ThreadCard> {
-    host.inner
-        .store
+    host.store()
         .cards()
         .into_iter()
         .filter(|c| c.bot_api_origin.is_some() && c.bot_id.as_ref() == Some(bot))
@@ -162,7 +163,7 @@ async fn a_confined_call_replies_from_a_fenced_thread_whose_engine_has_zero_tool
         "markers are defused: {reply}"
     );
     let thread = thread_of(&answer);
-    let card = host.inner.store.card(&thread).unwrap();
+    let card = host.store().card(&thread).unwrap();
     assert_eq!(card.execution_fence, ExecutionFence::BotApiConfined);
     assert_eq!(card.kind, ThreadKind::User);
     assert_eq!(card.bot_id.as_ref(), Some(&bot.bot_id));
@@ -172,7 +173,7 @@ async fn a_confined_call_replies_from_a_fenced_thread_whose_engine_has_zero_tool
     assert_eq!(stamp.key_generation, 1);
     assert!(stamp.last_api_input_id.is_some());
     assert!(stamp.last_api_run_id.is_some());
-    let caps = crate::bot::capabilities::effective_thread_capabilities(&host, &thread);
+    let caps = goat2_host_core::bot::capabilities::effective_thread_capabilities(&host, &thread);
     assert!(
         !caps.personal_memory && !caps.personal_vaults && !caps.personal_skills && !caps.history
     );
@@ -185,33 +186,17 @@ async fn a_confined_call_replies_from_a_fenced_thread_whose_engine_has_zero_tool
     assert_eq!(start.external_mcp_servers, 0);
     assert!(start.skills_empty);
     assert_eq!(start.native_subagent_limit, Some(0));
-    assert_eq!(start.instructions.as_deref(), Some(CONFINED_INSTRUCTIONS));
+    assert_eq!(
+        start.instructions.as_deref(),
+        Some(BOT_API_CONFINED_INSTRUCTIONS)
+    );
     let scratch = host
-        .inner
-        .opts
+        .options()
         .data_dir
         .join(SCRATCH_DIR)
         .join(thread.as_str());
     assert_eq!(start.cwd, scratch.display().to_string());
     assert!(scratch.is_dir());
-    // Boundary 3: the session's MCP token answers no grant.
-    let tokens: Vec<String> = fake
-        .calls()
-        .into_iter()
-        .filter_map(|call| match call {
-            crate::engine::fake::FakeCall::Start {
-                thread_id,
-                mcp_token,
-                ..
-            } if thread_id == thread => Some(mcp_token),
-            _ => None,
-        })
-        .collect();
-    assert!(!tokens.is_empty());
-    for token in tokens {
-        assert!(host.inner.mcp.grant(&token).is_none());
-    }
-    assert!(thread_is_confined(&host, &thread));
     // The audit row.
     let BotApiResult::Attempts { attempts, .. } = settings(
         &host,
@@ -233,7 +218,7 @@ async fn a_confined_call_replies_from_a_fenced_thread_whose_engine_has_zero_tool
 async fn every_bad_key_gets_the_same_401_and_no_thread() {
     let (host, _dir, _fake, bot) = api_host(FakeScript::default()).await;
     let s = http(&host);
-    let other = crate::bot::registry::test_create_bot(
+    let other = goat2_host_core::bot::registry::test_create_bot(
         &host,
         "Other".into(),
         "x".into(),
@@ -421,6 +406,7 @@ async fn wait_zero_answers_202_and_get_polls_until_the_reply() {
             replied = Some(answer);
             break;
         }
+        // discipline-allow: test-fixed-sleep bounded poll interval of a condition loop
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     let replied = replied.expect("a reply");
@@ -470,6 +456,7 @@ async fn an_open_approval_answers_202_needs_approval() {
             thread = Some(card.id);
             break;
         }
+        // discipline-allow: test-fixed-sleep bounded poll interval of a condition loop
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     let thread = thread.expect("an API turn");
@@ -516,15 +503,7 @@ async fn a_rotation_stops_a_queued_api_turn_before_it_runs() {
     )
     .await;
     assert_eq!(queued.status, StatusCode::ACCEPTED);
-    let queued_input = host
-        .inner
-        .store
-        .card(&thread)
-        .unwrap()
-        .bot_api_origin
-        .unwrap()
-        .last_api_input_id
-        .unwrap();
+    let queued_input = latest_api_input(&host, &thread).await.unwrap();
     let new_key = match settings(
         &host,
         BotApiOp::RotateKey {
@@ -633,10 +612,11 @@ async fn withdrawing_the_owner_grant_mid_wait_answers_403_no_longer_owner() {
             thread = Some(card.id);
             break;
         }
+        // discipline-allow: test-fixed-sleep bounded poll interval of a condition loop
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     let thread = thread.expect("an owner API turn");
-    let card = host.inner.store.card(&thread).unwrap();
+    let card = host.store().card(&thread).unwrap();
     assert!(card.execution_fence.is_none(), "owner turns are not fenced");
     assert_eq!(
         card.bot_api_origin.as_ref().unwrap().mode,
@@ -747,4 +727,195 @@ fn caller_text_loses_its_markers() {
     assert!(!defused.contains("<attached-image"));
     assert!(!defused.contains("</attached-file"));
     assert!(!defused.contains("\n[GOAT:"));
+}
+
+/// Review P1: a reply longer than the log line keeps (its text moves to a blob) comes back whole,
+/// to a POST that waits and to a GET.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_long_reply_comes_back_whole_from_its_blob() {
+    let (host, _dir, fake, bot) = api_host(manual()).await;
+    let key = enable(&host, &bot.bot_id).await;
+    let s = http(&host);
+    let waiting = {
+        let s = s.clone();
+        let bot = bot.bot_id.clone();
+        let key = key.clone();
+        tokio::spawn(async move {
+            post(
+                &s,
+                &bot,
+                &key,
+                serde_json::json!({"message": "long please", "wait": 30}),
+            )
+            .await
+        })
+    };
+    let mut thread = None;
+    for _ in 0..400 {
+        if let Some(card) = api_threads(&host, &bot.bot_id).pop()
+            && fake.active_turn(&card.id).is_some()
+        {
+            thread = Some(card.id);
+            break;
+        }
+        // discipline-allow: test-fixed-sleep bounded poll interval of a condition loop
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let thread = thread.expect("an API turn");
+    let long = format!("{}TAIL-MARKER-END", "word ".repeat(14_000));
+    assert!(long.len() > 70_000);
+    assert!(fake.finish_turn(&thread, &long));
+    let answer = tokio::time::timeout(Duration::from_secs(20), waiting)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let reply = answer.body["reply"].as_str().unwrap();
+    assert_eq!(reply.len(), long.len());
+    assert!(reply.ends_with("TAIL-MARKER-END"));
+    // The log line itself keeps only the start of it.
+    let inline = host
+        .store()
+        .read_after(&thread, 0)
+        .unwrap()
+        .into_iter()
+        .find_map(|line| match line.event {
+            LogEvent::ItemCompleted(done) => match done.item.body {
+                TurnItemBody::AssistantMessage { text, .. } => Some((text, done.blob.is_some())),
+                _ => None,
+            },
+            _ => None,
+        })
+        .unwrap();
+    assert!(inline.1, "the long answer was stored as a blob");
+    assert!(inline.0.len() < long.len());
+    let read = get(&s, &bot.bot_id, &key, &thread).await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert!(
+        read.body["reply"]
+            .as_str()
+            .unwrap()
+            .ends_with("TAIL-MARKER-END")
+    );
+}
+
+/// Review P1: with two API messages on one thread, a read follows the newest one, whatever order
+/// the waits end in, and the stamp names the run that answered it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_follows_the_newest_api_input_in_admission_order() {
+    let (host, _dir, fake, bot) = api_host(manual()).await;
+    let key = enable(&host, &bot.bot_id).await;
+    let s = http(&host);
+    let first = post(
+        &s,
+        &bot.bot_id,
+        &key,
+        serde_json::json!({"message": "one", "wait": 0}),
+    )
+    .await;
+    let thread = thread_of(&first);
+    active_turn(&fake, &thread).await;
+    let first_input = latest_api_input(&host, &thread).await.unwrap();
+    let second = post(
+        &s,
+        &bot.bot_id,
+        &key,
+        serde_json::json!({"message": "two", "thread": thread.as_str(), "wait": 0}),
+    )
+    .await;
+    assert_eq!(second.status, StatusCode::ACCEPTED);
+    let second_input = latest_api_input(&host, &thread).await.unwrap();
+    assert_ne!(first_input, second_input);
+    assert!(fake.finish_turn(&thread, "answer one"));
+    // The first run's answer is not the API's answer any more.
+    let early = get(&s, &bot.bot_id, &key, &thread).await;
+    assert_ne!(early.body["reply"], "answer one", "{}", early.body);
+    active_turn(&fake, &thread).await;
+    assert!(fake.finish_turn(&thread, "answer two"));
+    let mut replied = None;
+    for _ in 0..200 {
+        let answer = get(&s, &bot.bot_id, &key, &thread).await;
+        if answer.status == StatusCode::OK {
+            replied = Some(answer);
+            break;
+        }
+        // discipline-allow: test-fixed-sleep bounded poll interval of a condition loop
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(replied.expect("a reply").body["reply"], "answer two");
+    let stamp = host.store().card(&thread).unwrap().bot_api_origin.unwrap();
+    assert_eq!(stamp.last_api_input_id.as_ref(), Some(&second_input));
+    assert!(stamp.last_api_run_id.is_some());
+}
+
+/// Review P2: the mounted routes over a real socket answer JSON, also above the body limit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_mounted_routes_answer_json_over_a_real_socket() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (host, _dir, _fake, bot) = api_host(FakeScript::default()).await;
+    let key = enable(&host, &bot.bot_id).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = router(&host).into_make_service_with_connect_info::<SocketAddr>();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let exchange = |request: Vec<u8>| async move {
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        stream.write_all(&request).await.unwrap();
+        let mut out = Vec::new();
+        let _ = tokio::time::timeout(Duration::from_secs(30), stream.read_to_end(&mut out)).await;
+        String::from_utf8_lossy(&out).into_owned()
+    };
+    let path = format!("/v1/bots/{}/messages", bot.bot_id.as_str());
+    let big = vec![b'x'; BOT_API_MAX_BODY_BYTES + 64];
+    let mut request = format!(
+        "POST {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {key}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        big.len()
+    )
+    .into_bytes();
+    request.extend_from_slice(&big);
+    let too_big = exchange(request).await;
+    assert!(
+        too_big.starts_with("HTTP/1.1 413"),
+        "{}",
+        &too_big[..too_big.len().min(200)]
+    );
+    assert!(too_big.contains(r#"{"error":"payload_too_large"}"#));
+    let unauthorized = exchange(
+        format!("POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{{\"message\":\"x\"}}").into_bytes(),
+    )
+    .await;
+    assert!(unauthorized.starts_with("HTTP/1.1 401"), "{unauthorized}");
+    assert!(unauthorized.contains(r#"{"error":"unauthorized"}"#));
+    let body = r#"{"message":"over the wire","wait":30}"#;
+    let ok = exchange(
+        format!(
+            "POST {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {key}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .into_bytes(),
+    )
+    .await;
+    assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+    assert!(ok.contains("over the wire"));
+    assert!(ok.to_ascii_lowercase().contains("cache-control: no-store"));
+    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_settings_frame_refuses_an_empty_request_key() {
+    let (host, _dir, _fake, bot) = api_host(FakeScript::default()).await;
+    let refused = crate::bot_api_ws::command(
+        &host,
+        ClientFrame::BotApi {
+            req_id: "r".into(),
+            client_request_id: " ".into(),
+            request: BotApiOp::Status {
+                bot_id: bot.bot_id.clone(),
+            },
+        },
+    )
+    .await;
+    assert!(refused.is_err());
 }

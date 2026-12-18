@@ -44,12 +44,6 @@ impl Actor {
             self.fail_before_send(permit, &reason).await;
             return;
         }
-        // B-08 check point 3, again right before the send: the key or owner grant may have been
-        // withdrawn while the engine started.
-        if let Some(reason) = crate::core::bot_api_host::run_refusal(&self.host, &card) {
-            self.fail_before_send(permit, &reason).await;
-            return;
-        }
         if let Err(v) = self
             .host
             .inner

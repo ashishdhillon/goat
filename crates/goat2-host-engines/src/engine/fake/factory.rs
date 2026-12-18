@@ -291,13 +291,19 @@ impl EngineFactory for FakeEngine {
     }
 
     fn supports_bot_api_confinement(&self) -> bool {
-        self.shared.lock().expect("fake").bot_api_confinement
+        self.shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .bot_api_confinement
     }
 
     /// Records what the host handed the confined launch, then starts like any fake session.
     async fn start_bot_api_confined(&self, spec: SessionSpec) -> Result<EngineHandle, EngineError> {
         {
-            let mut shared = self.shared.lock().expect("fake");
+            let mut shared = self
+                .shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if !shared.bot_api_confinement {
                 return Err(EngineError::Unsupported("bot_api_confined".into()));
             }

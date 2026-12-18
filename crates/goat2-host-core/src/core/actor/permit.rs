@@ -149,19 +149,6 @@ impl Actor {
             self.fail_before_send(permit, &reason).await;
             return;
         }
-        // B-08 check point 3: an API thread whose key or owner grant was withdrawn while its
-        // input waited, or a confined thread whose engine cannot run without tools, never starts.
-        if let Some(reason) = crate::core::bot_api_host::run_refusal(&self.host, &card) {
-            if for_goal {
-                drop(permit);
-                self.phase = Phase::Idle;
-                self.fail_pending_goal_control(Reason::NotAllowed, reason);
-                self.maybe_start();
-                return;
-            }
-            self.fail_before_send(permit, &reason).await;
-            return;
-        }
         // Bot model policy: a reply whose model cannot run fails before an engine starts for it
         // (begin_run checks again right before the send).
         if let Err((reason, unavailable)) = self.turn_model(&card).await {
@@ -556,7 +543,8 @@ impl Actor {
                 ..Default::default()
             };
             // The thread's provider instance picks the driver (the factory registry).
-            let result = match host.inner.providers.factory_for_start(&instance) {
+            let fenced = host.inner.store.card(&spec.thread_id);
+            let result = match host.inner.providers.start_factory(&instance, fenced) {
                 Ok((factory, mut target, driver)) => {
                     let mut spec = spec;
                     spec.provider_catalog_epoch = provider_catalog_epoch;
@@ -846,8 +834,6 @@ impl Actor {
                                 current.engine.provider_instance_id
                                     == spec.engine.provider_instance_id
                                     && current.engine_ref.is_none()
-                                    // B-08: a confined thread never takes a warmed process.
-                                    && current.execution_fence.is_none()
                             }) {
                         factory.prewarm_new_thread(&spec).unwrap_or(factory)
                     } else {
@@ -911,18 +897,11 @@ impl Actor {
                         &mut spec.external_mcp_servers,
                     );
                     let current = host.inner.store.card(&spec.thread_id);
-                    // B-08: fenced threads start through the driver's confined launch only.
-                    let confined = current
-                        .as_ref()
-                        .is_some_and(|card| card.execution_fence.is_confined());
                     let refusal = if let Some(card) = current.as_ref() {
                         if card.engine.provider_instance_id != spec.engine.provider_instance_id {
                             Some("provider changed before engine start; retry the input".to_owned())
                         } else {
-                            match unsupported_plan_reason(&host, card).await {
-                                Some(reason) => Some(reason),
-                                None => crate::core::bot_api_host::run_refusal(&host, card),
-                            }
+                            unsupported_plan_reason(&host, card).await
                         }
                     } else {
                         None
@@ -996,32 +975,6 @@ impl Actor {
                             Err(crate::engine::EngineError::StartFailed(
                                 "resource pressure held this start".to_owned(),
                             ))
-                        } else if confined {
-                            // B-08 boundary 2: zero tools, zero MCP servers, no skills, no
-                            // memory, approval-required; a driver that cannot prove it refuses.
-                            approval_guards.clear();
-                            frozen_l1 = None;
-                            resumed_memory_state = None;
-                            memory_free_instructions = None;
-                            let mut spec = spec;
-                            spec.external_mcp_servers.clear();
-                            spec.skills = crate::engine::SessionSkills::default();
-                            spec.native_subagent_limit = Some(0);
-                            spec.engine.runtime_mode =
-                                goat2_contracts::RuntimeMode::ApprovalRequired;
-                            spec.instructions = Some(crate::engine::Instructions {
-                                append_system_prompt: Some(
-                                    crate::core::bot_api_host::CONFINED_INSTRUCTIONS.to_owned(),
-                                ),
-                                first_message_preamble: None,
-                            });
-                            if factory.supports_bot_api_confinement() {
-                                factory.start_bot_api_confined(spec).await
-                            } else {
-                                Err(crate::engine::EngineError::NotAllowed(
-                                    crate::core::bot_api_host::ENGINE_UNSUPPORTED.to_owned(),
-                                ))
-                            }
                         } else if factory.send_gate_support() {
                             let gate: Arc<dyn crate::engine::SendGate> = Arc::new(MemorySendGate {
                                 host: Arc::downgrade(&host.inner),

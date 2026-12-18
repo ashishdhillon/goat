@@ -6,7 +6,6 @@
 //! waiters, live broadcast channels and bots.
 
 pub mod actor;
-pub mod bot_api_host;
 pub mod card_forward;
 pub(crate) mod child_preparation;
 pub(crate) use goat2_host_ports::core::{command_lock, command_receipts};
@@ -819,8 +818,6 @@ pub struct Inner {
     acp_registry: OnceLock<crate::engine::acp::RegistrySource>,
     /// The thread search index (`search.sqlite`, lane P5-S); set once at start.
     pub(crate) search: OnceLock<Arc<crate::search::SearchIndex>>,
-    /// B-08 external bot HTTP API (keys, limits, open waits); opened on first use.
-    pub(crate) bot_api: OnceLock<Arc<bot_api_host::BotApiService>>,
     /// Secrets, client tokens, approval values and memory (core/host_secrets.rs); its locks are
     /// private to that module.
     pub(crate) secrets: host_secrets::SecretsState,

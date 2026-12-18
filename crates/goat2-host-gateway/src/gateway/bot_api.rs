@@ -9,17 +9,17 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::Engine as _;
 use goat2_contracts::bot_api::{
     BOT_API_ATTEMPTS_PER_BOT, BOT_API_DEFAULT_WAIT_SECS, BOT_API_KEY_CHARS, BOT_API_KEY_PREFIX,
     BOT_API_KEY_RANDOM_BYTES, BOT_API_MAX_BODY_BYTES, BOT_API_MAX_REPLY_BYTES,
     BOT_API_MAX_WAIT_SECS, BOT_API_MESSAGE_MAX_CHARS, BOT_API_PREVIEW_CHARS, BOT_API_REASON_CHARS,
-    BotApiAttemptView, BotApiKeyStatus, BotApiOriginMode, BotApiOriginStamp, BotApiPostRequest,
-    bot_api_path,
+    BotApiAttemptView, BotApiKeyStatus, BotApiOp, BotApiOriginMode, BotApiOriginStamp,
+    BotApiPostRequest, BotApiResult, bot_api_path,
 };
-use goat2_contracts::{BotId, ThreadId};
+use goat2_contracts::{BotId, ThreadCard, ThreadId};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -853,6 +853,114 @@ pub fn bearer(authorization: Option<&str>) -> Option<&str> {
         .eq_ignore_ascii_case("bearer")
         .then(|| rest.trim())
         .filter(|k| !k.is_empty())
+}
+
+/// One host's bot API: its keys, its pre-auth limiter and its open long waits. Every user of the
+/// same data directory (HTTP routes, Settings frames, the run-start check) shares one.
+pub struct BotApiService {
+    pub store: BotApiKeyStore,
+    pub ips: IpLimiter,
+    pub waits: LongWaits,
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The bot API of the host whose data directory is `data_dir` (opens `bot-api.json` once).
+pub fn service(data_dir: &Path) -> Arc<BotApiService> {
+    static SERVICES: OnceLock<Mutex<HashMap<PathBuf, Arc<BotApiService>>>> = OnceLock::new();
+    let mut services = SERVICES
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    services
+        .entry(data_dir.to_path_buf())
+        .or_insert_with(|| {
+            let clock: ClockFn = Arc::new(now_ms);
+            Arc::new(BotApiService {
+                store: BotApiKeyStore::open(data_dir, clock.clone()),
+                ips: IpLimiter::new(clock),
+                waits: LongWaits::default(),
+            })
+        })
+        .clone()
+}
+
+/// What the stamp of an API thread says now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StampCheck {
+    /// Not an API thread, or its stamp still holds.
+    Holds,
+    Refused(StampRefusal),
+    /// The key store is unreadable: refused, fail closed.
+    Unavailable,
+}
+
+/// [check_stamp] on a card, against the host's current key.
+pub fn check_card(store: &BotApiKeyStore, card: &ThreadCard) -> StampCheck {
+    let Some(stamp) = &card.bot_api_origin else {
+        return StampCheck::Holds;
+    };
+    let Some(bot) = &card.bot_id else {
+        return StampCheck::Refused(StampRefusal::KeyRevoked);
+    };
+    match store.current(bot) {
+        Err(_) => StampCheck::Unavailable,
+        Ok(current) => match check_stamp(stamp, current.as_ref()) {
+            Ok(()) => StampCheck::Holds,
+            Err(refusal) => StampCheck::Refused(refusal),
+        },
+    }
+}
+
+/// Check point 3 (a run's start and its send): why a run of `card` may not start. An API thread
+/// whose key or owner grant was withdrawn while its input waited never runs.
+pub fn run_refusal(data_dir: &Path, card: &ThreadCard) -> Option<String> {
+    card.bot_api_origin.as_ref()?;
+    match check_card(&service(data_dir).store, card) {
+        StampCheck::Holds => None,
+        StampCheck::Refused(refusal) => Some(refusal.run_message().to_owned()),
+        StampCheck::Unavailable => {
+            Some("This API turn did not run: the bot API key store could not be read.".to_owned())
+        }
+    }
+}
+
+/// Runs one Settings op (`ClientFrame::BotApi`) on `store`; `owner` names who grants new keys.
+pub fn apply_op(
+    store: &BotApiKeyStore,
+    op: BotApiOp,
+    owner: &str,
+) -> Result<BotApiResult, BotApiStoreError> {
+    Ok(match op {
+        BotApiOp::Status { bot_id } => BotApiResult::Status {
+            status: store.status(&bot_id)?,
+        },
+        BotApiOp::ListAttempts { bot_id } => BotApiResult::Attempts {
+            attempts: store.attempts(&bot_id)?,
+            bot_id,
+        },
+        BotApiOp::Enable { bot_id } => {
+            let (status, key) = store.enable(&bot_id, owner)?;
+            BotApiResult::KeyIssued { status, key }
+        }
+        BotApiOp::RotateKey { bot_id } => {
+            let (status, key) = store.rotate_key(&bot_id, owner)?;
+            BotApiResult::KeyIssued { status, key }
+        }
+        BotApiOp::Disable { bot_id } => BotApiResult::Status {
+            status: store.disable(&bot_id)?,
+        },
+        BotApiOp::SetActsAsOwner {
+            bot_id,
+            acts_as_owner,
+        } => BotApiResult::Status {
+            status: store.set_acts_as_owner(&bot_id, acts_as_owner)?,
+        },
+    })
 }
 
 #[cfg(test)]

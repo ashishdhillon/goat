@@ -1,6 +1,6 @@
 // Settings > Bots > External HTTP API. The plaintext key returned by enable/rotate lives only in
 // this mounted component's state; dismissing the reveal or leaving the bot drops that reference.
-import { useId, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useId, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { BotApiAttemptView, BotApiOp, BotApiResult } from "@goat2/contracts-rs";
 import { useClient, useHostSelector } from "../../host/HostProvider.tsx";
@@ -57,6 +57,28 @@ function OwnerAccessDialog({ allowed, busy, error, onCancel, onConfirm }: {
   const tr = useWebT();
   const titleId = useId();
   const descriptionId = useId();
+  // Focus moves to Cancel when the dialog opens and returns to what had it (the toggle) when it
+  // closes; Tab stays inside the dialog.
+  const holdFocus = (node: HTMLDivElement | null) => {
+    if (!node) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    node.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus();
+    return () => previous?.focus();
+  };
+  const keepTab = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Tab") return;
+    const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not([disabled])")];
+    const first = buttons.at(0);
+    const last = buttons.at(-1);
+    if (!first || !last) return;
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
 
   useEscapeLayer({
     tier: "modalDialog",
@@ -81,15 +103,17 @@ function OwnerAccessDialog({ allowed, busy, error, onCancel, onConfirm }: {
       }}
     >
       <div
+        ref={holdFocus}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={descriptionId}
         data-bot-api-owner-dialog=""
         onClick={(event) => event.stopPropagation()}
+        onKeyDown={keepTab}
         style={{
           backgroundColor: "var(--surface-popover)",
-          border: "1px solid var(--border-bevel-inner)",
+          border: "var(--hairline-width) solid var(--border-bevel-inner)",
           borderRadius: 14,
           boxShadow: "var(--composer-float)",
           display: "flex",
@@ -269,7 +293,7 @@ export function BotApiCard({ botId, editable, host: override }: BotApiCardProps)
             ) : null}
           </div>
 
-          <div style={{ borderTop: "1px solid " + BORDER, display: "flex", flexDirection: "column", gap: 8, paddingTop: 12 }}>
+          <div style={{ borderTop: "var(--hairline-width) solid " + BORDER, display: "flex", flexDirection: "column", gap: 8, paddingTop: 12 }}>
             <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
               <div style={{ display: "flex", flex: "1 1 240px", flexDirection: "column", gap: 2, minWidth: 0 }}>
                 <span style={text(13, INK, 500)}>{tr("settings.bot.api.ownerTitle")}</span>
@@ -320,7 +344,7 @@ export function BotApiCard({ botId, editable, host: override }: BotApiCardProps)
             </div>
           )}
 
-          <div style={{ borderTop: "1px solid " + BORDER, paddingTop: 10 }}>
+          <div style={{ borderTop: "var(--hairline-width) solid " + BORDER, paddingTop: 10 }}>
             <button
               type="button"
               aria-expanded={auditOpen}
@@ -367,7 +391,7 @@ export function BotApiCard({ botId, editable, host: override }: BotApiCardProps)
       ) : null}
 
       {issuedKey && curl ? (
-        <div data-bot-api-key-reveal="" style={{ backgroundColor: SUBTLE, border: "1px solid " + BORDER, borderRadius: 10, display: "flex", flexDirection: "column", gap: 12, padding: 12 }}>
+        <div data-bot-api-key-reveal="" style={{ backgroundColor: SUBTLE, border: "var(--hairline-width) solid " + BORDER, borderRadius: 10, display: "flex", flexDirection: "column", gap: 12, padding: 12 }}>
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <strong style={text(13, INK, 600)}>{tr("settings.bot.api.keyTitle")}</strong>
             <span style={text(12, MUTED)}>{tr("settings.bot.api.keyOnce")}</span>

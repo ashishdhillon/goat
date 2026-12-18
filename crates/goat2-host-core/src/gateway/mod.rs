@@ -87,9 +87,7 @@ pub fn production(
         .layer(axum::extract::DefaultBodyLimit::max(
             webhooks::MAX_PAYLOAD_BYTES_CAP as usize,
         ))
-        .with_state(state)
-        // B-08: `/v1/bots/{bot_id}/messages` (its own body limit and state).
-        .merge(crate::core::bot_api_host::router(host));
+        .with_state(state);
     Ok((router, db))
 }
 
