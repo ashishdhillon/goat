@@ -406,9 +406,13 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
         XCTAssertFalse(pairingSheetSource.contains("strokeBorder"), "PairingSheetView must not nest bordered TextFields inside bordered pairing cards")
         XCTAssertFalse(pairingSheetSource.contains("GoatRouteBadge("), "PairingSheetView must use borderless GoatCardRouteBadge inside cards")
 
-        let pairingComponentsSource = try readSource("Features/Pairing/PairingComponents.swift")
-        XCTAssertFalse(pairingComponentsSource.contains("GoatRouteBadge("), "MachineSwitcherSheetView must use borderless GoatCardRouteBadge inside cards")
-        XCTAssertFalse(pairingComponentsSource.contains("GoatSecondaryButton("), "Pairing cards must use borderless GoatCardActionButton inside cards")
+        // RN FleetSwitcherSheet.tsx:201-270: Machines rows have no context menu, swipe action or remove action.
+        for machinesFile in ["Features/Pairing/FleetSwitcherSheetView.swift", "Features/Pairing/FleetSwitcherRows.swift"] {
+            let machinesSource = try readSource(machinesFile)
+            XCTAssertFalse(machinesSource.contains(".contextMenu"), "\(machinesFile): Machines rows have no long-press menu")
+            XCTAssertFalse(machinesSource.contains(".swipeActions"), "\(machinesFile): Machines rows have no swipe actions")
+            XCTAssertFalse(machinesSource.contains("Remove host"), "\(machinesFile): Machines sheet never removes a machine")
+        }
 
         let libraryComponentsSource = try readSource("Features/Library/LibraryComponents.swift")
         XCTAssertFalse(libraryComponentsSource.contains("GoatRouteBadge("), "ConnectedMachinesSettingsCard must use borderless GoatCardRouteBadge inside cards")

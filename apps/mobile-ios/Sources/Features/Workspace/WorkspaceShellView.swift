@@ -8,6 +8,7 @@ public struct WorkspaceShellView: View {
     @Bindable public var viewModel: WorkspaceViewModel
     @Namespace private var museDockNamespace
     @State private var destinationAfterDismiss: AccountMenuDestination?
+    @State private var fleetUI = FleetUIStore()
 
     public init(viewModel: WorkspaceViewModel) {
         self.viewModel = viewModel
@@ -53,21 +54,27 @@ public struct WorkspaceShellView: View {
             .environment(\.goatPalette, palette)
         }
         .sheet(isPresented: $viewModel.isMachinePickerPresented) {
-            MachineSwitcherSheetView(
-                machines: viewModel.snapshot?.machines ?? [],
-                activeMachineID: viewModel.snapshot?.activeMachine?.id,
-                onSelect: { machine in
-                    Task { await viewModel.selectMachine(id: machine.id) }
+            // Machines sheet (lane S1b). Library lists no "All machines" row (LibraryTabScreen.tsx:711).
+            let allowAll = viewModel.selectedTab != .library
+            FleetSwitcherSheetView(
+                machines: FleetMachineSummary.fleet(
+                    from: viewModel.snapshot?.machines ?? [],
+                    threads: viewModel.snapshot?.threads ?? []
+                ),
+                selectedEnvironmentId: allowAll
+                    ? fleetUI.selectedEnvironmentId
+                    : fleetUI.selectedEnvironmentId ?? viewModel.snapshot?.activeMachine?.id,
+                pinnedIds: fleetUI.pinnedIds,
+                recentIds: fleetUI.recentIds,
+                allowAllOption: allowAll,
+                onSelectMachine: { environmentID in
+                    fleetUI.select(environmentID)
+                    if let environmentID {
+                        Task { await viewModel.selectMachine(id: environmentID) }
+                    }
                 },
-                onReconnect: { machine in
-                    Task { await viewModel.reconnectMachine(id: machine.id) }
-                },
-                onRemove: { machine in
-                    Task { await viewModel.removeMachine(id: machine.id) }
-                },
-                onPairNew: {
-                    viewModel.presentPairing()
-                }
+                onTogglePin: { fleetUI.togglePin($0) },
+                onPairMachine: { viewModel.presentPairing() }
             )
             .environment(\.goatPalette, palette)
         }
