@@ -15,7 +15,7 @@ import { TUI_HOLDS,type FakeThread,type RunFrame } from "./types.ts";
 import { fakeHostCounters,cascadeStamp,demoWorkspace,blankCard } from "./helpers.ts";
 import { runFakeBranchCommand } from "./branch.ts";
 import { FakeHostStartCommands,type StartCommandType } from "./commands-start.ts";
-import { classifyChatApproval } from "../../requests/chatApproval.ts";
+import { fakeChatApproval } from "./chatApproval.ts";
 
 /** Demo preset phone-scan: how long the pairing QR shows before the demo phone scans it. */
 const PHONE_AUTO_SCAN_MS = 1_500;
@@ -382,48 +382,8 @@ export abstract class FakeHostThreadCommands extends FakeHostStartCommands {
         return this.ok({ threadId: t.card.id, inputId });
       }
       case "send_chat_approval": {
-        const t = this.world.threads[frame.threadId];
-        if (!t) return this.fail("thread_not_found", "No such thread.");
-        const outcome = classifyChatApproval(frame.text);
-        if (!outcome) {
-          return {
-            type: "command_result",
-            ok: false,
-            error: {
-              code: "invalid_request",
-              reason: "invalid_params",
-              message: "Type an exact approval or denial word.",
-              retryable: false,
-            },
-          };
-        }
-        const open = this.openRequestIds(t);
-        const opened = t.lines.find(
-          (entry) =>
-            entry.type === "request.opened" &&
-            entry.requestId === frame.chatApprovalBinding.requestId &&
-            open.has(entry.requestId),
-        );
-        if (
-          open.size !== 1 ||
-          opened?.type !== "request.opened" ||
-          opened.kind !== "approval" ||
-          opened.computerUseApp !== undefined
-        ) {
-          return this.fail("not_allowed", "Approval card changed; tap the card to review.");
-        }
-        this.append(t, {
-          type: "request.resolved",
-          requestId: opened.requestId,
-          outcome,
-          text: frame.text,
-        });
-        const stillOpen = this.openRequestIds(t).size > 0;
-        this.touch(t, {
-          status: stillOpen ? "needs_you" : this.activeRun(t) ? "running" : "idle",
-          needsYou: stillOpen ? t.card.needsYou : null,
-        });
-        return this.ok({ threadId: t.card.id, requestId: opened.requestId });
+        const check = fakeChatApproval(this.world.threads[frame.threadId], frame, (t) => this.openRequestIds(t));
+        return "error" in check ? check.error : this.runThreadCommands({ type: "resolve_request", reqId: frame.reqId, clientRequestId: frame.clientRequestId, threadId: frame.threadId, requestId: check.requestId, outcome: check.outcome }, now);
       }
       case "resolve_request": {
         const t = this.world.threads[frame.threadId];

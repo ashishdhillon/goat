@@ -297,7 +297,7 @@ impl ConnectorService {
             preset.as_deref(),
             tool_name,
         );
-        let allowed_scopes = tool_policy::approval_allowed_scopes(
+        let mut allowed_scopes = tool_policy::approval_allowed_scopes(
             bot_id,
             connector_id,
             url.as_deref(),
@@ -306,6 +306,11 @@ impl ConnectorService {
             class,
             recipient_or_target,
         );
+        // A tool with its own tier keeps asking whatever an "always" choice would store (the
+        // person's tier wins), so such a card offers only this one call.
+        if self.tool_tiers.tier_for(connector_id, tool_name).is_some() {
+            allowed_scopes.retain(goat2_contracts::ApprovalDecisionScope::is_once);
+        }
         let preview = ConnectorApprovalPreview::ExternalAction {
             approval_id: format!("cap_{}", uuid::Uuid::new_v4().simple()),
             approval_hash: effective_payload_hash.to_owned(),
@@ -385,47 +390,80 @@ impl ConnectorService {
         now_ms: i64,
     ) -> Result<(), String> {
         let (url, preset) = self.connector_context(connector_id);
+        let target = recipient_or_target.unwrap_or("");
         match scope {
-            goat2_contracts::ApprovalDecisionScope::Once => {}
+            // One write: the single-use receipt only.
+            goat2_contracts::ApprovalDecisionScope::Once => self
+                .standing_grants
+                .issue_request_bound_receipt(
+                    request_id.clone(),
+                    account_id,
+                    connector_id,
+                    tool_name,
+                    target,
+                    effective_payload_hash,
+                    policy_version,
+                    now_ms,
+                )
+                .map(drop)
+                .map_err(|e| e.to_string()),
+            // Two files: the receipt first, then the allow; a failed allow removes the receipt
+            // again, so the decision either lands whole or not at all (the card stays pending).
             goat2_contracts::ApprovalDecisionScope::AlwaysForThisBotReadOnly => {
                 let Some(bot_id) = bot_id else {
                     return Err("this card has no bot".to_owned());
                 };
-                self.bot_read_only_allows
-                    .add(
-                        goat2_contracts::BotReadOnlyAllowRecord {
-                            bot_id: bot_id.to_owned(),
-                            connector_id: connector_id.to_owned(),
-                            account_id: account_id.to_owned(),
-                            tool_name: tool_name.to_owned(),
-                        },
-                        url.as_deref(),
-                        preset.as_deref(),
+                let receipt = self
+                    .standing_grants
+                    .issue_request_bound_receipt(
+                        request_id.clone(),
+                        account_id,
+                        connector_id,
+                        tool_name,
+                        target,
+                        effective_payload_hash,
+                        policy_version,
+                        now_ms,
                     )
                     .map_err(|e| e.to_string())?;
+                if let Err(e) = self.bot_read_only_allows.add(
+                    goat2_contracts::BotReadOnlyAllowRecord {
+                        bot_id: bot_id.to_owned(),
+                        connector_id: connector_id.to_owned(),
+                        account_id: account_id.to_owned(),
+                        tool_name: tool_name.to_owned(),
+                    },
+                    url.as_deref(),
+                    preset.as_deref(),
+                ) {
+                    if let Err(rollback) = self.standing_grants.remove_receipt(&receipt.receipt_id)
+                    {
+                        tracing::error!(%rollback, "could not roll back an approval receipt after its allow failed");
+                    }
+                    return Err(e.to_string());
+                }
+                Ok(())
             }
+            // One file: the grant and the receipt land in a single write.
             goat2_contracts::ApprovalDecisionScope::StandingGrantExact => {
-                let Some(target) = recipient_or_target else {
+                if target.trim().is_empty() {
                     return Err("this card has no exact target".to_owned());
-                };
+                }
                 self.standing_grants
-                    .add_grant(account_id, connector_id, tool_name, target, None, now_ms)
-                    .map_err(|e| e.to_string())?;
+                    .add_grant_with_request_bound_receipt(
+                        request_id.clone(),
+                        account_id,
+                        connector_id,
+                        tool_name,
+                        target,
+                        effective_payload_hash,
+                        policy_version,
+                        now_ms,
+                    )
+                    .map(drop)
+                    .map_err(|e| e.to_string())
             }
         }
-        self.standing_grants
-            .issue_request_bound_receipt(
-                request_id.clone(),
-                account_id,
-                connector_id,
-                tool_name,
-                recipient_or_target.unwrap_or(""),
-                effective_payload_hash,
-                policy_version,
-                now_ms,
-            )
-            .map(drop)
-            .map_err(|e| e.to_string())
     }
 
     /// Installs a connector from the Wave 1 starter catalog for an authenticated human owner.

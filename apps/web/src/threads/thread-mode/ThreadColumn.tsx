@@ -25,7 +25,7 @@ import { useComposerLiveAction } from "../../voice/useComposerLiveAction.ts";
 import { pastedTextInlineSendRefusal } from "../../composer/largePaste.ts";
 import { pullRequestSearchContext } from "../../composer/pullRequestSearchContext.ts";
 import { hasBlockingOpenRequest } from "../../composer/threadComposerBanners.ts";
-import type { ChatApprovalTargetBinding, ChatAttachmentInput, ComposerContextRecord, MachineRef } from "@goat2/contracts-rs";
+import type { ChatAttachmentInput, ComposerContextRecord, MachineRef } from "@goat2/contracts-rs";
 import { useProviderEntries, useProvidersRefused } from "../../providers/context.tsx";
 import type { ThreadCard } from "../../host/wire.ts";
 import { FENCED_TEXT, preparationFailed } from "../../host/store.ts";
@@ -35,12 +35,7 @@ import { appendSnapShotContextToMessage } from "../../desktop/snapShot.ts";
 import { replaceNextPlace } from "../../ui-state/history.ts";
 import { subscribeModelPickerToggle } from "../../ui-state/v1ShortcutsDispatch.ts";
 import { useComposerDock } from "../../requests/useDock.tsx";
-import {
-  CHAT_APPROVAL_CARD_CHANGED,
-  chatApprovalTarget,
-  classifyChatApproval,
-  computeChatApprovalBinding,
-} from "../../requests/chatApproval.ts";
+import { answerFromChat } from "../../requests/chatApproval.ts";
 import { ModelChip, modelChangePending, startableSelection, selectionToSend, useModelChangePending } from "../../providers/ModelChip.tsx";
 import { useMachineProviders } from "../../providers/machineProviders.ts";
 import { useRemoteDeleteArchive, useRemoteMoreThreadCommands, useRemoteThreadCommands, useRemoteWorktreeScripts } from "../../host/remoteThreadCommands.ts";
@@ -384,6 +379,7 @@ export function ThreadColumn({ card, cards, onStarted, onOpenThreadKey, onDelete
   // A follow-up to an open thread, from this composer or from its side chat's Send to main thread: while a model change
   // is pending the text stays where it is (sending would race the change); an open approval is declined only when the
   // message really goes out (the dock first), then the text goes out under followUpBehavior (preserving card "collect").
+  const chatApprovalInFlight = useRef(false);
   const followUp = async (
     target: ThreadCard,
     text: string,
@@ -400,34 +396,8 @@ export function ThreadColumn({ card, cards, onStarted, onOpenThreadKey, onDelete
     // roster or Hub), nothing goes out.
     const pinned = hubSend.resolve(target);
     if (!pinned) return false;
-    const approvalRequest =
-      !target.machine &&
-      !options?.attachments?.length &&
-      classifyChatApproval(text) !== null
-        ? chatApprovalTarget(thread.openRequests)
-        : null;
-    if (approvalRequest) {
-      setError(null);
-      let chatApprovalBinding: ChatApprovalTargetBinding;
-      try {
-        chatApprovalBinding = await computeChatApprovalBinding(approvalRequest);
-      } catch {
-        setError(CHAT_APPROVAL_CARD_CHANGED);
-        return false;
-      }
-      if (!hubSend.confirm(target, pinned)) return false;
-      const result = await client.command({
-        type: "send_chat_approval",
-        threadId: target.id,
-        text,
-        chatApprovalBinding,
-      });
-      if (result.ok) return true;
-      if (result.error?.reason !== "invalid_params") {
-        setError(result.error?.message ?? CHAT_APPROVAL_CARD_CHANGED);
-        return false;
-      }
-    }
+    const chat = await answerFromChat({ client, threadId: target.id, remote: Boolean(target.machine), text, hasExtras: Boolean(options?.attachments?.length || options?.contextRecords?.length), openRequests: thread.openRequests, inFlight: chatApprovalInFlight, confirm: () => hubSend.confirm(target, pinned), setError });
+    if (chat !== "fallback") return chat === "sent";
     if (!(await dock.beforeSend(text))) return false;
     if (modelChangePending(target.id)) return false;
     if (!hubSend.confirm(target, pinned)) return false;

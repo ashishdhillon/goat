@@ -340,6 +340,32 @@ impl StandingGrantStore {
         label: Option<String>,
         now_ms: i64,
     ) -> Result<StandingGrantRecord, PolicyStoreError> {
+        let rec = Self::validated_grant(
+            account_id,
+            connector_id,
+            action,
+            recipient_or_target,
+            label,
+            now_ms,
+        )?;
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.grants.push(rec.clone());
+        if let Err(e) = self.persist_locked(&guard) {
+            guard.grants.retain(|g| g.grant_id != rec.grant_id);
+            return Err(e);
+        }
+        Ok(rec)
+    }
+
+    /// The checks [Self::add_grant] runs: no empty field, no wildcard, no forbidden action.
+    fn validated_grant(
+        account_id: &str,
+        connector_id: &str,
+        action: &str,
+        recipient_or_target: &str,
+        label: Option<String>,
+        now_ms: i64,
+    ) -> Result<StandingGrantRecord, PolicyStoreError> {
         let acct = account_id.trim();
         let conn = connector_id.trim();
         let act = action.trim();
@@ -371,7 +397,7 @@ impl StandingGrantStore {
             ExternalSendClassification::None
             | ExternalSendClassification::ExternalMessageOrInvite => {}
         }
-        let rec = StandingGrantRecord {
+        Ok(StandingGrantRecord {
             grant_id: format!("sg_{}", uuid::Uuid::new_v4().simple()),
             account_id: acct.to_owned(),
             connector_id: conn.to_owned(),
@@ -379,11 +405,7 @@ impl StandingGrantStore {
             recipient_or_target: target.to_ascii_lowercase(),
             created_at_ms: now_ms,
             label,
-        };
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.grants.push(rec.clone());
-        self.persist_locked(&guard)?;
-        Ok(rec)
+        })
     }
 
     pub fn revoke_grant(&self, grant_id: &str) -> Result<bool, PolicyStoreError> {
@@ -654,6 +676,65 @@ impl StandingGrantStore {
             return Err(e);
         }
         Ok(receipt)
+    }
+
+    /// Removes one receipt (rolls back a receipt whose companion effect failed to persist).
+    pub fn remove_receipt(&self, receipt_id: &str) -> Result<bool, PolicyStoreError> {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(prev) = guard.receipts.remove(receipt_id) else {
+            return Ok(false);
+        };
+        if let Err(e) = self.persist_locked(&guard) {
+            guard.receipts.insert(receipt_id.to_owned(), prev);
+            return Err(e);
+        }
+        Ok(true)
+    }
+
+    /// Adds an exact 4-tuple standing grant AND a request-bound receipt in one persist: both land
+    /// or neither does (memory is rolled back when the write fails).
+    #[allow(clippy::too_many_arguments)] // -- 4-tuple + request id + payload hash + policy version + clock
+    pub fn add_grant_with_request_bound_receipt(
+        &self,
+        request_id: goat2_contracts::RequestId,
+        account_id: &str,
+        connector_id: &str,
+        action: &str,
+        recipient_or_target: &str,
+        effective_payload_hash: &str,
+        policy_version: u64,
+        now_ms: i64,
+    ) -> Result<(StandingGrantRecord, ValueBoundReceipt), PolicyStoreError> {
+        let rec = Self::validated_grant(
+            account_id,
+            connector_id,
+            action,
+            recipient_or_target,
+            None,
+            now_ms,
+        )?;
+        let receipt = ValueBoundReceipt {
+            receipt_id: format!("rcpt_{}", uuid::Uuid::new_v4().simple()),
+            account_id: account_id.to_owned(),
+            connector_id: connector_id.to_owned(),
+            action: action.to_owned(),
+            recipient_or_target: recipient_or_target.trim().to_ascii_lowercase(),
+            effective_payload_hash: effective_payload_hash.to_owned(),
+            policy_version,
+            expires_at_ms: now_ms.saturating_add(ONE_TIME_RECEIPT_TTL_MS),
+            request_id: Some(request_id),
+        };
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.grants.push(rec.clone());
+        guard
+            .receipts
+            .insert(receipt.receipt_id.clone(), receipt.clone());
+        if let Err(e) = self.persist_locked(&guard) {
+            guard.grants.retain(|g| g.grant_id != rec.grant_id);
+            guard.receipts.remove(&receipt.receipt_id);
+            return Err(e);
+        }
+        Ok((rec, receipt))
     }
 
     /// Consumes one receipt only when its request id equals expected_request_id.

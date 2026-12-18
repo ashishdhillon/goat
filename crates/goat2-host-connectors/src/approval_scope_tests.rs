@@ -374,3 +374,257 @@ fn tier_route_rules() {
         Some(T::AlwaysAllow)
     );
 }
+
+#[test]
+fn a_tool_with_its_own_tier_offers_only_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = ConnectorService::open(dir.path()).unwrap();
+    svc.set_tool_tier(
+        "notion",
+        "list_pages",
+        Some(goat2_contracts::ToolApprovalTier::NeedsApproval),
+    )
+    .unwrap();
+    let (_, _, _, scopes, _) = parts(&card(&svc, "notion", "list_pages", Some("bot_1"), None));
+    assert_eq!(scopes, vec![ApprovalDecisionScope::Once]);
+    svc.set_tool_tier(
+        "slack",
+        "post_message",
+        Some(goat2_contracts::ToolApprovalTier::NeedsApproval),
+    )
+    .unwrap();
+    let (_, _, _, scopes, _) = parts(&card(
+        &svc,
+        "slack",
+        "post_message",
+        Some("bot_1"),
+        Some("#eng"),
+    ));
+    assert_eq!(scopes, vec![ApprovalDecisionScope::Once]);
+}
+
+/// Replaces a store file with a directory, so its next write fails (rename onto a directory).
+fn break_store_file(dir: &std::path::Path, name: &str) {
+    let path = dir.join(name);
+    let _ = std::fs::remove_file(&path);
+    std::fs::create_dir_all(&path).unwrap();
+}
+
+fn heal_store_file(dir: &std::path::Path, name: &str) {
+    std::fs::remove_dir_all(dir.join(name)).unwrap();
+}
+
+#[test]
+fn a_failed_allow_write_leaves_no_receipt_and_the_card_pending() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = ConnectorService::open(dir.path()).unwrap();
+    let (id, hash, request_id, _, _) =
+        parts(&card(&svc, "notion", "list_pages", Some("bot_1"), None));
+    break_store_file(dir.path(), "connector-bot-readonly-allows.json");
+    let err = svc
+        .decide_approval_with_scope(
+            ApprovalActor::AuthenticatedHuman,
+            &id,
+            &hash,
+            true,
+            NOW,
+            ApprovalDecisionScope::AlwaysForThisBotReadOnly,
+        )
+        .unwrap_err();
+    assert!(
+        matches!(err, ProvenanceApprovalError::PersistenceFailed(_)),
+        "{err:?}"
+    );
+    assert!(
+        svc.standing_grants
+            .find_request_bound_receipt(
+                "work",
+                "notion",
+                "list_pages",
+                "sha256:payload",
+                3,
+                Some(&request_id),
+                NOW
+            )
+            .is_none(),
+        "receipt rolled back"
+    );
+    assert!(svc.bot_read_only_allows.list().is_empty());
+    assert!(
+        svc.approvals
+            .list_pending(NOW)
+            .iter()
+            .any(|p| parts(p).0 == id),
+        "card still pending"
+    );
+    // Once the file can be written again the same card is approved whole.
+    heal_store_file(dir.path(), "connector-bot-readonly-allows.json");
+    svc.decide_approval_with_scope(
+        ApprovalActor::AuthenticatedHuman,
+        &id,
+        &hash,
+        true,
+        NOW,
+        ApprovalDecisionScope::AlwaysForThisBotReadOnly,
+    )
+    .unwrap();
+    assert_eq!(svc.bot_read_only_allows.list().len(), 1);
+    assert!(
+        svc.standing_grants
+            .find_request_bound_receipt(
+                "work",
+                "notion",
+                "list_pages",
+                "sha256:payload",
+                3,
+                Some(&request_id),
+                NOW
+            )
+            .is_some()
+    );
+}
+
+#[test]
+fn a_failed_grant_write_leaves_neither_grant_nor_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = ConnectorService::open(dir.path()).unwrap();
+    let (id, hash, request_id, _, _) = parts(&card(
+        &svc,
+        "slack",
+        "post_message",
+        Some("bot_1"),
+        Some("#eng"),
+    ));
+    break_store_file(dir.path(), "connector-standing-grants.json");
+    let err = svc
+        .decide_approval_with_scope(
+            ApprovalActor::AuthenticatedHuman,
+            &id,
+            &hash,
+            true,
+            NOW,
+            ApprovalDecisionScope::StandingGrantExact,
+        )
+        .unwrap_err();
+    assert!(
+        matches!(err, ProvenanceApprovalError::PersistenceFailed(_)),
+        "{err:?}"
+    );
+    assert!(
+        svc.standing_grants.list_grants().is_empty(),
+        "grant rolled back in memory"
+    );
+    assert!(
+        svc.standing_grants
+            .find_request_bound_receipt(
+                "work",
+                "slack",
+                "post_message",
+                "sha256:payload",
+                3,
+                Some(&request_id),
+                NOW
+            )
+            .is_none()
+    );
+    assert!(
+        svc.approvals
+            .list_pending(NOW)
+            .iter()
+            .any(|p| parts(p).0 == id)
+    );
+    // A failed once approval changes nothing either.
+    let err = svc
+        .decide_approval_with_scope(
+            ApprovalActor::AuthenticatedHuman,
+            &id,
+            &hash,
+            true,
+            NOW,
+            ApprovalDecisionScope::Once,
+        )
+        .unwrap_err();
+    assert!(matches!(err, ProvenanceApprovalError::PersistenceFailed(_)));
+    heal_store_file(dir.path(), "connector-standing-grants.json");
+    svc.decide_approval_with_scope(
+        ApprovalActor::AuthenticatedHuman,
+        &id,
+        &hash,
+        true,
+        NOW,
+        ApprovalDecisionScope::StandingGrantExact,
+    )
+    .unwrap();
+    assert_eq!(svc.standing_grants.list_grants().len(), 1);
+    assert!(
+        svc.standing_grants
+            .find_request_bound_receipt(
+                "work",
+                "slack",
+                "post_message",
+                "sha256:payload",
+                3,
+                Some(&request_id),
+                NOW
+            )
+            .is_some()
+    );
+}
+
+#[test]
+fn a_person_receipt_beats_an_auto_review_escalation_but_not_a_block() {
+    use crate::auto_review::AutoReviewOutcome;
+    use crate::policy::D5Peek;
+    use crate::provenance::TurnProvenance;
+    use crate::tool_policy::{ToolCallContext, ToolCallDecision, evaluate_tool_call};
+    let dir = tempfile::tempdir().unwrap();
+    let svc = ConnectorService::open(dir.path()).unwrap();
+    svc.set_tool_tier(
+        "slack",
+        "post_message",
+        Some(goat2_contracts::ToolApprovalTier::AutoReview),
+    )
+    .unwrap();
+    let peek = D5Peek::ConsentRequired {
+        standing_grant_matches: false,
+        has_valid_receipt: false,
+    };
+    let provenance = TurnProvenance::default();
+    let escalate = AutoReviewOutcome::Escalate {
+        reason: "untrusted_provenance".into(),
+    };
+    let block = AutoReviewOutcome::Block {
+        reason: "no".into(),
+    };
+    let ctx = |receipt: bool, review: &'static AutoReviewOutcome| ToolCallContext {
+        connector_id: "slack",
+        upstream_url: None,
+        catalog_preset_id: None,
+        account_id: "work",
+        bot_id: None,
+        tool_name: "post_message",
+        peek: Box::leak(Box::new(peek.clone())),
+        matching_receipt: receipt,
+        tiers: &svc.tool_tiers,
+        allows: &svc.bot_read_only_allows,
+        provenance: Box::leak(Box::new(provenance.clone())),
+        auto_review: Some(review),
+    };
+    let escalate: &'static AutoReviewOutcome = Box::leak(Box::new(escalate));
+    let block: &'static AutoReviewOutcome = Box::leak(Box::new(block));
+    assert_eq!(
+        evaluate_tool_call(&ctx(true, escalate)),
+        ToolCallDecision::AllowWithReceipt
+    );
+    assert!(matches!(
+        evaluate_tool_call(&ctx(false, escalate)),
+        ToolCallDecision::NeedsApproval { .. }
+    ));
+    assert!(matches!(
+        evaluate_tool_call(&ctx(true, block)),
+        ToolCallDecision::Deny {
+            code: "auto_review_blocked",
+            ..
+        }
+    ));
+}

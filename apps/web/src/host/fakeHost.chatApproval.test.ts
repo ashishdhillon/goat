@@ -55,7 +55,6 @@ it("resolves the one open approval through send_chat_approval", async () => {
       type: "request.resolved",
       requestId: "request-chat-1",
       outcome: "accept",
-      text: "승인",
     }),
   );
   expect(fake.world.threads["t-copy"]?.lines.some((line) => line.type === "input.accepted" && line.text === "승인")).toBe(false);
@@ -76,7 +75,8 @@ it("refuses to choose between multiple open requests", async () => {
       expiresAtMs: Date.parse("2026-12-18T10:10:00.000Z"),
     },
   });
-  expect(result).toMatchObject({ ok: false, error: { reason: "not_allowed" } });
+  // As the real host: a card the word cannot be bound to alone is "card changed", tap it instead.
+  expect(result).toMatchObject({ ok: false, error: { reason: "invalid_request" } });
   expect(
     fake.world.threads["t-copy"]?.lines.some(
       (line) =>

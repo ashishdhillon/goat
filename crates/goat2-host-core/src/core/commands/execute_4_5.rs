@@ -146,8 +146,6 @@ pub(super) async fn execute_4(
     frame: Command,
     arrived: tokio::time::Instant,
     local_person: bool,
-    // A phone connection's command; the ws layer lets send_chat_approval through only from a
-    // listed, still-admitted owner-trust phone (never a temporary web session).
     phone_person: bool,
 ) -> Executed {
     let store = host.inner.store.clone();
@@ -156,33 +154,19 @@ pub(super) async fn execute_4(
         Command::SendChatApproval {
             thread_id,
             text,
-            chat_approval_binding,
+            chat_approval_binding: binding,
             ..
         } => {
-            use crate::core::actor::chat_approval::{ChatApprovalCaller, ChatApprovalCommand};
-            let caller = if local_person {
-                ChatApprovalCaller::LocalOwnerApp
-            } else if phone_person {
-                ChatApprovalCaller::OwnerPhone
-            } else {
-                ChatApprovalCaller::Other
-            };
-            let request_id = chat_approval_binding.request_id.clone();
-            let command = ChatApprovalCommand {
+            let request_id = Some(binding.request_id.clone());
+            let cmd = goat2_host_ports::core::chat_approval::command(
                 text,
-                binding: chat_approval_binding,
-                caller,
-                source: goat2_contracts::InputSource::User,
-                created_by: None,
-                sender_thread_id: None,
-                creation_source: None,
-            };
-            ask(host, &thread_id, |tx| {
-                Msg::ChatApproval(Box::new(command), tx)
-            })
-            .await?;
+                binding,
+                local_person,
+                phone_person,
+            );
+            ask(host, &thread_id, |tx| Msg::ChatApproval(Box::new(cmd), tx)).await?;
             Ok(CommandValue {
-                request_id: Some(request_id),
+                request_id,
                 ..thread_value(&thread_id)
             })
         }

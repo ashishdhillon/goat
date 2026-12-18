@@ -455,8 +455,13 @@ fn decide_external_send(
     let d5_ok = standing_grant_matches || has_receipt;
     match tier {
         Some(ToolApprovalTier::AutoReview) => match reviewed(ctx) {
+            // A block is final, even over a person's receipt.
             AutoReviewOutcome::Block { .. } => blocked_by_review(),
-            AutoReviewOutcome::Allow if d5_ok && has_receipt => ToolCallDecision::AllowWithReceipt,
+            // A person approved exactly this call: an escalation (untrusted run, no classifier)
+            // never holds it again.
+            AutoReviewOutcome::Allow | AutoReviewOutcome::Escalate { .. } if has_receipt => {
+                ToolCallDecision::AllowWithReceipt
+            }
             AutoReviewOutcome::Allow if d5_ok => ToolCallDecision::Allow,
             AutoReviewOutcome::Allow | AutoReviewOutcome::Escalate { .. } => {
                 ToolCallDecision::NeedsApproval {

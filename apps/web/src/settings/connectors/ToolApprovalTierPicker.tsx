@@ -6,6 +6,7 @@ import type {
 } from "@goat2/contracts-rs";
 import { useId, useState, type ReactNode } from "react";
 import { Button } from "../../components/ui/button.tsx";
+import { useWebT } from "../../i18n/index.ts";
 import {
   revokeBotReadOnlyAllow,
   setConnectorDefaultWriteTier,
@@ -13,15 +14,33 @@ import {
   type ConnectorMutationOutcome,
 } from "./connectorsStore.ts";
 
+type WebT = ReturnType<typeof useWebT>;
+
 const TIER_OPTIONS: ReadonlyArray<{
   readonly tier: ToolApprovalTier;
-  readonly label: string;
-  readonly description: string;
+  readonly label: (t: WebT) => string;
+  readonly description: (t: WebT) => string;
 }> = [
-  { tier: "always_allow", label: "Always allow", description: "Run without asking" },
-  { tier: "auto_review", label: "Auto review", description: "Review before it runs" },
-  { tier: "needs_approval", label: "Ask every time", description: "Require your approval" },
-  { tier: "blocked", label: "Block", description: "Never run this tool" },
+  {
+    tier: "always_allow",
+    label: (t) => t("settings.connectors.toolTiers.tier.alwaysAllow"),
+    description: (t) => t("settings.connectors.toolTiers.tier.alwaysAllowHint"),
+  },
+  {
+    tier: "auto_review",
+    label: (t) => t("settings.connectors.toolTiers.tier.autoReview"),
+    description: (t) => t("settings.connectors.toolTiers.tier.autoReviewHint"),
+  },
+  {
+    tier: "needs_approval",
+    label: (t) => t("settings.connectors.toolTiers.tier.needsApproval"),
+    description: (t) => t("settings.connectors.toolTiers.tier.needsApprovalHint"),
+  },
+  {
+    tier: "blocked",
+    label: (t) => t("settings.connectors.toolTiers.tier.blocked"),
+    description: (t) => t("settings.connectors.toolTiers.tier.blockedHint"),
+  },
 ];
 
 function ChevronIcon({ expanded }: { readonly expanded: boolean }) {
@@ -43,11 +62,11 @@ function ChevronIcon({ expanded }: { readonly expanded: boolean }) {
   );
 }
 
-function actionClassLabel(actionClass: ConnectorToolSummary["actionClass"]): string {
-  if (actionClass === "read_only") return "Read only";
-  if (actionClass === "external_send") return "External send";
-  if (actionClass === "high_risk_one_shot") return "High risk";
-  return "Write";
+function actionClassLabel(t: WebT, actionClass: ConnectorToolSummary["actionClass"]): string {
+  if (actionClass === "read_only") return t("settings.connectors.toolTiers.class.readOnly");
+  if (actionClass === "external_send") return t("settings.connectors.toolTiers.class.externalSend");
+  if (actionClass === "high_risk_one_shot") return t("settings.connectors.toolTiers.class.highRisk");
+  return t("settings.connectors.toolTiers.class.write");
 }
 
 function asksByDefault(tool: ConnectorToolSummary): boolean {
@@ -62,11 +81,18 @@ function InlineError({ message }: { readonly message: string | null }) {
   ) : null;
 }
 
+/** Runs a mutation, reports its outcome, and always clears the pending state (outside the components, so
+ * the React Compiler keeps them compiled). */
+async function settle<T>(work: Promise<T>, report: (outcome: T) => void, done: () => void): Promise<void> {
+  await work.then(report).finally(done);
+}
+
 function showFailure(
+  t: WebT,
   outcome: ConnectorMutationOutcome,
   setError: (message: string | null) => void,
 ): void {
-  setError(outcome.ok ? null : (outcome.message ?? "The host refused this change."));
+  setError(outcome.ok ? null : (outcome.message ?? t("settings.connectors.toolTiers.refused")));
 }
 
 export function DefaultWriteTierControl({
@@ -78,6 +104,7 @@ export function DefaultWriteTierControl({
   readonly value: ToolApprovalTier | undefined;
   readonly disabled: boolean;
 }): ReactNode {
+  const t = useWebT();
   const id = useId();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -86,15 +113,14 @@ export function DefaultWriteTierControl({
   const update = async (next: string) => {
     setPending(true);
     setError(null);
-    try {
-      const outcome = await setConnectorDefaultWriteTier(
+    await settle(
+      setConnectorDefaultWriteTier(
         remoteMachineId,
         next === "default" ? null : (next as "needs_approval" | "auto_review"),
-      );
-      showFailure(outcome, setError);
-    } finally {
-      setPending(false);
-    }
+      ),
+      (outcome) => showFailure(t, outcome, setError),
+      () => setPending(false),
+    );
   };
 
   return (
@@ -105,23 +131,23 @@ export function DefaultWriteTierControl({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
           <label htmlFor={id} className="text-sm font-medium text-foreground">
-            Default for write tools
+            {t("settings.connectors.toolTiers.defaultWrite.label")}
           </label>
           <p className="text-xs text-muted-foreground">
-            Applies when a write tool has no setting of its own.
+            {t("settings.connectors.toolTiers.defaultWrite.hint")}
           </p>
         </div>
         <select
           id={id}
-          aria-label="Default for write tools"
+          aria-label={t("settings.connectors.toolTiers.defaultWrite.label")}
           className="min-h-8 rounded-md border border-border bg-background px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           value={selected}
           disabled={disabled || pending}
           onChange={(event) => void update(event.target.value)}
         >
-          <option value="default">Default (current rules)</option>
-          <option value="needs_approval">Ask every time</option>
-          <option value="auto_review">Auto review</option>
+          <option value="default">{t("settings.connectors.toolTiers.defaultWrite.current")}</option>
+          <option value="needs_approval">{t("settings.connectors.toolTiers.tier.needsApproval")}</option>
+          <option value="auto_review">{t("settings.connectors.toolTiers.tier.autoReview")}</option>
         </select>
       </div>
       <InlineError message={error} />
@@ -146,6 +172,7 @@ export function ToolApprovalTierPicker({
   readonly defaultWriteTier: ToolApprovalTier | undefined;
   readonly disabled: boolean;
 }): ReactNode {
+  const t = useWebT();
   const detailsId = useId();
   const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -163,27 +190,21 @@ export function ToolApprovalTierPicker({
     const key = `${toolName}:${tier ?? "default"}`;
     setPendingKey(key);
     setError(null);
-    try {
-      const outcome = await setConnectorToolTier(remoteMachineId, {
-        connectorId,
-        toolName,
-        tier,
-      });
-      showFailure(outcome, setError);
-    } finally {
-      setPendingKey(null);
-    }
+    await settle(
+      setConnectorToolTier(remoteMachineId, { connectorId, toolName, tier }),
+      (outcome) => showFailure(t, outcome, setError),
+      () => setPendingKey(null),
+    );
   };
 
   const revokeAllow = async (record: BotReadOnlyAllowRecord) => {
     setPendingKey(`allow:${record.botId}:${record.accountId}:${record.toolName}`);
     setError(null);
-    try {
-      const outcome = await revokeBotReadOnlyAllow(remoteMachineId, record);
-      showFailure(outcome, setError);
-    } finally {
-      setPendingKey(null);
-    }
+    await settle(
+      revokeBotReadOnlyAllow(remoteMachineId, record),
+      (outcome) => showFailure(t, outcome, setError),
+      () => setPendingKey(null),
+    );
   };
 
   return (
@@ -197,9 +218,11 @@ export function ToolApprovalTierPicker({
         className="flex min-h-8 w-full items-center justify-between gap-3 rounded-md px-2 py-1 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span className="min-w-0">
-          <span className="block text-sm font-medium text-foreground">Tool approvals</span>
+          <span className="block text-sm font-medium text-foreground">
+            {t("settings.connectors.toolTiers.title")}
+          </span>
           <span className="block text-xs text-muted-foreground">
-            {tools.length} tools · {askCount} ask first
+            {t("settings.connectors.toolTiers.summary", { tools: tools.length, ask: askCount })}
           </span>
         </span>
         <ChevronIcon expanded={expanded} />
@@ -208,7 +231,7 @@ export function ToolApprovalTierPicker({
         <div id={detailsId} className="flex flex-col gap-3 px-2 pt-3">
           <InlineError message={error} />
           {tools.length === 0 ? (
-            <p className="text-xs text-muted-foreground">No tools have been listed yet.</p>
+            <p className="text-xs text-muted-foreground">{t("settings.connectors.toolTiers.empty")}</p>
           ) : (
             tools.map((tool) => {
               const storedTier = tierByTool.get(tool.toolName);
@@ -227,12 +250,12 @@ export function ToolApprovalTierPicker({
                       {tool.toolName}
                     </span>
                     <span className="text-xs text-muted-foreground">
-                      {actionClassLabel(tool.actionClass)}
+                      {actionClassLabel(t, tool.actionClass)}
                     </span>
                   </div>
                   <div
                     role="group"
-                    aria-label={`Approval for ${tool.toolName}`}
+                    aria-label={t("settings.connectors.toolTiers.groupAria", { tool: tool.toolName })}
                     className="grid grid-cols-1 gap-1 rounded-lg bg-muted/50 p-1 sm:grid-cols-2"
                   >
                     {TIER_OPTIONS.map((option) => {
@@ -246,7 +269,6 @@ export function ToolApprovalTierPicker({
                           aria-pressed={selected}
                           data-tool-tier={option.tier}
                           disabled={disabled || pendingKey !== null || readOnlyBlocked}
-                          title={readOnlyBlocked ? "Always allow is available only for read-only tools." : option.description}
                           onClick={() => void updateTier(tool.toolName, option.tier)}
                           className={`min-w-0 rounded-md px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 ${
                             selected
@@ -254,9 +276,11 @@ export function ToolApprovalTierPicker({
                               : "text-foreground hover:bg-background"
                           }`}
                         >
-                          <span className="block text-sm font-semibold">{option.label}</span>
+                          <span className="block text-sm font-semibold">{option.label(t)}</span>
                           <span className={`block text-xs ${selected ? "text-background" : "text-muted-foreground"}`}>
-                            {readOnlyBlocked ? "Read-only tools only" : option.description}
+                            {readOnlyBlocked
+                              ? t("settings.connectors.toolTiers.readOnlyOnly")
+                              : option.description(t)}
                           </span>
                         </button>
                       );
@@ -270,7 +294,7 @@ export function ToolApprovalTierPicker({
                         disabled={disabled || pendingKey !== null}
                         onClick={() => void updateTier(tool.toolName, null)}
                       >
-                        Use current rules
+                        {t("settings.connectors.toolTiers.useCurrentRules")}
                       </Button>
                     </div>
                   ) : null}
@@ -281,8 +305,12 @@ export function ToolApprovalTierPicker({
           {allows.length > 0 ? (
             <div className="flex flex-col gap-2 border-t border-border/50 pt-3">
               <div>
-                <h5 className="text-sm font-medium text-foreground">Always allowed for bots</h5>
-                <p className="text-xs text-muted-foreground">Read-only access granted from an approval card.</p>
+                <h5 className="text-sm font-medium text-foreground">
+                  {t("settings.connectors.toolTiers.botAllowsTitle")}
+                </h5>
+                <p className="text-xs text-muted-foreground">
+                  {t("settings.connectors.toolTiers.botAllowsHint")}
+                </p>
               </div>
               {allows.map((allow) => (
                 <div
@@ -300,7 +328,7 @@ export function ToolApprovalTierPicker({
                     disabled={disabled || pendingKey !== null}
                     onClick={() => void revokeAllow(allow)}
                   >
-                    Remove
+                    {t("settings.connectors.toolTiers.remove")}
                   </Button>
                 </div>
               ))}

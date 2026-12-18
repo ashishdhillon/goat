@@ -5,7 +5,7 @@
 //! - Exact match only on the normalized text (trim, strip trailing "." and "!", lowercase).
 //!   Extra words or "yes?" are a normal message, sent by the client with `send_input`.
 //! - Two separate identity gates: the input must be person-composed
-//!   ([goat2_host_ports::connectors::provenance::is_person_composed_input]) AND it must come from a
+//!   ([crate::connectors::provenance::is_person_composed_input]) AND it must come from a
 //!   live owner session (the owner's local app, or a listed owner-paired phone vetted by the ws
 //!   layer). Temporary web sessions, non-owner phones, other machines, agents and MCP never answer
 //!   from chat. Messenger channels stay off ([ALLOW_CHANNEL_CHAT_APPROVAL]).
@@ -19,11 +19,12 @@
 //! - The answer is a single-use `accept` or `decline` of that one request. It never creates a
 //!   standing grant, an "always allow", or an accept-for-session.
 
+use crate::connectors::policy::{ExternalSendClassification, ExternalSendLabeler};
 use goat2_contracts::{
     CHAT_APPROVAL_WINDOW_MS, ChatApprovalTargetBinding, InputSource, RequestKind, RequestOpened,
     RequestOutcome,
 };
-use goat2_host_ports::connectors::policy::{ExternalSendClassification, ExternalSendLabeler};
+use goat2_host_api::{Reason, Refusal};
 use sha2::{Digest, Sha256};
 
 /// Messenger channels (Slack, Discord, Telegram, ...) never answer an approval from chat.
@@ -158,34 +159,32 @@ fn token_classification(token: &str) -> ExternalSendClassification {
 }
 
 /// Why `request` cannot be answered from chat by `caller`; `None` when it can.
+/// `host_only` is the host's own check of cards only it can recognise (a person's computer use
+/// card, a bot escalation): `true` means the card needs a tap.
 pub fn ineligible_reason(
-    thread_id: &goat2_contracts::ThreadId,
     request: &RequestOpened,
     caller: ChatApprovalCaller,
+    host_only: impl Fn(&RequestOpened) -> bool,
 ) -> Option<&'static str> {
     // Explicit allowlist of kinds: only a plain approval. Secret, Signin, Handoff, Unknown and
     // every other kind are excluded unconditionally.
     if request.kind != RequestKind::Approval {
         return Some("only an approval can be answered from chat");
     }
-    if request.computer_use_app.is_some()
-        || crate::cua::desk::is_person_cua_card(thread_id, request)
-    {
+    // Phone authentication waits are `handoff` requests, excluded above.
+    if request.computer_use_app.is_some() {
         return Some("computer use grants need a tap");
     }
-    if crate::core::phone_wait_auth::phone_device(request).is_some() {
-        return Some("phone authentication waits need a tap");
-    }
-    // Bot escalations are only ever answered by the local person through the escalation path
-    // (which runs the approved delivery); chat answers none of them, local or not.
-    if crate::bot::escalation::is_request(&request.request_id) {
-        return Some("a bot escalation needs a tap");
+    // A person's computer use card and a bot escalation (answered only through the escalation
+    // path, which runs the approved delivery) need a tap, local or not.
+    if host_only(request) {
+        return Some("this card needs a tap");
     }
     if caller == ChatApprovalCaller::Other {
         return Some("chat approval needs the owner's app or owner phone");
     }
     for token in request_tokens(request) {
-        if goat2_host_ports::control::settings::is_person_only(&token) {
+        if crate::control::settings::is_person_only(&token) {
             return Some("a person-only setting needs a tap");
         }
         let lower = token.to_ascii_lowercase();
@@ -207,6 +206,43 @@ pub fn ineligible_reason(
         }
     }
     None
+}
+
+/// Who authored a chat approval, read from the command path (gate 1a's input).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthoredBy {
+    pub source: InputSource,
+    pub created_by: Option<goat2_contracts::Actor>,
+    pub sender_thread_id: Option<goat2_contracts::ThreadId>,
+    pub creation_source: Option<goat2_contracts::CreationSource>,
+}
+
+/// Authorship of a chat approval from the command path: text from a UI socket is the person's;
+/// anything else is the system's. Inside an agent's code cell call or another machine's write
+/// (task-locals the MCP router and the remote dispatch set) it is an agent's, whatever socket
+/// carried it.
+pub fn input_provenance(from_ui_socket: bool, from_phone: bool) -> AuthoredBy {
+    let code_cell = crate::mcp::code_run::current_active_code_cell().is_some();
+    let remote_write = crate::remote_symmetry::call_ceiling().is_some();
+    let agent = code_cell || remote_write;
+    AuthoredBy {
+        source: if from_ui_socket && !agent {
+            InputSource::User
+        } else {
+            InputSource::System
+        },
+        created_by: agent.then_some(goat2_contracts::Actor::Agent),
+        sender_thread_id: None,
+        creation_source: if code_cell {
+            Some(goat2_contracts::CreationSource::Mcp)
+        } else if from_phone {
+            Some(goat2_contracts::CreationSource::Mobile)
+        } else if from_ui_socket {
+            Some(goat2_contracts::CreationSource::Web)
+        } else {
+            None
+        },
+    }
 }
 
 /// The chat approval command as the actor receives it.
@@ -237,7 +273,7 @@ pub enum ChatApprovalRefusal {
 pub fn precheck(cmd: &ChatApprovalCommand) -> Result<RequestOutcome, ChatApprovalRefusal> {
     let outcome = classify(&cmd.text).ok_or(ChatApprovalRefusal::NotAPhrase)?;
     // Gate 1a: a person typed it.
-    if !goat2_host_ports::connectors::provenance::is_person_composed_input(
+    if !crate::connectors::provenance::is_person_composed_input(
         &cmd.source,
         cmd.created_by.as_ref(),
         cmd.sender_thread_id.as_ref(),
@@ -261,11 +297,11 @@ pub fn precheck(cmd: &ChatApprovalCommand) -> Result<RequestOutcome, ChatApprova
 
 /// The authoritative match against the thread's open requests (run inside the actor).
 pub fn match_open_request<'a>(
-    thread_id: &goat2_contracts::ThreadId,
     open_requests: &'a [RequestOpened],
     binding: &ChatApprovalTargetBinding,
     caller: ChatApprovalCaller,
     now_ms: i64,
+    host_only: impl Fn(&RequestOpened) -> bool,
 ) -> Result<&'a RequestOpened, ChatApprovalRefusal> {
     let [request] = open_requests else {
         return Err(ChatApprovalRefusal::CardChanged(
@@ -307,63 +343,75 @@ pub fn match_open_request<'a>(
     if now_ms > expires {
         return Err(ChatApprovalRefusal::CardChanged("the card expired"));
     }
-    if let Some(why) = ineligible_reason(thread_id, request, caller) {
+    if let Some(why) = ineligible_reason(request, caller, host_only) {
         return Err(ChatApprovalRefusal::CardChanged(why));
     }
     Ok(request)
 }
 
-fn refusal_for(refused: ChatApprovalRefusal) -> crate::core::actor::Refusal {
-    use crate::api::Reason;
+/// The command a UI frame becomes: the session gate from the connection (`local_person`: the
+/// owner's token UI; `phone_person`: a phone socket the ws layer admitted with owner trust) and
+/// authorship read separately from the command path ([input_provenance]).
+pub fn command(
+    text: String,
+    binding: ChatApprovalTargetBinding,
+    local_person: bool,
+    phone_person: bool,
+) -> ChatApprovalCommand {
+    let caller = if local_person {
+        ChatApprovalCaller::LocalOwnerApp
+    } else if phone_person {
+        ChatApprovalCaller::OwnerPhone
+    } else {
+        ChatApprovalCaller::Other
+    };
+    let authored = input_provenance(local_person || phone_person, phone_person);
+    ChatApprovalCommand {
+        text,
+        binding,
+        caller,
+        source: authored.source,
+        created_by: authored.created_by,
+        sender_thread_id: authored.sender_thread_id,
+        creation_source: authored.creation_source,
+    }
+}
+
+/// The command refusal for a [ChatApprovalRefusal] (never says which check failed).
+pub fn refusal(refused: ChatApprovalRefusal) -> Refusal {
     match refused {
-        ChatApprovalRefusal::NotAPhrase => crate::core::actor::Refusal::new(
+        ChatApprovalRefusal::NotAPhrase => Refusal::new(
             Reason::InvalidParams,
             "not an approval or denial word; send it as a message",
         ),
-        ChatApprovalRefusal::NotOwner => crate::core::actor::Refusal::new(
+        ChatApprovalRefusal::NotOwner => Refusal::new(
             Reason::NotAllowed,
             "chat approval works only in your own GOAT app or on your owner phone",
         ),
-        ChatApprovalRefusal::CardChanged(_) => {
-            crate::core::actor::Refusal::new(Reason::InvalidRequest, CARD_CHANGED)
+        ChatApprovalRefusal::CardChanged(_) => Refusal::new(Reason::InvalidRequest, CARD_CHANGED),
+    }
+}
+
+/// Everything the thread's actor checks before it answers: the word, both identity gates and the
+/// authoritative match against its open requests. Returns the request and the single-use outcome.
+pub fn authorize(
+    open_requests: &[RequestOpened],
+    cmd: &ChatApprovalCommand,
+    now_ms: i64,
+    host_only: impl Fn(&RequestOpened) -> bool,
+) -> Result<(goat2_contracts::RequestId, RequestOutcome), Refusal> {
+    let outcome = precheck(cmd).map_err(refusal)?;
+    match match_open_request(open_requests, &cmd.binding, cmd.caller, now_ms, host_only) {
+        Ok(request) => Ok((request.request_id.clone(), outcome)),
+        Err(refused) => {
+            if let ChatApprovalRefusal::CardChanged(why) = &refused {
+                tracing::info!(why, "chat approval refused");
+            }
+            Err(refusal(refused))
         }
     }
 }
 
-impl super::Actor {
-    /// Answers the thread's single open approval from a typed word, or refuses without effect.
-    pub(super) async fn chat_approve(
-        &mut self,
-        cmd: ChatApprovalCommand,
-    ) -> Result<RequestOutcome, crate::core::actor::Refusal> {
-        let outcome = precheck(&cmd).map_err(refusal_for)?;
-        let fold = self.host.inner.store.fold(&self.id).ok_or_else(|| {
-            crate::core::actor::Refusal::new(crate::api::Reason::ThreadNotFound, "thread not found")
-        })?;
-        let request = match match_open_request(
-            &self.id,
-            &fold.open_requests,
-            &cmd.binding,
-            cmd.caller,
-            goat2_engine_api::time::now_ms(),
-        ) {
-            Ok(request) => request.clone(),
-            Err(refused) => {
-                if let ChatApprovalRefusal::CardChanged(why) = &refused {
-                    tracing::info!(thread = %self.id, why, "chat approval refused");
-                }
-                return Err(refusal_for(refused));
-            }
-        };
-        self.resolve(super::Resolution {
-            request_id: request.request_id,
-            outcome: outcome.clone(),
-            option_id: None,
-            text: None,
-            answers: None,
-            answered_by: None,
-        })
-        .await?;
-        Ok(outcome)
-    }
-}
+#[cfg(test)]
+#[path = "chat_approval_tests.rs"]
+mod tests;

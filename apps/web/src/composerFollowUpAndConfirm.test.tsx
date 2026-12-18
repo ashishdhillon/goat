@@ -664,7 +664,7 @@ describe("ThreadMode & BotChat followUpBehavior + thread confirmation runtime wi
           reqId: command.reqId,
           ok: false,
           error: {
-            code: "not_allowed",
+            code: "permission_denied",
             reason: "not_allowed",
             message: "Approval card changed; tap the card to review.",
             retryable: false,

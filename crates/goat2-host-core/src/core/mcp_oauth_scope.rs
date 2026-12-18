@@ -70,17 +70,7 @@ pub(super) fn install(host: &Host) {
     if let Some(broker) = host.inner.mcp.oauth() {
         broker.set_scope(Arc::new(HostOAuthScope(Arc::downgrade(&host.inner))));
         match host.inner.mcp.connectors() {
-            Some(svc) => {
-                // Lane W2-B12: connector auto review runs on the host's background model.
-                svc.set_auto_review_classifier(Arc::new(
-                    crate::connector_auto_review::HostAutoReviewClassifier::new(
-                        host.inner.providers.clone(),
-                        host.inner.settings.clone(),
-                        &host.inner.opts.data_dir,
-                    ),
-                ));
-                broker.set_connectors_service(svc.clone())
-            }
+            Some(svc) => broker.set_connectors_service(svc.clone()),
             None => broker.set_connectors_init_failed(true),
         }
     }

@@ -18,7 +18,6 @@ pub mod channels;
 pub mod checkpoint;
 pub use goat2_host_mesh::code_join;
 pub mod config;
-mod connector_auto_review;
 pub mod control;
 pub mod control_plane;
 pub mod core;

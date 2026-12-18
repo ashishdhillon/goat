@@ -105,7 +105,8 @@ describe("computeChatApprovalBinding", () => {
   });
 
   it("uses the ten-minute window when the card has no explicit expiry", async () => {
-    const target = request({ context: undefined, itemId: null, expiresAt: undefined });
+    const { context: _context, expiresAt: _expiresAt, ...rest } = request({ itemId: null });
+    const target: RequestOpened = rest;
     const binding = await computeChatApprovalBinding(target);
     expect(binding.expiresAtMs).toBe(binding.cardRevision + 600000);
   });

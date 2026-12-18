@@ -986,6 +986,11 @@ async fn handle_gateway(
                 broker.approval_origin_for(&grant.thread_id),
                 policy_version,
                 caller_receipt_id,
+                headers
+                    .get("x-goat-approval-request")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty()),
                 goat2_host_ports::connectors::ConnectorService::now_ms(),
             )
             .await
@@ -1356,8 +1361,21 @@ async fn handle_gateway(
             goat2_host_ports::connectors::provenance::TurnProvenanceSource::ExternalToolOutput,
         );
     }
+    let up = Upstream {
+        broker: &broker,
+        grant: &grant,
+        policy,
+        method: &method,
+        incoming: &headers,
+        body: &body,
+    };
+    // The request is fully prepared (address checked, client built) before any receipt is spent.
+    let prepared = match up.prepare(token_opt.as_deref()).await {
+        Ok(req) => req,
+        Err(resp) => return resp,
+    };
     // Lane W2-B12: the one place approval receipts are consumed, all-or-nothing, right before
-    // the request leaves for the upstream server.
+    // the prepared request leaves for the upstream server.
     if !dispatch_receipts.is_empty() {
         let Some(svc) = broker.connectors_service() else {
             return refusal(
@@ -1375,15 +1393,7 @@ async fn handle_gateway(
             return resp;
         }
     }
-    let up = Upstream {
-        broker: &broker,
-        grant: &grant,
-        policy,
-        method: &method,
-        incoming: &headers,
-        body: &body,
-    };
-    let first = match up.send(token_opt.as_deref()).await {
+    let first = match up.dispatch(prepared).await {
         Ok(resp) => resp,
         Err(resp) => return resp,
     };
@@ -1457,6 +1467,19 @@ async fn handle_gateway(
         _ => false,
     });
     if lists_tools && !blocked.is_empty() {
+        let event_stream = resp
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("text/event-stream"));
+        if event_stream {
+            return stream_back_with(
+                resp,
+                Some(goat2_host_ports::connectors::scope::SseToolListFilter::new(
+                    blocked,
+                )),
+            );
+        }
         return strip_blocked_back(resp, &blocked).await;
     }
     stream_back(resp)
@@ -1619,6 +1642,24 @@ impl Upstream<'_> {
     /// the request is pinned to the checked address, so a name that later resolves to a
     /// private, loopback or metadata address never receives the bearer.
     async fn send(&self, token: Option<&str>) -> Result<reqwest::Response, Response> {
+        let req = self.prepare(token).await?;
+        self.dispatch(req).await
+    }
+
+    /// Sends a request [Self::prepare] built.
+    async fn dispatch(&self, req: reqwest::RequestBuilder) -> Result<reqwest::Response, Response> {
+        let server = &self.grant.server;
+        req.send().await.map_err(|_| {
+            refusal(
+                StatusCode::BAD_GATEWAY,
+                "mcp_gateway_upstream_unreachable",
+                format!("The MCP server '{server}' could not be reached."),
+            )
+        })
+    }
+
+    /// Checks the address and builds the request, sending nothing.
+    async fn prepare(&self, token: Option<&str>) -> Result<reqwest::RequestBuilder, Response> {
         let server = &self.grant.server;
         let unsafe_upstream = || {
             refusal(
@@ -1652,17 +1693,20 @@ impl Upstream<'_> {
         if let Some(token) = token {
             req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
         }
-        req.send().await.map_err(|_| {
-            refusal(
-                StatusCode::BAD_GATEWAY,
-                "mcp_gateway_upstream_unreachable",
-                format!("The MCP server '{server}' could not be reached."),
-            )
-        })
+        Ok(req)
     }
 }
 
 fn stream_back(resp: reqwest::Response) -> Response {
+    stream_back_with(resp, None)
+}
+
+/// [stream_back], passing the decoded text through `filter` (lane W2-B12: Blocked tools leave a
+/// streamed `tools/list` answer event by event) before redaction.
+fn stream_back_with(
+    resp: reqwest::Response,
+    filter: Option<goat2_host_ports::connectors::scope::SseToolListFilter>,
+) -> Response {
     let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     // A redirect is never followed or passed on: its Location could point the engine elsewhere.
     let status = if status.is_redirection() {
@@ -1682,18 +1726,31 @@ fn stream_back(resp: reqwest::Response) -> Response {
             0usize,
             Vec::<u8>::new(),
             Some(goat2_secret_redaction::StreamingRedactor::new(64)),
+            filter,
         ),
-        |(state, mut total_bytes, mut utf8_carry, mut redactor)| async move {
+        |(state, mut total_bytes, mut utf8_carry, mut redactor, mut filter)| async move {
             let Some(mut resp) = state else {
                 let mut tail = String::new();
                 if !utf8_carry.is_empty() {
-                    let lossy = String::from_utf8_lossy(&utf8_carry);
+                    let lossy = String::from_utf8_lossy(&utf8_carry).into_owned();
+                    let lossy = match filter.as_mut() {
+                        Some(f) => f.push(&lossy),
+                        None => lossy,
+                    };
                     if let Some(r) = redactor.as_mut() {
                         tail.push_str(&r.push(&lossy));
                     } else {
                         tail.push_str(&lossy);
                     }
                     utf8_carry.clear();
+                }
+                if let Some(f) = filter.take() {
+                    let rest = f.finish();
+                    if let Some(r) = redactor.as_mut() {
+                        tail.push_str(&r.push(&rest));
+                    } else {
+                        tail.push_str(&rest);
+                    }
                 }
                 if let Some(r) = redactor.take() {
                     tail.push_str(&r.finish());
@@ -1703,7 +1760,7 @@ fn stream_back(resp: reqwest::Response) -> Response {
                 } else {
                     Some((
                         Ok::<Bytes, std::io::Error>(Bytes::from(tail)),
-                        (None, total_bytes, utf8_carry, None),
+                        (None, total_bytes, utf8_carry, None, None),
                     ))
                 };
             };
@@ -1715,11 +1772,15 @@ fn stream_back(resp: reqwest::Response) -> Response {
                             Err(std::io::Error::other(
                                 "upstream response exceeded 16 MiB cap",
                             )),
-                            (None, total_bytes, Vec::new(), None),
+                            (None, total_bytes, Vec::new(), None, None),
                         ));
                     }
                     utf8_carry.extend_from_slice(&chunk);
                     let decoded = drain_utf8_for_redaction(&mut utf8_carry);
+                    let decoded = match filter.as_mut() {
+                        Some(f) => f.push(&decoded),
+                        None => decoded,
+                    };
                     let emitted = if decoded.is_empty() {
                         String::new()
                     } else {
@@ -1730,13 +1791,17 @@ fn stream_back(resp: reqwest::Response) -> Response {
                     };
                     Some((
                         Ok(Bytes::from(emitted)),
-                        (Some(resp), total_bytes, utf8_carry, redactor),
+                        (Some(resp), total_bytes, utf8_carry, redactor, filter),
                     ))
                 }
                 Ok(None) => {
                     let mut tail = String::new();
                     if !utf8_carry.is_empty() {
-                        let lossy = String::from_utf8_lossy(&utf8_carry);
+                        let lossy = String::from_utf8_lossy(&utf8_carry).into_owned();
+                        let lossy = match filter.as_mut() {
+                            Some(f) => f.push(&lossy),
+                            None => lossy,
+                        };
                         if let Some(r) = redactor.as_mut() {
                             tail.push_str(&r.push(&lossy));
                         } else {
@@ -1744,18 +1809,29 @@ fn stream_back(resp: reqwest::Response) -> Response {
                         }
                         utf8_carry.clear();
                     }
+                    if let Some(f) = filter.take() {
+                        let rest = f.finish();
+                        if let Some(r) = redactor.as_mut() {
+                            tail.push_str(&r.push(&rest));
+                        } else {
+                            tail.push_str(&rest);
+                        }
+                    }
                     if let Some(r) = redactor.take() {
                         tail.push_str(&r.finish());
                     }
                     if tail.is_empty() {
                         None
                     } else {
-                        Some((Ok(Bytes::from(tail)), (None, total_bytes, utf8_carry, None)))
+                        Some((
+                            Ok(Bytes::from(tail)),
+                            (None, total_bytes, utf8_carry, None, None),
+                        ))
                     }
                 }
                 Err(_) => Some((
                     Err(std::io::Error::other("upstream stream ended")),
-                    (None, total_bytes, Vec::new(), None),
+                    (None, total_bytes, Vec::new(), None, None),
                 )),
             }
         },

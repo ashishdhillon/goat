@@ -1,4 +1,5 @@
 import type { ChatApprovalTargetBinding, RequestOpened } from "@goat2/contracts-rs";
+import type { HostClient } from "../host/client.ts";
 
 const ACCEPT_WORDS = new Set([
   "yes",
@@ -69,3 +70,46 @@ export async function computeChatApprovalBinding(
       : cardRevision + CHAT_APPROVAL_WINDOW_MS,
   };
 }
+
+/** What [answerFromChat] did: answered the card, refused (the text stays), or not a chat answer. */
+export type ChatAnswer = "sent" | "refused" | "fallback";
+
+/**
+ * Lane W2-B12: a typed "yes"/"no" answers the one approval card shown, only when the message is
+ * that word and nothing else (no attachments, no added context, as GOAT 1 refuses approval feedback
+ * with added context), on this machine, one at a time. "fallback" means send it as a message.
+ */
+export async function answerFromChat(input: {
+  readonly client: Pick<HostClient, "command">;
+  readonly threadId: string;
+  readonly remote: boolean;
+  readonly text: string;
+  readonly hasExtras: boolean;
+  readonly openRequests: ReadonlyArray<RequestOpened>;
+  readonly inFlight: { current: boolean };
+  readonly confirm: () => boolean;
+  readonly setError: (message: string | null) => void;
+}): Promise<ChatAnswer> {
+  const request =
+    !input.remote && !input.hasExtras && !input.inFlight.current && classifyChatApproval(input.text)
+      ? chatApprovalTarget(input.openRequests)
+      : null;
+  if (!request) return "fallback";
+  input.inFlight.current = true;
+  input.setError(null);
+  const binding = await computeChatApprovalBinding(request).catch(() => null);
+  if (!binding || !input.confirm()) {
+    input.inFlight.current = false;
+    if (!binding) input.setError(CHAT_APPROVAL_CARD_CHANGED);
+    return "refused";
+  }
+  const result = await input.client
+    .command({ type: "send_chat_approval", threadId: input.threadId, text: input.text, chatApprovalBinding: binding })
+    .catch(() => null);
+  input.inFlight.current = false;
+  if (result?.ok) return "sent";
+  if (result?.error?.reason === "invalid_params") return "fallback";
+  input.setError(result?.error?.message ?? CHAT_APPROVAL_CARD_CHANGED);
+  return "refused";
+}
+

@@ -11,12 +11,12 @@ use goat2_contracts::{
 };
 use goat2_host_ports::api::WsHost;
 
-use crate::core::actor::chat_approval::{CARD_CHANGED, binding_for};
 use crate::core::commands::{NewThread, create_thread};
 use crate::core::{Host, HostOptions};
 use crate::engine::fake::{FakeEngine, FakeScript};
 use crate::stall::StallRecorder;
 use crate::store::{LaneAStore, ThreadStore};
+use goat2_host_ports::core::chat_approval::{CARD_CHANGED, binding_for};
 
 fn host() -> (tempfile::TempDir, Host, ThreadId) {
     let dir = tempfile::tempdir().unwrap();
@@ -275,4 +275,46 @@ async fn owner_phone_no_declines_once() {
         vec![("req_no".to_owned(), RequestOutcome::Decline)]
     );
     assert_eq!(inputs(&host, &thread), 0);
+}
+
+#[tokio::test]
+async fn an_agent_or_remote_write_on_a_ui_task_is_not_person_typed() {
+    // Gate 1a is independent of the session gate: inside another machine's write the command
+    // rides the local UI connection (gate 1b would pass) but is not the person's input.
+    let (_dir, host, thread) = host();
+    let shown = open_approval(&host, &thread, "req_remote", "Run the formatter");
+    let binding = binding_for(&shown).expect("binding");
+    let err = goat2_host_ports::remote_symmetry::with_call_ceiling(
+        goat2_contracts::RuntimeMode::FullAccess,
+        host.command_from_connection(5, alive(), frame(&thread, "remote", "yes", binding.clone())),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.reason, "not_allowed", "{err:?}");
+    assert_eq!(open_requests(&host, &thread).len(), 1);
+    assert!(resolutions(&host, &thread).is_empty());
+    // The same frame on the plain UI task answers it.
+    host.command_from_connection(5, alive(), frame(&thread, "local", "yes", binding))
+        .await
+        .expect("accepted");
+    assert_eq!(resolutions(&host, &thread).len(), 1);
+}
+
+#[test]
+fn input_provenance_reads_the_command_path() {
+    use goat2_host_ports::core::chat_approval::input_provenance;
+    let ui = input_provenance(true, false);
+    assert_eq!(ui.source, goat2_contracts::InputSource::User);
+    assert_eq!(ui.created_by, None);
+    assert_eq!(
+        ui.creation_source,
+        Some(goat2_contracts::CreationSource::Web)
+    );
+    let phone = input_provenance(true, true);
+    assert_eq!(
+        phone.creation_source,
+        Some(goat2_contracts::CreationSource::Mobile)
+    );
+    let other = input_provenance(false, false);
+    assert_eq!(other.source, goat2_contracts::InputSource::System);
 }

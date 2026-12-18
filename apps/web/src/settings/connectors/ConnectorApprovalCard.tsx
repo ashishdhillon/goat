@@ -23,16 +23,26 @@ interface ConnectorApprovalCardProps {
   ) => void;
 }
 
-function externalActionReason(reason: string): string {
-  if (reason === "needs_approval") return "This tool is set to ask for your approval every time.";
+type WebT = ReturnType<typeof useWebT>;
+
+function externalActionReason(t: WebT, reason: string): string {
+  if (reason === "needs_approval") return t("settings.connectors.externalAction.reason.needsApproval");
   if (reason === "auto_review_escalated") {
-    return "Automatic review needs you to approve this action.";
+    return t("settings.connectors.externalAction.reason.autoReviewEscalated");
   }
-  if (reason === "external_send") return "This action sends something outside GOAT.";
-  if (reason === "high_risk_one_shot") {
-    return "This high-risk action can run only once with your approval.";
-  }
-  return `This action was held for approval (${reason}).`;
+  if (reason === "external_send") return t("settings.connectors.externalAction.reason.externalSend");
+  if (reason === "high_risk_one_shot") return t("settings.connectors.externalAction.reason.highRisk");
+  return t("settings.connectors.externalAction.reason.other", { reason });
+}
+
+function actionClassLabel(
+  t: WebT,
+  actionClass: "read_only" | "write" | "external_send" | "high_risk_one_shot",
+): string {
+  if (actionClass === "read_only") return t("settings.connectors.toolTiers.class.readOnly");
+  if (actionClass === "external_send") return t("settings.connectors.toolTiers.class.externalSend");
+  if (actionClass === "high_risk_one_shot") return t("settings.connectors.toolTiers.class.highRisk");
+  return t("settings.connectors.toolTiers.class.write");
 }
 
 function OriginBadge({ origin }: { readonly origin: ApprovalOrigin }) {
@@ -79,7 +89,7 @@ export function ConnectorApprovalCard({
                 {preview.toolName}
               </span>
               <Badge variant="outline" className="h-5 shrink-0 whitespace-nowrap">
-                {preview.actionClass.replaceAll("_", " ")}
+                {actionClassLabel(t, preview.actionClass)}
               </Badge>
               {preview.origin ? <OriginBadge origin={preview.origin} /> : null}
             </div>
@@ -90,29 +100,35 @@ export function ConnectorApprovalCard({
         </div>
 
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg border border-border/70 bg-muted/40 p-3 text-xs">
-          <dt className="font-medium text-muted-foreground">Tool</dt>
+          <dt className="font-medium text-muted-foreground">{t("settings.connectors.externalAction.tool")}</dt>
           <dd className="min-w-0 break-words font-mono text-foreground">{preview.toolName}</dd>
-          <dt className="font-medium text-muted-foreground">Connector / account</dt>
+          <dt className="font-medium text-muted-foreground">
+            {t("settings.connectors.externalAction.connectorAccount")}
+          </dt>
           <dd className="min-w-0 break-words text-foreground">
             {preview.connectorId} / {preview.accountId}
           </dd>
           {preview.recipientOrTarget ? (
             <>
-              <dt className="font-medium text-muted-foreground">Target</dt>
+              <dt className="font-medium text-muted-foreground">
+                {t("settings.connectors.externalAction.target")}
+              </dt>
               <dd className="min-w-0 break-words text-foreground [overflow-wrap:anywhere]">
                 {preview.recipientOrTarget}
               </dd>
             </>
           ) : null}
-          <dt className="font-medium text-muted-foreground">Why this was held</dt>
+          <dt className="font-medium text-muted-foreground">
+            {t("settings.connectors.externalAction.why")}
+          </dt>
           <dd className="min-w-0 break-words text-foreground">
-            {externalActionReason(preview.reason)}
+            {externalActionReason(t, preview.reason)}
           </dd>
         </dl>
 
         <details className="rounded-lg border border-border/60 bg-background p-3 text-xs">
           <summary className="cursor-pointer font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            Arguments
+            {t("settings.connectors.externalAction.arguments")}
           </summary>
           <pre className="mt-2 mb-0 max-w-full overflow-x-auto font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
             {preview.argumentsPreview}
@@ -137,7 +153,9 @@ export function ConnectorApprovalCard({
                 onDecide(preview.approvalId, preview.approvalHash, true, "standing_grant_exact")
               }
             >
-              Always allow for {preview.recipientOrTarget}
+              {t("settings.connectors.externalAction.alwaysForTarget", {
+                target: preview.recipientOrTarget ?? "",
+              })}
             </Button>
           ) : null}
           {canAlwaysAllowForBot ? (
@@ -154,7 +172,7 @@ export function ConnectorApprovalCard({
                 )
               }
             >
-              Always allow for this bot
+              {t("settings.connectors.externalAction.alwaysForBot")}
             </Button>
           ) : null}
           <Button
@@ -163,7 +181,7 @@ export function ConnectorApprovalCard({
             data-connector-approve-btn={preview.approvalId}
             onClick={() => onDecide(preview.approvalId, preview.approvalHash, true, "once")}
           >
-            Allow once
+            {t("settings.connectors.externalAction.allowOnce")}
           </Button>
         </div>
       </div>

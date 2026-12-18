@@ -308,3 +308,72 @@ async fn auto_review_block_is_final_and_high_risk_still_needs_a_receipt() {
     assert_eq!(status, 403, "{body}");
     assert_eq!(body["error"], "high_risk_one_time_receipt_required");
 }
+
+#[tokio::test]
+async fn an_approved_call_retried_with_a_fresh_rpc_id_is_the_same_action() {
+    let r = rig(None).await;
+    r.svc
+        .set_tool_tier("fake", "create_page", Some(ToolApprovalTier::NeedsApproval))
+        .unwrap();
+    let (status, held) = post(
+        &r,
+        &call(20, "create_page", json!({"title": "Plan", "tags": ["a"]})),
+    )
+    .await;
+    assert_eq!(status, 403, "{held}");
+    approve(&r, &held, ApprovalDecisionScope::Once);
+    // A wrong card id named by the caller never spends this card's receipt.
+    let resp = r
+        .client
+        .post(&r.url)
+        .header(header::AUTHORIZATION, format!("Bearer {}", r.token))
+        .header("x-goat-approval-request", "creq_someone_else")
+        .json(&call(
+            21,
+            "create_page",
+            json!({"tags": ["a"], "title": "Plan"}),
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 403);
+    // Fresh JSON-RPC id, same arguments in another key order, naming the card: sent once.
+    let resp = r
+        .client
+        .post(&r.url)
+        .header(header::AUTHORIZATION, format!("Bearer {}", r.token))
+        .header(
+            "x-goat-approval-request",
+            held["requestId"].as_str().unwrap(),
+        )
+        .json(&call(
+            22,
+            "create_page",
+            json!({"tags": ["a"], "title": "Plan"}),
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+    let (status, _) = post(
+        &r,
+        &call(23, "create_page", json!({"title": "Plan", "tags": ["a"]})),
+    )
+    .await;
+    assert_eq!(status, 403, "single use");
+}
+
+#[tokio::test]
+async fn an_escalated_external_send_goes_through_once_a_person_approves_it() {
+    let r = rig(None).await;
+    r.svc
+        .set_tool_tier("fake", "post_message", Some(ToolApprovalTier::AutoReview))
+        .unwrap();
+    let send = call(30, "post_message", json!({"channel": "#eng", "text": "hi"}));
+    let (status, held) = post(&r, &send).await;
+    assert_eq!(status, 403, "{held}");
+    approve(&r, &held, ApprovalDecisionScope::Once);
+    // Still no tracked run (untrusted) and no classifier: the person's receipt sends it.
+    let (status, body) = post(&r, &send).await;
+    assert_eq!(status, 200, "{body}");
+}

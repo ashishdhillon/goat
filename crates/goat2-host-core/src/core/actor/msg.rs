@@ -54,6 +54,7 @@ impl NewInput {
 
 /// Why an actor refused a request (defined in `goat2-host-api`).
 pub use crate::api::Refusal;
+use goat2_host_ports::core::chat_approval::ChatApprovalCommand as ChatApproval;
 
 pub type Reply<T> = oneshot::Sender<Result<T, Refusal>>;
 
@@ -161,12 +162,8 @@ pub enum Msg {
     /// Host-only settlement after a person has decided a pending escalation.
     ResolveEscalation(Resolution, Reply<()>),
     TracedInput(NewInput, Reply<InputAck>, crate::send_trace::SendTrace),
-    /// A person's typed "yes"/"no" to the one approval card they see (lane W2-B12): checked and
-    /// answered inside the actor, never admitted as an input and never starting a turn.
-    ChatApproval(
-        Box<super::chat_approval::ChatApprovalCommand>,
-        Reply<goat2_contracts::RequestOutcome>,
-    ),
+    /// A typed "yes"/"no" to the one approval card shown (W2-B12): no input, no turn.
+    ChatApproval(Box<ChatApproval>, Reply<goat2_contracts::RequestOutcome>),
     UiInput(
         NewInput,
         Reply<InputAck>,

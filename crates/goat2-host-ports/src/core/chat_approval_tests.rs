@@ -5,15 +5,15 @@ use goat2_contracts::{
     ComputerUseApp, InputSource, RequestId, RequestKind, RequestOpened, RequestOutcome, ThreadId,
 };
 
-use super::chat_approval::*;
+fn no_host_only(_: &RequestOpened) -> bool {
+    false
+}
+
+use super::*;
 
 const OPENED: &str = "2026-12-18T10:00:00.250Z";
 const OPENED_MS: u64 = 1_797_588_000_250;
 const NOW: i64 = 1_797_588_060_000; // one minute after opening
-
-fn thread() -> ThreadId {
-    ThreadId::new("thr_chat_approval".to_owned())
-}
 
 fn approval(id: &str, summary: &str) -> RequestOpened {
     RequestOpened {
@@ -173,7 +173,7 @@ fn matches_only_the_single_unchanged_card() {
     let binding = binding_for(&shown).unwrap();
     // Same card: answered.
     let open = vec![shown.clone()];
-    assert!(match_open_request(&thread(), &open, &binding, caller, NOW).is_ok());
+    assert!(match_open_request(&open, &binding, caller, NOW, no_host_only).is_ok());
 
     let changed = |r: Result<&RequestOpened, ChatApprovalRefusal>| {
         matches!(r, Err(ChatApprovalRefusal::CardChanged(_)))
@@ -181,93 +181,95 @@ fn matches_only_the_single_unchanged_card() {
     // TOCTOU card swap: the shown card closed and another opened with the same text.
     let swapped = vec![approval("req_2", "Run ls -la")];
     assert!(changed(match_open_request(
-        &thread(),
         &swapped,
         &binding,
         caller,
-        NOW
+        NOW,
+        no_host_only
     )));
     // Same id, content changed underneath.
     let edited = vec![approval("req_1", "Run rm -rf build")];
     assert!(changed(match_open_request(
-        &thread(),
         &edited,
         &binding,
         caller,
-        NOW
+        NOW,
+        no_host_only
     )));
     let mut context = shown.clone();
     context.context = Some("now deletes the whole folder".into());
     assert!(changed(match_open_request(
-        &thread(),
         &[context],
         &binding,
         caller,
-        NOW
+        NOW,
+        no_host_only
     )));
     // Reopened (new revision) with identical content.
     let mut reopened = shown.clone();
     reopened.opened_at = Some("2026-12-18T10:00:30Z".into());
     assert!(changed(match_open_request(
-        &thread(),
         &[reopened],
         &binding,
         caller,
-        NOW
+        NOW,
+        no_host_only
     )));
     // A second request appeared: never guess which one "yes" meant.
     let two = vec![shown.clone(), approval("req_2", "Send the report")];
     assert!(changed(match_open_request(
-        &thread(),
         &two,
         &binding,
         caller,
-        NOW
+        NOW,
+        no_host_only
     )));
     // Nothing open any more.
     assert!(changed(match_open_request(
-        &thread(),
         &[],
         &binding,
         caller,
-        NOW
+        NOW,
+        no_host_only
     )));
     // Client-side expiry that differs from the host's.
     let mut stale = binding.clone();
     stale.expires_at_ms += 60_000;
     assert!(changed(match_open_request(
-        &thread(),
         &open,
         &stale,
         caller,
-        NOW
+        NOW,
+        no_host_only
     )));
     let mut revision = binding.clone();
     revision.card_revision += 1;
     assert!(changed(match_open_request(
-        &thread(),
         &open,
         &revision,
         caller,
-        NOW
+        NOW,
+        no_host_only
     )));
     // Server-side expiry check.
     let late = binding.expires_at_ms + 1;
     assert!(changed(match_open_request(
-        &thread(),
         &open,
         &binding,
         caller,
-        late
+        late,
+        no_host_only
     )));
-    assert!(match_open_request(&thread(), &open, &binding, caller, binding.expires_at_ms).is_ok());
+    assert!(
+        match_open_request(&open, &binding, caller, binding.expires_at_ms, no_host_only).is_ok()
+    );
     // A caller that is not an owner session never matches.
     assert!(changed(match_open_request(
-        &thread(),
         &open,
         &binding,
         ChatApprovalCaller::Other,
-        NOW
+        NOW,
+        no_host_only
     )));
 }
 
@@ -275,11 +277,11 @@ fn refused(request: RequestOpened) -> bool {
     let binding = binding_for(&request).unwrap();
     matches!(
         match_open_request(
-            &thread(),
             std::slice::from_ref(&request),
             &binding,
             ChatApprovalCaller::LocalOwnerApp,
-            NOW
+            NOW,
+            no_host_only
         ),
         Err(ChatApprovalRefusal::CardChanged(_))
     )
@@ -314,10 +316,10 @@ fn only_plain_approvals_are_eligible() {
 
 #[test]
 fn every_person_only_setting_needs_a_tap() {
-    let keys = goat2_host_ports::control::settings::PERSON_ONLY_KEYS;
+    let keys = crate::control::settings::PERSON_ONLY_KEYS;
     assert_eq!(keys.len(), 35);
     for key in keys {
-        assert!(goat2_host_ports::control::settings::is_person_only(key));
+        assert!(crate::control::settings::is_person_only(key));
         assert!(
             refused(approval("req_1", &format!("Change setting {key} to true"))),
             "summary naming {key}"
@@ -357,10 +359,28 @@ fn high_risk_connector_actions_need_a_tap() {
 }
 
 #[test]
-fn bot_escalations_need_a_tap_even_locally() {
-    let id = RequestId::new(format!("escalation_{}", "a".repeat(64)));
-    assert!(crate::bot::escalation::is_request(&id));
-    let mut request = approval("req_1", "Let the bot message the team");
-    request.request_id = id;
-    assert!(refused(request));
+fn cards_only_the_host_recognises_need_a_tap() {
+    let request = approval("req_1", "Let the bot message the team");
+    let binding = binding_for(&request).unwrap();
+    let open = [request];
+    assert!(matches!(
+        match_open_request(
+            &open,
+            &binding,
+            ChatApprovalCaller::LocalOwnerApp,
+            NOW,
+            |_| true
+        ),
+        Err(ChatApprovalRefusal::CardChanged(_))
+    ));
+    assert!(
+        match_open_request(
+            &open,
+            &binding,
+            ChatApprovalCaller::LocalOwnerApp,
+            NOW,
+            |_| false
+        )
+        .is_ok()
+    );
 }

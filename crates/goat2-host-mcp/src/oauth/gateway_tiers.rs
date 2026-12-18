@@ -58,6 +58,19 @@ pub(super) fn item_payload_hash(item: &Value) -> String {
     format!("sha256:{hex}")
 }
 
+/// The hash a card receipt binds: the tool and its canonical arguments (sorted keys) with the
+/// policy version, never the JSON-RPC envelope, so the agent's retry with a fresh RPC id is the
+/// same approved action.
+pub(super) fn action_hash(tool: &str, args: &Value, policy_version: u64) -> String {
+    format!(
+        "sha256:{}",
+        goat2_host_ports::connectors::policy::canonical_args_hash(
+            &json!({"name": tool, "arguments": args}),
+            policy_version,
+        )
+    )
+}
+
 /// The recipient or target a standing grant is keyed on.
 pub(super) fn item_target(args: &Value) -> Option<&str> {
     args.get("channel")
@@ -102,6 +115,9 @@ pub(super) async fn check(
     origin: goat2_contracts::ApprovalOrigin,
     policy_version: u64,
     caller_receipt_id: Option<&str>,
+    // The card's request id the caller names (`x-goat-approval-request`); only that card's
+    // receipt may then be spent.
+    caller_request_id: Option<&str>,
     now_ms: i64,
 ) -> Result<TierCheck, Response> {
     let provenance = svc.provenance.thread_provenance(thread_id);
@@ -126,6 +142,7 @@ pub(super) async fn check(
             .unwrap_or(&Value::Null);
         let target = item_target(args);
         let hash = item_payload_hash(item);
+        let action = action_hash(tool, args, policy_version);
         let peek = svc.standing_grants.peek_d5_policy(
             server,
             Some(upstream_url),
@@ -141,9 +158,16 @@ pub(super) async fn check(
         // A card receipt for exactly this call (never one already reserved for an identical item).
         let card_receipt = svc
             .standing_grants
-            .find_request_bound_receipts(account_id, server, tool, &hash, policy_version, now_ms)
+            .find_request_bound_receipts(account_id, server, tool, &action, policy_version, now_ms)
             .into_iter()
-            .find(|r| !claimed.contains(&r.receipt_id));
+            .find(|r| {
+                !claimed.contains(&r.receipt_id)
+                    && caller_request_id.is_none_or(|want| {
+                        r.request_id
+                            .as_ref()
+                            .is_some_and(|got| got.as_str() == want)
+                    })
+            });
         let mut ctx = ToolCallContext {
             connector_id: server,
             upstream_url: Some(upstream_url),
@@ -195,7 +219,7 @@ pub(super) async fn check(
                         account_id: account_id.to_owned(),
                         connector_id: server.to_owned(),
                         action: tool.to_owned(),
-                        effective_payload_hash: hash,
+                        effective_payload_hash: action,
                         policy_version,
                         request_id: receipt.request_id,
                     });
@@ -231,7 +255,7 @@ pub(super) async fn check(
             tool,
             args,
             item_target(args),
-            &item_payload_hash(item),
+            &action_hash(tool, args, policy_version),
             policy_version,
             reason,
             Some(origin.clone()),
