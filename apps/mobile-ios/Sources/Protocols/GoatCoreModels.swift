@@ -228,6 +228,11 @@ public enum InboxDecisionKind: String, Sendable, Equatable, Codable {
     case runFailure
     case runningUpdate
     case completedResult
+    /// RN `DecisionItem.kind` (`InboxTabScreen.tsx` kind union).
+    case userInput
+    case decision
+    case handoff
+    case secret
 }
 
 public struct InboxDecisionItem: Identifiable, Sendable, Equatable, Hashable {
@@ -244,6 +249,16 @@ public struct InboxDecisionItem: Identifiable, Sendable, Equatable, Hashable {
     public let snoozeUntilLabel: String?
     public let questionPrompt: String?
     public let quickAnswerOptions: [String]
+    public let machineID: String?
+    public let threadTitle: String?
+    public let routedToParent: Bool
+    public let parentTitle: String?
+    public let escalation: InboxEscalation?
+    public let approval: InboxApprovalRequest?
+    public let questions: [InboxQuestion]
+    public let decision: InboxDurableDecision?
+    public let handoff: InboxHandoffRequest?
+    public let secret: InboxSecretRequest?
 
     public init(
         id: String,
@@ -258,7 +273,17 @@ public struct InboxDecisionItem: Identifiable, Sendable, Equatable, Hashable {
         isUnread: Bool = true,
         snoozeUntilLabel: String? = nil,
         questionPrompt: String? = nil,
-        quickAnswerOptions: [String] = []
+        quickAnswerOptions: [String] = [],
+        machineID: String? = nil,
+        threadTitle: String? = nil,
+        routedToParent: Bool = false,
+        parentTitle: String? = nil,
+        escalation: InboxEscalation? = nil,
+        approval: InboxApprovalRequest? = nil,
+        questions: [InboxQuestion] = [],
+        decision: InboxDurableDecision? = nil,
+        handoff: InboxHandoffRequest? = nil,
+        secret: InboxSecretRequest? = nil
     ) {
         self.id = id
         self.threadID = threadID
@@ -273,12 +298,24 @@ public struct InboxDecisionItem: Identifiable, Sendable, Equatable, Hashable {
         self.snoozeUntilLabel = snoozeUntilLabel
         self.questionPrompt = questionPrompt
         self.quickAnswerOptions = quickAnswerOptions
+        self.machineID = machineID
+        self.threadTitle = threadTitle
+        self.routedToParent = routedToParent
+        self.parentTitle = parentTitle
+        self.escalation = escalation
+        self.approval = approval
+        self.questions = questions
+        self.decision = decision
+        self.handoff = handoff
+        self.secret = secret
     }
 }
 
 public enum InboxDecisionAction: String, Sendable, Equatable {
     case approve
     case deny
+    /// RN `acceptForSession` (`InboxTabScreen.tsx` approval option decision).
+    case approveForSession
 }
 
 public struct LibrarySectionSummary: Identifiable, Sendable, Equatable, Hashable {

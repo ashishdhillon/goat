@@ -330,7 +330,7 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
             let updated = snapshot.inboxItems.map { item -> InboxDecisionItem in
                 guard item.id == itemID else { return item }
                 let restoredBucket: InboxPriorityBucket = switch item.kind {
-                case .approval, .question, .pullRequestReview, .runFailure: .needsYou
+                case .approval, .question, .pullRequestReview, .runFailure, .userInput, .decision, .handoff, .secret: .needsYou
                 case .runningUpdate: .running
                 case .completedResult: .unreadDone
                 }

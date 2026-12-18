@@ -123,13 +123,15 @@ public struct InboxItemPresentation: Sendable, Equatable {
             symbolName = "bolt.fill"
         case .completedResult:
             symbolName = nil
+        case .userInput, .decision, .handoff, .secret:
+            symbolName = nil
         }
 
         let tone: Tone
         switch item.kind {
         case .approval, .question, .pullRequestReview:
             tone = item.bucket == .needsYou ? .attention : .neutral
-        case .runFailure, .runningUpdate, .completedResult:
+        case .runFailure, .runningUpdate, .completedResult, .userInput, .decision, .handoff, .secret:
             tone = .neutral
         }
 
