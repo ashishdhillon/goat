@@ -407,7 +407,9 @@ impl PublishService {
     pub async fn sweep_expired(&self, now: u64) -> Result<(), String> {
         let _guard = self.gate.lock().await;
         for (_, s) in self.index.all()? {
-            if s.state == PublishedSnapshotState::Active && s.expires_at_ms <= now {
+            if s.state == PublishedSnapshotState::Revoking
+                || (s.state == PublishedSnapshotState::Active && s.expires_at_ms <= now)
+            {
                 self.revoke_locked(s).await?;
             }
         }

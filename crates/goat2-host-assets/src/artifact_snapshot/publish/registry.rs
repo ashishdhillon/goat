@@ -34,3 +34,15 @@ pub fn get(data_dir: &Path) -> Result<Arc<PublishService>, String> {
         .cloned()
         .ok_or_else(|| "publish_unavailable".into())
 }
+
+/// Remove only this host's service, leaving a newer host's replacement intact.
+pub fn uninstall_if_current(data_dir: &Path, service: &Arc<PublishService>) {
+    let Ok(path) = key(data_dir) else { return };
+    let mut entries = registry().lock().unwrap_or_else(|e| e.into_inner());
+    if entries
+        .get(&path)
+        .is_some_and(|current| Arc::ptr_eq(current, service))
+    {
+        entries.remove(&path);
+    }
+}

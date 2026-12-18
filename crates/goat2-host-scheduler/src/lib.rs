@@ -14,9 +14,13 @@ use goat2_host_core::scheduled_tasks::{
 
 pub mod email_trigger;
 pub mod gate_script;
+mod publish_maintenance;
+mod publish_transport;
 pub mod quiet;
+mod routine_output;
 pub mod runner;
 pub mod team_routines;
+pub mod widget_refresh;
 
 // Path aliases so moved files keep resolving `crate::...` paths cleanly.
 pub(crate) use goat2_host_core::{api, bot, core, gateway, util};
@@ -37,6 +41,10 @@ pub struct SchedulerDispatch;
 impl SchedulerPort for SchedulerDispatch {
     fn start_background(&self, service: &Arc<ScheduledTaskService>, host: &Host) {
         runner::Runner(Arc::clone(service)).start_background(host);
+        publish_maintenance::start(host);
+        if let Err(error) = widget_refresh::WidgetRefresher::start(service, host) {
+            tracing::warn!(%error, "home widgets unavailable");
+        }
     }
 
     fn start_webhook_consumer(

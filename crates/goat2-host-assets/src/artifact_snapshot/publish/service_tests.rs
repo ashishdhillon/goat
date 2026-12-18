@@ -342,7 +342,7 @@ async fn replay_and_expiry_release_quota() {
     let service = PublishService::new(
         Arc::new(PublishIndex::open(dir.path()).unwrap()),
         holds.clone(),
-        transport,
+        transport.clone(),
         true,
         "https://example.invalid".into(),
     );
@@ -410,6 +410,10 @@ async fn replay_and_expiry_release_quota() {
             .unwrap_err(),
         "idempotency_key_reused"
     );
+    *transport.fail.lock().await = Some("delete".into());
+    assert!(service.sweep_expired(100_000).await.is_err());
+    assert_eq!(service.list("account").unwrap().quota.apps, 1);
+    *transport.fail.lock().await = None;
     service.sweep_expired(100_000).await.unwrap();
     let revoked = service
         .unpublish_request("revoke", "account", snapshot)

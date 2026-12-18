@@ -8,10 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use goat2_contracts::{
-    BotId, BotRole, InputMode, InputSource, LogEvent, RunId, RunOutcome, RuntimeMode, ThreadId,
-    TurnItemBody,
-};
+use goat2_contracts::{BotId, BotRole, InputMode, InputSource, LogEvent, RunOutcome, RuntimeMode};
 use goat2_host_ports::scheduled_tasks::{ScheduleError, StoredSchedule};
 use goat2_secret_redaction::redact_text;
 use serde::{Deserialize, Serialize};
@@ -21,6 +18,7 @@ use crate::api::ThreadLive;
 use crate::core::Host;
 use crate::core::actor::{Msg, NewInput};
 use crate::gate_script::{GateDecision, GateExecutionRequest, run_gate_script};
+use crate::routine_output::read_redacted_last_assistant_output;
 use crate::runner::Runner;
 
 /// Directive prefix recognized in a scheduled task prompt for inline declarative team routines.
@@ -1134,34 +1132,6 @@ async fn execute_single_step(
             error: Some(format!("step timed out after {timeout_ms} ms")),
         },
     }
-}
-
-fn read_redacted_last_assistant_output(
-    host: &Host,
-    tid: &ThreadId,
-    run_id: &RunId,
-) -> Option<String> {
-    let last = host.store().last_seq(tid)?;
-    let (lines, _) = host
-        .store()
-        .read_page(tid, last.saturating_add(1), 64)
-        .ok()?;
-    let values = host.approval_values();
-    for line in lines.iter().rev() {
-        if let LogEvent::ItemCompleted(done) = &line.event
-            && &done.run_id == run_id
-            && done.item.parent_item_id.is_none()
-            && let TurnItemBody::AssistantMessage { text, .. } = &done.item.body
-        {
-            let trimmed = text.trim();
-            if !trimmed.is_empty() {
-                let pass1 = redact_text(&values.redact(trimmed));
-                let bounded = goat2_contracts::text::clamp_bytes(&pass1, MAX_STEP_OUTPUT_BYTES);
-                return Some(redact_text(&values.redact(&bounded)));
-            }
-        }
-    }
-    None
 }
 
 /// Renders `{{gate.output}}` and `{{steps.<id>.output}}` safely inside per-run nonce-delimited

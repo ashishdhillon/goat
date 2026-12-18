@@ -11,6 +11,7 @@
 
 pub mod artifacts;
 pub mod goat1_import;
+pub mod home_widgets;
 mod store;
 pub mod thread_groups;
 
