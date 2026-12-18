@@ -405,9 +405,6 @@ pub fn schedule_create_refusal(
             false,
         ));
     }
-    if args.fresh_session == Some(true) {
-        return Some(crate::unshipped::Unshipped::FreshSession.surface());
-    }
     (args.schedule.kind == crate::mcp::schedule::ScheduleTriggerKind::Webhook)
         .then(webhook_unavailable)
 }
@@ -423,9 +420,6 @@ pub fn schedule_update_refusal(
             msg,
             false,
         ));
-    }
-    if args.fresh_session == Some(true) {
-        return Some(crate::unshipped::Unshipped::FreshSession.surface());
     }
     args.schedule
         .as_ref()

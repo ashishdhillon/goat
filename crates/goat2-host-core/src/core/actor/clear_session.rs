@@ -172,6 +172,47 @@ impl Actor {
         })
     }
 
+    /// [Msg::FreshSessionInput]: a fresh-session scheduled run (B-14). The same firing again
+    /// answers its first input; a thread that is running, starting, held or has queued input
+    /// refuses it so no turn is cut short. Otherwise the session stops and the input is admitted
+    /// with a `session.cleared` by the system in the same append, so its run never resumes the
+    /// earlier session (the person chose a fresh session for every run of the task).
+    #[inline(never)]
+    pub(super) fn fresh_session_input(
+        &mut self,
+        input: NewInput,
+    ) -> BoxFuture<'_, Result<InputAck, Refusal>> {
+        Box::pin(async move {
+            if let Some(ack) = self.prior_wake(&input.client_request_id).await? {
+                return Ok(ack);
+            }
+            let (card, fold) = (self.host.inner.store)
+                .card_and_fold(&self.id)
+                .ok_or_else(|| Refusal::new(Reason::ThreadNotFound, "thread not found"))?;
+            if !matches!(self.phase, Phase::Idle)
+                || self.held
+                || card.active_run_id.is_some()
+                || !fold.queued_inputs.is_empty()
+            {
+                return Err(Refusal::new(
+                    Reason::ThreadRunning,
+                    "The scheduled task's thread is busy; a fresh-session run starts once it is idle",
+                ));
+            }
+            if let Some(err) = self.reset_preflight_blocker(&fold, "starting a fresh session") {
+                return Err(err);
+            }
+            self.check_tui_free().await?;
+            self.stop_for_reset("fresh session", true).await?;
+            self.clear_bot_brief(&card);
+            let cleared = LogEvent::SessionCleared(goat2_contracts::SessionCleared {
+                reason: goat2_contracts::SessionClearReason::UserClear,
+                cleared_by: Some(goat2_contracts::Actor::System),
+            });
+            self.accept_with(input, vec![cleared], false).await
+        })
+    }
+
     fn bot_ref_invalidated(&self, card: &ThreadCard, ref_id: &str) -> bool {
         let dir = &self.host.options().data_dir;
         resolve_owning_bot(&self.host, card).is_some_and(|b| {

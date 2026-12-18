@@ -2053,8 +2053,10 @@ async fn wait_turns_settled(env: &TestEnv, thread: &ThreadId, prompt: &str, turn
     let start = Instant::now();
     loop {
         let seen = (env.fake.calls().into_iter())
-            .filter(|c| matches!(c, FakeCall::Turn { thread_id, texts, .. }
-                if thread_id == thread && texts.iter().any(|t| t.contains(prompt))))
+            .filter(|c| {
+                matches!(c, FakeCall::Turn { thread_id, texts, .. }
+                if thread_id == thread && texts.iter().any(|t| t.contains(prompt)))
+            })
             .count();
         let idle = env
             .host
@@ -2112,8 +2114,14 @@ async fn fresh_session_task_keeps_one_thread_and_starts_each_run_in_a_new_sessio
         assert_eq!(updated["value"]["freshSession"], fresh);
     }
 
-    let ws = env.host.command(fresh_ws_create("fresh-ws", "FRESH_WS")).await;
-    let task = ws.expect("WS create takes freshSession").scheduled_task.unwrap();
+    let ws = env
+        .host
+        .command(fresh_ws_create("fresh-ws", "FRESH_WS"))
+        .await;
+    let task = ws
+        .expect("WS create takes freshSession")
+        .scheduled_task
+        .unwrap();
     assert!(task.fresh_session);
     let task_id = task.scheduled_task_id;
     let updated = env
@@ -2137,20 +2145,36 @@ async fn fresh_session_task_keeps_one_thread_and_starts_each_run_in_a_new_sessio
     assert!(updated.scheduled_task.unwrap().fresh_session);
 
     // The first run makes the task's thread and keeps it.
-    let thread = run_scheduled(&env.host, &task_id, "fresh-run-1").await.unwrap();
+    let thread = run_scheduled(&env.host, &task_id, "fresh-run-1")
+        .await
+        .unwrap();
     wait_turns_settled(&env, &thread, "FRESH_WS", 1).await;
-    let view = env.host.scheduled_tasks().get_task_view(&task_id).unwrap().unwrap();
+    let view = env
+        .host
+        .scheduled_tasks()
+        .get_task_view(&task_id)
+        .unwrap()
+        .unwrap();
     assert_eq!(view.bound_thread_id.as_deref(), Some(thread.as_str()));
 
     // The second run goes to the same thread, in a new session.
-    let again = run_scheduled(&env.host, &task_id, "fresh-run-2").await.unwrap();
+    let again = run_scheduled(&env.host, &task_id, "fresh-run-2")
+        .await
+        .unwrap();
     assert_eq!(again, thread);
     wait_turns_settled(&env, &thread, "FRESH_WS", 2).await;
     let starts: Vec<_> = (env.fake.start_cwds().into_iter())
         .filter(|(t, ..)| t == &thread)
         .collect();
-    assert_eq!(starts.len(), 2, "each run starts its own session: {starts:?}");
-    assert_eq!(starts[1].2, None, "a fresh session never resumes the last one");
+    assert_eq!(
+        starts.len(),
+        2,
+        "each run starts its own session: {starts:?}"
+    );
+    assert_eq!(
+        starts[1].2, None,
+        "a fresh session never resumes the last one"
+    );
     let events: Vec<&str> = (env.host.store().read_after(&thread, 0).unwrap().iter())
         .filter_map(|l| match &l.event {
             goat2_contracts::LogEvent::InputAccepted(_) => Some("input"),
@@ -2173,20 +2197,30 @@ async fn fresh_session_run_into_a_busy_thread_is_refused_and_never_interrupts_it
     let dir = tempfile::tempdir().unwrap();
     let clock: ScheduleClock = Arc::new(|| 1_764_616_800_000);
     let env = TestEnv::start(dir.path(), clock, false).await;
-    let ws = env.host.command(fresh_ws_create("fresh-busy", "FRESH_BUSY")).await;
+    let ws = env
+        .host
+        .command(fresh_ws_create("fresh-busy", "FRESH_BUSY"))
+        .await;
     let task_id = ws.unwrap().scheduled_task.unwrap().scheduled_task_id;
 
-    let thread = run_scheduled(&env.host, &task_id, "busy-run-1").await.unwrap();
+    let thread = run_scheduled(&env.host, &task_id, "busy-run-1")
+        .await
+        .unwrap();
     let start = Instant::now();
     let run = loop {
         if let Some(run) = env.host.store().card(&thread).and_then(|c| c.active_run_id) {
             break run;
         }
-        assert!(start.elapsed() < Duration::from_secs(10), "first run never started");
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "first run never started"
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
 
-    let refused = run_scheduled(&env.host, &task_id, "busy-run-2").await.unwrap_err();
+    let refused = run_scheduled(&env.host, &task_id, "busy-run-2")
+        .await
+        .unwrap_err();
     assert!(refused.contains("busy"), "{refused}");
     let card = env.host.store().card(&thread).unwrap();
     assert_eq!(card.active_run_id, Some(run), "the running turn goes on");
@@ -2197,8 +2231,19 @@ async fn fresh_session_run_into_a_busy_thread_is_refused_and_never_interrupts_it
             .any(|l| matches!(l.event, goat2_contracts::LogEvent::SessionCleared(_))),
         "no session was cleared under a running turn"
     );
-    let view = env.host.scheduled_tasks().get_task_view(&task_id).unwrap().unwrap();
-    assert_eq!(view.last_run.and_then(|r| r.error).as_deref().map(|e| e.contains("busy")), Some(true));
+    let view = env
+        .host
+        .scheduled_tasks()
+        .get_task_view(&task_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        view.last_run
+            .and_then(|r| r.error)
+            .as_deref()
+            .map(|e| e.contains("busy")),
+        Some(true)
+    );
 
     env.shutdown().await;
 }

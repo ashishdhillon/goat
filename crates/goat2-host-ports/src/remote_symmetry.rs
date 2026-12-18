@@ -3,7 +3,6 @@
 //! and the owning machine: the runtime-mode ceiling one remote write runs under, and the decoding of
 //! a `PeerRpcBody::QueueRead`/`QueueWrite`/`ProjectRead` request's arguments. The handlers are host side.
 
-use crate::unshipped::Unshipped;
 use goat2_contracts::{RuntimeMode, ThreadId};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -246,7 +245,7 @@ pub fn decode_surface_call(
         "schedule.create" => {
             let d = decode::<ScheduleCreateArgs>(a())?;
             crate::mcp::schedule::validate_create(&d)?;
-            remote_trigger(Some(&d.schedule), d.fresh_session)?;
+            remote_trigger(Some(&d.schedule))?;
             if d.project_id.as_deref().is_none_or(|p| p.trim().is_empty()) {
                 return Err("projectId is required for a schedule on another machine".into());
             }
@@ -258,7 +257,7 @@ pub fn decode_surface_call(
         "schedule.update" => {
             let d = decode::<ScheduleUpdateArgs>(a())?;
             crate::mcp::schedule::validate_update(&d)?;
-            remote_trigger(d.schedule.as_ref(), d.fresh_session)?;
+            remote_trigger(d.schedule.as_ref())?;
             if d.bind_to_current_thread == Some(true) {
                 return Err(BIND_REMOTE.into());
             }
@@ -290,18 +289,14 @@ const BIND_REMOTE: &str =
     "bindToCurrentThread cannot be true on another machine: the calling thread is not there";
 
 /// A schedule another machine may run: an interval or fixed time, no webhook and no webhook
-/// signature (its secret must never be carried to another machine), no fresh session (not
-/// available anywhere yet). Checked by the caller before anything is sent and by the owner again.
+/// signature (its secret must never be carried to another machine). A fresh session per run is
+/// served there like here. Checked by the caller before anything is sent and by the owner again.
 fn remote_trigger(
     trigger: Option<&crate::mcp::schedule::ScheduleTriggerInput>,
-    fresh_session: Option<bool>,
 ) -> Result<(), String> {
     use crate::mcp::schedule::ScheduleTriggerKind;
     if trigger.is_some_and(|t| t.kind == ScheduleTriggerKind::Webhook || t.signature.is_some()) {
         return Err("webhook schedules are not created or changed from another machine".into());
-    }
-    if fresh_session == Some(true) {
-        return Err(Unshipped::FreshSessionRemote.message().to_owned());
     }
     Ok(())
 }

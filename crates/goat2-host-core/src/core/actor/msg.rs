@@ -149,6 +149,11 @@ pub enum Msg {
         id: String,
     },
     Input(NewInput, Reply<InputAck>),
+    /// A scheduled task's run with `freshSession` (B-14): on an idle thread with nothing queued,
+    /// stop the provider session and admit the input with a `session.cleared` in the same append,
+    /// so its run starts without the earlier runs' context. A busy thread refuses it
+    /// (`thread_running`): a running turn is never cut short for it.
+    FreshSessionInput(NewInput, Reply<InputAck>),
     /// Like [`Msg::Input`], enforcing `runtime_mode_ceiling` atomically against the target card's
     /// live `runtime_mode` under the card's write lock at admission time.
     InputWithCeiling(NewInput, goat2_contracts::RuntimeMode, Reply<InputAck>),
@@ -448,6 +453,7 @@ impl std::fmt::Debug for Msg {
             Msg::AcquireForkHead { .. } => "acquire_fork_head",
             Msg::ReleaseForkHead { .. } => "release_fork_head",
             Msg::Input(..)
+            | Msg::FreshSessionInput(..)
             | Msg::InputWithCeiling(..)
             | Msg::ApprovedInput(..)
             | Msg::UiInput(..)

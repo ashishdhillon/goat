@@ -731,9 +731,6 @@ pub(super) fn validate_args(path: &str, args: Value, e: &Value) -> Option<Surfac
             if let Err(message) = schedule::validate_create(&decoded) {
                 return Some(invalid(e, message));
             }
-            if decoded.fresh_session == Some(true) {
-                return Some(Unshipped::FreshSession.surface());
-            }
             if decoded.schedule.kind == schedule::ScheduleTriggerKind::Webhook {
                 return Some(Unshipped::WebhookSchedule.surface());
             }
@@ -748,9 +745,6 @@ pub(super) fn validate_args(path: &str, args: Value, e: &Value) -> Option<Surfac
             let decoded: schedule::ScheduleUpdateArgs = decode_or_invalid!(args.clone(), e, Some);
             if let Err(message) = schedule::validate_update(&decoded) {
                 return Some(invalid(e, message));
-            }
-            if decoded.fresh_session == Some(true) {
-                return Some(Unshipped::FreshSession.surface());
             }
             if decoded
                 .schedule

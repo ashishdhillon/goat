@@ -244,6 +244,7 @@ impl Host {
             prompt: args.prompt,
             enabled: args.enabled.unwrap_or(true),
             bound_thread_id,
+            fresh_session: args.fresh_session == Some(true),
             schedule,
             notification_policy: policy,
             webhook_secret,
