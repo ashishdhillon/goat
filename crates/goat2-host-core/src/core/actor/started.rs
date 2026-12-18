@@ -856,8 +856,17 @@ impl Actor {
         let data_dir = self.host.inner.opts.data_dir.clone();
         let home_dir = self.host.inner.opts.skills_home_dir.clone();
         let cwd_path = (!cwd.is_empty()).then(|| std::path::PathBuf::from(cwd));
-        let disabled_global = settings.disabled_global_skills.clone();
-        let disabled_builtin = settings.disabled_built_in_skills.clone();
+        // B-14: a skill the bot may not load is never read into a turn: off like a disabled one.
+        let card = self.host.inner.store.card(&self.id);
+        let scope = card
+            .map(|c| crate::bot::tools::skill_scope(&self.host, &c))
+            .unwrap_or_default();
+        let mentioned = batch
+            .iter()
+            .flat_map(|q| crate::skills::mentioned_skill_names(&q.text));
+        let blocked: Vec<String> = mentioned.filter(|name| !scope.allows(name)).collect();
+        let disabled_global = [&settings.disabled_global_skills[..], &blocked].concat();
+        let disabled_builtin = [&settings.disabled_built_in_skills[..], &blocked].concat();
         let active_driver = self
             .host
             .inner
@@ -898,9 +907,6 @@ impl Actor {
             )
             .await;
         let card_for_delegation = self.host.inner.store.card(&self.id);
-        let skill_scope = (card_for_delegation.as_ref())
-            .map(|card| crate::bot::tools::skill_scope(&self.host, card))
-            .unwrap_or_default();
         let pairs: Vec<_> = batch
             .iter()
             .zip(inputs.iter())
@@ -947,26 +953,15 @@ impl Actor {
                         })
                         .map(|(_, name)| name.to_owned())
                         .collect();
-                    // B-14: a skill the bot may not load is never read into the turn either.
-                    let blocked: Vec<String> = (crate::skills::mentioned_skill_names(&q.text))
-                        .into_iter()
-                        .filter(|name| !skill_scope.allows(name))
-                        .collect();
-                    let excluded: Vec<String> = eligible.iter().chain(&blocked).cloned().collect();
                     let skill_text = if allow && personal_skills {
                         skills.turn_skill_prefix_excluding(
                             &q.text,
                             &ctx,
                             crate::mcp::listed,
-                            &excluded,
+                            &eligible,
                         )
                     } else if allow {
-                        skills.turn_builtin_skill_prefix_excluding(
-                            &q.text,
-                            &ctx,
-                            crate::mcp::listed,
-                            &blocked,
-                        )
+                        skills.turn_builtin_skill_prefix(&q.text, &ctx, crate::mcp::listed)
                     } else {
                         String::new()
                     };

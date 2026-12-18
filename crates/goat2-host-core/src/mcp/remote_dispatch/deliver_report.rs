@@ -166,35 +166,14 @@ pub async fn handle_deliver_origin_report(
     } else {
         format!("remote-report:{correlation_id}:{}", new_id("rpt"))
     };
-    if dispatched.report_delivery != ReportDeliveryMode::Wake
-        && !wakes_without_delivery(source, status)
-    {
-        if dispatched.report_delivery != ReportDeliveryMode::Inbox {
-            return SurfaceResult::ok(json!({
-                "delivered": false,
-                "suppressed": true,
-                "originThreadId": dispatched.origin_thread_id,
-            }));
-        }
-        // B-14: an inbox launch's routine report goes to the launcher's board (enrolling the remote
-        // thread there) and wakes nobody; if the board cannot take it, it wakes below.
-        let (origin, full) = (&dispatched.origin_thread_id, remote_partition(full_peer));
-        let parts = (
-            full,
-            crate::bot::capabilities::board_partition(host, origin),
-        );
-        let pair = (origin, &remote_thread_id);
-        let report = (summary.as_str(), req_key.as_str());
-        if host.board().inbox_report(pair, parts, status, report).await {
-            if is_terminal_report(status) {
-                (host.inner.mesh.remote_dispatch()).settle_awaited(host, &correlation_id);
-            }
-            return SurfaceResult::ok(json!({
-                "delivered": true,
-                "delivery": "inbox",
-                "originThreadId": dispatched.origin_thread_id,
-            }));
-        }
+    let quiet = dispatched.report_delivery != ReportDeliveryMode::Wake
+        && !wakes_without_delivery(source, status);
+    if quiet && dispatched.report_delivery != ReportDeliveryMode::Inbox {
+        return SurfaceResult::ok(json!({
+            "delivered": false,
+            "suppressed": true,
+            "originThreadId": dispatched.origin_thread_id,
+        }));
     }
     host.inner
         .mesh
@@ -234,6 +213,28 @@ pub async fn handle_deliver_origin_report(
         }
     }
 
+    // B-14: an inbox launch's routine report without files goes to the launcher's board
+    // (enrolling the remote thread there) and wakes nobody; else, or if the board cannot take
+    // it, it wakes below. After the log check, so a report that woke the origin stays its wake.
+    let origin = &dispatched.origin_thread_id;
+    let parts = (
+        remote_partition(full_peer),
+        crate::bot::capabilities::board_partition(host, origin),
+    );
+    let report = (summary.as_str(), req_key.as_str());
+    if quiet
+        && granted.is_none()
+        && host
+            .board()
+            .inbox_report((origin, &remote_thread_id), parts, status, report)
+            .await
+    {
+        if is_terminal_report(status) {
+            (host.inner.mesh.remote_dispatch()).settle_awaited(host, &correlation_id);
+        }
+        let answer = json!({"delivered": true, "delivery": "inbox", "originThreadId": origin});
+        return SurfaceResult::ok(answer);
+    }
     let framed = frame_remote_report_block(
         &dispatched.remote_peer_name,
         &correlation_id,

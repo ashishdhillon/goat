@@ -205,11 +205,13 @@ impl HostBoardRuntime {
     }
 
     /// Posts a launched thread's report (`status: summary`) on `owner`'s board as `child`'s
-    /// membership, idempotent on `key` (B-14 inbox). True once it is there; false when `child` is
-    /// not an active member of a writable board there, or the post failed: wake instead.
+    /// membership, idempotent on `key` (B-14 inbox). True once it is there; false (wake instead)
+    /// when `child` is not an active member of a writable board there, its membership was made in
+    /// another trust partition than `partition` (its current one), or the post failed.
     pub async fn post_report(
         &self,
         (owner, child): (&ThreadId, &ThreadId),
+        partition: BoardTrustPartition,
         status: crate::api::OriginReportStatus,
         summary: &str,
         key: &str,
@@ -219,8 +221,10 @@ impl HostBoardRuntime {
         let input = goat2_board::wake::report_post(&board, status.as_str(), done, summary, key);
         let (o, c) = (owner.clone(), child.clone());
         let posted = match self.with_store(move |st| st.member_principal(&o, &c)).await {
-            Ok(Some(principal)) => self.service.post(&principal, input).await.map(|_| true),
-            Ok(None) => Ok(false),
+            Ok(Some(member)) if member.partition() == partition => {
+                self.service.post(&member, input).await.map(|_| true)
+            }
+            Ok(_) => Ok(false),
             Err(e) => Err(e),
         };
         posted
@@ -238,7 +242,8 @@ impl HostBoardRuntime {
         (summary, key): (&str, &str),
     ) -> bool {
         let enrolled = self.enrol_inbox_child(owner.clone(), child.clone(), parts);
-        enrolled.await.is_ok() && self.post_report((owner, child), status, summary, key).await
+        let post = self.post_report((owner, child), parts.0, status, summary, key);
+        enrolled.await.is_ok() && post.await
     }
 
     /// Writes every open board's snapshot (clean shutdown). The journal is already durable, so a

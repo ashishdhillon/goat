@@ -839,6 +839,8 @@ async fn mcp_schedule_update_blocks_runtime_mode_escalation() {
             json!({ "schedule": { "type": "interval", "everyMs": 60_000 } }),
         ),
         (&bound_id, json!({ "bindToCurrentThread": false })),
+        // B-14 review: a fresh session per run changes how the task runs.
+        (&bound_id, json!({ "freshSession": true })),
         (&unbound_id, json!({ "prompt": "HIJACKED_UNBOUND" })),
         (&unbound_id, json!({ "enabled": true })),
     ] {

@@ -154,6 +154,9 @@ pub async fn thread_launch(host: &Host, caller: &Caller, args: ThreadLaunchArgs)
     };
 
     if let Some(peer_host) = remote_host {
+        if let Some(why) = crate::bot::tools::remote_refusal(host, &caller.thread_id) {
+            return SurfaceResult::err(ErrorCode::PermissionDenied, "not_allowed", why, false);
+        }
         // A keyed launch's receipt on this machine decides first (a finished one answers before
         // its files are read).
         let sent = match SentLaunch::check(

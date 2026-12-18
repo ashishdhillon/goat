@@ -311,3 +311,39 @@ async fn a_remote_inbox_launchs_completed_run_end_goes_to_the_board_and_a_failur
     );
     host.shutdown().await;
 }
+
+/// B-14 review: an inbox report that a run completed does not settle that run: if the same run
+/// then fails, the launcher is still woken.
+#[tokio::test]
+async fn an_inbox_terminal_report_does_not_hide_a_later_failure_of_the_same_run() {
+    let (host, dir) = make_host().await;
+    let launcher = caller(&host, dir.path(), "thr_inbox_settle_launcher");
+    let mut args = crate::core::bot_work_kind_tests::launch("Worker", dir.path(), None);
+    args.message = None;
+    args.report_delivery = Some(ReportDeliveryMode::Inbox);
+    let launched = ok(host.mcp().thread_launch(&launcher, args).await);
+    let worker = ThreadId::new(launched["threadId"].as_str().unwrap());
+    let correlation = (host.mesh_state().remote_dispatch().state.lock().unwrap())
+        .persisted
+        .local_launches[worker.as_str()]
+    .correlation_id
+    .clone();
+    let me = active(&host, &worker);
+    let report = OriginReportArgs {
+        status: OriginReportStatus::Completed,
+        summary: "INBOX_DONE_EARLY".into(),
+        client_request_id: None,
+        attachments: None,
+    };
+    let answer = ok(host.mcp().origin_report(&me, report).await);
+    assert_eq!(answer["delivery"], "inbox", "{answer}");
+    let prefix = format!("local-complete:{correlation}:");
+    let (mut live, _) = host.watch(&launcher.thread_id);
+    run_ending(&host, &worker, me.run_id.as_str(), RunOutcome::Failed);
+    first_input(&host, &mut live, &launcher.thread_id, &prefix).await;
+    assert_eq!(
+        inputs(&host, &launcher.thread_id, &prefix),
+        vec![format!("{prefix}{}", me.run_id)]
+    );
+    host.shutdown().await;
+}

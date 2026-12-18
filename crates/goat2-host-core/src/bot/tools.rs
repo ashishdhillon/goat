@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use goat2_contracts::{BotProfile, BotTools, StoppedBy, ThreadCard, ThreadKind, ThreadStatus};
+use goat2_contracts::{BotProfile, BotTools, StoppedBy, ThreadCard, ThreadStatus};
 pub use goat2_host_ports::connectors::scope::{
     BOT_TOOLS_MAX_NAME_CHARS as MAX_NAME_CHARS, BOT_TOOLS_MAX_NAMES as MAX_NAMES,
     BOT_TOOLS_SWITCH_ENV as SWITCH_ENV, bot_tools_stopped_reason as stopped_reason,
@@ -12,14 +12,10 @@ pub use goat2_host_ports::connectors::scope::{
 
 use crate::core::Host;
 
-/// The bot `card`'s runs belong to: the bot of its own thread, or of the thread that started
-/// it on this machine (a local child or a `thread.launch`).
+/// The bot `card`'s runs belong to: the bot of its own thread or of any thread up its lineage on
+/// this machine (children, launches and side chats, crate::core::actor::resolve_owning_bot).
 pub(crate) fn owner(host: &Host, card: &ThreadCard) -> Option<BotProfile> {
-    if card.kind == ThreadKind::Bot {
-        return super::registry::bot_of_thread(host, &card.id);
-    }
-    let parent = super::routing::parent_thread_id(host, card)?;
-    super::registry::bot_of_thread(host, &parent)
+    crate::core::actor::resolve_owning_bot(host, card)
 }
 
 pub(crate) fn refusal(host: &Host, card: &ThreadCard) -> Option<String> {
@@ -49,6 +45,17 @@ pub(crate) fn refusal(host: &Host, card: &ThreadCard) -> Option<String> {
     Some(format!(
         "{}'s tool limits can't be applied on {dst}.",
         b.name
+    ))
+}
+
+/// B-14: work of a bot with narrowed skills never starts on another machine: no peer is told the
+/// limits yet, so it would run there without them.
+pub(crate) fn remote_refusal(host: &Host, thread: &goat2_contracts::ThreadId) -> Option<String> {
+    let card = host.inner.store.card(thread)?;
+    let bot = owner(host, &card).filter(|_| !skill_scope(host, &card).is_all())?;
+    Some(format!(
+        "{}'s skill limits can't be applied on another machine.",
+        bot.name
     ))
 }
 
