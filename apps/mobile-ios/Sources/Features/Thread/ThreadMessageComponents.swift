@@ -162,7 +162,7 @@ public struct StreamingMessageTailView: View {
         let usesLiveTail = streamingTail.messageID == messageID && !streamingTail.text.isEmpty
         VStack(alignment: .leading, spacing: 6) {
             if usesLiveTail {
-                ThreadMarkdownRendererView(blocks: streamingTail.renderedBlocks)
+                ThreadMarkdownRendererView(blocks: streamingTail.renderedBlocks, trailingFenceOpen: streamingTail.isInsideOpenFence)
             } else if !fallbackText.isEmpty {
                 ThreadMarkdownRendererView(markdown: fallbackText)
             }

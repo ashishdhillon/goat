@@ -59,6 +59,12 @@ public final class ThreadStreamingTailStore {
     @ObservationIgnored private var activeBulletMarkerChar: Character? = nil
     @ObservationIgnored private var activeOpenFence: (char: Character, length: Int, language: String?, code: String)? = nil
 
+    /// The streamed text ends inside a fence that has not closed (RN keeps diagrams as code until `isComplete`).
+    /// Committed blocks end on block boundaries, so only the uncommitted tail can hold an open fence.
+    public var isInsideOpenFence: Bool {
+        activeOpenFence != nil || ThreadRichFenceRoute.endsInsideOpenFence(tailBuffer)
+    }
+
     public init() {}
 
     /// Pre-parsed markdown blocks for `text`. Lazily reconciles only the active `tailBuffer`

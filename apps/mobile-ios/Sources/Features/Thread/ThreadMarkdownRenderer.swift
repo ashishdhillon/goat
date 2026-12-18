@@ -34,6 +34,8 @@ public struct ThreadMarkdownRendererView: View {
     private let isMutedProse: Bool
     private let insideBorderedSurface: Bool
     private let onOpenThreadReference: ((String) -> Void)?
+    /// The streaming tail ends inside an open fence; its last code block has not closed yet.
+    private let trailingFenceOpen: Bool
 
     public init(markdown: String) {
         self.markdown = markdown
@@ -41,6 +43,7 @@ public struct ThreadMarkdownRendererView: View {
         self.isMutedProse = false
         self.insideBorderedSurface = false
         self.onOpenThreadReference = nil
+        self.trailingFenceOpen = false
     }
 
     public init(
@@ -54,6 +57,7 @@ public struct ThreadMarkdownRendererView: View {
         self.isMutedProse = isMutedProse
         self.insideBorderedSurface = insideBorderedSurface
         self.onOpenThreadReference = onOpenThreadReference
+        self.trailingFenceOpen = false
     }
 
     /// Accepts pre-computed blocks (e.g. from incremental streaming tail) to avoid reparsing on `@MainActor`.
@@ -61,17 +65,21 @@ public struct ThreadMarkdownRendererView: View {
         blocks: [MarkdownBlock],
         isMutedProse: Bool = false,
         insideBorderedSurface: Bool = false,
-        onOpenThreadReference: ((String) -> Void)? = nil
+        onOpenThreadReference: ((String) -> Void)? = nil,
+        trailingFenceOpen: Bool = false
     ) {
         self.markdown = ""
         self.precomputedBlocks = blocks
         self.isMutedProse = isMutedProse
         self.insideBorderedSurface = insideBorderedSurface
         self.onOpenThreadReference = onOpenThreadReference
+        self.trailingFenceOpen = trailingFenceOpen
     }
 
     public var body: some View {
         let blocks = precomputedBlocks ?? MarkdownBlockParser.parseCached(markdown)
+        let lastFenceOpen = precomputedBlocks == nil ? ThreadRichFenceRoute.endsInsideOpenFence(markdown) : trailingFenceOpen
+        let lastBlockID = blocks.last?.id
         let proseColor = isMutedProse ? palette.foregroundMuted.color : palette.foreground.color
 
         VStack(alignment: .leading, spacing: 8) {
@@ -207,10 +215,11 @@ public struct ThreadMarkdownRendererView: View {
                             )
                     )
 
-                case .codeBlock(_, let language, let code):
-                    ThreadCodeBlockView(
+                case .codeBlock(let id, let language, let code):
+                    ThreadFencedBlockView(
                         language: language,
                         code: code,
+                        isClosed: !(lastFenceOpen && id == lastBlockID),
                         insideBorderedSurface: insideBorderedSurface
                     )
 
