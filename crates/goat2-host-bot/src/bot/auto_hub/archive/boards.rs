@@ -18,6 +18,10 @@ use goat2_host_peer::board_wake::{
 use serde_json::{Value, json};
 
 const VERSION: u32 = 1;
+/// A move that also carries the moved conversations' threads on other machines (B-17 G2-11):
+/// written only then, so a destination that reads only v1 refuses the archive and the move fails
+/// closed instead of dropping those bindings.
+const VERSION_REMOTE: u32 = 2;
 /// The fields of a journal line that hold a person's or an agent's words.
 const FREE_TEXT: [&str; 4] = ["text", "title", "line", "topic"];
 
@@ -34,6 +38,10 @@ pub(super) struct Boards {
     outbox: Vec<OutboxEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     receipts: Vec<(String, WakeReceipt)>,
+    /// v2: the dispatch records of threads the moved conversations launched on other machines, so
+    /// the new Hub verifies their board calls and can rebind them on a later move.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    remote: Vec<Value>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq)]
@@ -372,8 +380,14 @@ pub(super) fn capture(host: &Host, threads: &BTreeSet<ThreadId>) -> ResultOf<Opt
     let receipts = BoardWakeReceipts::at(data)
         .export(threads)
         .map_err(|_| "unreadable board wake receipts")?;
+    let remote = super::super::rebind::captured(host, threads)?;
     Ok(Some(Boards {
-        v: VERSION,
+        v: if remote.is_empty() {
+            VERSION
+        } else {
+            VERSION_REMOTE
+        },
+        remote,
         boards,
         blobs,
         outbox,
@@ -424,9 +438,12 @@ impl Boards {
     /// Checks the snapshot against the move's mapping: every board belongs to a moved conversation,
     /// every journal is whole and matches its digest, and every wake and receipt is one of theirs.
     pub(super) fn validate(&self, map: &Mapping) -> ResultOf<()> {
-        if self.v != VERSION || self.boards.is_empty() {
+        let format = (self.v == VERSION && self.remote.is_empty())
+            || (self.v == VERSION_REMOTE && !self.remote.is_empty());
+        if !format || self.boards.is_empty() {
             return Err("unsupported Hub board format".into());
         }
+        super::super::rebind::check_carried(&self.remote, map)?;
         let mut used = BTreeMap::new();
         let mut remaining = MAX_BYTES as u64;
         for (owner, board) in &self.boards {
@@ -535,6 +552,7 @@ impl Boards {
         BoardWakeReceipts::at(data)
             .import(receipts.collect())
             .map_err(|_| "cannot keep moved board wake receipts")?;
+        super::super::rebind::install_carried(host, &self.remote, map)?;
 
         // Installation runs under INSTALL, before registration. Wait for that
         // operation to finish before offering local work to the live host.

@@ -612,6 +612,13 @@ pub enum PeerRpcBody {
     BoardPushWake {
         wake: BoardPushWake,
     },
+    /// The old Hub of a moved conversation binds a thread it launched here to the new Hub and the
+    /// renamed origin thread (B-17 G2-11, [crate::rebind]). Needs
+    /// [crate::peer::PeerCapability::RemoteDispatch] and the Pen-proved sender to be the node the
+    /// thread is bound to.
+    RebindOrigin {
+        notice: crate::rebind::RebindOriginNotice,
+    },
 }
 
 #[cfg(test)]

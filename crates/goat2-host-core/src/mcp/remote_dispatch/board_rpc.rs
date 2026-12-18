@@ -1,5 +1,6 @@
 //! Serving board frames from a Pen-proved peer (Board W2 C05, `board/1`): calls of a thread this host
-//! launched there ([serve_board_call]) and wakes of a thread it launched here ([receive_push_wake]).
+//! launched there ([serve_board_call]), wakes of a thread it launched here ([receive_push_wake]) and a
+//! Hub move's rebind of such a thread to the new Hub (B-17 G2-11).
 
 use super::*;
 use crate::bot::capabilities::board_partition;
@@ -56,6 +57,19 @@ pub(super) async fn receive(
                 })
             };
             receive_push_wake(&host.inner.opts.data_dir, wake, bound, now, deliver).await
+        }
+        PeerRpcBody::RebindOrigin { notice } => {
+            let mut state = ledger();
+            let bindings = &state.persisted.origin_bindings;
+            let (answer, next) =
+                goat2_host_peer::rebind::receive(bindings, node, dispatch, &notice);
+            let Some(next) = next else { return answer };
+            let old = std::mem::replace(&mut state.persisted.origin_bindings, next);
+            let saved = svc.persist_checked(&state.persisted);
+            saved.map(|()| answer).unwrap_or_else(|e| {
+                state.persisted.origin_bindings = old;
+                goat2_host_peer::rebind::not_saved(&e)
+            })
         }
         _ => not_a_board_frame(),
     }

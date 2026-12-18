@@ -273,13 +273,13 @@ pub(super) fn carries_boards(bytes: &[u8]) -> ResultOf<bool> {
 }
 
 #[derive(Serialize, Deserialize, PartialEq)]
-struct Mapping {
+pub(super) struct Mapping {
     roster: Roster,
     bots: BTreeMap<BotId, BotId>,
-    threads: BTreeMap<ThreadId, ThreadId>,
+    pub(super) threads: BTreeMap<ThreadId, ThreadId>,
 }
 
-fn local(prefix: &str, operation: &str, key: &str) -> String {
+pub(super) fn local(prefix: &str, operation: &str, key: &str) -> String {
     let digest = hash(format!("hub-v1/{prefix}/{operation}/{key}").as_bytes());
     format!("{prefix}_{}", &digest[..32])
 }

@@ -511,7 +511,10 @@ pub fn required_peer_rpc_capability(body: &crate::rpc::PeerRpcBody) -> PeerCapab
         // Board calls of a thread this machine launched on the asker, and wakes of this machine's
         // threads that the asker launched: the trust of agent dispatch. The handler also checks the
         // dispatch ledger or launch binding, and the board checks its own membership.
-        PeerRpcBody::BoardCall { .. } | PeerRpcBody::BoardPushWake { .. } => {
+        PeerRpcBody::BoardCall { .. }
+        | PeerRpcBody::BoardPushWake { .. }
+        // A Hub move's rebind: the old Hub owns the binding it rewrites (B-17 G2-11).
+        | PeerRpcBody::RebindOrigin { .. } => {
             PeerCapability::RemoteDispatch
         }
         // A machine this one dispatched to asks it to confirm its own brain fence (#6312): the

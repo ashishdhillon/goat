@@ -521,6 +521,11 @@ pub(super) async fn tick(host: &Host) -> Outcome<()> {
     if v.me == v.leader && !v.hub.ready() && v.hub.dirty.is_none() {
         advance(host, &v).await?;
     }
+    // B-17 G2-11: the moved conversations' threads on other machines follow the new Hub.
+    if let Err(error) = super::rebind::prepare(host, &v.hub, &v.me, &v.node.lineage().id) {
+        tracing::warn!(%error, "Hub rebind notices not queued");
+    }
+    super::rebind::drain(host, &v.hub, &v.me).await;
     Ok(())
 }
 

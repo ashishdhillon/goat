@@ -944,9 +944,9 @@ pub async fn handle_peer_rpc_body(
             .await
         }
         PeerRpcBody::RemoteApp { .. } => goat2_host_peer::rpc::remote_app_off_socket(),
-        b @ (PeerRpcBody::BoardCall { .. } | PeerRpcBody::BoardPushWake { .. }) => {
-            board_rpc::receive(host, peer, access, b).await
-        }
+        b @ (PeerRpcBody::BoardCall { .. }
+        | PeerRpcBody::BoardPushWake { .. }
+        | PeerRpcBody::RebindOrigin { .. }) => board_rpc::receive(host, peer, access, b).await,
         PeerRpcBody::FleetHub { v, scope, request } => {
             return Box::pin(fleet_hub::receive(
                 host, peer, access, req_id, v, scope, request,

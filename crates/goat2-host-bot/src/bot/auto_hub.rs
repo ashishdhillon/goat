@@ -23,6 +23,7 @@ pub(crate) mod board_wake;
 mod connectors;
 mod formation;
 mod rank;
+mod rebind;
 #[cfg(test)]
 pub(crate) mod tests;
 mod transfer;
