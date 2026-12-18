@@ -743,5 +743,201 @@ describe("useRoutinesController running refresh (#5704)", () => {
     expect(afterSecondRotate?.type === "webhook" && afterSecondRotate.secret).toBe("whsec_new_rot2");
     expect(afterSecondRotate?.type === "webhook" && afterSecondRotate.bearerToken).toBe("tok_new_rot2");
   });
+
+  it("preserves new credentials when Capture OFF starts during Rotate and resolves after Rotate, and keeps store B rotating marker isolated from store A", async () => {
+    const storeA = scriptedStore();
+    const pendingRotateA = deferred<
+      RoutinesMutationResult<{
+        secret: string;
+        secretPreview: string;
+        bearerToken: string;
+        webhookUrl: string;
+        rotatedAt: string;
+      }>
+    >();
+    const pendingCaptureOffA = deferred<RoutinesMutationResult<RoutineEntry>>();
+    storeA.store.rotateWebhookSecret = vi.fn(() => pendingRotateA.promise);
+    storeA.store.setWebhookCaptureMode = vi.fn(() => pendingCaptureOffA.promise);
+
+    await mount(storeA.store);
+    storeA.lists[0]?.resolve(
+      ok([
+        routine({
+          id: "wh-rev",
+          title: "Reverse order hook",
+          lastRunStatus: "never",
+          schedule: {
+            type: "webhook",
+            signatureSet: true,
+            webhookUrl: "https://hooks.goat.dev/v1/rev_old",
+            secretPreview: "••••••••old0",
+            captureMode: true,
+          },
+        }),
+      ]),
+    );
+    await settle();
+
+    // Reverse overlapping order: Rotate starts -> Capture OFF starts while Rotate is pending -> Rotate finishes -> Capture OFF finishes with pre-rotation snapshot.
+    let rotatePromiseA: Promise<unknown> | undefined;
+    let capturePromiseA: Promise<unknown> | undefined;
+    await act(async () => {
+      rotatePromiseA = latest?.handleRotateWebhookSecret("wh-rev");
+    });
+    await act(async () => {
+      capturePromiseA = latest?.handleToggleCaptureMode("wh-rev", false);
+    });
+    await act(async () => {
+      pendingRotateA.resolve({
+        ok: true,
+        routine: {
+          secret: "whsec_rev_new",
+          secretPreview: "••••••••new9",
+          bearerToken: "tok_rev_new",
+          webhookUrl: "https://hooks.goat.dev/v1/rev_new",
+          rotatedAt: "2026-12-18T11:30:00.000Z",
+        },
+      });
+      await rotatePromiseA;
+    });
+    await act(async () => {
+      pendingCaptureOffA.resolve({
+        ok: true,
+        routine: routine({
+          id: "wh-rev",
+          title: "Reverse order hook",
+          lastRunStatus: "never",
+          schedule: {
+            type: "webhook",
+            signatureSet: true,
+            webhookUrl: "https://hooks.goat.dev/v1/rev_old",
+            secretPreview: "••••••••old0",
+            captureMode: false,
+          },
+        }),
+      });
+      await capturePromiseA;
+    });
+    const afterReverse = latest?.routines[0]?.schedule;
+    expect(afterReverse?.type === "webhook" && afterReverse.captureMode).toBe(false);
+    expect(afterReverse?.type === "webhook" && afterReverse.webhookUrl).toBe(
+      "https://hooks.goat.dev/v1/rev_new",
+    );
+    expect(afterReverse?.type === "webhook" && afterReverse.secret).toBe("whsec_rev_new");
+    expect(afterReverse?.type === "webhook" && afterReverse.bearerToken).toBe("tok_rev_new");
+    expect(afterReverse?.type === "webhook" && afterReverse.secretPreview).toBe("••••••••new9");
+
+    // Cross-store pending rotation marker isolation: Store A pending rotate + swap to Store B + Store B pending rotate -> Store A resolves must NOT clear Store B's rotating marker.
+    const store1 = scriptedStore();
+    const store2 = scriptedStore();
+    const rot1 = deferred<
+      RoutinesMutationResult<{
+        secret: string;
+        secretPreview: string;
+        bearerToken: string;
+        webhookUrl: string;
+        rotatedAt: string;
+      }>
+    >();
+    const rot2 = deferred<
+      RoutinesMutationResult<{
+        secret: string;
+        secretPreview: string;
+        bearerToken: string;
+        webhookUrl: string;
+        rotatedAt: string;
+      }>
+    >();
+    store1.store.rotateWebhookSecret = vi.fn(() => rot1.promise);
+    store2.store.rotateWebhookSecret = vi.fn(() => rot2.promise);
+
+    await act(async () => {
+      root?.render(<Probe store={store1.store} />);
+    });
+    store1.lists[0]?.resolve(
+      ok([
+        routine({
+          id: "wh-iso",
+          lastRunStatus: "running",
+          schedule: {
+            type: "webhook",
+            signatureSet: true,
+            webhookUrl: "https://hooks.goat.dev/v1/iso_a",
+            secretPreview: "••••••••aaaa",
+          },
+        }),
+      ]),
+    );
+    await settle();
+
+    let rot1Promise: Promise<unknown> | undefined;
+    await act(async () => {
+      rot1Promise = latest?.handleRotateWebhookSecret("wh-iso");
+    });
+
+    await act(async () => {
+      root?.render(<Probe store={store2.store} />);
+    });
+    store2.lists[0]?.resolve(
+      ok([
+        routine({
+          id: "wh-iso",
+          lastRunStatus: "running",
+          schedule: {
+            type: "webhook",
+            signatureSet: true,
+            webhookUrl: "https://hooks.goat.dev/v1/iso_b",
+            secretPreview: "••••••••bbbb",
+            bearerToken: "tok_iso_b_old",
+          },
+        }),
+      ]),
+    );
+    await settle();
+
+    // Start Store B rotation (both Store A and Store B have rotateGen = 1).
+    await act(async () => {
+      void latest?.handleRotateWebhookSecret("wh-iso");
+    });
+
+    // Resolve Store A rotation -> must NOT delete Store B's rotating marker.
+    await act(async () => {
+      rot1.resolve({
+        ok: true,
+        routine: {
+          secret: "whsec_iso_a_new",
+          secretPreview: "••••••••1111",
+          bearerToken: "tok_iso_a_new",
+          webhookUrl: "https://hooks.goat.dev/v1/iso_a_new",
+          rotatedAt: "2026-12-18T11:31:00.000Z",
+        },
+      });
+      await rot1Promise;
+    });
+
+    // Next poll on Store B while B is still rotating must STILL strip B's old URL & bearer.
+    await tick();
+    expect(store2.lists).toHaveLength(2);
+    store2.lists[1]?.resolve(
+      ok([
+        routine({
+          id: "wh-iso",
+          lastRunStatus: "running",
+          schedule: {
+            type: "webhook",
+            signatureSet: true,
+            webhookUrl: "https://hooks.goat.dev/v1/iso_b",
+            secretPreview: "••••••••bbbb",
+            bearerToken: "tok_iso_b_old",
+          },
+        }),
+      ]),
+    );
+    await settle();
+    const storeBMidPoll = latest?.routines[0]?.schedule;
+    expect(storeBMidPoll?.type === "webhook" && storeBMidPoll.webhookUrl).toBeNull();
+    expect(storeBMidPoll?.type === "webhook" && storeBMidPoll.bearerToken).toBeNull();
+    expect(storeBMidPoll?.type === "webhook" && storeBMidPoll.secret).toBeNull();
+  });
 });
 

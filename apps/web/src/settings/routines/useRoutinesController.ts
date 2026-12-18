@@ -427,12 +427,14 @@ export function useRoutinesController({
   ): Promise<RoutinesMutationResult<RoutineEntry>> => {
     const epoch = storeEpochRef.current;
     const startRotateGen = rotationGenerationRef.current.get(id) ?? 0;
+    const startedDuringRotation = rotatingTaskIdsRef.current.has(id);
     const capturedStore = store;
     const capturedHostClient = hostClient;
     const result = await mutate(() => activeStore.updateRoutine(id, input));
     if (!isSameSession(epoch, capturedStore, capturedHostClient)) return result;
     if (result.ok) {
-      const rotationAdvanced = (rotationGenerationRef.current.get(id) ?? 0) !== startRotateGen;
+      const rotationAdvanced =
+        startedDuringRotation || (rotationGenerationRef.current.get(id) ?? 0) !== startRotateGen;
       const reconciled =
         !rotationAdvanced && result.routine ? reconcileRoutineCredentials(result.routine) : null;
       setLoadState((prev) => {
@@ -465,12 +467,14 @@ export function useRoutinesController({
   ): Promise<RoutinesMutationResult<RoutineEntry>> => {
     const epoch = storeEpochRef.current;
     const startRotateGen = rotationGenerationRef.current.get(id) ?? 0;
+    const startedDuringRotation = rotatingTaskIdsRef.current.has(id);
     const capturedStore = store;
     const capturedHostClient = hostClient;
     const result = await mutate(() => activeStore.setRoutineEnabled(id, enabled));
     if (!isSameSession(epoch, capturedStore, capturedHostClient)) return result;
     if (result.ok) {
-      const rotationAdvanced = (rotationGenerationRef.current.get(id) ?? 0) !== startRotateGen;
+      const rotationAdvanced =
+        startedDuringRotation || (rotationGenerationRef.current.get(id) ?? 0) !== startRotateGen;
       const reconciled =
         !rotationAdvanced && result.routine ? reconcileRoutineCredentials(result.routine) : null;
       setLoadState((prev) => {
@@ -490,13 +494,15 @@ export function useRoutinesController({
   const handleRunNow = async (id: string): Promise<RoutinesMutationResult<RoutineEntry>> => {
     const epoch = storeEpochRef.current;
     const startRotateGen = rotationGenerationRef.current.get(id) ?? 0;
+    const startedDuringRotation = rotatingTaskIdsRef.current.has(id);
     const capturedStore = store;
     const capturedHostClient = hostClient;
     const existing = loadState.kind === "ready" ? loadState.routines.find((item) => item.id === id) : undefined;
     const result = await mutate(() => activeStore.runRoutineNow(id));
     if (!isSameSession(epoch, capturedStore, capturedHostClient)) return result;
     if (result.ok) {
-      const rotationAdvanced = (rotationGenerationRef.current.get(id) ?? 0) !== startRotateGen;
+      const rotationAdvanced =
+        startedDuringRotation || (rotationGenerationRef.current.get(id) ?? 0) !== startRotateGen;
       const reconciled =
         !rotationAdvanced && result.routine ? reconcileRoutineCredentials(result.routine) : null;
       const startedTitle = reconciled?.title ?? result.routine?.title ?? existing?.title ?? id;
@@ -589,11 +595,7 @@ export function useRoutinesController({
         };
       });
       const restoreUrlOnFailure = () => {
-        if (
-          previousUrl !== null &&
-          isSameSession(epoch, capturedStore, capturedHostClient) &&
-          rotationGenerationRef.current.get(id) === rotateGen
-        ) {
+        if (previousUrl !== null) {
           setLoadState((prev) => {
             if (prev.kind !== "ready") return prev;
             return {
@@ -619,14 +621,15 @@ export function useRoutinesController({
       try {
         result = await rotate(id);
       } catch (error) {
-        if (rotationGenerationRef.current.get(id) === rotateGen) {
+        if (
+          isSameSession(epoch, capturedStore, capturedHostClient) &&
+          rotationGenerationRef.current.get(id) === rotateGen
+        ) {
           rotatingTaskIdsRef.current.delete(id);
+          rotationGenerationRef.current.set(id, rotateGen + 1);
           restoreUrlOnFailure();
         }
         throw error;
-      }
-      if (rotationGenerationRef.current.get(id) === rotateGen) {
-        rotatingTaskIdsRef.current.delete(id);
       }
       if (
         !isSameSession(epoch, capturedStore, capturedHostClient) ||
@@ -634,6 +637,8 @@ export function useRoutinesController({
       ) {
         return result;
       }
+      rotatingTaskIdsRef.current.delete(id);
+      rotationGenerationRef.current.set(id, rotateGen + 1);
       if (result.ok && result.routine) {
         const rotated = result.routine;
         const nextSecret = rotated.secret ?? null;
@@ -690,10 +695,12 @@ export function useRoutinesController({
     const capturedHostClient = hostClient;
     return runDedupedWebhookMutation(`capture:${id}`, async (epoch) => {
       const startRotateGen = rotationGenerationRef.current.get(id) ?? 0;
+      const startedDuringRotation = rotatingTaskIdsRef.current.has(id);
       const result = await setCapture(id, captureMode, existingSchedule);
       if (!isSameSession(epoch, capturedStore, capturedHostClient)) return result;
       if (result.ok) {
-        const rotationAdvanced = (rotationGenerationRef.current.get(id) ?? 0) !== startRotateGen;
+        const rotationAdvanced =
+          startedDuringRotation || (rotationGenerationRef.current.get(id) ?? 0) !== startRotateGen;
         const confirmedCaptureMode =
           result.routine?.schedule.type === "webhook"
             ? (result.routine.schedule.captureMode ?? captureMode)
