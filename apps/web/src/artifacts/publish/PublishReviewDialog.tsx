@@ -1,6 +1,7 @@
 // Owner review for one immutable artifact version. Scan findings stay field/line references, passcodes are write-only,
 // and a publish retry keeps the request identity of its first attempt.
 import { useEffect, useRef, useState } from "react";
+import { formatBytes } from "../../lib/formatBytes.ts";
 import type { ArtifactPublishReviewChallenge, ArtifactPublishVisibility, PublishedAppSummary } from "@goat2/contracts-rs";
 import type { HostClient } from "../../host/client.ts";
 import { useWebT, type WebTranslationKey } from "../../i18n/index.ts";
@@ -170,7 +171,7 @@ export function PublishReviewDialog(props: PublishReviewDialogProps) {
               </div>
               {loading ? <p role="status">{t("artifacts.publish.scanning")}</p> : null}
               {challenge ? <div className="publish-review-summary">
-                <dl><div><dt>{t("artifacts.publish.destination")}</dt><dd>{challenge.uploadDestination}</dd></div><div><dt>{t("artifacts.publish.size")}</dt><dd>{t("artifacts.publish.bytes", { count: challenge.publishedBytes })}</dd></div><div><dt>{t("artifacts.publish.quota")}</dt><dd>{t("artifacts.publish.quotaValue", { apps: challenge.quota.apps, appsMax: challenge.quota.appsMax, bytes: challenge.quota.bytes, bytesMax: challenge.quota.bytesMax })}</dd></div></dl>
+                <dl><div><dt>{t("artifacts.publish.destination")}</dt><dd>{challenge.uploadDestination}</dd></div><div><dt>{t("artifacts.publish.size")}</dt><dd>{formatBytes(challenge.publishedBytes)}</dd></div><div><dt>{t("artifacts.publish.quota")}</dt><dd>{t("artifacts.publish.quotaValue", { apps: challenge.quota.apps, appsMax: challenge.quota.appsMax, bytes: formatBytes(challenge.quota.bytes), bytesMax: formatBytes(challenge.quota.bytesMax) })}</dd></div></dl>
                 {challenge.findings.length === 0 ? <p className="publish-clean" role="status">{t("artifacts.publish.noFindings")}</p> : <div className="publish-findings"><h3>{t("artifacts.publish.findingsTitle")}</h3><ul>{challenge.findings.map((finding, index) => <li key={`${finding.field}:${finding.line}:${index}`}><span>{t(`artifacts.publish.field.${finding.field}`)}</span><span>{t("artifacts.publish.line", { line: finding.line })}</span><span>{t(finding.kind === "secret" ? "artifacts.publish.finding.secret" : "artifacts.publish.finding.localPath")}</span></li>)}</ul></div>}
                 {challenge.secretFindingsPresent ? <p className="publish-secret-refusal" role="alert">{t("artifacts.publish.secretRefusal")}</p> : null}
                 {needsPathApproval ? <div className="publish-path-review"><ul>{challenge.localPathPreview.map((path) => <li key={path}>{path}</li>)}</ul><label><input data-approve-local-paths="" type="checkbox" checked={approveLocalPaths} onChange={(e) => setApproveLocalPaths(e.target.checked)} />{t("artifacts.publish.approvePaths")}</label></div> : null}

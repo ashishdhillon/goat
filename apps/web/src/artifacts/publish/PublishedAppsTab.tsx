@@ -1,5 +1,6 @@
 // Library > Apps: immutable published snapshots on this machine, refreshed by the host's published_apps_changed hint.
 import { useCallback, useEffect, useState } from "react";
+import { formatBytes } from "../../lib/formatBytes.ts";
 import type { ArtifactPublishVisibility, PublishedAppSummary, PublishedAppsResult } from "@goat2/contracts-rs";
 import type { HostClient } from "../../host/client.ts";
 import { useWebLocale, useWebT } from "../../i18n/index.ts";
@@ -97,7 +98,7 @@ export function PublishedAppsTab(props: {
     <div className="published-apps-heading"><div><h2>{t("artifacts.publish.apps.title")}</h2><p>{t("artifacts.publish.apps.description")}</p></div>{result ? <span>{t("artifacts.publish.apps.quota", { count: result.quota.apps, max: result.quota.appsMax })}</span> : null}</div>
     {error ? <p role="alert" className="publish-error">{error}</p> : null}
     {apps.length === 0 ? <div className="published-apps-state"><strong>{t("artifacts.publish.apps.emptyTitle")}</strong><p>{t("artifacts.publish.apps.emptyDescription")}</p></div> : <div className="published-apps-list">{apps.map((app) => <article key={app.snapshotId} data-published-app={app.snapshotId} className="published-app-row">
-      <div className="published-app-copy"><strong>{app.title}</strong><span>{t(`artifacts.publish.state.${app.state}`)} · {t(`artifacts.publish.visibilityShort.${app.visibility}`)} · {t("artifacts.publish.bytes", { count: app.publishedBytes })}</span><small>{t("artifacts.publish.apps.expires", { date: new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(app.expiresAtMs) })}</small></div>
+      <div className="published-app-copy"><strong>{app.title}</strong><span>{t(`artifacts.publish.state.${app.state}`)} · {t(`artifacts.publish.visibilityShort.${app.visibility}`)} · {formatBytes(app.publishedBytes)}</span><small>{t("artifacts.publish.apps.expires", { date: new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(app.expiresAtMs) })}</small></div>
       {app.state === "active" ? <div className="published-app-actions">
         {app.url ? <Button type="button" size="xs" variant="ghost" onClick={() => void copy(app)}>{t(copied === app.snapshotId ? "artifacts.actions.copied" : "artifacts.publish.copyLink")}</Button> : null}
         <Button type="button" size="xs" variant="ghost" disabled={busy === app.snapshotId} onClick={() => void open(app)}>{t("artifacts.publish.open")}</Button>
