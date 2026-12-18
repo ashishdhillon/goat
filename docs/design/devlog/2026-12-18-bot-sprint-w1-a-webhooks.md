@@ -102,7 +102,8 @@ The lane made these without explicit guidance. Each one is visible in code and t
 
 Code commits are 996b70a6d0 (red first), be0a88fae7 (implementation), 6940782c34 (review round 1),
 19668454b9 (merge of 0beb932af2), 73e06da504 (file budgets), 326f1cbcdf (review round 2) and
-f39eacd0af (surface-parity classification only). Subagents were Kimi 3.1 (gateway schemes, dedup
+f39eacd0af (surface-parity classification only), then aad6992abc (two pre-merge verifier findings,
+below). Subagents were Kimi 3.1 (gateway schemes, dedup
 and store) and Grok 4.7 (plan audit, then TS contracts and client-runtime). The lane caught and
 fixed a fail-closed bug in the delegated token compare (every token was rejected) through that
 slice's own tests before committing.
@@ -155,8 +156,31 @@ Pre-existing and not caused by this lane:
 NOT RUN: `cargo test --workspace`.
 NOT RUN: `cargo test -p goat2-host` beyond `mcp_schedule` and `phone_ws`.
 NOT RUN: Windows, mobile builds and the simulator (no `apps/mobile` change).
-NOT RUN: CI on the final head. The push is held for the CI freeze. The PR keeps `ci:rust-test`,
-`ci:rust-full` and `ci:web`, and the web screenshot is uploaded once the final head is pushed.
+
+### Pre-merge verifier findings (aad6992abc)
+
+The pre-merge verifier found two more P1s on 326f1cbcdf. Both are fixed in aad6992abc.
+
+1. `apps/web/src/__tests__/seamContracts.test.ts` failed because `list_webhook_deliveries` and
+   `rotate_webhook_token` are LocalUiOnly on phones by design and were missing from its desktop-only
+   set. The set now lists them, and a new check asserts that all four webhook frames (list, rotate,
+   test, replay) are LocalUiOnly in `crates/goat2-host-ws/src/ws/phone_policy.rs`. Phone policy is
+   unchanged. Red on 326f1cbcdf, and on aad6992abc `vitest run src/__tests__/seamContracts.test.ts`
+   passes 4 of 4.
+2. A task write committed under the store lock, but its gateway sync ran after the lock was
+   released. Two quick signing-key updates could finish out of order and leave the gateway with the
+   older key. `ScheduledTaskService` now holds one webhook write lock across each routine write and
+   its gateway sync (`crates/goat2-host-ports/src/scheduled_tasks/service.rs`).
+   `gateway_sync_tests::a_stale_in_flight_sync_never_overwrites_a_newer_signing_secret` pauses the
+   first sync with a gate, runs a second update, then releases the first. It uses the real service,
+   `GatewayRoutineSync` and both SQLite stores. It fails with the lock removed (the gateway keeps
+   the old key) and passes with it.
+
+Fresh on aad6992abc: `cargo test -p goat2-host-ports` 396 passed, 0 failed. goat2-host-scheduler
+80 passed and 1 failed, the same pre-existing cadence test listed above. `cargo clippy
+--all-targets -- -D warnings` on the touched crates exit 0, `node scripts/check-ratchets.ts` exit 0,
+`node scripts/check-surface-parity.ts` 0 findings, `node scripts/check-discipline.ts` 0 findings.
+Other crates are unchanged since 326f1cbcdf and were not rerun.
 
 ## Open Gaps
 
