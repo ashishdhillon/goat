@@ -87,7 +87,35 @@ imported through its barrel, the secret sheet lives in the settings feature, and
   bot-routines navigation import.
 
 ## Verification (fresh on this branch)
-See the PR description for the final head's numbers. Red-first: with the admission scrub disabled, the rotation
+Numbers for the final head are in the PR description. Red-first: with the admission scrub disabled, the rotation
 integration test failed because a repeat replayed the plaintext secret; the UTF-8 card cap test failed on the
 UTF-16 check.
+
+
+## Independent C-gate (Astra 6.3, high, default tier)
+
+- Round 1 on `8d7eae9fc9`: FAIL, 8 P1. Team-routine prompts from phones; rotation replies missing from the
+  phone redaction; a later rotation erasing an earlier unreceipted swap's journal entry; model and workspace choices
+  silently dropped; renames overwriting team definitions with the redaction placeholder; GenUI `open_file` through
+  a URL-capable link handler; fallback fences a card could close; the card budget resetting across folds. Fixed in
+  `099bfe107f`.
+- Round 2 on `099bfe107f`: FAIL, 5 P1 (3 closed). Phone binding changes on existing routines; a reused rotation
+  request id on another routine; edits diffed against a newer poll instead of the editor's loaded task; `~` paths;
+  fold budgets counted on raw text. Fixed in `688418ca7e`.
+- Round 3 on `688418ca7e`: see the PR.
+- Accepted as is: the shipped viewer read policy that follows workspace-relative symlinks to non-secret files.
+
+## Simulator evidence
+
+`NEEDS_LOCAL_SIMULATOR_PROOF`. Xcode 27 and `GOAT Dev iPhone` are present on the lane machine, but
+`apps/mobile/modules/goat-pen-rs/scripts/build-goat-pen-rs.sh preflight ios` exits 3: the Rust targets
+`aarch64-apple-ios` and `aarch64-apple-ios-sim` are not installed, and installing toolchain pieces is owner-only
+(AGENTS.md section 9). Without goat-pen-rs the Dev app cannot pair with the isolated GOAT Dev host, so no populated
+screen can be captured here. The paired E2E seed now ends the GOAT Bot conversation with a GenUI card
+(`scripts/lib/mobile-e2e/fixtures.ts`), so `node scripts/mobile-paired-e2e.ts --platform ios --open-bot` shows a
+live card. Routine Create shows with `--route settings/scheduled-tasks/new`. The one-time secret sheet needs an existing
+webhook routine; GOAT 2 still refuses creating one on every path, so on a seeded host it cannot be shown populated.
+
+NOT RUN: Release Hermes simulator build, splash check and screenshots (blocked above).
+NOT RUN: Android emulator (lidge-only builds).
 
