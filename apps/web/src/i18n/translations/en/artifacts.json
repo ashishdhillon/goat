@@ -136,6 +136,7 @@
   "artifacts.publish.error.personOnly": "Only the owner using this machine’s local interface can publish.",
   "artifacts.publish.error.quotaExceeded": "Publishing quota is exhausted. Revoke an app or choose a smaller snapshot.",
   "artifacts.publish.error.unavailable": "Publishing is temporarily unavailable. Try again with the same review.",
+  "artifacts.publish.error.visibilityUnconfirmed": "This change could not be confirmed yet. Try again to finish it.",
   "artifacts.publish.expiryDays": "{count} days",
   "artifacts.publish.expiryLabel": "Expires after",
   "artifacts.publish.field.body": "Body",

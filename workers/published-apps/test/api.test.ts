@@ -219,7 +219,7 @@ describe("account API", () => {
       (
         await h.api(`/v1/snapshots/${id}/visibility`, TOKEN_B, {
           method: "POST",
-          body: JSON.stringify({ visibility: "anyone_with_link" }),
+          body: JSON.stringify({ visibility: "anyone_with_link", seq: 1 }),
         })
       ).status,
     ).toBe(404);
@@ -236,7 +236,7 @@ describe("account API", () => {
     const passcode = "correct horse battery staple";
     const response = await h.api(`/v1/snapshots/${id}/visibility`, TOKEN_A, {
       method: "POST",
-      body: JSON.stringify({ visibility: "passcode_protected", passcode }),
+      body: JSON.stringify({ visibility: "passcode_protected", passcode, seq: 1 }),
     });
 
     expect(response.status).toBe(200);
@@ -256,7 +256,7 @@ describe("account API", () => {
       return put(key, value, options);
     });
     const response = await h.api(`/v1/snapshots/${id}/visibility`, TOKEN_A, {
-      method: "POST", body: JSON.stringify({ visibility: "anyone_with_link" }),
+      method: "POST", body: JSON.stringify({ visibility: "anyone_with_link", seq: 1 }),
     });
     expect(response.status).toBe(200);
     expect((await h.fetch(`/a/${id}`)).status).toBe(200);
@@ -276,7 +276,7 @@ describe("account API", () => {
     vi.useRealTimers();
     const response = await Promise.race([
       h.api(`/v1/snapshots/${id}/visibility`, TOKEN_A, {
-        method: "POST", body: JSON.stringify({ visibility: "anyone_with_link" }),
+        method: "POST", body: JSON.stringify({ visibility: "anyone_with_link", seq: 1 }),
       }),
       // discipline-allow: test-fixed-sleep upper bound proving the committed reply never waits on a mirror write that never settles; no child process
       new Promise<null>(resolve => setTimeout(() => resolve(null), 500)),
@@ -305,11 +305,11 @@ describe("account API", () => {
     });
     vi.useRealTimers();
     expect((await h.api(`/v1/snapshots/${id}/visibility`, TOKEN_A, {
-      method: "POST", body: JSON.stringify({ visibility: "anyone_with_link" }),
+      method: "POST", body: JSON.stringify({ visibility: "anyone_with_link", seq: 1 }),
     })).status).toBe(200);
     await waitUntil(() => release !== undefined);
     expect((await h.api(`/v1/snapshots/${id}/visibility`, TOKEN_A, {
-      method: "POST", body: JSON.stringify({ visibility: "private_owner_only" }),
+      method: "POST", body: JSON.stringify({ visibility: "private_owner_only", seq: 2 }),
     })).status).toBe(200);
     expect(release).toBeDefined();
     release?.();
@@ -323,13 +323,105 @@ describe("account API", () => {
     const id = await createSnapshot(h, { visibility: "private_owner_only" });
     const response = await h.api(`/v1/snapshots/${id}`, TOKEN_A);
     expect(response.status).toBe(200);
-    expect(await responseJson(response)).toEqual({ visibility: "private_owner_only", state: "active" });
+    expect(await responseJson(response)).toEqual({ visibility: "private_owner_only", state: "active", seq: 0, changeId: null });
     expect((await h.api(`/v1/snapshots/${id}`, TOKEN_B)).status).toBe(404);
     expect((await h.fetch(`/v1/snapshots/${id}`)).status).toBe(401);
     expect((await h.api(`/v1/snapshots/${id}`, TOKEN_A, { method: "DELETE" })).status).toBe(200);
     const revoked = await h.api(`/v1/snapshots/${id}`, TOKEN_A);
     expect(revoked.status).toBe(200);
-    expect(await responseJson(revoked)).toEqual({ visibility: "private_owner_only", state: "revoked" });
+    expect(await responseJson(revoked)).toEqual({ visibility: "private_owner_only", state: "revoked", seq: 0, changeId: null });
+  });
+
+  it("returns the change id of the committed visibility update", async () => {
+    const h = await readyHarness();
+    const id = await createSnapshot(h, { visibility: "passcode_protected", passcode: "first-passcode" });
+    const changeId = "0123456789abcdef0123456789abcdef";
+    const response = await h.api(`/v1/snapshots/${id}/visibility`, TOKEN_A, {
+      method: "POST", body: JSON.stringify({ visibility: "passcode_protected", passcode: "second-passcode", seq: 1, changeId }),
+    });
+    expect(response.status).toBe(200);
+    expect(await responseJson(await h.api(`/v1/snapshots/${id}`, TOKEN_A))).toEqual({
+      visibility: "passcode_protected", state: "active", seq: 1, changeId,
+    });
+  });
+
+  it("keeps a newer visibility change when a superseded request arrives late", async () => {
+    const h = await readyHarness();
+    const id = await createSnapshot(h, { visibility: "private_owner_only" });
+    const older = { visibility: "anyone_with_link", seq: 1, changeId: "11111111111111111111111111111111" };
+    const newer = { visibility: "private_owner_only", seq: 2, changeId: "22222222222222222222222222222222" };
+    const post = (body: object) => h.api(`/v1/snapshots/${id}/visibility`, TOKEN_A, {
+      method: "POST", body: JSON.stringify(body),
+    });
+    // The older request was issued first but delayed in transit.
+    expect((await post(newer)).status).toBe(200);
+    const stale = await post(older);
+    expect(stale.status).toBe(409);
+    expect(await responseJson(stale)).toMatchObject({ code: "stale_visibility_change", visibility: newer.visibility, seq: 2 });
+    expect(await responseJson(await h.api(`/v1/snapshots/${id}`, TOKEN_A))).toEqual({
+      visibility: newer.visibility, state: "active", seq: 2, changeId: newer.changeId,
+    });
+  });
+
+  it("fences a delayed visibility change without changing visibility", async () => {
+    const h = await readyHarness();
+    const id = await createSnapshot(h, { visibility: "passcode_protected", passcode: "first-passcode" });
+    expect(await responseJson(await h.api(`/v1/snapshots/${id}`, TOKEN_A))).toMatchObject({
+      visibility: "passcode_protected", state: "active", seq: 0,
+    });
+    const barrier = await h.api(`/v1/snapshots/${id}/visibility-barrier`, TOKEN_A, {
+      method: "POST", body: JSON.stringify({ seq: 2 }),
+    });
+    expect(barrier.status).toBe(200);
+    const late = await h.api(`/v1/snapshots/${id}/visibility`, TOKEN_A, {
+      method: "POST", body: JSON.stringify({ visibility: "anyone_with_link", seq: 1 }),
+    });
+    expect(late.status).toBe(409);
+    expect(await responseJson(await h.api(`/v1/snapshots/${id}`, TOKEN_A))).toMatchObject({
+      visibility: "passcode_protected", state: "active", seq: 2,
+    });
+    expect((await h.fetch(`/a/${id}`)).status).not.toBe(200);
+    const login = await h.fetch(`/p/${id}`, {
+      method: "POST", body: new URLSearchParams({ passcode: "first-passcode" }),
+    });
+    const cookie = login.headers.get("Set-Cookie")?.split(";", 1)[0] ?? "";
+    expect((await h.fetch(`/a/${id}`, { headers: { Cookie: cookie } })).status).toBe(200);
+    await h.waitForMirrors();
+    h.restartCoordinators();
+    expect(await responseJson(await h.api(`/v1/snapshots/${id}`, TOKEN_A))).toMatchObject({ seq: 2, visibility: "passcode_protected" });
+    expect((await h.api(`/v1/snapshots/${id}/visibility-barrier`, TOKEN_A, {
+      method: "POST", body: JSON.stringify({ seq: 2 }),
+    })).status).toBe(409);
+    expect((await h.api(`/v1/snapshots/${id}/visibility-barrier`, TOKEN_B, {
+      method: "POST", body: JSON.stringify({ seq: 3 }),
+    })).status).toBe(404);
+  });
+
+  it("rejects missing and invalid sequences on visibility operations", async () => {
+    const h = await readyHarness();
+    const id = await createSnapshot(h);
+    for (const seq of [undefined, -1, 1.5, "1", Number.MAX_SAFE_INTEGER + 1]) {
+      for (const action of ["visibility", "visibility-barrier"]) {
+        const response = await h.api(`/v1/snapshots/${id}/${action}`, TOKEN_A, {
+          method: "POST", body: JSON.stringify({ visibility: "private_owner_only", seq }),
+        });
+        expect(response.status).toBe(400);
+      }
+    }
+    expect(await responseJson(await h.api(`/v1/snapshots/${id}`, TOKEN_A))).toMatchObject({ seq: 0, visibility: "anyone_with_link" });
+  });
+
+  it("persists an initial sequence and keeps it after revocation", async () => {
+    const h = await readyHarness();
+    expect((await upload(h, { seq: -1 })).status).toBe(400);
+    const id = await createSnapshot(h, { seq: 7 });
+    expect(await responseJson(await h.api(`/v1/snapshots/${id}`, TOKEN_A))).toMatchObject({ seq: 7 });
+    const stale = await h.api(`/v1/snapshots/${id}/visibility`, TOKEN_A, {
+      method: "POST", body: JSON.stringify({ visibility: "private_owner_only", seq: 7 }),
+    });
+    expect(stale.status).toBe(409);
+    expect((await h.api(`/v1/snapshots/${id}`, TOKEN_A, { method: "DELETE" })).status).toBe(200);
+    expect(await responseJson(await h.api(`/v1/snapshots/${id}`, TOKEN_A))).toMatchObject({ state: "revoked", seq: 7 });
   });
 
   it("does not serve a snapshot from a stale public mirror after it becomes private", async () => {
@@ -341,7 +433,7 @@ describe("account API", () => {
       return put(key, value, options);
     });
     expect((await h.api(`/v1/snapshots/${id}/visibility`, TOKEN_A, {
-      method: "POST", body: JSON.stringify({ visibility: "private_owner_only" }),
+      method: "POST", body: JSON.stringify({ visibility: "private_owner_only", seq: 1 }),
     })).status).toBe(200);
     expect((await h.fetch(`/a/${id}`)).status).toBe(404);
   });

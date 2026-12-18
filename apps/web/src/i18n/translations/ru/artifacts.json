@@ -136,6 +136,7 @@
   "artifacts.publish.error.personOnly": "Публиковать может только владелец через локальный интерфейс этого компьютера.",
   "artifacts.publish.error.quotaExceeded": "Квота публикации исчерпана. Отзовите приложение или выберите снимок меньшего размера.",
   "artifacts.publish.error.unavailable": "Публикация временно недоступна. Повторите попытку с той же проверкой.",
+  "artifacts.publish.error.visibilityUnconfirmed": "Это изменение пока не удалось подтвердить. Повторите попытку, чтобы завершить его.",
   "artifacts.publish.expiryDays": "{count} дней",
   "artifacts.publish.expiryLabel": "Срок действия",
   "artifacts.publish.field.body": "Содержимое",

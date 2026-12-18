@@ -136,6 +136,7 @@
   "artifacts.publish.error.personOnly": "Seul le propriétaire utilisant l’interface locale de cette machine peut publier.",
   "artifacts.publish.error.quotaExceeded": "Le quota de publication est épuisé. Révoquez une application ou choisissez un instantané plus petit.",
   "artifacts.publish.error.unavailable": "La publication est temporairement indisponible. Réessayez avec le même examen.",
+  "artifacts.publish.error.visibilityUnconfirmed": "Cette modification n’a pas encore pu être confirmée. Réessayez pour la terminer.",
   "artifacts.publish.expiryDays": "{count} jours",
   "artifacts.publish.expiryLabel": "Expire après",
   "artifacts.publish.field.body": "Corps",

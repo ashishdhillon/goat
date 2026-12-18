@@ -4,6 +4,7 @@ import {
   fenceSnapshot,
   putSnapshot,
   updateVisibility,
+  visibilityBarrier,
 } from "./account";
 import { apiError, jsonResponse, publicNotFound } from "./http";
 import {
@@ -23,7 +24,7 @@ async function handleApi(
     const accountId = await authenticate(request, env);
     return accountId === null ? apiError(401, "unauthorized") : jsonResponse(200, { accountId });
   }
-  const match = /^\/v1\/snapshots\/([^/]+)(?:\/(fence-revoked|visibility|owner-link))?$/.exec(
+  const match = /^\/v1\/snapshots\/([^/]+)(?:\/(fence-revoked|visibility|visibility-barrier|owner-link))?$/.exec(
     new URL(request.url).pathname,
   );
   if (!match) return apiError(404, "not_found");
@@ -34,7 +35,7 @@ async function handleApi(
 
   if (action === undefined && request.method === "GET") {
     const snapshot = await readSnapshot(env, accountId, snapshotId);
-    return snapshot === null ? apiError(404, "not_found") : jsonResponse(200, { visibility: snapshot.visibility, state: "active" });
+    return snapshot === null ? apiError(404, "not_found") : jsonResponse(200, { visibility: snapshot.visibility, state: "active", seq: snapshot.seq ?? 0, changeId: snapshot.changeId ?? null });
   }
   if (action === undefined && request.method === "PUT") {
     return putSnapshot(request, env, accountId, snapshotId, now);
@@ -47,6 +48,9 @@ async function handleApi(
   }
   if (action === "visibility" && request.method === "POST") {
     return updateVisibility(request, env, accountId, snapshotId);
+  }
+  if (action === "visibility-barrier" && request.method === "POST") {
+    return visibilityBarrier(request, env, accountId, snapshotId);
   }
   if (action === "owner-link" && request.method === "POST") {
     return createOwnerLink(request, env, accountId, snapshotId, now);

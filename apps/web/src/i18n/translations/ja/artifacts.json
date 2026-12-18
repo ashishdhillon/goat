@@ -136,6 +136,7 @@
   "artifacts.publish.error.personOnly": "このマシンのローカルインターフェイスを使う所有者だけが公開できます。",
   "artifacts.publish.error.quotaExceeded": "公開クォータを使い切りました。アプリを取り消すか、より小さなスナップショットを選んでください。",
   "artifacts.publish.error.unavailable": "公開は一時的に利用できません。同じ確認内容で再試行してください。",
+  "artifacts.publish.error.visibilityUnconfirmed": "この変更はまだ確認できていません。もう一度試して完了してください。",
   "artifacts.publish.expiryDays": "{count}日",
   "artifacts.publish.expiryLabel": "有効期限",
   "artifacts.publish.field.body": "本文",

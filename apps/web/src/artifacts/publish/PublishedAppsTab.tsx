@@ -8,7 +8,7 @@ import { openExternalUrl } from "../../surfaces.shell.ts";
 import { Button } from "../../components/ui/button.tsx";
 import { Input } from "../../components/ui/input.tsx";
 import {
-  openPublishedApp, unpublishArtifactSnapshot, updatePublishedAppVisibility, watchPublishedApps,
+  openPublishedApp, publishRequestId, unpublishArtifactSnapshot, updatePublishedAppVisibility, watchPublishedApps,
   type PublishAnswer,
 } from "./publishApi.ts";
 import { publishedAppsStore } from "./publishStores.ts";
@@ -41,6 +41,12 @@ function VisibilityControl(props: {
   </div>;
 }
 
+interface VisibilityRequest {
+  readonly snapshotId: string;
+  readonly clientRequestId: string;
+  readonly input: Parameters<typeof updatePublishedAppVisibility>[1];
+}
+
 export function PublishedAppsTab(props: {
   readonly client: HostClient;
   readonly transport?: Parameters<typeof watchPublishedApps>[1];
@@ -62,12 +68,28 @@ export function PublishedAppsTab(props: {
         }
       : { ...current, error: answer.message });
   };
-  const changeVisibility = async (app: PublishedAppSummary, visibility: ArtifactPublishVisibility, passcode?: string) => {
+  // An unconfirmed change keeps its request id and arguments (passcode in memory only) so Retry finishes the same
+  // request on the host; a new choice by the person starts a new request.
+  const [pending, setPending] = useState<VisibilityRequest | null>(null);
+  const sendVisibility = async (app: PublishedAppSummary, request: VisibilityRequest) => {
     if (busy) return;
     setBusy(app.snapshotId); showError(null);
-    apply(app, await updatePublishedAppVisibility(props.client, { snapshotId: app.snapshotId, visibility, ...(passcode !== undefined ? { passcode } : {}) }));
+    const answer = await updatePublishedAppVisibility(props.client, request.input, request.clientRequestId);
     setBusy(null);
+    if (!answer.ok && answer.retryable) {
+      setPending(request);
+      showError(answer.reason === "visibility_unconfirmed" ? t("artifacts.publish.error.visibilityUnconfirmed") : answer.message);
+      return;
+    }
+    setPending(null);
+    apply(app, answer);
   };
+  const changeVisibility = (app: PublishedAppSummary, visibility: ArtifactPublishVisibility, passcode?: string) =>
+    sendVisibility(app, {
+      snapshotId: app.snapshotId,
+      clientRequestId: publishRequestId("ui-visibility"),
+      input: { snapshotId: app.snapshotId, visibility, ...(passcode !== undefined ? { passcode } : {}) },
+    });
   const revoke = async (app: PublishedAppSummary) => {
     if (busy) return;
     setBusy(app.snapshotId); showError(null);
@@ -98,6 +120,7 @@ export function PublishedAppsTab(props: {
         {app.visibility !== "private_owner_only" && app.url ? <Button type="button" size="xs" variant="ghost" onClick={() => void copy(app)}>{t(copied === app.snapshotId ? "artifacts.actions.copied" : "artifacts.publish.copyLink")}</Button> : null}
         <Button type="button" size="xs" variant="ghost" disabled={busy === app.snapshotId} onClick={() => void open(app)}>{t("artifacts.publish.open")}</Button>
         <VisibilityControl key={app.snapshotId + ":" + app.visibility} app={app} disabled={busy !== null} onChange={(visibility, passcode) => void changeVisibility(app, visibility, passcode)} />
+        {pending?.snapshotId === app.snapshotId ? <Button type="button" size="xs" variant="ghost" data-app-visibility-retry="" disabled={busy !== null} onClick={() => void sendVisibility(app, pending)}>{t("artifacts.publish.retry")}</Button> : null}
         <Button type="button" size="xs" variant="ghost-destructive" disabled={busy !== null} onClick={() => void revoke(app)}>{t("artifacts.publish.revoke")}</Button>
       </div> : null}
     </article>)}</div>}

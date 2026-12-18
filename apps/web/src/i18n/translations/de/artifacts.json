@@ -136,6 +136,7 @@
   "artifacts.publish.error.personOnly": "Nur die Person an der lokalen Oberfläche dieses Rechners kann veröffentlichen.",
   "artifacts.publish.error.quotaExceeded": "Das Veröffentlichungskontingent ist erschöpft. Widerrufe eine App oder wähle einen kleineren Snapshot.",
   "artifacts.publish.error.unavailable": "Veröffentlichen ist vorübergehend nicht verfügbar. Versuche es mit derselben Prüfung erneut.",
+  "artifacts.publish.error.visibilityUnconfirmed": "Diese Änderung konnte noch nicht bestätigt werden. Versuche es erneut, um sie abzuschließen.",
   "artifacts.publish.expiryDays": "{count} Tagen",
   "artifacts.publish.expiryLabel": "Läuft ab nach",
   "artifacts.publish.field.body": "Inhalt",

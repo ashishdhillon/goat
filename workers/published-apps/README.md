@@ -54,3 +54,9 @@ Tests use in-memory R2 and KV fakes. No Cloudflare account or network access is 
 `GET /v1/account` with `Authorization: Bearer <token>` returns `{ "accountId": "..." }`, the account ID assigned by the Worker. Unknown tokens return 401.
 
 The `COORDINATOR` Durable Object binding and SQLite migration are required. Each snapshot ID has a durable owner and permanent revocation fence. Owner-link redemption, passcode attempts, public reads, and snapshot changes are serialized per ID. A first PUT reserves the ID for its authenticated account even if the upload later fails; retries by that account are allowed until the ID is fenced. Requests rejected during a passcode lockout count as attempts without extending the current lockout.
+
+### Visibility ordering
+
+Snapshot API requests use `Authorization: Bearer <token>` and are scoped to the owning account. The initial `PUT /v1/snapshots/:id` accepts an optional nonnegative safe-integer `seq`, defaulting to 0. Existing snapshots without a sequence also start at 0. `GET /v1/snapshots/:id` returns the authoritative `visibility`, `state` (`active` or `revoked`), `seq`, and optional change ID echo.
+
+`POST /v1/snapshots/:id/visibility` accepts `{ "visibility": "...", "passcode": "...", "seq": 1 }`; supply a passcode only for `passcode_protected`. A strictly greater sequence atomically updates visibility, passcode hash, and sequence. `POST /v1/snapshots/:id/visibility-barrier` accepts `{ "seq": 2 }` and advances only the sequence, fencing delayed changes without changing visibility or the passcode. Both reject missing or invalid sequences with 400. A sequence less than or equal to the current sequence returns 409 with `{ "code": "stale_visibility_change", "visibility": "...", "seq": 2 }` and changes nothing. Sequences are serialized per snapshot and persisted by the coordinator; KV mirrors are best-effort.

@@ -136,6 +136,7 @@
   "artifacts.publish.error.personOnly": "Somente o proprietário usando a interface local desta máquina pode publicar.",
   "artifacts.publish.error.quotaExceeded": "A cota de publicação está esgotada. Revogue um aplicativo ou escolha um snapshot menor.",
   "artifacts.publish.error.unavailable": "A publicação está temporariamente indisponível. Tente novamente com a mesma revisão.",
+  "artifacts.publish.error.visibilityUnconfirmed": "Ainda não foi possível confirmar esta alteração. Tente novamente para concluí-la.",
   "artifacts.publish.expiryDays": "{count} dias",
   "artifacts.publish.expiryLabel": "Expira após",
   "artifacts.publish.field.body": "Conteúdo",

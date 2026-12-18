@@ -42,6 +42,8 @@ export interface SnapshotRecord {
   publishedSha256: string;
   bytes: number;
   visibility: Visibility;
+  seq?: number;
+  changeId?: string;
   createdAtMs: number;
   expiresAtMs: number;
   passcode?: PasscodeRecord;

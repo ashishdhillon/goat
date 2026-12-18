@@ -94,6 +94,7 @@ export interface Harness {
   kv: MemoryKV;
   r2: MemoryR2;
   waitForMirrors(): Promise<void>;
+  restartCoordinators(): void;
   fetch(path: string, init?: RequestInit): Promise<Response>;
   api(
     path: string,
@@ -108,6 +109,7 @@ export function makeHarness(): Harness {
   const kv = new MemoryKV();
   const r2 = new MemoryR2();
   const instances = new Map<string, SnapshotCoordinator>();
+  const storageById = new Map<string, Map<string, unknown>>();
   const pending = new Set<Promise<unknown>>();
   const env: Env = {
     SNAPSHOTS: r2, META: kv, COOKIE_KEY,
@@ -117,7 +119,8 @@ export function makeHarness(): Harness {
         const name = String(id);
         let instance = instances.get(name);
         if (!instance) {
-          const values = new Map<string, unknown>();
+          const values = storageById.get(name) ?? new Map<string, unknown>();
+          storageById.set(name, values);
           instance = new SnapshotCoordinator({ waitUntil: promise => {
             pending.add(promise);
             void promise.finally(() => pending.delete(promise));
@@ -138,6 +141,7 @@ export function makeHarness(): Harness {
     kv,
     r2,
     waitForMirrors: async () => { while (pending.size) await Promise.all([...pending]); },
+    restartCoordinators: () => instances.clear(),
     fetch: (path, init) =>
       worker.fetch(new Request(`https://apps.example.test${path}`, init), env),
     api: (path, token = TOKEN_A, init = {}) => {
@@ -171,6 +175,7 @@ export interface UploadOptions {
   visibility?: Visibility;
   expiresAtMs?: number;
   passcode?: string;
+  seq?: number;
 }
 
 export async function upload(
@@ -191,6 +196,7 @@ export async function upload(
     contentBase64: Buffer.from(bytes).toString("base64"),
     publishedSha256,
     visibility: options.visibility ?? "anyone_with_link",
+    ...(options.seq === undefined ? {} : { seq: options.seq }),
     expiresAtMs: options.expiresAtMs ?? NOW + 60 * 60 * 1000,
     ...(options.passcode === undefined
       ? {}

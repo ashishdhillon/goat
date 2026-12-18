@@ -136,6 +136,7 @@
   "artifacts.publish.error.personOnly": "Solo el propietario que usa la interfaz local de este equipo puede publicar.",
   "artifacts.publish.error.quotaExceeded": "La cuota de publicación está agotada. Revoca una aplicación o elige una instantánea más pequeña.",
   "artifacts.publish.error.unavailable": "La publicación no está disponible temporalmente. Inténtalo de nuevo con la misma revisión.",
+  "artifacts.publish.error.visibilityUnconfirmed": "Aún no se pudo confirmar este cambio. Vuelve a intentarlo para completarlo.",
   "artifacts.publish.expiryDays": "{count} días",
   "artifacts.publish.expiryLabel": "Caduca después de",
   "artifacts.publish.field.body": "Contenido",

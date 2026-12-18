@@ -71,4 +71,30 @@ describe("PublishedAppsTab", () => {
     expect(host.textContent).not.toContain("Copy link");
     expect(host.querySelector("[data-published-url]")).toBeNull();
   });
+
+  it("retries an unconfirmed visibility change with the same request id and starts a new id for a new choice", async () => {
+    vi.mocked(api.listPublishedApps).mockResolvedValue({ ok: true, value: result });
+    vi.mocked(api.watchPublishedApps).mockReturnValue(() => {});
+    vi.mocked(api.updatePublishedAppVisibility)
+      .mockResolvedValueOnce({ ok: false, code: "unavailable", reason: "visibility_unconfirmed", message: "not confirmed", retryable: true })
+      .mockResolvedValueOnce({ ok: false, code: "unavailable", reason: "visibility_unconfirmed", message: "not confirmed", retryable: true })
+      .mockResolvedValueOnce({ ok: true, value: { ...app, visibility: "private_owner_only", url: null } });
+    const host = await render();
+    const select = host.querySelector<HTMLSelectElement>("[data-app-visibility]")!;
+    await act(async () => { select.value = "private_owner_only"; select.dispatchEvent(new Event("change", { bubbles: true })); }); await flush();
+    expect(host.textContent).toContain("could not be confirmed");
+    const retry = host.querySelector<HTMLButtonElement>("[data-app-visibility-retry]")!;
+    expect(retry).not.toBeNull();
+    await act(async () => retry.click()); await flush();
+    const calls = vi.mocked(api.updatePublishedAppVisibility).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[1]![1]).toEqual(calls[0]![1]);
+    expect(calls[1]![2]).toBe(calls[0]![2]);
+    expect(typeof calls[0]![2]).toBe("string");
+    const again = host.querySelector<HTMLSelectElement>("[data-app-visibility]")!;
+    await act(async () => { again.value = "private_owner_only"; again.dispatchEvent(new Event("change", { bubbles: true })); }); await flush();
+    expect(calls).toHaveLength(3);
+    expect(calls[2]![2]).not.toBe(calls[0]![2]);
+    expect(host.querySelector("[data-app-visibility-retry]")).toBeNull();
+  });
 });

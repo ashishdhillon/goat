@@ -55,6 +55,10 @@ function passcodeIsValid(visibility: Visibility, passcode: unknown): boolean {
     : passcode === undefined;
 }
 
+function validSeq(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 interface OwnedLookup {
   locatorAccount: string | null;
   record: SnapshotRecord | null;
@@ -100,6 +104,7 @@ export async function putSnapshot(
   if (!passcodeIsValid(body.visibility, body.passcode)) {
     return apiError(400, "invalid_passcode");
   }
+  if (body.seq !== undefined && !validSeq(body.seq)) return apiError(400, "invalid_request");
   if (
     typeof body.expiresAtMs !== "number" ||
     !Number.isSafeInteger(body.expiresAtMs) ||
@@ -142,6 +147,7 @@ export async function putSnapshot(
     publishedSha256: digest,
     bytes: content.byteLength,
     visibility: body.visibility,
+    seq: body.seq === undefined ? 0 : body.seq as number,
     createdAtMs: now,
     expiresAtMs: body.expiresAtMs,
     ...(body.visibility === "passcode_protected"
@@ -218,16 +224,26 @@ export async function updateVisibility(
     return apiError(404, "not_found");
   }
   const body = await requestJson(request);
-  if (body === null || !isVisibility(body.visibility)) {
+  if (body === null || !validSeq(body.seq)) return apiError(400, "invalid_request");
+  if (!isVisibility(body.visibility)) {
     return apiError(400, "invalid_visibility");
   }
   if (!passcodeIsValid(body.visibility, body.passcode)) {
     return apiError(400, "invalid_passcode");
   }
+  if (body.changeId !== undefined && (typeof body.changeId !== "string" || !/^[0-9a-f]{32}$/.test(body.changeId))) {
+    return apiError(400, "invalid_request");
+  }
+  if (body.seq <= (owned.record.seq ?? 0)) {
+    return jsonResponse(409, { code: "stale_visibility_change", visibility: owned.record.visibility, seq: owned.record.seq ?? 0 });
+  }
   const next: SnapshotRecord = {
     ...owned.record,
     visibility: body.visibility,
+    seq: body.seq,
   };
+  delete next.changeId;
+  if (typeof body.changeId === "string") next.changeId = body.changeId;
   delete next.passcode;
   if (body.visibility === "passcode_protected") {
     next.passcode = hashPasscode(body.passcode as string);
@@ -236,7 +252,20 @@ export async function updateVisibility(
     keys.metadata(accountId, snapshotId),
     JSON.stringify(next),
   );
-  return jsonResponse(200, { snapshotId, visibility: next.visibility });
+  return jsonResponse(200, { snapshotId, visibility: next.visibility, seq: next.seq });
+}
+
+export async function visibilityBarrier(request: Request, env: Env, accountId: string, snapshotId: string): Promise<Response> {
+  if (!validSnapshotId(snapshotId)) return apiError(400, "invalid_snapshot_id");
+  const owned = await ownedLookup(env, accountId, snapshotId);
+  if (owned.crossAccount || owned.record === null) return apiError(404, "not_found");
+  const body = await requestJson(request);
+  if (body === null || !validSeq(body.seq)) return apiError(400, "invalid_request");
+  if (body.seq <= (owned.record.seq ?? 0)) {
+    return jsonResponse(409, { code: "stale_visibility_change", visibility: owned.record.visibility, seq: owned.record.seq ?? 0 });
+  }
+  await env.META.put(keys.metadata(accountId, snapshotId), JSON.stringify({ ...owned.record, seq: body.seq }));
+  return jsonResponse(200, { snapshotId, visibility: owned.record.visibility, seq: body.seq });
 }
 
 export async function createOwnerLink(

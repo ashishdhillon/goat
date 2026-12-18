@@ -278,6 +278,7 @@ describe("public snapshot routes", () => {
       body: JSON.stringify({
         visibility: "passcode_protected",
         passcode: "the-second-passcode",
+        seq: 1,
       }),
     });
     expect(update.status).toBe(200);

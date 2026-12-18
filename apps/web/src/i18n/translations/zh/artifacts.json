@@ -136,6 +136,7 @@
   "artifacts.publish.error.personOnly": "只有使用这台电脑本地界面的所有者才能发布。",
   "artifacts.publish.error.quotaExceeded": "发布配额已用尽。请撤销一个应用或选择更小的快照。",
   "artifacts.publish.error.unavailable": "发布功能暂时不可用。请使用同一次检查结果重试。",
+  "artifacts.publish.error.visibilityUnconfirmed": "尚未能确认此更改。请重试以完成更改。",
   "artifacts.publish.expiryDays": "{count} 天",
   "artifacts.publish.expiryLabel": "有效期",
   "artifacts.publish.field.body": "正文",

@@ -22,7 +22,7 @@ export class SnapshotCoordinator {
 
   private async handle(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
-    const api = /^\/v1\/snapshots\/([^/]+)(?:\/(fence-revoked|visibility|owner-link))?$/.exec(path);
+    const api = /^\/v1\/snapshots\/([^/]+)(?:\/(fence-revoked|visibility|visibility-barrier|owner-link))?$/.exec(path);
     const publicMatch = /^\/(?:a|p|o)\/([^/]+)$/.exec(path);
     const id = api?.[1] ?? publicMatch?.[1] ?? "";
     if (!validSnapshotId(id)) return api ? apiError(400, "invalid_snapshot_id") : publicNotFound();
@@ -50,10 +50,12 @@ export class SnapshotCoordinator {
         const raw = saved === undefined ? await this.env.META.get(metadataKey) : saved.value;
         if (raw !== null) {
           try {
-            const record = JSON.parse(raw) as { visibility?: unknown };
+            const record = JSON.parse(raw) as { visibility?: unknown; changeId?: unknown; seq?: unknown };
             if (record.visibility === "anyone_with_link" || record.visibility === "private_owner_only" || record.visibility === "passcode_protected") {
               await storage.put("revoked_visibility", record.visibility);
             }
+            if (typeof record.changeId === "string") await storage.put("revoked_change_id", record.changeId);
+            if (typeof record.seq === "number") await storage.put("revoked_seq", record.seq);
           } catch { /* corrupt metadata is not an authoritative snapshot */ }
         }
         await storage.put("fenced", true); fenced = true;
@@ -141,7 +143,9 @@ export class SnapshotCoordinator {
       const account = await authenticate(request, scopedEnv);
       const snapshot = account === null ? null : await readSnapshot(scopedEnv, account, id);
       const visibility = snapshot?.visibility ?? await storage.get<string>("revoked_visibility");
-      return visibility === undefined ? apiError(404, "not_found") : jsonResponse(200, { visibility, state: "revoked" });
+      const changeId = snapshot?.changeId ?? await storage.get<string>("revoked_change_id") ?? null;
+      const seq = snapshot?.seq ?? await storage.get<number>("revoked_seq") ?? 0;
+      return visibility === undefined ? apiError(404, "not_found") : jsonResponse(200, { visibility, state: "revoked", seq, changeId });
     }
     return handleSnapshotRequest(request, scopedEnv);
   }
