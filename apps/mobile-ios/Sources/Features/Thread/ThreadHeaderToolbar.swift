@@ -24,9 +24,19 @@ struct ThreadHeaderToolbar: ToolbarContent {
     /// RN tints header items with `--color-primary-text` (native-stack's iOS default `colors.primary`,
     /// `useMobileNavigationTheme.ts:16`): the palette's ink, never the app's blue focus tint.
     let tint: Color
+    /// Split view's leading New task (`useThreadHeaderOptions.tsx:89-98`).
+    let showsNewTask: Bool
     let onAction: (ThreadChromeAction) -> Void
 
     /// Trailing nav-bar items, laid out leading to trailing in declaration order (RN's visual order).
+    private static var leadingPlacement: ToolbarItemPlacement {
+        #if os(iOS)
+        .topBarLeading
+        #else
+        .navigation
+        #endif
+    }
+
     private static var placement: ToolbarItemPlacement {
         #if os(iOS)
         .topBarTrailing
@@ -40,6 +50,18 @@ struct ThreadHeaderToolbar: ToolbarContent {
     }
 
     var body: some ToolbarContent {
+        if showsNewTask {
+            ToolbarItem(placement: Self.leadingPlacement) {
+                Button {
+                    onAction(.startNewTask)
+                } label: {
+                    Label("New task", systemImage: "square.and.pencil")
+                }
+                .tint(tint)
+                .accessibilityLabel("New task")
+                .accessibilityIdentifier("thread-left-new-task")
+            }
+        }
         ToolbarItemGroup(placement: Self.placement) {
             ForEach(sharedItems) { item in
                 itemView(item)

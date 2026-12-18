@@ -89,7 +89,7 @@ final class ThreadChromeLogicTests: XCTestCase {
         )
         XCTAssertEqual(waiting, [
             .openFiles, .openTerminal, .openReview, .openGitOverview,
-            .copyThread, .runProjectScript, .openComputerUseHistory,
+            .copyThread, .runProjectScript, .openComputerUseHistory, .openHistorySearch,
         ])
         let ahead = loaded(ThreadGitStatusSummary(refName: "f", aheadCount: 1))
         XCTAssertTrue(ThreadHeaderLogic.waitingDestinations(snapshot: ahead, layout: .phone, available: [])

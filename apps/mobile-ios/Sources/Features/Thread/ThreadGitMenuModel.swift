@@ -40,6 +40,38 @@ public enum ThreadGitQuickIntent: Sendable, Equatable, Hashable {
     case run(ThreadGitStackedAction)
     /// The default branch needs a confirmation first (RN navigates to `GitConfirm`).
     case confirm(ThreadGitStackedAction)
+    /// A draft on its default branch: RN alerts and stops (`ThreadGitControls.tsx:272-277`).
+    case chooseFeatureBranch
+    /// View PR without an open change request URL: RN alerts (`ThreadGitControls.tsx:240-246`).
+    case noOpenChangeRequest(ChangeRequestTerminology)
+}
+
+/// An alert the thread chrome shows itself, with RN's copy.
+public struct ThreadChromeAlert: Identifiable, Sendable, Equatable {
+    public let title: String
+    public let message: String
+    public var id: String { title + "|" + message }
+
+    public init(title: String, message: String) {
+        self.title = title
+        self.message = message
+    }
+
+    /// RN `ThreadGitControls.tsx:273-276`.
+    public static let chooseFeatureBranch = ThreadChromeAlert(
+        title: "Choose a feature branch",
+        message: "Switch branches before publishing changes from this draft."
+    )
+
+    /// RN `ThreadGitControls.tsx:242-245`.
+    public static func noOpenChangeRequest(_ terms: ChangeRequestTerminology) -> ThreadChromeAlert {
+        ThreadChromeAlert(title: "No open \(terms.shortLabel)", message: "This branch does not have an open \(terms.singular).")
+    }
+
+    /// RN `ThreadGitControls.tsx:248-252`.
+    public static func unableToOpenChangeRequest(_ terms: ChangeRequestTerminology) -> ThreadChromeAlert {
+        ThreadChromeAlert(title: "Unable to open \(terms.shortLabel)", message: "The \(terms.singular) could not be opened.")
+    }
 }
 
 /// RN `GIT_PULL_UNAVAILABLE_HINT` (`git/gitPullAvailability.ts:9`).
@@ -222,7 +254,9 @@ public enum ThreadGitMenuLogic {
         case .showHint:
             return .none
         case .openChangeRequest:
-            guard let url = snapshot.gitStatus?.openChangeRequest?.url else { return .none }
+            guard let url = snapshot.gitStatus?.openChangeRequest?.url, !url.isEmpty else {
+                return .noOpenChangeRequest(snapshot.gitStatus?.terminology ?? .pullRequest)
+            }
             return .openChangeRequest(url: url)
         case .runPull:
             return .pull
@@ -230,7 +264,7 @@ public enum ThreadGitMenuLogic {
             guard snapshot.canWriteSourceControl else { return .none }
             let isDefault = snapshot.gitStatus?.isDefaultRef ?? false
             if snapshot.gitStatus?.refName != nil && requiresDefaultBranchConfirmation(stacked, isDefaultBranch: isDefault) {
-                return .confirm(stacked)
+                return snapshot.hasThread ? .confirm(stacked) : .chooseFeatureBranch
             }
             return .run(stacked)
         }
@@ -299,7 +333,7 @@ public enum ThreadGitMenuLogic {
     /// The destination an enabled quick action needs.
     static func quickIntentKind(for snapshot: ThreadChromeSnapshot) -> ThreadChromeActionKind {
         switch quickIntent(for: snapshot) {
-        case .none: return .gitQuickAction
+        case .none, .chooseFeatureBranch, .noOpenChangeRequest: return .gitQuickAction
         case .openChangeRequest: return .openChangeRequest
         case .pull: return .pullBranch
         case .run: return .runGitAction

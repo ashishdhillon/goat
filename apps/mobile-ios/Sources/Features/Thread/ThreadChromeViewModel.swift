@@ -17,6 +17,8 @@ public final class ThreadChromeViewModel {
     public private(set) var findViewModel: ConversationFindViewModel?
     /// Non-nil while the Board sheet is up.
     public var boardViewModel: ThreadBoardViewModel?
+    /// An alert RN shows from the Git quick action.
+    public var alert: ThreadChromeAlert?
 
     public init(
         threadID: String,
@@ -59,7 +61,10 @@ public final class ThreadChromeViewModel {
             guard let boardService, snapshot.board != nil else { return }
             boardViewModel = ThreadBoardViewModel(threadID: threadID, service: boardService)
         case .gitQuickAction:
-            destinations.perform(ThreadGitMenuLogic.quickIntent(for: snapshot))
+            alert = destinations.perform(
+                ThreadGitMenuLogic.quickIntent(for: snapshot),
+                terms: snapshot.gitStatus?.terminology ?? .pullRequest
+            )
         default:
             destinations.perform(action)
         }

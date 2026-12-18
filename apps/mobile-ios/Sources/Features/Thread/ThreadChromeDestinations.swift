@@ -17,8 +17,8 @@ public struct ThreadChromeDestinations {
     public var closeTerminals: (([String]) -> Void)?
     /// Runs a project script and opens its terminal (RN `ThreadRouteScreen.tsx:930-950`).
     public var runProjectScript: ((String) -> Void)?
-    /// Opens the branch's open change request (RN `useOpenPullRequest`).
-    public var openChangeRequest: ((String) -> Void)?
+    /// Opens the branch's open change request (RN `useOpenPullRequest`); false when it could not be opened.
+    public var openChangeRequest: ((String) -> Bool)?
     public var pullBranch: (() -> Void)?
     public var runGitAction: ((ThreadGitStackedAction) -> Void)?
     /// Default-branch confirmation (RN `GitConfirm` route).
@@ -32,6 +32,10 @@ public struct ThreadChromeDestinations {
     public var openComputerUseHistory: (() -> Void)?
     public var followThread: (() -> Void)?
     public var stopFollowing: (() -> Void)?
+    /// Split view's New task (RN `startNewTask`, `useThreadHeaderOptions.tsx:91-98`).
+    public var startNewTask: (() -> Void)?
+    /// Find's Search history: opens `HistorySearchSheet` with the query (RN `ConversationFind.tsx:69-80`).
+    public var openHistorySearch: ((String) -> Void)?
 
     public init(
         openReview: (() -> Void)? = nil,
@@ -41,7 +45,7 @@ public struct ThreadChromeDestinations {
         openNewTerminal: (() -> Void)? = nil,
         closeTerminals: (([String]) -> Void)? = nil,
         runProjectScript: ((String) -> Void)? = nil,
-        openChangeRequest: ((String) -> Void)? = nil,
+        openChangeRequest: ((String) -> Bool)? = nil,
         pullBranch: (() -> Void)? = nil,
         runGitAction: ((ThreadGitStackedAction) -> Void)? = nil,
         confirmGitAction: ((ThreadGitStackedAction) -> Void)? = nil,
@@ -52,7 +56,9 @@ public struct ThreadChromeDestinations {
         archiveSideChat: (() -> Void)? = nil,
         openComputerUseHistory: (() -> Void)? = nil,
         followThread: (() -> Void)? = nil,
-        stopFollowing: (() -> Void)? = nil
+        stopFollowing: (() -> Void)? = nil,
+        startNewTask: (() -> Void)? = nil,
+        openHistorySearch: ((String) -> Void)? = nil
     ) {
         self.openReview = openReview
         self.openGitOverview = openGitOverview
@@ -73,6 +79,8 @@ public struct ThreadChromeDestinations {
         self.openComputerUseHistory = openComputerUseHistory
         self.followThread = followThread
         self.stopFollowing = stopFollowing
+        self.startNewTask = startNewTask
+        self.openHistorySearch = openHistorySearch
     }
 
     /// No destination wired yet.
@@ -100,6 +108,8 @@ public struct ThreadChromeDestinations {
             (.openComputerUseHistory, openComputerUseHistory != nil),
             (.followThread, followThread != nil),
             (.stopFollowing, stopFollowing != nil),
+            (.startNewTask, startNewTask != nil),
+            (.openHistorySearch, openHistorySearch != nil),
         ]
         return Set(wired.filter(\.1).map(\.0))
     }
@@ -128,29 +138,34 @@ public struct ThreadChromeDestinations {
         case .openComputerUseHistory: return run(openComputerUseHistory)
         case .followThread: return run(followThread)
         case .stopFollowing: return run(stopFollowing)
+        case .startNewTask: return run(startNewTask)
         case .none, .gitQuickAction, .openBoard, .findInThread: return false
         }
     }
 
-    /// Runs the Git quick action's intent. Returns false when its destination is not wired.
-    @discardableResult
-    public func perform(_ intent: ThreadGitQuickIntent) -> Bool {
+    /// Runs the Git quick action's intent. Returns the alert RN shows instead, if any; `.none` and unwired
+    /// destinations do nothing.
+    public func perform(
+        _ intent: ThreadGitQuickIntent,
+        terms: ChangeRequestTerminology = .pullRequest
+    ) -> ThreadChromeAlert? {
         switch intent {
         case .none:
-            return false
+            return nil
+        case .chooseFeatureBranch:
+            return .chooseFeatureBranch
+        case .noOpenChangeRequest(let terms):
+            return .noOpenChangeRequest(terms)
         case .openChangeRequest(let url):
-            guard let openChangeRequest else { return false }
-            openChangeRequest(url)
+            guard let openChangeRequest else { return nil }
+            return openChangeRequest(url) ? nil : .unableToOpenChangeRequest(terms)
         case .pull:
-            guard let pullBranch else { return false }
-            pullBranch()
+            pullBranch?()
         case .run(let action):
-            guard let runGitAction else { return false }
-            runGitAction(action)
+            runGitAction?(action)
         case .confirm(let action):
-            guard let confirmGitAction else { return false }
-            confirmGitAction(action)
+            confirmGitAction?(action)
         }
-        return true
+        return nil
     }
 }

@@ -22,6 +22,7 @@ public enum ThreadChromeAction: Sendable, Equatable, Hashable {
     case openComputerUseHistory
     case followThread
     case stopFollowing
+    case startNewTask
 
     public var kind: ThreadChromeActionKind {
         switch self {
@@ -43,6 +44,7 @@ public enum ThreadChromeAction: Sendable, Equatable, Hashable {
         case .openComputerUseHistory: return .openComputerUseHistory
         case .followThread: return .followThread
         case .stopFollowing: return .stopFollowing
+        case .startNewTask: return .startNewTask
         }
     }
 }
@@ -55,6 +57,7 @@ public enum ThreadChromeActionKind: Sendable, Equatable, Hashable, CaseIterable 
     case openBoard, copyThread, findInThread
     case openSideChat, backToMainThread, archiveSideChat
     case openComputerUseHistory, followThread, stopFollowing
+    case startNewTask, openHistorySearch
 }
 
 /// One row of a header menu: a title, an optional quiet second line (iOS menu description), an optional SF Symbol.
@@ -150,6 +153,21 @@ public enum ThreadHeaderLogic {
             items.append(.threadActions)
         }
         return items
+    }
+
+    /// The split view's leading item: New task, unless the thread is a draft (`useThreadHeaderOptions.tsx:89-98`).
+    /// The system draws the sidebar toggle; the back chevron is hidden in split view (`:130`).
+    public static func showsNewTask(
+        snapshot: ThreadChromeSnapshot,
+        layout: ThreadHeaderLayout,
+        available: Set<ThreadChromeActionKind>
+    ) -> Bool {
+        layout.usesSplitView && !snapshot.isDraft && available.contains(.startNewTask)
+    }
+
+    /// Find's Search history, for threads on this machine (`ConversationFind.tsx:63-74`).
+    public static func showsSearchHistory(snapshot: ThreadChromeSnapshot, available: Set<ThreadChromeActionKind>) -> Bool {
+        !snapshot.isRemoteMachineThread && available.contains(.openHistorySearch)
     }
 
     /// RN `terminalButtonLabel` (`ThreadGitControls.logic.ts:44-48`).
@@ -325,6 +343,8 @@ public enum ThreadHeaderLogic {
                 shown.insert(entry.action == .gitQuickAction
                     ? ThreadGitMenuLogic.quickIntentKind(for: snapshot) : entry.action.kind)
             }
+            if showsNewTask(snapshot: snapshot, layout: layout, available: wired) { shown.insert(.startNewTask) }
+            if showsSearchHistory(snapshot: snapshot, available: wired) { shown.insert(.openHistorySearch) }
             return shown
         }
         return kinds(all).subtracting(kinds(available))

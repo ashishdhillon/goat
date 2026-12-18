@@ -56,39 +56,12 @@ public struct ThreadBoardScreenView: View {
 
     private var boardHeader: some View {
         HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Board")
-                    .font(GoatTokens.Typography.headerTitle)
-                    .foregroundStyle(palette.foreground.color)
-                    .lineLimit(1)
-
-                if let snapshot = viewModel.snapshot {
-                    HStack(spacing: 8) {
-                        Text("\(viewModel.activeMembers.count) active")
-                            .font(GoatTokens.Typography.caption)
-                            .foregroundStyle(palette.foregroundMuted.color)
-                            .goatTabularDigits()
-
-                        if viewModel.actionableAttentionCount > 0 {
-                            Text("·")
-                                .font(GoatTokens.Typography.caption)
-                                .foregroundStyle(palette.foregroundMuted.color)
-                            Text("\(viewModel.actionableAttentionCount) needs you")
-                                .font(GoatTokens.Typography.caption)
-                                .fontWeight(.semibold)
-                                .foregroundStyle(palette.attention.color)
-                                .goatTabularDigits()
-                        }
-
-                        if snapshot.isReadOnly {
-                            Text("· Read-only")
-                                .font(GoatTokens.Typography.caption)
-                                .foregroundStyle(palette.foregroundMuted.color)
-                        }
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // RN's sheet header is the word Board and Close board only (`MobileBoardSheet.tsx:79-88`).
+            Text("Board")
+                .font(GoatTokens.Typography.headerTitle)
+                .foregroundStyle(palette.foreground.color)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             if let onClose {
                 Button(action: onClose) {

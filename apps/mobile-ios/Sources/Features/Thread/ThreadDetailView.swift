@@ -12,6 +12,7 @@ public struct ThreadDetailView: View {
     @Bindable public var viewModel: ThreadDetailViewModel
     @State private var chrome: ThreadChromeViewModel
     @State private var scrolledMessageID: String?
+    @State private var windowMetrics: ThreadWindowMetrics?
     private let destinations: ThreadChromeDestinations
 
     /// `destinations` come from the shell's navigator; a destination left nil hides its control.
@@ -62,6 +63,19 @@ public struct ThreadDetailView: View {
         #endif
         .modifier(ThreadNavigationSubtitle(subtitle: navigationSubtitle))
         .toolbar { headerToolbar }
+        #if os(iOS)
+        .navigationBarBackButtonHidden(headerLayout.usesSplitView)
+        .background { ThreadWindowMetricsReader(metrics: $windowMetrics) }
+        #endif
+        .alert(
+            chrome.alert?.title ?? "",
+            isPresented: Binding(get: { chrome.alert != nil }, set: { if !$0 { chrome.alert = nil } }),
+            presenting: chrome.alert
+        ) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { alert in
+            Text(alert.message)
+        }
         .sheet(isPresented: $viewModel.isModelPickerPresented) {
             ComposerModelPickerSheet(
                 models: viewModel.availableModels,
@@ -73,7 +87,7 @@ public struct ThreadDetailView: View {
         }
         .sheet(isPresented: boardPresented) {
             if let board = chrome.boardViewModel {
-                ThreadBoardSheet(viewModel: board) { chrome.closeBoard() }
+                ThreadBoardSheet(viewModel: board, window: windowMetrics) { chrome.closeBoard() }
                     .environment(\.goatPalette, palette)
             }
         }
@@ -116,8 +130,11 @@ public struct ThreadDetailView: View {
     private var headerLayout: ThreadHeaderLayout {
         if let headerLayoutOverride { return headerLayoutOverride }
         #if os(iOS)
-        let isPad = UIDevice.current.userInterfaceIdiom == .pad
-        return ThreadHeaderLayout(usesSplitView: isPad && horizontalSizeClass == .regular, oneTapTerminal: !isPad)
+        return ThreadHeaderLayout.derive(
+            isPad: UIDevice.current.userInterfaceIdiom == .pad,
+            horizontalRegular: horizontalSizeClass == .regular,
+            window: windowMetrics
+        )
         #else
         return .phone
         #endif
@@ -134,6 +151,7 @@ public struct ThreadDetailView: View {
             terminalEntries: ThreadHeaderLogic.terminalMenuEntries(snapshot: snapshot, available: available),
             threadActionEntries: ThreadHeaderLogic.threadActionEntries(snapshot: snapshot, layout: layout, available: available),
             tint: palette.foreground.color,
+            showsNewTask: ThreadHeaderLogic.showsNewTask(snapshot: snapshot, layout: layout, available: available),
             onAction: { action in
                 chrome.perform(action, destinations: destinations, messages: viewModel.messages)
             }
@@ -144,9 +162,14 @@ public struct ThreadDetailView: View {
     @ViewBuilder
     private var findBar: some View {
         if let find = chrome.findViewModel {
+            let available = chrome.available(with: destinations)
             ConversationFindBarView(
                 viewModel: find,
+                placeholder: "Find in thread",
                 onReveal: { match in scrolledMessageID = match.entryId },
+                onSearchHistory: ThreadHeaderLogic.showsSearchHistory(snapshot: chrome.snapshot, available: available)
+                    ? destinations.openHistorySearch
+                    : nil,
                 onClose: { chrome.closeFind() }
             )
             .padding(.horizontal, 12)

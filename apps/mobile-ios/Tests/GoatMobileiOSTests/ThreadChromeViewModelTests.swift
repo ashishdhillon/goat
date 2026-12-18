@@ -66,10 +66,86 @@ final class ThreadChromeViewModelTests: XCTestCase {
             gitPullSupported: true,
             canWriteSourceControl: true
         )
-        XCTAssertTrue(destinations.perform(ThreadGitMenuLogic.quickIntent(for: snapshot)))
+        XCTAssertNil(destinations.perform(ThreadGitMenuLogic.quickIntent(for: snapshot)))
         XCTAssertEqual(confirmed, [.push])
         XCTAssertEqual(ran, [])
-        XCTAssertFalse(ThreadChromeDestinations.none.perform(ThreadGitMenuLogic.quickIntent(for: snapshot)))
+    }
+
+    func testDraftOnTheDefaultBranchAlertsInsteadOfConfirming() {
+        var confirmed: [ThreadGitStackedAction] = []
+        let destinations = ThreadChromeDestinations(confirmGitAction: { confirmed.append($0) })
+        let draft = ThreadChromeSnapshot(
+            threadID: "t1", hasThread: false,
+            gitStatus: ThreadGitStatusSummary(refName: "main", hasWorkingTreeChanges: true, isDefaultRef: true),
+            gitPullSupported: true, canWriteSourceControl: true
+        )
+        XCTAssertEqual(destinations.perform(ThreadGitMenuLogic.quickIntent(for: draft)), .chooseFeatureBranch)
+        XCTAssertEqual(ThreadChromeAlert.chooseFeatureBranch.title, "Choose a feature branch")
+        XCTAssertEqual(ThreadChromeAlert.chooseFeatureBranch.message, "Switch branches before publishing changes from this draft.")
+        XCTAssertEqual(confirmed, [])
+    }
+
+    func testViewPRAlertsWhenThereIsNoURLOrItCannotOpen() {
+        let missing = ThreadChromeSnapshot(
+            threadID: "t1",
+            gitStatus: ThreadGitStatusSummary(refName: "f", openChangeRequest: ThreadOpenChangeRequest(number: 3, url: ""), terminology: .mergeRequest),
+            canWriteSourceControl: true
+        )
+        let alert = ThreadChromeDestinations(openChangeRequest: { _ in true })
+            .perform(ThreadGitMenuLogic.quickIntent(for: missing), terms: .mergeRequest)
+        XCTAssertEqual(alert, ThreadChromeAlert(title: "No open MR", message: "This branch does not have an open merge request."))
+        let present = ThreadChromeSnapshot(
+            threadID: "t1",
+            gitStatus: ThreadGitStatusSummary(refName: "f", openChangeRequest: ThreadOpenChangeRequest(number: 3, url: "https://x/3")),
+            canWriteSourceControl: true
+        )
+        let failed = ThreadChromeDestinations(openChangeRequest: { _ in false })
+            .perform(ThreadGitMenuLogic.quickIntent(for: present))
+        XCTAssertEqual(failed, ThreadChromeAlert(title: "Unable to open PR", message: "The pull request could not be opened."))
+        XCTAssertNil(ThreadChromeDestinations(openChangeRequest: { _ in true }).perform(ThreadGitMenuLogic.quickIntent(for: present)))
+    }
+
+    func testSplitViewFollowsRNSizeClassAndWidthRule() {
+        let wide = ThreadWindowMetrics(width: 932, height: 430, safeLeft: 59, safeRight: 59)
+        XCTAssertEqual(
+            ThreadHeaderLayout.derive(isPad: false, horizontalRegular: true, window: wide),
+            ThreadHeaderLayout(usesSplitView: true, oneTapTerminal: true)
+        )
+        let narrow = ThreadWindowMetrics(width: 640, height: 900, safeLeft: 30, safeRight: 30)
+        XCTAssertFalse(ThreadHeaderLayout.derive(isPad: true, horizontalRegular: true, window: narrow).usesSplitView)
+        XCTAssertFalse(ThreadHeaderLayout.derive(isPad: true, horizontalRegular: false, window: wide).usesSplitView)
+        XCTAssertEqual(ThreadHeaderLayout.derive(isPad: true, horizontalRegular: true, window: ThreadWindowMetrics(width: 1180, height: 820)),
+                       .padSplit)
+    }
+
+    func testBoardSheetFrameFollowsRN() {
+        let phone = ThreadBoardSheetFrame.derive(window: ThreadWindowMetrics(width: 402, height: 874), verticalCompact: false)
+        XCTAssertNil(phone.cardWidth)
+        XCTAssertEqual(phone.heightFraction, 0.62)
+        let pad = ThreadBoardSheetFrame.derive(window: ThreadWindowMetrics(width: 1366, height: 1024), verticalCompact: false)
+        XCTAssertEqual(pad.cardWidth, 880)
+        XCTAssertEqual(pad.heightFraction, 0.85)
+        let small = ThreadBoardSheetFrame.derive(window: ThreadWindowMetrics(width: 744, height: 1133), verticalCompact: false)
+        XCTAssertEqual(small.cardWidth, 712)
+        XCTAssertEqual(
+            ThreadBoardSheetFrame.derive(window: ThreadWindowMetrics(width: 932, height: 430), verticalCompact: true).heightFraction, 1
+        )
+    }
+
+    func testNewTaskAndSearchHistoryGates() {
+        let snapshot = ThreadChromeSnapshot(threadID: "t1")
+        let all = Set(ThreadChromeActionKind.allCases)
+        XCTAssertTrue(ThreadHeaderLogic.showsNewTask(snapshot: snapshot, layout: .padSplit, available: all))
+        XCTAssertFalse(ThreadHeaderLogic.showsNewTask(snapshot: snapshot, layout: .phone, available: all))
+        var draft = snapshot
+        draft.isDraft = true
+        XCTAssertFalse(ThreadHeaderLogic.showsNewTask(snapshot: draft, layout: .padSplit, available: all))
+        XCTAssertTrue(ThreadHeaderLogic.showsSearchHistory(snapshot: snapshot, available: all))
+        var remote = snapshot
+        remote.isRemoteMachineThread = true
+        XCTAssertFalse(ThreadHeaderLogic.showsSearchHistory(snapshot: remote, available: all))
+        XCTAssertTrue(ThreadHeaderLogic.waitingDestinations(snapshot: snapshot, layout: .padSplit, available: [])
+            .isSuperset(of: [.startNewTask, .openHistorySearch]))
     }
 
     func testDestinationsRouteEveryNavigationAction() {

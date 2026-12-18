@@ -165,6 +165,8 @@ public struct ThreadChromeSnapshot: Sendable, Equatable {
     public var projectScripts: [ThreadProjectScript]
     public var terminalSessions: [ThreadTerminalSessionSummary]
     public var mergeBackAvailable: Bool
+    /// Another machine's thread (RN `decodeRemoteMachineThreadId`); it has no Search history (`ConversationFind.tsx:63-64`).
+    public var isRemoteMachineThread: Bool
     /// Remote-machine notice (RN `ThreadRouteScreen.tsx:445-453`); also hides history and follow.
     public var remoteManagementReason: String?
     /// Connection or sync status line (RN `threadSyncLabel`).
@@ -193,6 +195,7 @@ public struct ThreadChromeSnapshot: Sendable, Equatable {
         projectScripts: [ThreadProjectScript] = [],
         terminalSessions: [ThreadTerminalSessionSummary] = [],
         mergeBackAvailable: Bool = false,
+        isRemoteMachineThread: Bool = false,
         remoteManagementReason: String? = nil,
         syncLabel: String? = nil,
         board: ThreadBoardEntrySummary? = nil,
@@ -216,6 +219,7 @@ public struct ThreadChromeSnapshot: Sendable, Equatable {
         self.projectScripts = projectScripts
         self.terminalSessions = terminalSessions
         self.mergeBackAvailable = mergeBackAvailable
+        self.isRemoteMachineThread = isRemoteMachineThread
         self.remoteManagementReason = remoteManagementReason
         self.syncLabel = syncLabel
         self.board = board
