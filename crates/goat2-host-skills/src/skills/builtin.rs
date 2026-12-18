@@ -538,6 +538,12 @@ pub fn build_session_skills(
     let os_profile = HostOsProfile::current();
 
     let mut out = SessionSkills::default();
+    // B-14: drivers check a skill in this folder by its GOAT name (`goat:<folder>`).
+    out.goat_skills_dir = Some(
+        super::GlobalSkills::for_data_dir(data_dir)
+            .dir()
+            .to_path_buf(),
+    );
     let has_screen_code = active.contains(&BuiltInSkillName::ScreenCode);
     let has_browser = active.contains(&BuiltInSkillName::Browser);
     let has_cua = active.contains(&BuiltInSkillName::ComputerUse);

@@ -9,7 +9,7 @@ use super::start::{
     SKILLS_EXTRA_ROOTS_SET, SKILLS_EXTRA_ROOTS_TIMEOUT, collect_codex_skill_extra_roots, initialize,
 };
 use super::*;
-use goat2_engine_api::SkillScope;
+use goat2_engine_api::{SessionSkills, SkillScope};
 
 /// The skills Codex loads for `spec` on `conn` (after `initialized`): GOAT's extra roots are set
 /// first, as the session sets them, then `skills/list` for its folder. `(name, path)` of the
@@ -44,10 +44,10 @@ async fn enabled_skills(
         .collect())
 }
 
-/// The paths of the enabled skills `scope` does not allow, sorted and unique.
-pub(super) fn not_allowed(scope: &SkillScope, enabled: &[(String, String)]) -> Vec<String> {
+/// The paths of the enabled skills `skills` does not allow, sorted and unique.
+pub(super) fn not_allowed(skills: &SessionSkills, enabled: &[(String, String)]) -> Vec<String> {
     let mut paths: Vec<String> = (enabled.iter())
-        .filter(|(name, _)| !scope.allows(name))
+        .filter(|(name, path)| !skills.allows_listed(name, Path::new(path)))
         .map(|(_, path)| path.clone())
         .collect();
     paths.sort();
@@ -103,10 +103,7 @@ pub(super) async fn disallowed_paths(
     conn.close_input();
     let _ = child.terminate_group().await;
     drop(inbound);
-    Ok(not_allowed(
-        &spec.skills.skill_scope,
-        &listed.map_err(refused)?,
-    ))
+    Ok(not_allowed(&spec.skills, &listed.map_err(refused)?))
 }
 
 /// On the session's own app-server, before its thread opens: every enabled skill is one the scope
@@ -117,7 +114,7 @@ pub(super) async fn check_scope(
 ) -> Result<(), (&'static str, String)> {
     let enabled = (enabled_skills(conn, spec).await).map_err(|e| ("skills/list", e))?;
     let mut left: Vec<&str> = (enabled.iter())
-        .filter(|(name, _)| !spec.skills.skill_scope.allows(name))
+        .filter(|(name, path)| !spec.skills.allows_listed(name, Path::new(path)))
         .map(|(name, _)| name.as_str())
         .collect();
     left.sort_unstable();
@@ -306,18 +303,69 @@ mod tests {
 
     #[test]
     fn only_the_skills_the_scope_does_not_allow_are_turned_off() {
+        let scoped = |skill_scope: SkillScope| SessionSkills {
+            skill_scope,
+            ..Default::default()
+        };
         let enabled = [
             ("alpha".to_owned(), "/s/alpha/SKILL.md".to_owned()),
             ("beta".to_owned(), "/s/beta/SKILL.md".to_owned()),
             ("beta".to_owned(), "/t/beta/SKILL.md".to_owned()),
         ];
         assert_eq!(
-            not_allowed(&scope_only(&["alpha"]), &enabled),
+            not_allowed(&scoped(scope_only(&["alpha"])), &enabled),
             ["/s/beta/SKILL.md", "/t/beta/SKILL.md"]
         );
         let except = SkillScope::Except(["alpha".to_owned()].into());
-        assert_eq!(not_allowed(&except, &enabled), ["/s/alpha/SKILL.md"]);
-        assert!(not_allowed(&SkillScope::All, &enabled).is_empty());
+        assert_eq!(
+            not_allowed(&scoped(except), &enabled),
+            ["/s/alpha/SKILL.md"]
+        );
+        assert!(not_allowed(&scoped(SkillScope::All), &enabled).is_empty());
+    }
+
+    /// B-14 review round 3: Codex lists a GOAT global skill by its own name, but GOAT knows it as
+    /// `goat:<folder>` (and `<folder>`). A limit written either way applies to it, whatever its
+    /// frontmatter name says, and a same-named skill outside the GOAT folder keeps its own name.
+    #[test]
+    fn a_goat_global_skill_is_limited_by_its_goat_name_not_the_name_codex_lists() {
+        let tmp = std::env::temp_dir().join(format!("goat2-b14-goat-skill-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let goat = tmp.join("skills");
+        std::fs::create_dir_all(goat.join("report")).unwrap();
+        let goat_path = goat.join("report").join("SKILL.md");
+        let enabled = [
+            ("daily".to_owned(), goat_path.to_string_lossy().into_owned()),
+            ("report".to_owned(), "/w/report/SKILL.md".to_owned()),
+        ];
+        let goat_off = vec![goat_path.to_string_lossy().into_owned()];
+        let scoped = |skill_scope: SkillScope| SessionSkills {
+            skill_scope,
+            goat_skills_dir: Some(goat.clone()),
+            ..Default::default()
+        };
+        let set = |n: &str| [n.to_owned()].into_iter().collect();
+        for name in ["report", "goat:report"] {
+            let off = not_allowed(&scoped(SkillScope::Except(set(name))), &enabled);
+            assert!(off.contains(&goat_off[0]), "{name}: {off:?}");
+            let off = not_allowed(&scoped(SkillScope::Only(set(name))), &enabled);
+            assert!(!off.contains(&goat_off[0]), "{name}: {off:?}");
+        }
+        // The frontmatter name is not the GOAT skill's identity.
+        let off = not_allowed(&scoped(SkillScope::Except(set("daily"))), &enabled);
+        assert!(off.is_empty(), "{off:?}");
+        let off = not_allowed(&scoped(SkillScope::Only(set("daily"))), &enabled);
+        assert!(off.contains(&goat_off[0]), "{off:?}");
+        // A workspace skill named `report` is not the GOAT one.
+        let off = not_allowed(&scoped(SkillScope::Only(set("goat:report"))), &enabled);
+        assert_eq!(off, ["/w/report/SKILL.md"]);
+        // Without the GOAT folder known, Codex's own name decides (the old rule).
+        let plain = SessionSkills {
+            skill_scope: SkillScope::Except(set("goat:report")),
+            ..Default::default()
+        };
+        assert!(not_allowed(&plain, &enabled).is_empty());
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

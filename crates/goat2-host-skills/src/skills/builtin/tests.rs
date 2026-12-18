@@ -381,6 +381,11 @@ fn build_session_skills_materializes_all_references_and_resolves_every_link() {
         artifacts_available: false,
     };
     let skills = build_session_skills(tmp.path(), &caps, &[], Vec::new(), |_| true);
+    // B-14: drivers learn where GOAT's own skills live, to check them by their GOAT name.
+    assert_eq!(
+        skills.goat_skills_dir.as_deref(),
+        Some(tmp.path().join("skills").as_path())
+    );
 
     let skill_paths = [
         skills.screen_code_skill_path.as_ref().expect("screen-code"),

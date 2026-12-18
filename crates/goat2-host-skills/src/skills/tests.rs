@@ -899,3 +899,47 @@ fn a_skill_scope_is_checked_against_the_resolved_skill_name_not_the_mention() {
     assert!(read(&SkillScope::Only(names(&["denied"]))).contains("DENIED_BODY"));
     assert!(read(&SkillScope::All).contains("DENIED_BODY"));
 }
+
+/// B-14 review round 3: a GOAT global skill is one skill under both of its spellings (`report`,
+/// `goat:report`): limits written either way apply to a mention written either way.
+#[test]
+fn a_skill_scope_treats_both_spellings_of_a_goat_skill_as_one_skill() {
+    use goat2_engine_api::SkillScope;
+    let tmp = tempfile::tempdir().unwrap();
+    let data_dir = tmp.path().join("data");
+    let skills = GlobalSkills::for_data_dir(&data_dir);
+    write_skill(
+        skills.dir(),
+        "report",
+        "---\nname: report\ndescription: x\n---\nREPORT_BODY\n",
+    );
+    let search_roots = discover_skill_roots(&data_dir, None, None, true);
+    let read = |scope: &SkillScope, mention: &str| {
+        let ctx = TurnSkillContext {
+            search_roots: &search_roots,
+            skill_scope: Some(scope),
+            ..Default::default()
+        };
+        skills
+            .prepare_turn_text(&format!("{mention} now"), &ctx, |_| false)
+            .contains("REPORT_BODY")
+    };
+    let set = |n: &str| [n.to_owned()].into_iter().collect();
+    for name in ["report", "goat:report"] {
+        for mention in ["$report", "$goat:report"] {
+            assert!(
+                !read(&SkillScope::Except(set(name)), mention),
+                "{name} {mention}"
+            );
+            assert!(
+                read(&SkillScope::Only(set(name)), mention),
+                "{name} {mention}"
+            );
+            assert!(
+                read(&SkillScope::Except(set("other")), mention),
+                "{mention}"
+            );
+            assert!(!read(&SkillScope::Only(set("other")), mention), "{mention}");
+        }
+    }
+}
