@@ -1,140 +1,156 @@
 import Foundation
 import Security
-#if canImport(UIKit)
-import UIKit
-#endif
 
-/// Keychain accessibility classification matching `apps/mobile` (`expo-secure-store@58.0.2`).
-public enum LegacySecureStoreAccessibility: Equatable, Sendable {
-  /// Default `expo-secure-store` accessibility (`kSecAttrAccessibleWhenUnlocked`).
-  case whenUnlocked
-  /// Device-only accessibility (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`), required for
-  /// `goat.mobile.display.key.v1` and `goat.voice.environment-grant.v1`.
-  case whenUnlockedThisDeviceOnly
-
-  public var secAttrValue: CFString {
-    switch self {
-    case .whenUnlocked:
-      return kSecAttrAccessibleWhenUnlocked
-    case .whenUnlockedThisDeviceOnly:
-      return kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-    }
-  }
-}
-
-public enum LegacySecureStoreError: Error, Equatable, Sendable {
-  /// Device is locked and Keychain item is `WhenUnlocked` (`errSecInteractionNotAllowed`).
-  case protectedDataUnavailable
-  /// Keychain item exists, but its bytes are not valid UTF-8.
-  case invalidUTF8
-  /// Unexpected Keychain OSStatus failure.
-  case keychainStatus(OSStatus)
-}
-
-/// Low-level Keychain query abstraction so `LegacyExpoSecureStoreReader` can be verified in unit
-/// tests without touching the host's login Keychain.
-public protocol LegacySecureStoreKeychainClient: Sendable {
-  func copyMatching(_ query: [String: Any]) -> (status: OSStatus, result: AnyObject?)
-  func delete(_ query: [String: Any]) -> OSStatus
-}
-
-public struct SecurityFrameworkKeychainClient: LegacySecureStoreKeychainClient {
-  public init() {}
-
-  public func copyMatching(_ query: [String: Any]) -> (status: OSStatus, result: AnyObject?) {
-    var result: AnyObject?
-    let status = SecItemCopyMatching(query as CFDictionary, &result)
-    return (status, result)
-  }
-
-  public func delete(_ query: [String: Any]) -> OSStatus {
-    SecItemDelete(query as CFDictionary)
-  }
-}
-
-/// Reads and cleans up Keychain items originally written by `expo-secure-store@58.0.2`
-/// (`apps/mobile/src/persistence/namespaced-secure-store.ts`), preserving zero-re-pair cutover
-/// under `U9ATA49N28.si.goat.goat2.mobile` (M0-A RFC Section 1.2 Trap 1).
-public final class LegacyExpoSecureStoreReader: @unchecked Sendable {
-  /// Default `expo-secure-store@58.0.2` service search order for unauthenticated keys.
+/// Consolidated `expo-secure-store@58.0.2` Keychain reader and cutover migration helper shared by
+/// RN (`GoatPlatformCore`) and standalone native iOS (`apps/mobile-ios`).
+///
+/// Preserves:
+/// - Exact `kSecAttrAccount` + `kSecAttrGeneric` (`Data(key.utf8)`) slot lookups
+/// - `["app:no-auth", "app"]` service search order and `.whenUnlockedThisDeviceOnly` preservation
+/// - `ProtectedDataGate` locking, `migratingStorage` `t3code.*` alias/tombstone support,
+///   atomic `addIfAbsent` migration, and explicit opt-in deletion (`delete(forKey:)` & `deleteItem`).
+public final class LegacyExpoSecureStoreReader: Sendable {
+  public static let defaultLegacyServiceBase = "app"
+  public static let defaultNativeService = "si.goat.goat2.native.secure-store.v1"
   public static let defaultServices: [String] = ["app:no-auth", "app"]
-  /// Extended service search order when a key may have been stored with `requireAuthentication`.
   public static let authenticatedServices: [String] = ["app:auth", "app:no-auth", "app"]
-  /// Keys explicitly persisted with `WHEN_UNLOCKED_THIS_DEVICE_ONLY` by `apps/mobile`.
-  public static let deviceOnlyKeys: Set<String> = [
-    "goat.mobile.display.key.v1",
-    "goat.voice.environment-grant.v1",
-  ]
+  public static let deviceOnlyKeys: Set<String> = LegacyExpoSecureStoreKeys.deviceOnlyKeys
 
+  public let legacyServiceBase: String
+  public let nativeService: String
   public let accessGroup: String?
   public let services: [String]
-  private let client: any LegacySecureStoreKeychainClient
+  private let backend: any KeychainStorageBackend
+  private let lowLevelClient: (any LegacySecureStoreKeychainClient)?
+  private let protectedDataGate: ProtectedDataGate?
 
+  /// Primary native iOS initializer with `ProtectedDataGate` and structured `KeychainStorageBackend`.
+  public init(
+    legacyServiceBase: String = LegacyExpoSecureStoreReader.defaultLegacyServiceBase,
+    nativeService: String = LegacyExpoSecureStoreReader.defaultNativeService,
+    accessGroup: String? = nil,
+    backend: any KeychainStorageBackend = SecurityFrameworkKeychainBackend(),
+    protectedDataGate: ProtectedDataGate
+  ) {
+    self.legacyServiceBase = legacyServiceBase
+    self.nativeService = nativeService
+    self.accessGroup = accessGroup
+    self.services = ["\(legacyServiceBase):no-auth", legacyServiceBase]
+    self.backend = backend
+    self.lowLevelClient = nil
+    self.protectedDataGate = protectedDataGate
+  }
+
+  /// Compatibility initializer for `GoatPlatformCore` / RN callers using `LegacySecureStoreKeychainClient`.
   public init(
     accessGroup: String? = nil,
     services: [String] = LegacyExpoSecureStoreReader.defaultServices,
     client: any LegacySecureStoreKeychainClient = SecurityFrameworkKeychainClient()
   ) {
+    self.legacyServiceBase = Self.defaultLegacyServiceBase
+    self.nativeService = Self.defaultNativeService
     self.accessGroup = accessGroup
     self.services = services
-    self.client = client
+    self.backend = SecurityFrameworkKeychainBackend()
+    self.lowLevelClient = client
+    self.protectedDataGate = nil
   }
 
-  /// Expected Keychain accessibility for `key` during cutover migration.
+  /// Exact ordered list of `kSecAttrService` candidates matching published `expo-secure-store@58.0.2`.
+  public func candidateServices(authMode: ExpoSecureStoreAuthMode = .noAuth) -> [String] {
+    [
+      "\(legacyServiceBase)\(authMode.serviceSuffix)",
+      legacyServiceBase,
+    ]
+  }
+
+  /// Expected Keychain accessibility for `key` during cutover (`GoatPlatformCore` API).
   public static func expectedAccessibility(for key: String) -> LegacySecureStoreAccessibility {
-    deviceOnlyKeys.contains(key) ? .whenUnlockedThisDeviceOnly : .whenUnlocked
+    LegacyExpoSecureStoreKeys.isDeviceOnlyKey(key) ? .whenUnlockedThisDeviceOnly : .whenUnlocked
   }
 
-  /// Reads the UTF-8 string value stored for `key`, probing `services` in exact order (`["app:no-auth", "app"]`).
-  /// Matches `expo-secure-store@58.0.2` exactly by supplying `Data(key.utf8)` for both `kSecAttrAccount`
-  /// and `kSecAttrGeneric`.
+  /// Legacy accessibility expected for `key` when written by `apps/mobile`.
+  public static func legacyAccessibility(for key: String) -> KeychainAccessibility {
+    LegacyExpoSecureStoreKeys.isDeviceOnlyKey(key)
+      ? .whenUnlockedThisDeviceOnly
+      : .whenUnlocked
+  }
+
+  /// Native accessibility used when migrating `key` into native Keychain storage.
+  public static func migratedAccessibility(for key: String) -> KeychainAccessibility {
+    LegacyExpoSecureStoreKeys.isDeviceOnlyKey(key)
+      ? .whenUnlockedThisDeviceOnly
+      : .afterFirstUnlock
+  }
+
+  // MARK: - Synchronous Legacy Client Reads & Deletes (GoatPlatformCore / RN)
+
   public func readString(forKey key: String) throws -> String? {
     guard let data = try readData(forKey: key) else { return nil }
     guard let text = String(data: data, encoding: .utf8) else {
-      throw LegacySecureStoreError.invalidUTF8
+      throw LegacySecureStoreError.invalidUTF8(key: key)
     }
     return text
   }
 
-  /// Reads the raw bytes stored for `key` across the configured legacy `expo-secure-store` services.
   public func readData(forKey key: String) throws -> Data? {
     guard !key.isEmpty else { return nil }
-    let keyData = Data(key.utf8)
+    if let lowLevelClient {
+      let keyData = Data(key.utf8)
+      for service in services {
+        var query = lowLevelBaseQuery(service: service, keyData: keyData)
+        query[kSecReturnData as String] = kCFBooleanTrue
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
 
-    for service in services {
-      var query = baseQuery(service: service, keyData: keyData)
-      query[kSecReturnData as String] = kCFBooleanTrue
-      query[kSecMatchLimit as String] = kSecMatchLimitOne
-
-      let (status, result) = client.copyMatching(query)
-      switch status {
-      case errSecSuccess:
-        if let data = result as? Data {
-          return data
+        let (status, result) = lowLevelClient.copyMatching(query)
+        switch status {
+        case errSecSuccess:
+          return result as? Data
+        case errSecItemNotFound:
+          continue
+        case errSecInteractionNotAllowed:
+          throw LegacySecureStoreError.protectedDataUnavailable
+        default:
+          throw LegacySecureStoreError.keychainStatus(status)
         }
-        return nil
-      case errSecItemNotFound:
-        continue
-      case errSecInteractionNotAllowed:
-        throw LegacySecureStoreError.protectedDataUnavailable
-      default:
-        throw LegacySecureStoreError.keychainStatus(status)
       }
+      return nil
     }
-    return nil
+
+    if let protectedDataGate, !protectedDataGate.isAvailableNow {
+      throw LegacySecureStoreError.protectedDataUnavailable
+    }
+    return try readRawWithMatchedService(forKey: key, authMode: .noAuth)?.data
   }
 
-  /// Deletes every legacy slot for `key` across `services` (used when rotating or revoking a secret
-  /// so revoked credentials can never linger in legacy Keychain slots).
+  /// Deletes every legacy slot for `key` across `services` so revoked credentials never linger.
   @discardableResult
   public func delete(forKey key: String) throws -> Bool {
     guard !key.isEmpty else { return false }
-    let keyData = Data(key.utf8)
     var deletedAny = false
 
+    if let lowLevelClient {
+      let keyData = Data(key.utf8)
+      for service in services {
+        let query = lowLevelBaseQuery(service: service, keyData: keyData)
+        let status = lowLevelClient.delete(query)
+        switch status {
+        case errSecSuccess:
+          deletedAny = true
+        case errSecItemNotFound:
+          continue
+        case errSecInteractionNotAllowed:
+          throw LegacySecureStoreError.protectedDataUnavailable
+        default:
+          throw LegacySecureStoreError.keychainStatus(status)
+        }
+      }
+      return deletedAny
+    }
+
     for service in services {
-      let query = baseQuery(service: service, keyData: keyData)
-      let status = client.delete(query)
+      let query = LegacyKeychainLookupQuery(service: service, logicalKey: key, accessGroup: accessGroup)
+      let status = backend.delete(query)
       switch status {
       case errSecSuccess:
         deletedAny = true
@@ -149,10 +165,205 @@ public final class LegacyExpoSecureStoreReader: @unchecked Sendable {
     return deletedAny
   }
 
-  private func baseQuery(
-    service: String,
-    keyData: Data
-  ) -> [String: Any] {
+  // MARK: - Protected-Data Gated Reads & Migration (apps/mobile-ios)
+
+  public func readString(
+    forKey key: String,
+    namespace: LegacySecureStoreNamespace = .nativeSecretStore,
+    authMode: ExpoSecureStoreAuthMode = .noAuth
+  ) async throws -> String? {
+    if let protectedDataGate {
+      try await protectedDataGate.waitUntilAvailable()
+    }
+    return try readStringIfProtectedDataAvailable(forKey: key, namespace: namespace, authMode: authMode)
+  }
+
+  public func readStringIfProtectedDataAvailable(
+    forKey key: String,
+    namespace: LegacySecureStoreNamespace = .nativeSecretStore,
+    authMode: ExpoSecureStoreAuthMode = .noAuth
+  ) throws -> String? {
+    if let protectedDataGate, !protectedDataGate.isAvailableNow {
+      throw LegacySecureStoreError.protectedDataUnavailable
+    }
+    guard let resolved = try resolveEntry(forKey: key, namespace: namespace, authMode: authMode) else {
+      return nil
+    }
+    guard let string = String(data: resolved.data, encoding: .utf8) else {
+      throw LegacySecureStoreError.invalidUTF8(key: resolved.matchedKey)
+    }
+    return string
+  }
+
+  public func readJSON<T: Decodable>(
+    _ type: T.Type,
+    forKey key: String,
+    namespace: LegacySecureStoreNamespace = .migratingStorage,
+    authMode: ExpoSecureStoreAuthMode = .noAuth,
+    decoder: JSONDecoder = JSONDecoder()
+  ) async throws -> T? {
+    if let protectedDataGate {
+      try await protectedDataGate.waitUntilAvailable()
+    }
+    guard let resolved = try resolveEntry(forKey: key, namespace: namespace, authMode: authMode) else {
+      return nil
+    }
+    do {
+      return try decoder.decode(type, from: resolved.data)
+    } catch {
+      throw LegacySecureStoreError.decodingFailed(key: resolved.matchedKey, description: String(describing: error))
+    }
+  }
+
+  public func readPenMachineIDs() async throws -> [String]? {
+    try await readJSON([String].self, forKey: LegacyExpoSecureStoreKeys.penMachinesIndex, namespace: .migratingStorage)
+  }
+
+  public func readPenPairingIDs() async throws -> [String]? {
+    try await readJSON([String].self, forKey: LegacyExpoSecureStoreKeys.penPairingsIndex, namespace: .migratingStorage)
+  }
+
+  public func migrateKeyToNativeStorage(
+    forKey key: String,
+    namespace: LegacySecureStoreNamespace = .nativeSecretStore,
+    authMode: ExpoSecureStoreAuthMode = .noAuth,
+    overwriteExistingNative: Bool = false
+  ) throws -> LegacyMigrationOutcome {
+    guard authMode == .noAuth else {
+      throw LegacySecureStoreError.authenticatedMigrationUnsupported(key: key)
+    }
+    if let protectedDataGate, !protectedDataGate.isCurrentlyUnlockedNow {
+      return .postponedInteractionNotAllowed
+    }
+
+    let nativeLookupQuery = LegacyKeychainLookupQuery(
+      service: nativeService,
+      logicalKey: key,
+      accessGroup: accessGroup
+    )
+    if !overwriteExistingNative {
+      switch backend.copyMatching(nativeLookupQuery) {
+      case .found:
+        return .alreadyPresentInNative
+      case .interactionNotAllowed:
+        return .postponedInteractionNotAllowed
+      case .notFound:
+        break
+      case .osError(let status):
+        throw LegacySecureStoreError.keychainStatus(status)
+      }
+    }
+
+    let resolved: (service: String, matchedKey: String, data: Data)?
+    do {
+      resolved = try resolveEntry(forKey: key, namespace: namespace, authMode: authMode)
+    } catch LegacySecureStoreError.interactionNotAllowed {
+      return .postponedInteractionNotAllowed
+    }
+
+    guard let resolved else {
+      return .notPresent
+    }
+
+    let targetAccessibility = Self.migratedAccessibility(for: key)
+    let writeItem = NativeKeychainWriteItem(
+      service: nativeService,
+      logicalKey: key,
+      valueData: resolved.data,
+      accessGroup: accessGroup,
+      accessibility: targetAccessibility
+    )
+    let writeStatus: OSStatus = overwriteExistingNative
+      ? backend.upsert(writeItem)
+      : backend.addIfAbsent(writeItem)
+    if writeStatus == errSecDuplicateItem && !overwriteExistingNative {
+      return .alreadyPresentInNative
+    }
+    if writeStatus == errSecInteractionNotAllowed {
+      return .postponedInteractionNotAllowed
+    }
+    guard writeStatus == errSecSuccess else {
+      throw LegacySecureStoreError.keychainStatus(writeStatus)
+    }
+
+    switch backend.copyMatching(nativeLookupQuery) {
+    case .found(let verifiedData):
+      guard verifiedData == resolved.data else {
+        throw LegacySecureStoreError.migrationVerificationMismatch(key: key)
+      }
+      return .migrated(
+        matchedService: resolved.service,
+        matchedKey: resolved.matchedKey,
+        accessibility: targetAccessibility
+      )
+    case .interactionNotAllowed:
+      return .postponedInteractionNotAllowed
+    case .notFound:
+      throw LegacySecureStoreError.migrationVerificationMismatch(key: key)
+    case .osError(let status):
+      throw LegacySecureStoreError.keychainStatus(status)
+    }
+  }
+
+  /// Explicit opt-in Keychain deletion helper for post-cutover cleanup or rollback.
+  @discardableResult
+  public func deleteItem(forKey key: String, service: String) -> OSStatus {
+    let query = LegacyKeychainLookupQuery(
+      service: service,
+      logicalKey: key,
+      accessGroup: accessGroup
+    )
+    return backend.delete(query)
+  }
+
+  private func resolveEntry(
+    forKey key: String,
+    namespace: LegacySecureStoreNamespace,
+    authMode: ExpoSecureStoreAuthMode
+  ) throws -> (service: String, matchedKey: String, data: Data)? {
+    if let primary = try readRawWithMatchedService(forKey: key, authMode: authMode) {
+      if namespace == .migratingStorage,
+         LegacyExpoSecureStoreKeys.legacyAliasKey(for: key) != nil,
+         primary.data == Data(LegacyExpoSecureStoreKeys.removedStorageTombstone.utf8) {
+        return nil
+      }
+      return (primary.service, key, primary.data)
+    }
+
+    if namespace == .migratingStorage,
+       let alias = LegacyExpoSecureStoreKeys.legacyAliasKey(for: key),
+       let legacy = try readRawWithMatchedService(forKey: alias, authMode: authMode) {
+      return (legacy.service, alias, legacy.data)
+    }
+
+    return nil
+  }
+
+  private func readRawWithMatchedService(
+    forKey key: String,
+    authMode: ExpoSecureStoreAuthMode
+  ) throws -> (service: String, data: Data)? {
+    for service in candidateServices(authMode: authMode) {
+      let query = LegacyKeychainLookupQuery(
+        service: service,
+        logicalKey: key,
+        accessGroup: accessGroup
+      )
+      switch backend.copyMatching(query) {
+      case .found(let data):
+        return (service, data)
+      case .notFound:
+        continue
+      case .interactionNotAllowed:
+        throw LegacySecureStoreError.interactionNotAllowed
+      case .osError(let status):
+        throw LegacySecureStoreError.keychainStatus(status)
+      }
+    }
+    return nil
+  }
+
+  private func lowLevelBaseQuery(service: String, keyData: Data) -> [String: Any] {
     var query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: service,
@@ -165,188 +376,3 @@ public final class LegacyExpoSecureStoreReader: @unchecked Sendable {
     return query
   }
 }
-
-/// Gates startup Keychain reads until iOS protected data is available (`WhenUnlocked` items fail
-/// with `errSecInteractionNotAllowed` during a locked background launch such as silent push).
-/// Mirrors `apps/mobile/src/lib/protectedData.ts:10-36`.
-public final class ProtectedDataGate: @unchecked Sendable {
-  private let lock = NSLock()
-  private let isAvailableProvider: @Sendable () -> Bool
-  private let deliveryQueue: DispatchQueue
-  private var waiters: [@Sendable () -> Void] = []
-  private var observing = false
-  #if canImport(UIKit)
-  private var observers: [NSObjectProtocol] = []
-  private var observedNotificationCenter: NotificationCenter?
-  #endif
-
-  public init(
-    isAvailable: @escaping @Sendable () -> Bool,
-    deliveryQueue: DispatchQueue = .main
-  ) {
-    self.isAvailableProvider = isAvailable
-    self.deliveryQueue = deliveryQueue
-  }
-
-  deinit {
-    stopObserving()
-  }
-
-  public var isProtectedDataAvailable: Bool {
-    isAvailableProvider()
-  }
-
-  /// Invokes `action` immediately when protected data is already available; otherwise queues it
-  /// until `notifyProtectedDataAvailable()` fires (driven by UIKit notifications in the app).
-  public func whenProtectedDataAvailable(_ action: @escaping @Sendable () -> Void) {
-    if isAvailableProvider() {
-      action()
-      return
-    }
-    lock.lock()
-    if isAvailableProvider() {
-      lock.unlock()
-      action()
-      return
-    }
-    waiters.append(action)
-    lock.unlock()
-  }
-
-  /// Flushes all pending waiters if protected data is now available.
-  public func notifyProtectedDataAvailable() {
-    guard isAvailableProvider() else { return }
-    lock.lock()
-    let pending = waiters
-    waiters.removeAll()
-    lock.unlock()
-    guard !pending.isEmpty else { return }
-    deliveryQueue.async {
-      for waiter in pending {
-        waiter()
-      }
-    }
-  }
-
-  public func stopObserving() {
-    #if canImport(UIKit)
-    lock.lock()
-    let existing = observers
-    let center = observedNotificationCenter ?? .default
-    observers.removeAll()
-    observedNotificationCenter = nil
-    observing = false
-    lock.unlock()
-    for observer in existing {
-      center.removeObserver(observer)
-    }
-    #else
-    lock.lock()
-    observing = false
-    lock.unlock()
-    #endif
-  }
-}
-
-#if canImport(UIKit)
-private final class ProtectedDataAvailabilityState: @unchecked Sendable {
-  private let lock = NSLock()
-  private var available: Bool
-
-  init(initial: Bool) {
-    self.available = initial
-  }
-
-  func get() -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return available
-  }
-
-  func set(_ value: Bool) {
-    lock.lock()
-    available = value
-    lock.unlock()
-  }
-}
-
-public extension ProtectedDataGate {
-  /// App-wide gate backed by `UIApplication.shared.isProtectedDataAvailable` without ever
-  /// blocking a background thread with `DispatchQueue.main.sync`.
-  @MainActor
-  static func makeApplicationGate(
-    application: UIApplication? = nil,
-    notificationCenter: NotificationCenter = .default
-  ) -> ProtectedDataGate {
-    let app = application ?? UIApplication.shared
-    let state = ProtectedDataAvailabilityState(initial: app.isProtectedDataAvailable)
-    let gate = ProtectedDataGate(
-      isAvailable: { state.get() },
-      deliveryQueue: .main
-    )
-    gate.startObservingUIKit(
-      application: app,
-      state: state,
-      notificationCenter: notificationCenter
-    )
-    return gate
-  }
-
-  @MainActor
-  private func startObservingUIKit(
-    application: UIApplication,
-    state: ProtectedDataAvailabilityState,
-    notificationCenter: NotificationCenter
-  ) {
-    lock.lock()
-    if observing {
-      lock.unlock()
-      return
-    }
-    observing = true
-    lock.unlock()
-
-    let didBecomeAvailable = notificationCenter.addObserver(
-      forName: UIApplication.protectedDataDidBecomeAvailableNotification,
-      object: nil,
-      queue: .main
-    ) { [weak self] _ in
-      state.set(true)
-      self?.notifyProtectedDataAvailable()
-    }
-    let willBecomeUnavailable = notificationCenter.addObserver(
-      forName: UIApplication.protectedDataWillBecomeUnavailableNotification,
-      object: nil,
-      queue: .main
-    ) { _ in
-      state.set(false)
-    }
-    let didBecomeActive = notificationCenter.addObserver(
-      forName: UIApplication.didBecomeActiveNotification,
-      object: nil,
-      queue: .main
-    ) { [weak self] _ in
-      let current = MainActor.assumeIsolated { application.isProtectedDataAvailable }
-      state.set(current)
-      if current {
-        self?.notifyProtectedDataAvailable()
-      }
-    }
-
-    let registered = [didBecomeAvailable, willBecomeUnavailable, didBecomeActive]
-    lock.lock()
-    if observing {
-      observers = registered
-      observedNotificationCenter = notificationCenter
-      lock.unlock()
-    } else {
-      lock.unlock()
-      for observer in registered {
-        notificationCenter.removeObserver(observer)
-      }
-    }
-    state.set(application.isProtectedDataAvailable)
-    notifyProtectedDataAvailable()
-  }
-}
-#endif

@@ -69,5 +69,21 @@ struct GoatOtherCoresTests {
       "conversations.sqlite-wal",
       "conversations.sqlite-shm",
     ])
+
+    // Verify sibling shell-store.sqlite{,-wal,-shm} are also excluded from backup (P1-4).
+    for file in GoatConversationCacheStorage.shellStoreFiles(in: tempDir) {
+      try Data().write(to: file)
+    }
+    try GoatConversationCacheStorage.protectDatabaseFiles(in: tempDir)
+    for file in GoatConversationCacheStorage.allDatabaseFiles(in: tempDir) {
+      let fileValues = try file.resourceValues(forKeys: [.isExcludedFromBackupKey])
+      #expect(fileValues.isExcludedFromBackup == true)
+    }
+    #expect(GoatConversationCacheStorage.shellStoreFiles(in: tempDir).map(\.lastPathComponent) == [
+      "shell-store.sqlite",
+      "shell-store.sqlite-wal",
+      "shell-store.sqlite-shm",
+    ])
+    #expect(GoatPenChannelSelection.infoPlistKey == "GOATPenChannel")
   }
 }

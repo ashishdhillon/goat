@@ -3,23 +3,54 @@ import Foundation
 import UIKit
 #endif
 
-/// Shared background quiesce marks aligned with Android's BackgroundQuiesce policy:
-/// 10s peer release, 30s direct socket close.
-public enum GoatBackgroundQuiescePolicy {
-  public static let peerReleaseMs = 10_000
-  public static let directCloseMs = 30_000
-  public static let marksMs: [Int] = [peerReleaseMs, directCloseMs]
-  /// Grace window after willResignActive so connections flush cleanly without risking 0xdead10cc.
-  public static let resignGraceSeconds: TimeInterval = 5.0
+/// Notification names observed by `GoatSuspensionDriver` (defaults to `UIApplication.*Notification` on iOS,
+/// injectable in unit tests so scene-based notification delivery is verified deterministically on macOS & iOS).
+public struct SuspensionLifecycleNotifications: Sendable {
+  public let willResignActive: Notification.Name
+  public let didEnterBackground: Notification.Name
+  public let willEnterForeground: Notification.Name
+  public let didBecomeActive: Notification.Name
+  public let powerStateDidChange: Notification.Name
+
+  public init(
+    willResignActive: Notification.Name,
+    didEnterBackground: Notification.Name,
+    willEnterForeground: Notification.Name,
+    didBecomeActive: Notification.Name,
+    powerStateDidChange: Notification.Name = .NSProcessInfoPowerStateDidChange
+  ) {
+    self.willResignActive = willResignActive
+    self.didEnterBackground = didEnterBackground
+    self.willEnterForeground = willEnterForeground
+    self.didBecomeActive = didBecomeActive
+    self.powerStateDidChange = powerStateDidChange
+  }
+
+  #if canImport(UIKit)
+  public static let uiKitDefault = SuspensionLifecycleNotifications(
+    willResignActive: UIApplication.willResignActiveNotification,
+    didEnterBackground: UIApplication.didEnterBackgroundNotification,
+    willEnterForeground: UIApplication.willEnterForegroundNotification,
+    didBecomeActive: UIApplication.didBecomeActiveNotification,
+    powerStateDidChange: .NSProcessInfoPowerStateDidChange
+  )
+  #else
+  public static let platformDefault = SuspensionLifecycleNotifications(
+    willResignActive: Notification.Name("si.goat.native.willResignActive"),
+    didEnterBackground: Notification.Name("si.goat.native.didEnterBackground"),
+    willEnterForeground: Notification.Name("si.goat.native.willEnterForeground"),
+    didBecomeActive: Notification.Name("si.goat.native.didBecomeActive"),
+    powerStateDidChange: .NSProcessInfoPowerStateDidChange
+  )
+  #endif
 }
 
-/// Expo-free lifecycle driver for `NativeSuspension` (preventing iOS `0xdead10cc` SQLite suspension crashes)
-/// plus 10s / 30s background quiesce marks and Low Power Mode reporting.
+/// Consolidated Expo-free lifecycle driver shared between RN (`GoatPlatformCore` / `NativeSuspension`)
+/// and standalone native iOS (`apps/mobile-ios` / `SerialSuspensionCoordinator` / `NativeClientHandle`).
 ///
-/// Replaces the Expo-only lifecycle glue (`GoatBackgroundGraceSubscriber` + `GoatBackgroundQuiesceModule`)
-/// for standalone native iOS apps (`apps/mobile-ios`). Every state transition is lock-guarded and
-/// delegates participant work onto `NativeSuspension`'s own serial lifecycle queue; no call ever
-/// parks the calling thread.
+/// Combines `GoatBackgroundGraceSubscriber` (5s `willResignActive` grace task) and
+/// `GoatBackgroundQuiesceModule` (`didEnterBackground` / `willEnterForeground` + 10s/30s quiesce marks +
+/// Low Power Mode) with generation-guarded expiration handling and deduplicated scene notifications.
 public final class GoatSuspensionDriver: @unchecked Sendable {
   public struct QuiesceMarkEvent: Sendable, Equatable {
     public let markMs: Int
@@ -31,28 +62,73 @@ public final class GoatSuspensionDriver: @unchecked Sendable {
     }
   }
 
-  private let suspension: NativeSuspension
-  private let tasks: any BackgroundTaskRunner
-  private let graceQueue: DispatchQueue
-  private let quiesceQueue: DispatchQueue
-  private let graceDuration: TimeInterval
+  public let target: any SuspensionQuiesceTarget
+  public let policy: SQLiteSuspensionPolicy
+  private let taskRunner: any SuspensionBackgroundTaskRunner
+  private let graceScheduler: any SuspensionTimerScheduler
+  private let marksScheduler: any SuspensionTimerScheduler
+  private let graceEndQueue: DispatchQueue?
   private let marksMs: [Int]
   private let lowPowerProvider: @Sendable () -> Bool
+  private let notificationCenter: NotificationCenter
+  private let notifications: SuspensionLifecycleNotifications
+  private let deduplicateTransitions: Bool
+  private let autoObserveOnLaunch: Bool
 
   private let lock = NSLock()
-  private var graceTaskId: Int?
-  private var graceTimeout: DispatchWorkItem?
+  private var observedState: SuspensionLifecycleState = .active
+  private var graceGeneration: UInt64 = 0
+  private var graceTaskID: Int?
+  private var graceTimer: (any SuspensionCancellable)?
   private var isBackgrounded = false
-  private var quiesceGeneration: UInt64 = 0
-  private var scheduledMarks: [DispatchWorkItem] = []
-  private var onQuiesceMark: (@Sendable (QuiesceMarkEvent) -> Void)?
-  private var onLowPowerChange: (@Sendable (Bool) -> Void)?
-  private var started = false
-  #if canImport(UIKit)
-  private var observers: [NSObjectProtocol] = []
+  private var marksGeneration: UInt64 = 0
+  private var scheduledMarkTimers: [any SuspensionCancellable] = []
+  private var notificationObservers: [any NSObjectProtocol] = []
   private var observedNotificationCenter: NotificationCenter?
-  #endif
+  private var onQuiesceMark: (@Sendable (_ markMs: Int, _ lowPowerMode: Bool) -> Void)?
+  private var onQuiesceMarkEvent: (@Sendable (QuiesceMarkEvent) -> Void)?
+  private var onLowPowerModeChanged: (@Sendable (_ lowPowerMode: Bool) -> Void)?
 
+  /// Primary native iOS initializer supporting injectable targets, timers, policy, and scene notifications.
+  public init(
+    target: any SuspensionQuiesceTarget,
+    taskRunner: any SuspensionBackgroundTaskRunner,
+    policy: SQLiteSuspensionPolicy = .default,
+    graceScheduler: any SuspensionTimerScheduler = DispatchSuspensionTimerScheduler(queue: .main),
+    marksScheduler: any SuspensionTimerScheduler = DispatchSuspensionTimerScheduler(
+      queue: DispatchQueue(label: "si.goat.native.background-quiesce", qos: .utility)
+    ),
+    notificationCenter: NotificationCenter = .default,
+    notifications: SuspensionLifecycleNotifications? = nil,
+    lowPowerProvider: @escaping @Sendable () -> Bool = { ProcessInfo.processInfo.isLowPowerModeEnabled },
+    onQuiesceMark: (@Sendable (_ markMs: Int, _ lowPowerMode: Bool) -> Void)? = nil,
+    onLowPowerModeChanged: (@Sendable (_ lowPowerMode: Bool) -> Void)? = nil
+  ) {
+    self.target = target
+    self.taskRunner = taskRunner
+    self.policy = policy
+    self.graceScheduler = graceScheduler
+    self.marksScheduler = marksScheduler
+    self.graceEndQueue = nil
+    self.marksMs = [policy.peerReleaseMarkMs, policy.directCloseMarkMs]
+    self.lowPowerProvider = lowPowerProvider
+    self.notificationCenter = notificationCenter
+    if let notifications {
+      self.notifications = notifications
+    } else {
+      #if canImport(UIKit)
+      self.notifications = .uiKitDefault
+      #else
+      self.notifications = .platformDefault
+      #endif
+    }
+    self.deduplicateTransitions = true
+    self.autoObserveOnLaunch = true
+    self.onQuiesceMark = onQuiesceMark
+    self.onLowPowerModeChanged = onLowPowerModeChanged
+  }
+
+  /// Compatibility initializer for `NativeSuspension` + `BackgroundTaskRunner` (`GoatMobileKit` / RN).
   public init(
     suspension: NativeSuspension = .shared,
     tasks: any BackgroundTaskRunner,
@@ -62,17 +138,39 @@ public final class GoatSuspensionDriver: @unchecked Sendable {
     marksMs: [Int] = GoatBackgroundQuiescePolicy.marksMs,
     lowPowerProvider: @escaping @Sendable () -> Bool = { ProcessInfo.processInfo.isLowPowerModeEnabled }
   ) {
-    self.suspension = suspension
-    self.tasks = tasks
-    self.graceQueue = graceQueue
-    self.quiesceQueue = quiesceQueue
-    self.graceDuration = graceDuration
+    self.target = NativeSuspensionQuiesceAdapter(suspension: suspension)
+    self.taskRunner = BridgingBackgroundTaskRunner(tasks)
+    self.policy = SQLiteSuspensionPolicy(
+      backgroundQuiesceDeadlineMs: 1_500,
+      expirationDeadlineMs: 0,
+      resignActiveGraceSeconds: graceDuration,
+      peerReleaseMarkMs: marksMs.first ?? GoatBackgroundQuiescePolicy.peerReleaseMs,
+      directCloseMarkMs: marksMs.dropFirst().first ?? GoatBackgroundQuiescePolicy.directCloseMs,
+      disableCheckpointOnClose: true,
+      mmapSizeBytes: 0,
+      lazyReopenOnForeground: true
+    )
+    self.graceScheduler = DispatchSuspensionTimerScheduler(queue: graceQueue)
+    self.marksScheduler = DispatchSuspensionTimerScheduler(queue: quiesceQueue)
+    self.graceEndQueue = graceQueue
     self.marksMs = marksMs
     self.lowPowerProvider = lowPowerProvider
+    self.notificationCenter = .default
+    #if canImport(UIKit)
+    self.notifications = .uiKitDefault
+    #else
+    self.notifications = .platformDefault
+    #endif
+    self.deduplicateTransitions = false
+    self.autoObserveOnLaunch = false
   }
 
   deinit {
-    stop()
+    stopObservingLifecycle()
+  }
+
+  public var hasOpenGraceTask: Bool {
+    lock.withLock { graceTaskID != nil }
   }
 
   /// Registers optional observers for 10s/30s quiesce marks and Low Power Mode changes.
@@ -80,197 +178,287 @@ public final class GoatSuspensionDriver: @unchecked Sendable {
     onQuiesceMark: (@Sendable (QuiesceMarkEvent) -> Void)? = nil,
     onLowPowerChange: (@Sendable (Bool) -> Void)? = nil
   ) {
-    lock.lock()
-    self.onQuiesceMark = onQuiesceMark
-    self.onLowPowerChange = onLowPowerChange
-    lock.unlock()
-  }
-
-  /// Call once at launch (e.g., `application(_:didFinishLaunchingWithOptions:)` or SwiftUI App init)
-  /// before any `SuspensionParticipant` opens a SQLite connection.
-  public func handleDidFinishLaunching(inBackground: Bool) {
-    suspension.launched(inBackground: inBackground)
-  }
-
-  /// `UIApplication.willResignActiveNotification`: notifies `NativeSuspension` first (pausing writes),
-  /// then acquires a bounded background grace task whose expiration handler triggers immediate
-  /// `backgroundTimeExpiring()` close.
-  public func handleWillResignActive() {
-    suspension.willResignActive()
-    lock.lock()
-    if graceTaskId != nil {
-      lock.unlock()
-      return
+    lock.withLock {
+      self.onQuiesceMarkEvent = onQuiesceMark
+      self.onLowPowerModeChanged = onLowPowerChange
     }
-    lock.unlock()
+  }
 
-    guard let id = tasks.begin(name: "GOAT connection grace", expiration: { [weak self] in
-      self?.handleGraceTaskExpired()
+  /// Call once at launch before any participant opens a SQLite connection.
+  public func handleDidFinishLaunching(inBackground: Bool) {
+    lock.withLock {
+      observedState = inBackground ? .background : .active
+    }
+    target.launched(inBackground: inBackground)
+    if autoObserveOnLaunch {
+      startObservingLifecycle()
+    }
+  }
+
+  /// Triggered by `UIApplication.willResignActiveNotification` (and safely deduplicated if also called via delegate).
+  public func handleWillResignActive() {
+    let shouldDispatch = lock.withLock { () -> Bool in
+      if deduplicateTransitions {
+        guard observedState == .active else { return false }
+      }
+      observedState = .inactive
+      return true
+    }
+    guard shouldDispatch else { return }
+
+    target.willResignActive()
+
+    let generation: UInt64? = lock.withLock {
+      guard graceTaskID == nil else { return nil }
+      graceGeneration &+= 1
+      return graceGeneration
+    }
+    guard let generation else { return }
+
+    guard let taskID = taskRunner.begin(name: "GOAT connection grace", expiration: { [weak self] in
+      self?.handleGraceExpiration(expectedGeneration: generation)
     }) else {
       return
     }
 
-    let timeout = DispatchWorkItem { [weak self] in
-      self?.endGraceTask(expectedId: id)
+    let timer = graceScheduler.schedule(after: policy.resignActiveGraceSeconds) { [weak self] in
+      self?.endGraceTask(expectedGeneration: generation)
     }
 
-    var duplicate = false
-    lock.lock()
-    if graceTaskId == nil {
-      graceTaskId = id
-      graceTimeout = timeout
-    } else {
-      duplicate = true
+    let raced = lock.withLock { () -> Bool in
+      guard graceTaskID == nil && (!deduplicateTransitions || observedState != .active) && graceGeneration == generation else {
+        return true
+      }
+      graceTaskID = taskID
+      graceTimer = timer
+      return false
     }
-    lock.unlock()
 
-    if duplicate {
-      graceQueue.async { [tasks] in tasks.end(id) }
-      return
+    if raced {
+      timer.cancel()
+      finishTask(taskID)
     }
-    graceQueue.asyncAfter(deadline: .now() + graceDuration, execute: timeout)
   }
 
-  /// `UIApplication.didEnterBackgroundNotification`: runs `NativeSuspension.didEnterBackground(tasks:)`
-  /// under a dedicated background task covering SQLite quiesce & close, and schedules 10s/30s marks.
+  /// Triggered by `UIApplication.didEnterBackgroundNotification`.
   public func handleDidEnterBackground() {
-    suspension.didEnterBackground(tasks: tasks)
+    let shouldDispatch = lock.withLock { () -> Bool in
+      if deduplicateTransitions {
+        guard observedState != .background else { return false }
+      }
+      observedState = .background
+      return true
+    }
+    guard shouldDispatch else { return }
+
+    target.didEnterBackground(tasks: taskRunner, deadlineMs: policy.backgroundQuiesceDeadlineMs)
     scheduleQuiesceMarks()
   }
 
-  /// `UIApplication.willEnterForegroundNotification`: cancels pending quiesce marks and notifies
-  /// `NativeSuspension` so participants may reopen lazily.
+  /// Triggered by `UIApplication.willEnterForegroundNotification`.
   public func handleWillEnterForeground() {
-    suspension.willEnterForeground()
+    let shouldDispatch = lock.withLock { () -> Bool in
+      if deduplicateTransitions {
+        guard observedState == .background else { return false }
+      }
+      observedState = .inactive
+      return true
+    }
+    guard shouldDispatch else { return }
+
     cancelQuiesceMarks()
+    target.willEnterForeground()
   }
 
-  /// `UIApplication.didBecomeActiveNotification`: resumes active state and releases any open grace task.
+  /// Triggered by `UIApplication.didBecomeActiveNotification` (and safely deduplicated if also called via delegate).
   public func handleDidBecomeActive() {
-    suspension.didBecomeActive()
-    endGraceTask(expectedId: nil)
+    let shouldDispatch = lock.withLock { () -> Bool in
+      if deduplicateTransitions {
+        guard observedState != .active else { return false }
+      }
+      observedState = .active
+      return true
+    }
+    guard shouldDispatch else { return }
+
+    cancelQuiesceMarks()
+    target.didBecomeActive()
+    endGraceTask()
   }
 
   /// Explicit expiration hook (used by the grace task expiration handler and unit tests).
   public func handleGraceTaskExpired() {
-    suspension.backgroundTimeExpiring()
-    endGraceTask(expectedId: nil)
+    let currentGeneration = lock.withLock { graceGeneration }
+    handleGraceExpiration(expectedGeneration: currentGeneration)
   }
 
   /// Dispatches a Low Power Mode notification to any registered listener.
   public func handleLowPowerModeChanged() {
     let enabled = lowPowerProvider()
-    lock.lock()
-    let callback = onLowPowerChange
-    lock.unlock()
+    let callback = lock.withLock { onLowPowerModeChanged }
     callback?(enabled)
   }
 
-  /// Cancels pending timers and removes any OS notification observers.
-  public func stop() {
-    endGraceTask(expectedId: nil)
-    cancelQuiesceMarks()
-    #if canImport(UIKit)
-    lock.lock()
-    let existing = observers
-    let center = observedNotificationCenter ?? .default
-    observers.removeAll()
-    observedNotificationCenter = nil
-    started = false
-    lock.unlock()
-    for observer in existing {
+  /// Registers `NotificationCenter` observers for all 4 app lifecycle phases plus Low Power Mode.
+  public func startObservingLifecycle(notificationCenter overrideCenter: NotificationCenter? = nil) {
+    let center = overrideCenter ?? notificationCenter
+    let alreadyRegistered = lock.withLock { !notificationObservers.isEmpty }
+    guard !alreadyRegistered else { return }
+
+    let newObservers: [any NSObjectProtocol] = [
+      center.addObserver(forName: notifications.willResignActive, object: nil, queue: nil) { [weak self] _ in
+        self?.handleWillResignActive()
+      },
+      center.addObserver(forName: notifications.didEnterBackground, object: nil, queue: nil) { [weak self] _ in
+        self?.handleDidEnterBackground()
+      },
+      center.addObserver(forName: notifications.willEnterForeground, object: nil, queue: nil) { [weak self] _ in
+        self?.handleWillEnterForeground()
+      },
+      center.addObserver(forName: notifications.didBecomeActive, object: nil, queue: nil) { [weak self] _ in
+        self?.handleDidBecomeActive()
+      },
+      center.addObserver(forName: notifications.powerStateDidChange, object: nil, queue: nil) { [weak self] _ in
+        self?.handleLowPowerModeChanged()
+      },
+    ]
+
+    let discard = lock.withLock { () -> [any NSObjectProtocol] in
+      guard notificationObservers.isEmpty else {
+        return newObservers
+      }
+      notificationObservers = newObservers
+      observedNotificationCenter = center
+      return []
+    }
+    for observer in discard {
       center.removeObserver(observer)
     }
-    #else
-    lock.lock()
-    started = false
-    lock.unlock()
-    #endif
   }
 
-  private func endGraceTask(expectedId: Int?) {
-    lock.lock()
-    guard let openId = graceTaskId, expectedId == nil || expectedId == openId else {
-      lock.unlock()
-      return
+  /// Removes lifecycle observers and cancels pending timers.
+  public func stopObservingLifecycle() {
+    let (observers, center) = lock.withLock { () -> ([any NSObjectProtocol], NotificationCenter) in
+      let current = notificationObservers
+      let registeredCenter = observedNotificationCenter ?? notificationCenter
+      notificationObservers.removeAll()
+      observedNotificationCenter = nil
+      return (current, registeredCenter)
     }
-    let timeout = graceTimeout
-    graceTaskId = nil
-    graceTimeout = nil
-    lock.unlock()
+    for observer in observers {
+      center.removeObserver(observer)
+    }
+    cancelQuiesceMarks()
+    endGraceTask()
+  }
 
-    timeout?.cancel()
-    graceQueue.async { [tasks] in
-      tasks.end(openId)
+  /// Alias preserved for `GoatMobileKit` callers.
+  public func stop() {
+    stopObservingLifecycle()
+  }
+
+  private func finishTask(_ taskID: Int) {
+    if let graceEndQueue {
+      graceEndQueue.async { [taskRunner] in
+        taskRunner.end(taskID)
+      }
+    } else {
+      taskRunner.end(taskID)
+    }
+  }
+
+  private func handleGraceExpiration(expectedGeneration: UInt64) {
+    let (taskID, timer) = lock.withLock { () -> (Int?, (any SuspensionCancellable)?) in
+      guard graceGeneration == expectedGeneration, let currentTask = graceTaskID else {
+        return (nil, nil)
+      }
+      let currentTimer = graceTimer
+      graceGeneration &+= 1
+      graceTaskID = nil
+      graceTimer = nil
+      return (currentTask, currentTimer)
+    }
+    guard let taskID else { return }
+    timer?.cancel()
+    target.backgroundTimeExpiring()
+    finishTask(taskID)
+  }
+
+  private func endGraceTask(expectedGeneration: UInt64? = nil) {
+    let (taskID, timer) = lock.withLock { () -> (Int?, (any SuspensionCancellable)?) in
+      if let expectedGeneration, graceGeneration != expectedGeneration {
+        return (nil, nil)
+      }
+      let currentTask = graceTaskID
+      let currentTimer = graceTimer
+      graceGeneration &+= 1
+      graceTaskID = nil
+      graceTimer = nil
+      return (currentTask, currentTimer)
+    }
+    timer?.cancel()
+    if let taskID {
+      finishTask(taskID)
     }
   }
 
   private func scheduleQuiesceMarks() {
-    let items: [(Int, DispatchWorkItem)]
-    lock.lock()
-    if isBackgrounded {
-      lock.unlock()
-      return
+    let currentGeneration: UInt64? = lock.withLock {
+      guard !isBackgrounded else { return nil }
+      isBackgrounded = true
+      marksGeneration &+= 1
+      return marksGeneration
     }
-    isBackgrounded = true
-    quiesceGeneration &+= 1
-    let generation = quiesceGeneration
-    items = marksMs.map { markMs in
-      let item = DispatchWorkItem { [weak self] in
-        guard let self else { return }
-        self.lock.lock()
-        let active = self.isBackgrounded && self.quiesceGeneration == generation
-        let callback = self.onQuiesceMark
-        self.lock.unlock()
-        guard active else { return }
-        callback?(QuiesceMarkEvent(markMs: markMs, lowPowerMode: self.lowPowerProvider()))
-      }
-      return (markMs, item)
-    }
-    scheduledMarks = items.map(\.1)
-    lock.unlock()
+    guard let generation = currentGeneration else { return }
 
-    for (markMs, item) in items {
-      quiesceQueue.asyncAfter(deadline: .now() + .milliseconds(markMs), execute: item)
+    var handles: [any SuspensionCancellable] = []
+    for markMs in marksMs {
+      let handle = marksScheduler.schedule(after: TimeInterval(markMs) / 1_000.0) { [weak self] in
+        guard let self else { return }
+        let (stillValid, rawCallback, eventCallback) = self.lock.withLock {
+          (
+            self.isBackgrounded && self.marksGeneration == generation,
+            self.onQuiesceMark,
+            self.onQuiesceMarkEvent
+          )
+        }
+        guard stillValid else { return }
+        let lowPower = self.lowPowerProvider()
+        rawCallback?(markMs, lowPower)
+        eventCallback?(QuiesceMarkEvent(markMs: markMs, lowPowerMode: lowPower))
+      }
+      handles.append(handle)
+    }
+
+    let shouldCancel = lock.withLock { () -> Bool in
+      guard isBackgrounded && marksGeneration == generation else {
+        return true
+      }
+      scheduledMarkTimers.append(contentsOf: handles)
+      return false
+    }
+    if shouldCancel {
+      for handle in handles {
+        handle.cancel()
+      }
     }
   }
 
   private func cancelQuiesceMarks() {
-    lock.lock()
-    isBackgrounded = false
-    quiesceGeneration &+= 1
-    let items = scheduledMarks
-    scheduledMarks.removeAll()
-    lock.unlock()
-
-    for item in items {
-      item.cancel()
+    let timers = lock.withLock { () -> [any SuspensionCancellable] in
+      isBackgrounded = false
+      marksGeneration &+= 1
+      let current = scheduledMarkTimers
+      scheduledMarkTimers.removeAll()
+      return current
+    }
+    for timer in timers {
+      timer.cancel()
     }
   }
 }
 
 #if canImport(UIKit)
-/// `UIApplication` background task runner for `NativeSuspension` and `GoatSuspensionDriver`.
-/// Both `begin` and `end` execute on the main actor.
-public final class UIKitBackgroundTasks: BackgroundTaskRunner, @unchecked Sendable {
-  public static let shared = UIKitBackgroundTasks()
-
-  public init() {}
-
-  public func begin(name: String, expiration: @escaping @Sendable () -> Void) -> Int? {
-    MainActor.assumeIsolated {
-      let task = UIApplication.shared.beginBackgroundTask(withName: name, expirationHandler: expiration)
-      return task == .invalid ? nil : task.rawValue
-    }
-  }
-
-  public func end(_ task: Int) {
-    MainActor.assumeIsolated {
-      UIApplication.shared.endBackgroundTask(UIBackgroundTaskIdentifier(rawValue: task))
-    }
-  }
-}
-
 public extension GoatSuspensionDriver {
   /// Process-wide driver backed by `NativeSuspension.shared` and `UIKitBackgroundTasks.shared`.
   static let shared = GoatSuspensionDriver(
@@ -278,71 +466,16 @@ public extension GoatSuspensionDriver {
     tasks: UIKitBackgroundTasks.shared
   )
 
-  /// Subscribes to `UIApplication` lifecycle notifications and Low Power Mode changes on the main
-  /// queue and records the initial launch state. Safe to call multiple times (idempotent).
+  /// Subscribes to `UIApplication` lifecycle notifications and Low Power Mode changes and records
+  /// initial launch state. Safe to call multiple times (idempotent).
   @MainActor
   func startObservingApplication(
     _ application: UIApplication? = nil,
     notificationCenter: NotificationCenter = .default
   ) {
     let app = application ?? UIApplication.shared
-    lock.lock()
-    if started {
-      lock.unlock()
-      return
-    }
-    started = true
-    lock.unlock()
-
     handleDidFinishLaunching(inBackground: app.applicationState == .background)
-
-    let willResign = notificationCenter.addObserver(
-      forName: UIApplication.willResignActiveNotification,
-      object: nil,
-      queue: .main
-    ) { [weak self] _ in
-      self?.handleWillResignActive()
-    }
-    let didEnterBg = notificationCenter.addObserver(
-      forName: UIApplication.didEnterBackgroundNotification,
-      object: nil,
-      queue: .main
-    ) { [weak self] _ in
-      self?.handleDidEnterBackground()
-    }
-    let willEnterFg = notificationCenter.addObserver(
-      forName: UIApplication.willEnterForegroundNotification,
-      object: nil,
-      queue: .main
-    ) { [weak self] _ in
-      self?.handleWillEnterForeground()
-    }
-    let didBecomeActive = notificationCenter.addObserver(
-      forName: UIApplication.didBecomeActiveNotification,
-      object: nil,
-      queue: .main
-    ) { [weak self] _ in
-      self?.handleDidBecomeActive()
-    }
-    let powerState = notificationCenter.addObserver(
-      forName: Notification.Name.NSProcessInfoPowerStateDidChange,
-      object: nil,
-      queue: nil
-    ) { [weak self] _ in
-      self?.handleLowPowerModeChanged()
-    }
-
-    lock.lock()
-    if started {
-      observers = [willResign, didEnterBg, willEnterFg, didBecomeActive, powerState]
-      observedNotificationCenter = notificationCenter
-      lock.unlock()
-    } else {
-      lock.unlock()
-      for observer in [willResign, didEnterBg, willEnterFg, didBecomeActive, powerState] {
-        notificationCenter.removeObserver(observer)
-      }
-    }
+    startObservingLifecycle(notificationCenter: notificationCenter)
   }
 }
 #endif

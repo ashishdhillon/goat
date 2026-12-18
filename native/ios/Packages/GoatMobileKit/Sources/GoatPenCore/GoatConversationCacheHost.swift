@@ -20,6 +20,7 @@ import GoatPlatformCore
 public final class GoatConversationCacheHost: SuspensionParticipant, @unchecked Sendable {
   public static let directoryName = "goat-conversation-cache"
   public static let fileName = "conversations.sqlite"
+  public static let shellStoreFileName = "shell-store.sqlite"
   /// Never .complete: SQLite maps -shm, and with .complete the mapping faults (SIGBUS) once the phone locks.
   public static let protection = FileProtectionType.completeUntilFirstUserAuthentication
 
@@ -50,6 +51,11 @@ public final class GoatConversationCacheHost: SuspensionParticipant, @unchecked 
     ["", "-wal", "-shm"].map { directory.appendingPathComponent(fileName + $0) }
   }
 
+  public static func allDatabaseFiles(in directory: URL) -> [URL] {
+    databaseFiles(in: directory)
+      + ["", "-wal", "-shm"].map { directory.appendingPathComponent(shellStoreFileName + $0) }
+  }
+
   /// The directory gets completeUntilFirstUserAuthentication (files SQLite creates in it inherit the class), and so does
   /// every database file already there; the directory is excluded from backups (it is a cache).
   public static func prepare(directory: URL) throws {
@@ -64,10 +70,10 @@ public final class GoatConversationCacheHost: SuspensionParticipant, @unchecked 
     try excluded.setResourceValues(values)
   }
 
-  /// Sets the class on db, -wal and -shm where they exist (also after an earlier build or a restore left another), and
-  /// excludes each from backups: the exclusion is a per-item flag, not inherited from the directory.
+  /// Sets the class on BOTH `conversations.sqlite{,-wal,-shm}` AND sibling `shell-store.sqlite{,-wal,-shm}`
+  /// where they exist, and excludes each from backups: the exclusion is a per-item flag, not inherited.
   public static func protectDatabaseFiles(in directory: URL) throws {
-    for file in databaseFiles(in: directory) where FileManager.default.fileExists(atPath: file.path) {
+    for file in allDatabaseFiles(in: directory) where FileManager.default.fileExists(atPath: file.path) {
       try FileManager.default.setAttributes([.protectionKey: protection], ofItemAtPath: file.path)
       var values = URLResourceValues()
       values.isExcludedFromBackup = true

@@ -29,6 +29,8 @@ settings:
 packages:
   GoatMobileiOS:
     path: .
+  GoatMobileKit:
+    path: ../../native/ios/Packages/GoatMobileKit
 
 targets:
   GOAT2Native:
@@ -43,6 +45,16 @@ targets:
     dependencies:
       - package: GoatMobileiOS
         product: GoatMobileiOSCore
+      - package: GoatMobileKit
+        product: GoatPlatformCore
+      - package: GoatMobileKit
+        product: GoatPenCore
+      - package: GoatMobileKit
+        product: GoatThreadFeedCore
+      - framework: Vendor/GoatClientCoreFFI.xcframework
+        embed: false
+        implicit: false
+        optional: true
     settings:
       base:
         INFOPLIST_FILE: SupportingFiles/Info.plist
@@ -64,6 +76,16 @@ targets:
     dependencies:
       - package: GoatMobileiOS
         product: GoatMobileiOSCore
+      - package: GoatMobileKit
+        product: GoatPlatformCore
+      - package: GoatMobileKit
+        product: GoatPenCore
+      - package: GoatMobileKit
+        product: GoatThreadFeedCore
+      - framework: Vendor/GoatClientCoreFFI.xcframework
+        embed: false
+        implicit: false
+        optional: true
     settings:
       base:
         INFOPLIST_FILE: SupportingFiles/Info.plist
@@ -82,6 +104,12 @@ targets:
     dependencies:
       - package: GoatMobileiOS
         product: GoatMobileiOSCore
+      - package: GoatMobileKit
+        product: GoatPlatformCore
+      - package: GoatMobileKit
+        product: GoatPenCore
+      - package: GoatMobileKit
+        product: GoatThreadFeedCore
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES

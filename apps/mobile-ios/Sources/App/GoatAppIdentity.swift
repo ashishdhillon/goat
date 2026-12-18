@@ -64,16 +64,21 @@ public struct GoatAppIdentity: Sendable, Equatable {
         penChannel: .release
     )
 
-    /// Resolves `GoatPenChannel` from an explicit `GOATPenChannel` config string or bundle ID `.dev` suffix.
+    /// Resolves `GoatPenChannel` from an explicit `GOATPenChannel` config string or `.dev` bundle suffix
+    /// via canonical `GoatPenCore.GoatPenChannelSelection`.
     public static func resolvePenChannel(
         explicitChannel: String?,
         bundleIdentifier: String
     ) -> GoatPenChannel {
-        if let normalized = explicitChannel?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-           let parsed = GoatPenChannel(rawValue: normalized) {
-            return parsed
+        switch GoatPenChannelSelection.resolve(
+            bundleIdentifier: bundleIdentifier,
+            explicitChannel: explicitChannel
+        ) {
+        case .dev:
+            return .dev
+        case .release:
+            return .release
         }
-        return bundleIdentifier.hasSuffix(".dev") ? .dev : .release
     }
 
     /// Loads identity from an Info.plist dictionary (defaulting to `Bundle.main`).
@@ -82,8 +87,10 @@ public struct GoatAppIdentity: Sendable, Equatable {
             ?? (infoDictionary?["CFBundleIdentifier"] as? String)
             ?? preview.bundleIdentifier
 
+        let explicitChannel = (infoDictionary?[GoatPenChannelSelection.infoPlistKey] as? String)
+            ?? (infoDictionary?[GoatPenChannelSelection.legacyInfoPlistKey] as? String)
         let channel = resolvePenChannel(
-            explicitChannel: infoDictionary?["GOATPenChannel"] as? String,
+            explicitChannel: explicitChannel,
             bundleIdentifier: resolvedBundleID
         )
 

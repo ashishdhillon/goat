@@ -4,11 +4,16 @@ import Foundation
 /// `si.goat.goat2.mobile.dev` prefix check (M0-A RFC Section 1.1 `PenChannel` contract).
 ///
 /// Precedence:
-/// 1. Explicit build/environment override (`explicitChannel` or Info.plist `GOAT_PEN_CHANNEL`).
+/// 1. Explicit build/environment override (`explicitChannel`, Info.plist `GOATPenChannel`, or legacy `GOAT_PEN_CHANNEL`).
 /// 2. Bundle identifier ending in `.dev` or containing `.dev.` (e.g. `si.goat.goat2.native.dev`,
 ///    `si.goat.goat2.mobile.dev`, `si.goat.goat2.mobile.dev.widgets`).
 /// 3. Defaults to `.release` (so `si.goat.goat2.native` preview uses production relays).
 public enum GoatPenChannelSelection: String, Sendable, Equatable {
+  /// Standardized Info.plist key across `GoatPenRuntimeConfig`, `Info.plist`, and `GoatAppIdentity`.
+  public static let infoPlistKey = "GOATPenChannel"
+  /// Legacy Info.plist key retained as fallback for older RN builds.
+  public static let legacyInfoPlistKey = "GOAT_PEN_CHANNEL"
+
   case dev
   case release
 
@@ -17,7 +22,8 @@ public enum GoatPenChannelSelection: String, Sendable, Equatable {
     explicitChannel: String? = nil
   ) -> GoatPenChannelSelection {
     if let raw = explicitChannel?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-       !raw.isEmpty {
+       !raw.isEmpty,
+       !raw.hasPrefix("$(") {
       if raw == "dev" || raw == "development" { return .dev }
       if raw == "release" || raw == "prod" || raw == "production" { return .release }
     }
@@ -31,17 +37,19 @@ public enum GoatPenChannelSelection: String, Sendable, Equatable {
   }
 
   public static func resolveFromMainBundle(bundle: Bundle = .main) -> GoatPenChannelSelection {
-    let explicit = bundle.object(forInfoDictionaryKey: "GOAT_PEN_CHANNEL") as? String
+    let explicit = (bundle.object(forInfoDictionaryKey: infoPlistKey) as? String)
+      ?? (bundle.object(forInfoDictionaryKey: legacyInfoPlistKey) as? String)
     return resolve(bundleIdentifier: bundle.bundleIdentifier, explicitChannel: explicit)
   }
 }
 
-/// Canonical on-disk storage layout and file protection policy for the shared Rust
-/// `ConversationCache` (`conversations.sqlite` + `-wal`/`-shm`), ensuring zero-data-loss
-/// cutover between RN (`apps/mobile`) and standalone native (`apps/mobile-ios`).
+/// Canonical on-disk storage layout and file protection policy for the dual Rust SQLite stores
+/// (`conversations.sqlite` + sibling `shell-store.sqlite` and their `-wal`/`-shm` sidecars),
+/// ensuring zero-data-loss cutover and `0xdead10cc` / backup-exclusion hygiene across RN and native iOS.
 public enum GoatConversationCacheStorage {
   public static let directoryName = "goat-conversation-cache"
   public static let fileName = "conversations.sqlite"
+  public static let shellStoreFileName = "shell-store.sqlite"
   /// Never `.complete`: SQLite maps `-shm`, which SIGBUSes once the device locks under `.complete`.
   #if os(iOS) || os(tvOS) || os(watchOS) || targetEnvironment(macCatalyst)
   public static let protection = FileProtectionType.completeUntilFirstUserAuthentication
@@ -57,7 +65,16 @@ public enum GoatConversationCacheStorage {
     ["", "-wal", "-shm"].map { directory.appendingPathComponent(fileName + $0) }
   }
 
-  /// Creates the cache directory, excludes the directory and every existing database file from
+  public static func shellStoreFiles(in directory: URL) -> [URL] {
+    ["", "-wal", "-shm"].map { directory.appendingPathComponent(shellStoreFileName + $0) }
+  }
+
+  /// All dual-SQLite files (`conversations.sqlite{,-wal,-shm}` + `shell-store.sqlite{,-wal,-shm}`).
+  public static func allDatabaseFiles(in directory: URL) -> [URL] {
+    databaseFiles(in: directory) + shellStoreFiles(in: directory)
+  }
+
+  /// Creates the cache directory, excludes the directory and every existing dual-SQLite file from
   /// iCloud/iTunes backup (per-item flag, not inherited), and applies
   /// `completeUntilFirstUserAuthentication` on iOS/Mac Catalyst.
   public static func prepare(directory: URL, fileManager: FileManager = .default) throws {
@@ -78,9 +95,9 @@ public enum GoatConversationCacheStorage {
   }
 
   /// Applies `completeUntilFirstUserAuthentication` (on iOS/Catalyst) and `isExcludedFromBackup = true`
-  /// to `conversations.sqlite`, `-wal`, and `-shm` where they exist.
+  /// to BOTH `conversations.sqlite{,-wal,-shm}` AND sibling `shell-store.sqlite{,-wal,-shm}` where they exist.
   public static func protectDatabaseFiles(in directory: URL, fileManager: FileManager = .default) throws {
-    for url in databaseFiles(in: directory) where fileManager.fileExists(atPath: url.path) {
+    for url in allDatabaseFiles(in: directory) where fileManager.fileExists(atPath: url.path) {
       #if os(iOS) || os(tvOS) || os(watchOS) || targetEnvironment(macCatalyst)
       try fileManager.setAttributes([.protectionKey: protection], ofItemAtPath: url.path)
       #endif
