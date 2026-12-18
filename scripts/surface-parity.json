@@ -268,14 +268,8 @@
       "client:create_phone_invite": {
         "mobile": "na: a phone is paired, listed and removed from the machine's desktop Settings > Machines; a phone never pairs phones"
       },
-      "client:create_scheduled_task": {
-        "mobile": "na: the host refuses it on a phone socket (phone_frame_policy LocalUiOnly in crates/goat2-host-ws/src/ws/phone.rs): creating and permanently deleting a scheduled task stay on the desktop (a phone may only switch one on or off)"
-      },
       "client:create_side_chat": {
         "mobile": "tracked:#5882"
-      },
-      "client:delete_scheduled_task": {
-        "mobile": "na: the host refuses it on a phone socket (phone_frame_policy LocalUiOnly in crates/goat2-host-ws/src/ws/phone.rs): creating and permanently deleting a scheduled task stay on the desktop (a phone may only switch one on or off)"
       },
       "client:desktop_screen_attach": {
         "web": "na: desktop tab relay; only the desktop app's main process holds the screen relay credential and the browser tabs it drives",
@@ -445,6 +439,11 @@
       },
       "client:rewind_branch": {
         "mobile": "tracked:#5882"
+      },
+      "client:rotate_scheduled_task_webhook_token": {
+        "desktop": "na: the web Routines page shows a GOAT 2 webhook routine read-only and offers no rotation (apps/web/src/settings/routines/hostAdapter.ts); GOAT 2 refuses creating webhook schedules on every path, so the only rotation control is the owner phone's Scheduled tasks (B-09)",
+        "web": "na: the web Routines page shows a GOAT 2 webhook routine read-only and offers no rotation (apps/web/src/settings/routines/hostAdapter.ts); GOAT 2 refuses creating webhook schedules on every path, so the only rotation control is the owner phone's Scheduled tasks (B-09)",
+        "hosted": "na: the web Routines page shows a GOAT 2 webhook routine read-only and offers no rotation (apps/web/src/settings/routines/hostAdapter.ts); GOAT 2 refuses creating webhook schedules on every path, so the only rotation control is the owner phone's Scheduled tasks (B-09)"
       },
       "client:screen_tab_event": {
         "web": "na: desktop tab relay; only the desktop app's main process holds the screen relay credential and the browser tabs it drives",
