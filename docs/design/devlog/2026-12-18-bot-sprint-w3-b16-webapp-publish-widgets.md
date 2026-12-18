@@ -237,3 +237,30 @@ Red-first: the Worker regression failed 1/53: an already applied sequence 1 was 
 Verification: Worker tests passed 53/53 and typecheck passed; assets tests passed 331 unit tests (1 ignored) plus 19 integration tests before the final test-only local-row assertion. `python3 scripts/check-layers.py --manifests` passed (74 crates, 0 violations). Remaining checks are recorded below.
 
 Final checks: `pnpm --filter @goat2/published-apps-worker test` 53 passed; Worker typecheck passed. `cargo test -p goat2-host-assets` 331 unit passed, 1 ignored, 19 integration passed; the subsequent test-only local-row assertion passed in its focused rerun (1/1). `cargo test -p goat2-host-scheduler --quiet` 83 passed; `cargo test -p goat2-host-ws publish --quiet` 8 passed. `cargo clippy -p goat2-host-assets -p goat2-host-scheduler --all-targets -- -D warnings` and `cargo fmt -p goat2-host-assets -p goat2-host-scheduler -- --check` passed. `python3 scripts/check-layers.py --manifests` passed (74 crates, 0 violations). NOT RUN: the ignored assets unit test.
+
+
+## Final verification (2026-12-19, merged head with origin/goat2 65516bca12)
+
+Observed on 81358b4a26 (gate script; fc14817858 only adds two SQLite pragmas, re-checked below):
+- `python3 scripts/check-layers.py --manifests`: 74 crates, 0 violations. `pnpm check:i18n`: 9 locales, 0 problems.
+  `pnpm check:frontend`: 0 new. `node scripts/check-discipline.ts 5ff904673e HEAD`: 0 findings. `pnpm -r typecheck`: pass.
+- `cargo test -p goat2-contracts --test generated`: pass. `cargo fmt --all -- --check`: pass. Clippy `-D warnings` on
+  contracts, store, assets, scheduler, ws, core, mcp, mcp-dispatch, mcp-catalog, ports, peer, secret-redaction: pass.
+- `cargo test --no-fail-fast` on the same 11 crates: 3552 passed, 1 failed, 4 ignored. The failure is
+  `goat2-host-mcp-dispatch mcp::thread_groups::tests::force_stop_answers_when_the_engine_never_stops` under full-suite
+  load; it passes 3/3 in isolation, and this lane does not touch thread groups (pre-existing load flake).
+- `cargo test -p goat2-host-core` filters `artifact`, `person_only`, `instructions_catalog`: pass.
+- Worker 53 tests; web unit (artifacts, publish, widgets card, fake host, chat frame) and the publish browser test; mobile
+  widgets + colorClassCoverage + nativeHeaderTopInset + mobileNativeBoundaryContracts + startupModuleGraph;
+  client-runtime home widget methods; TS secret redaction: all pass.
+- `pnpm check:ratchets` failed on 81358b4a26 only on the SQLite perf guard (publish index WAL without
+  journal_size_limit / auto_vacuum); fixed in fc14817858, then `pnpm check:ratchets` exit 0, publish tests 48 passed,
+  assets clippy clean.
+- 50-run CPU-load proof of the LocalCheckScript timeout test (AGENTS.md rule): 50/50 (builder R2, idle Mac Studio).
+
+Independent C-gate: Astra 6.3 (high, default tier), rounds 1-6 on the same review thread; round 1 found 11 P1, later
+rounds found narrower P1s in visibility recovery; round 6 PASS at a2498354f9 with 0 P0/P1.
+
+NOT RUN: Release Hermes iOS Simulator boot and screenshot (no Xcode on this machine): NEEDS_LOCAL_SIMULATOR_PROOF.
+NOT RUN: live Cloudflare deployment and an end-to-end upload; Windows ACL check of the owner-only replay key file.
+
