@@ -17,6 +17,7 @@ use goat2_host_channels::app_event_sink::AppEventEnvelope;
 use goat2_host_channels::email_trigger::{parse_email_trigger_json, parse_raw_rfc5322_email};
 use goat2_host_ports::scheduled_tasks::app_events::{
     AppEventCatalogSource, PERMISSION_REVOKED_BEFORE_RUN, catalog_allows, frame_app_events,
+    schedule_scope, still_in_scope,
 };
 use goat2_host_ports::scheduled_tasks::store::{AppEventBatch, AttemptRecord};
 
@@ -219,7 +220,7 @@ impl Runner {
         }
         let verified = self
             .app_event_catalog_source()
-            .is_some_and(|s| s.endpoint_signature_verified(&delivery.webhook_id));
+            .is_some_and(|s| s.delivery_signature_verified(&delivery.delivery_id));
         if let Some(envelope) = gateway_envelope(delivery, verified) {
             self.admit_app_event(envelope, None)?;
         }
@@ -337,18 +338,12 @@ impl Runner {
         }
     }
 
-    /// Re-checks right before the run that the routine may still run: it exists, is on, still
-    /// listens to the same provider and connection, its bound chat still exists, and the host
-    /// still offers the connection.
-    fn still_permitted(
-        &self,
-        host: &Host,
-        task: Option<&TaskRecord>,
-        batch: &AppEventBatch,
-    ) -> bool {
-        let Some(task) = task else { return false };
-        let Some(first) = batch.events.first() else {
-            return false;
+    /// Re-checks right before the run that the routine may still run: it exists, is on, its
+    /// trigger is the one the events were admitted under, every event is still in its scope,
+    /// its bound chat still exists, and the host still offers the connection.
+    fn pre_run_gate(&self, host: &Host, task: Option<&TaskRecord>, batch: &AppEventBatch) -> Gate {
+        let Some(task) = task else {
+            return Gate::Reject(PERMISSION_REVOKED_BEFORE_RUN);
         };
         let StoredSchedule::AppEvent {
             provider,
@@ -356,29 +351,40 @@ impl Runner {
             ..
         } = &task.schedule
         else {
-            return false;
+            return Gate::Reject(PERMISSION_REVOKED_BEFORE_RUN);
         };
-        if !task.enabled || *provider != first.provider {
-            return false;
+        if !task.enabled || batch.events.is_empty() {
+            return Gate::Reject(PERMISSION_REVOKED_BEFORE_RUN);
+        }
+        if schedule_scope(&task.schedule) != batch.scope {
+            return Gate::Reject("routine_changed_before_run");
+        }
+        if !batch
+            .events
+            .iter()
+            .all(|e| still_in_scope(&task.schedule, e))
+        {
+            return Gate::Reject(PERMISSION_REVOKED_BEFORE_RUN);
         }
         if let Some(bound) = &task.bound_thread_id
             && host.store().card(&ThreadId::new(bound.clone())).is_none()
         {
-            return false;
+            return Gate::Reject(PERMISSION_REVOKED_BEFORE_RUN);
         }
-        let test_event = first.dedup_key.starts_with("test:");
-        match self.app_event_catalog_source() {
-            Some(source)
-                if !test_event
-                    || !matches!(
-                        provider,
-                        AppEventProvider::Sidecar | AppEventProvider::Connector
-                    ) =>
-            {
-                catalog_allows(&source.catalog(), *provider, connection_id)
-            }
-            Some(_) => false,
-            None => false,
+        let Some(source) = self.app_event_catalog_source() else {
+            return Gate::Wait;
+        };
+        let gateway_connection = matches!(provider, AppEventProvider::Email)
+            || (matches!(provider, AppEventProvider::Github)
+                && !connection_id.starts_with("github:"));
+        if gateway_connection && !source.knows_gateway_endpoints() {
+            // The gateway opens after the drain starts: wait instead of refusing.
+            return Gate::Wait;
+        }
+        if catalog_allows(&source.catalog(), *provider, connection_id) {
+            Gate::Run
+        } else {
+            Gate::Reject(PERMISSION_REVOKED_BEFORE_RUN)
         }
     }
 
@@ -387,25 +393,20 @@ impl Runner {
             Ok(task) => task,
             Err(err) => {
                 tracing::warn!(%err, "app event routine unreadable; batch kept");
-                let _ = self
-                    .store()
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .retry_app_event_batch(&batch.id, now_ms() + BUSY_RETRY_MS);
+                self.retry_later(&batch);
                 return;
             }
         };
-        if !self.still_permitted(host, task.as_ref(), &batch) {
-            if let Some(task) = &task {
-                self.record(
-                    task,
-                    &batch,
-                    AppEventAttemptOutcome::Rejected,
-                    Some(PERMISSION_REVOKED_BEFORE_RUN),
-                );
+        match self.pre_run_gate(host, task.as_ref(), &batch) {
+            Gate::Run => {}
+            Gate::Wait => return self.retry_later(&batch),
+            Gate::Reject(reason) => {
+                if let Some(task) = &task {
+                    self.record(task, &batch, AppEventAttemptOutcome::Rejected, Some(reason));
+                }
+                self.finish(&batch);
+                return;
             }
-            self.finish(&batch);
-            return;
         }
         let Some(mut task) = task else { return };
         let nonce = uuid::Uuid::new_v4().simple().to_string();
@@ -430,6 +431,26 @@ impl Runner {
             task.bound_thread_id = Some(thread);
         }
         let firing = batch.firing_id();
+        // A fresh chat created by an earlier attempt of this batch is reused, never recreated.
+        let fresh_target = format!("thr-{firing}");
+        if task.bound_thread_id.is_none()
+            && host
+                .store()
+                .card(&ThreadId::new(fresh_target.clone()))
+                .is_some()
+        {
+            task.bound_thread_id = Some(fresh_target.clone());
+        }
+        let target = task.bound_thread_id.clone().unwrap_or(fresh_target);
+        if let Err(err) = self
+            .store()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .set_app_event_batch_target(&batch.id, &target)
+        {
+            tracing::warn!(%err, "app event target not recorded; batch kept");
+            return self.retry_later(&batch);
+        }
         let task_id = task.id.clone();
         let reused = task.bound_thread_id.is_some();
         let result = self
@@ -495,13 +516,17 @@ impl Runner {
         }
     }
 
-    /// What the records say about a firing: Some(outcome) when it was already decided.
-    fn recorded_outcome(
-        &self,
-        host: &Host,
-        task: &TaskRecord,
-        batch: &AppEventBatch,
-    ) -> Option<AppEventAttemptOutcome> {
+    fn retry_later(&self, batch: &AppEventBatch) {
+        let _ = self
+            .store()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .retry_app_event_batch(&batch.id, now_ms() + BUSY_RETRY_MS);
+    }
+
+    /// What the records say about a firing. Unknown (a log could not be read) never leads to a
+    /// second dispatch.
+    fn recorded_outcome(&self, host: &Host, task: &TaskRecord, batch: &AppEventBatch) -> Recorded {
         let firing = batch.firing_id();
         if let Some(run) = task
             .recent_runs
@@ -509,50 +534,63 @@ impl Runner {
             .chain(task.last_run.iter())
             .find(|r| r.firing_id == firing)
         {
-            return Some(match run.dispatch_status.as_str() {
+            return Recorded::Decided(match run.dispatch_status.as_str() {
                 "gate_skipped" => AppEventAttemptOutcome::Skipped,
                 "failed" => AppEventAttemptOutcome::Failed,
                 _ => AppEventAttemptOutcome::Started,
             });
         }
-        let targets = [task.bound_thread_id.clone(), Some(format!("thr-{firing}"))];
-        for target in targets.into_iter().flatten() {
+        let mut targets: Vec<String> = Vec::new();
+        for t in [
+            batch.target_thread_id.clone(),
+            task.bound_thread_id.clone(),
+            Some(format!("thr-{firing}")),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !targets.contains(&t) {
+                targets.push(t);
+            }
+        }
+        for target in targets {
             let tid = ThreadId::new(target);
             if host.store().card(&tid).is_none() {
                 continue;
             }
-            if let Ok(lines) = host.store().read_after(&tid, 0)
-                && lines.iter().any(|l| matches!(&l.event, LogEvent::InputAccepted(input) if input.client_request_id == firing))
-            {
-                return Some(AppEventAttemptOutcome::Started);
+            match host.store().read_after(&tid, 0) {
+                Ok(lines) => {
+                    if lines.iter().any(|l| {
+                        matches!(&l.event, LogEvent::InputAccepted(input) if input.client_request_id == firing)
+                    }) {
+                        return Recorded::Decided(AppEventAttemptOutcome::Started);
+                    }
+                }
+                Err(_) => return Recorded::Unknown,
             }
         }
-        None
+        Recorded::Nothing
     }
 
     fn reconcile_batch_without_redispatch(&self, host: &Host, batch: &AppEventBatch) {
         match self.get_task(&batch.task_id) {
             Ok(Some(task)) => match self.recorded_outcome(host, &task, batch) {
-                Some(outcome) => {
+                Recorded::Decided(outcome) => {
                     if outcome != AppEventAttemptOutcome::Started {
                         self.record(&task, batch, outcome, Some("recovered"));
                     }
                     self.finish(batch);
                 }
-                None => {
-                    let _ = self
-                        .store()
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .retry_app_event_batch(&batch.id, now_ms() + BUSY_RETRY_MS);
-                }
+                Recorded::Nothing => self.retry_later(batch),
+                Recorded::Unknown => {}
             },
             Ok(None) => self.finish(batch),
             Err(_) => {}
         }
     }
 
-    /// A batch a previous process claimed: settle it from the records, or run it once.
+    /// A batch a previous process claimed: settle it from the records, or run it once. When a
+    /// target log cannot be read the batch stays claimed for the next start (fail closed).
     pub(crate) async fn reconcile_batch(&self, host: &Host, batch: AppEventBatch) {
         let task = match self.get_task(&batch.task_id) {
             Ok(Some(task)) => task,
@@ -560,13 +598,16 @@ impl Runner {
             Err(_) => return,
         };
         match self.recorded_outcome(host, &task, &batch) {
-            Some(outcome) => {
+            Recorded::Decided(outcome) => {
                 if outcome != AppEventAttemptOutcome::Started {
                     self.record(&task, &batch, outcome, Some("recovered"));
                 }
                 self.finish(&batch);
             }
-            None => self.run_batch(host, batch).await,
+            Recorded::Nothing => self.run_batch(host, batch).await,
+            Recorded::Unknown => {
+                tracing::warn!("app event recovery could not read the target chat; batch kept");
+            }
         }
     }
 
@@ -582,6 +623,7 @@ impl Runner {
             Err(_) => return,
         };
         let mut sources: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+        let mut activated: BTreeMap<(String, String), i64> = BTreeMap::new();
         for task in &tasks {
             if let StoredSchedule::AppEvent {
                 provider: AppEventProvider::Github,
@@ -594,18 +636,24 @@ impl Runner {
                 && let Some(forge_host) = connection_id.strip_prefix("github:")
             {
                 for repo in config.repositories.iter().flatten() {
-                    sources
-                        .entry((forge_host.to_owned(), repo.to_ascii_lowercase()))
-                        .or_default()
-                        .push(task.id.clone());
+                    let source = (forge_host.to_owned(), repo.to_ascii_lowercase());
+                    let at = activated
+                        .entry(source.clone())
+                        .or_insert(task.updated_at_ms);
+                    *at = (*at).min(task.updated_at_ms);
+                    sources.entry(source).or_default().push(task.id.clone());
                 }
             }
         }
         for ((forge_host, repo), task_ids) in sources {
+            let since = activated
+                .get(&(forge_host.clone(), repo.clone()))
+                .copied()
+                .unwrap_or_else(now_ms);
             if host.is_shutting_down() {
                 return;
             }
-            self.poll_github_repo(host, &forge_host, &repo, &task_ids)
+            self.poll_github_repo(host, &forge_host, &repo, &task_ids, since)
                 .await;
         }
     }
@@ -616,17 +664,41 @@ impl Runner {
         forge_host: &str,
         repo: &str,
         task_ids: &[String],
+        activated_at_ms: i64,
     ) {
         let key = format!("github:{forge_host}/{repo}");
-        let cursor: PollCursor = self
+        let stored = self
             .store()
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .app_event_cursor(&key)
-            .ok()
-            .flatten()
-            .and_then(|c| serde_json::from_str(&c).ok())
-            .unwrap_or_default();
+            .app_event_cursor(&key);
+        let cursor: PollCursor = match stored {
+            Ok(Some(raw)) => match serde_json::from_str(&raw) {
+                Ok(cursor) => cursor,
+                Err(_) => {
+                    tracing::warn!("github app event cursor unreadable; poll skipped");
+                    return;
+                }
+            },
+            Ok(None) => {
+                // First poll: start at the routine's activation so past activity never runs.
+                let start = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(activated_at_ms)
+                    .unwrap_or_else(chrono::Utc::now)
+                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+                let seed = ItemCursor {
+                    updated_at: start,
+                    number: 0,
+                };
+                PollCursor {
+                    pr: Some(seed.clone()),
+                    issue: Some(seed),
+                }
+            }
+            Err(err) => {
+                tracing::warn!(%err, "github app event cursor read failed; poll skipped");
+                return;
+            }
+        };
         let input = goat2_host_core::forge::host::RepoActivityHarvestInput {
             cwd: None,
             host: forge_host.to_owned(),
@@ -679,6 +751,11 @@ impl Runner {
             harvest.prs_truncated,
             task_ids,
         );
+        if harvest.prs_truncated {
+            // Pull requests come newest first and at most three pages: older updates in between
+            // cannot be fetched. Say so in every listening routine's history.
+            self.record_poll_skip(task_ids, "pull_request", "github_older_items_not_fetched");
+        }
         next.issue = self.admit_polled(
             &connection,
             repo,
@@ -695,6 +772,22 @@ impl Runner {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .set_app_event_cursor(&key, &json, now_ms());
+        }
+    }
+
+    fn record_poll_skip(&self, task_ids: &[String], event_type: &str, reason: &str) {
+        let mut store = self.store().lock().unwrap_or_else(|p| p.into_inner());
+        for task_id in task_ids {
+            let _ = store.record_app_event_attempt(&AttemptRecord {
+                task_id,
+                provider: AppEventProvider::Github,
+                event_type,
+                received_at_ms: now_ms(),
+                outcome: AppEventAttemptOutcome::Skipped,
+                reason: Some(reason),
+                firing_id: None,
+                summary: None,
+            });
         }
     }
 
@@ -757,19 +850,11 @@ impl Runner {
         if truncated && !progressed {
             // More items than one page share the cursor's timestamp: note it and move on by one
             // second so polling always progresses.
-            for task_id in task_ids {
-                let mut store = self.store().lock().unwrap_or_else(|p| p.into_inner());
-                let _ = store.record_app_event_attempt(&AttemptRecord {
-                    task_id,
-                    provider: AppEventProvider::Github,
-                    event_type: items.first().map_or("pull_request", |i| i.kind),
-                    received_at_ms: now_ms(),
-                    outcome: AppEventAttemptOutcome::Skipped,
-                    reason: Some("github_page_overflow"),
-                    firing_id: None,
-                    summary: None,
-                });
-            }
+            self.record_poll_skip(
+                task_ids,
+                items.first().map_or("pull_request", |i| i.kind),
+                "github_page_overflow",
+            );
             let base = current.clone().or_else(|| {
                 items.last().map(|i| ItemCursor {
                     updated_at: i.updated_at.clone(),
@@ -789,6 +874,21 @@ impl Runner {
         }
         current
     }
+}
+
+/// The pre-run decision for a batch.
+enum Gate {
+    Run,
+    /// Not decidable yet (the host is still opening): keep the batch for later.
+    Wait,
+    Reject(&'static str),
+}
+
+/// What the records say about a batch's firing.
+enum Recorded {
+    Decided(AppEventAttemptOutcome),
+    Nothing,
+    Unknown,
 }
 
 #[derive(Debug, Clone)]
@@ -970,11 +1070,12 @@ impl AppEventCatalogSource for HostAppEventCatalog {
         *self.gateway.lock().unwrap_or_else(|p| p.into_inner()) = Some(gateway);
     }
 
-    fn endpoint_signature_verified(&self, webhook_id: &str) -> bool {
-        use goat2_host_gateway::gateway::webhooks::WebhookAuthScheme as S;
+    fn delivery_signature_verified(&self, delivery_id: &str) -> bool {
         self.gateway()
-            .and_then(|g| g.load_webhook_endpoints().ok())
-            .and_then(|eps| eps.into_iter().find(|e| e.config.webhook_id == webhook_id))
-            .is_some_and(|e| !matches!(e.scheme, S::BearerOrPathSecret))
+            .is_some_and(|g| g.delivery_signature_verified(delivery_id))
+    }
+
+    fn knows_gateway_endpoints(&self) -> bool {
+        self.gateway().is_some()
     }
 }

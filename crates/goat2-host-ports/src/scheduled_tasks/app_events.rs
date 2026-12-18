@@ -287,10 +287,39 @@ pub enum AppEventDecision {
 #[derive(Debug, Clone)]
 pub struct AppEventPlan {
     pub task_id: String,
+    /// The routine's trigger at admission ([schedule_scope]).
+    pub scope: String,
     pub decision: AppEventDecision,
     pub coalesce_ms: i64,
     pub conversation_key: Option<String>,
     pub summary: Option<String>,
+}
+
+/// A routine trigger's identity for queued batches: its stored schedule JSON.
+pub fn schedule_scope(schedule: &StoredSchedule) -> String {
+    serde_json::to_string(schedule).unwrap_or_default()
+}
+
+/// Whether an admitted event is still within a routine's current trigger: same provider,
+/// connection, account (when the routine names one) and event type.
+pub fn still_in_scope(schedule: &StoredSchedule, event: &QueuedAppEvent) -> bool {
+    match schedule {
+        StoredSchedule::AppEvent {
+            provider,
+            connection_id,
+            account_id,
+            event_type,
+            ..
+        } => {
+            *provider == event.provider
+                && *connection_id == event.connection_id
+                && account_id
+                    .as_ref()
+                    .is_none_or(|a| event.account_id.as_ref() == Some(a))
+                && (event_type == "*" || *event_type == event.event_type)
+        }
+        _ => false,
+    }
 }
 
 /// Whether a routine listens to this event's provider, connection, account and type.
@@ -531,10 +560,15 @@ pub trait AppEventCatalogSource: Send + Sync {
     fn catalog(&self) -> Vec<AppEventCatalogItem>;
     /// Gives the source the host's ingress gateway store once it is open.
     fn attach_gateway(&self, _gateway: Arc<goat2_host_gateway::gateway::store::GatewayStore>) {}
-    /// Whether deliveries of a gateway endpoint are signature verified (HMAC, GitHub, Slack or
-    /// Standard Webhooks). A URL token alone, an unknown endpoint or no gateway: false.
-    fn endpoint_signature_verified(&self, _webhook_id: &str) -> bool {
+    /// Whether this gateway delivery was verified at ingress by a signature scheme (HMAC,
+    /// GitHub, Slack or Standard Webhooks), as recorded with the delivery. A URL token alone,
+    /// an unknown delivery or no gateway: false.
+    fn delivery_signature_verified(&self, _delivery_id: &str) -> bool {
         false
+    }
+    /// Whether the source can already list gateway endpoints (false until the gateway opened).
+    fn knows_gateway_endpoints(&self) -> bool {
+        true
     }
 }
 
@@ -579,6 +613,7 @@ impl ScheduledTaskService {
                     };
                     AppEventPlan {
                         task_id: t.id.clone(),
+                        scope: schedule_scope(&t.schedule),
                         decision: decide(t, &event, self.data_dir()),
                         coalesce_ms: i64::from(coalesce) * 1000,
                         conversation_key: if same {
@@ -595,6 +630,8 @@ impl ScheduledTaskService {
             }
             let queued = QueuedAppEvent {
                 provider: event.provider,
+                connection_id: event.connection_id.clone(),
+                account_id: event.account_id.clone(),
                 event_type: event.event_type.clone(),
                 sender_id: event.sender_id.clone(),
                 channel_id: event.channel_id.clone(),

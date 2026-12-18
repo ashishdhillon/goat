@@ -76,7 +76,7 @@ impl AppEventCatalogSource for FakeCatalog {
     fn catalog(&self) -> Vec<AppEventCatalogItem> {
         self.items.clone()
     }
-    fn endpoint_signature_verified(&self, _webhook_id: &str) -> bool {
+    fn delivery_signature_verified(&self, _delivery_id: &str) -> bool {
         self.verified
     }
 }
@@ -472,6 +472,74 @@ async fn polled_github_items_advance_a_composite_cursor_and_an_overflow_moves_on
     assert_eq!(
         attempts(&host, &id)[0],
         (O::Skipped, Some("github_page_overflow".into()))
+    );
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn events_admitted_under_an_older_trigger_do_not_run_after_it_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = host_in(dir.path()).await;
+    install(
+        &host,
+        true,
+        vec![catalog_item(AppEventProvider::Email, "relay-1")],
+    );
+    let id = create(&host, AppEventProvider::Email, "relay-1", strict_email()).await;
+    let runner = host.scheduled_tasks().runner();
+    runner
+        .accept_webhook(
+            &host,
+            &email_delivery("d7", "relay-1", "ops@example.com", true),
+        )
+        .await
+        .unwrap();
+    let mut task = host.scheduled_tasks().get_task(&id).unwrap().unwrap();
+    if let StoredSchedule::AppEvent { config, .. } = &mut task.schedule {
+        config.subject_contains = Some("invoice".into());
+    }
+    host.scheduled_tasks()
+        .store()
+        .lock()
+        .unwrap()
+        .update_task(&task)
+        .unwrap();
+    runner.drain_once(&host, "epoch-1").await;
+    assert!(firings(&host, &id).is_empty());
+    assert_eq!(
+        attempts(&host, &id)[0],
+        (O::Rejected, Some("routine_changed_before_run".into()))
+    );
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn email_batches_wait_for_the_gateway_instead_of_being_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = host_in(dir.path()).await;
+    let svc = host.scheduled_tasks();
+    // The real host catalog before the gateway opened: it cannot list endpoints yet.
+    svc.install_app_event_catalog(Arc::new(crate::app_events::HostAppEventCatalog::new(&host)));
+    let id = create(&host, AppEventProvider::Email, "relay-1", strict_email()).await;
+    let mut ev = crate::app_events::gateway_envelope(
+        &email_delivery("d8", "relay-1", "ops@example.com", true),
+        true,
+    )
+    .unwrap();
+    ev.received_at_ms = 1;
+    svc.admit_app_event(ev, None).unwrap();
+    let runner = svc.runner();
+    runner.drain_once(&host, "epoch-1").await;
+    assert!(firings(&host, &id).is_empty());
+    // Only the admission is recorded: no refusal, and the batch is kept for later.
+    assert_eq!(attempts(&host, &id), [(O::Started, None)]);
+    assert!(
+        svc.store()
+            .lock()
+            .unwrap()
+            .earliest_app_event_due()
+            .unwrap()
+            .is_some()
     );
     host.shutdown().await;
 }

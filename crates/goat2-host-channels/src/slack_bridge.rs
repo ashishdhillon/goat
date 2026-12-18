@@ -25,18 +25,10 @@ pub const POST_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The native runtime as a transport factory: Slack in this process, no Node helper.
 pub fn native_factory() -> TransportFactory {
-    native_factory_with_app_event_sink(crate::app_event_sink::AppEventSinkSlot::default())
-}
-
-/// The native runtime with the Slack manager's late-bound app-event destination.
-pub fn native_factory_with_app_event_sink(
-    app_event_sink: crate::app_event_sink::AppEventSinkSlot,
-) -> TransportFactory {
-    Arc::new(move |events| {
-        crate::slack_native::NativeSlackTransport::new_with_app_event_sink(
+    Arc::new(|events| {
+        crate::slack_native::NativeSlackTransport::new(
             events,
             crate::slack_native::NativeSlackOptions::default(),
-            app_event_sink.clone(),
         )
         .map(|t| t as Arc<dyn SlackTransport>)
     })
@@ -52,19 +44,8 @@ pub fn slack_factory() -> TransportFactory {
 /// refuses every start with that migration message, so the Slack settings show it until the
 /// variable is unset (as forge Step 6B refuses `GOAT2_FORGE_NATIVE=0`).
 pub fn slack_factory_checked(check: Result<(), String>) -> TransportFactory {
-    slack_factory_checked_with_app_event_sink(
-        check,
-        crate::app_event_sink::AppEventSinkSlot::default(),
-    )
-}
-
-/// [slack_factory_checked] with the Slack manager's late-bound app-event destination.
-pub fn slack_factory_checked_with_app_event_sink(
-    check: Result<(), String>,
-    app_event_sink: crate::app_event_sink::AppEventSinkSlot,
-) -> TransportFactory {
     match check {
-        Ok(()) => native_factory_with_app_event_sink(app_event_sink),
+        Ok(()) => slack_factory(),
         Err(message) => {
             Arc::new(move |_events| Err(SlackTransportError::Unavailable(message.clone())))
         }

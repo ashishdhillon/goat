@@ -42,7 +42,6 @@ use goat2_host_channels::slack_bridge::delivery_of;
 use goat2_host_channels::slack_bridge::{HelperVerifier, REQUEST_TIMEOUT, TransportSlot, post};
 pub use goat2_host_channels::slack_bridge::{
     TransportFactory, slack_factory, slack_factory_checked,
-    slack_factory_checked_with_app_event_sink,
 };
 use goat2_host_channels::slack_transport::{SlackBridgeEvent, SlackTransportError};
 
@@ -267,16 +266,10 @@ pub(crate) fn start(host: &Host) {
     // A retired GOAT2_SLACK_NATIVE that asks for the removed engine helper is refused (Node Exit EH-2).
     let check =
         goat2_engine_api::retired_switch::check_env(goat2_engine_api::retired_switch::SLACK);
-    install_with_factory(host, move |app_event_sink| {
-        Some(slack_factory_checked_with_app_event_sink(
-            check,
-            app_event_sink,
-        ))
-    });
+    install(host, Some(slack_factory_checked(check)));
 }
 
 /// [start] with an explicit transport factory (tests pass a fake transport).
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn install(host: &Host, factory: Option<TransportFactory>) -> Option<Arc<SlackRuntime>> {
     install_with_factory(host, move |_| factory)
 }

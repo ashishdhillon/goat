@@ -340,6 +340,8 @@ fn email_rules_come_from_the_routine_or_the_legacy_rule_file_and_fail_closed() {
 fn event_text_cannot_close_the_untrusted_frame() {
     let events = vec![QueuedAppEvent {
         provider: AppEventProvider::Slack,
+        connection_id: "slack-1".into(),
+        account_id: None,
         event_type: "message".into(),
         sender_id: Some("U1".into()),
         channel_id: Some("C1".into()),

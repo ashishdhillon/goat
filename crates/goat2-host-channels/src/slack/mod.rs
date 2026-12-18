@@ -610,7 +610,7 @@ impl SlackChannelManager {
         })
     }
 
-    /// The late-bound app-event destination shared with this manager's native Slack transport.
+    /// The late-bound destination for app events authorized by this manager.
     pub fn app_event_sink_slot(&self) -> crate::app_event_sink::AppEventSinkSlot {
         self.app_event_sink.clone()
     }

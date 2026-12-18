@@ -17,7 +17,6 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Map, Value, json};
 use tokio::sync::{mpsc, watch};
 
-use crate::app_event_sink::AppEventSinkSlot;
 use crate::slack_native::sidecar::ReconnectPolicy;
 use crate::slack_native::transport::{NativeSlackOptions, NativeSlackTransport};
 use crate::slack_transport::{SlackBridgeEvent, SlackTransport, SlackTransportError};
@@ -314,7 +313,6 @@ pub struct Harness {
     pub transport: Arc<NativeSlackTransport>,
     events: mpsc::UnboundedReceiver<SlackBridgeEvent>,
     pub seen: Vec<String>,
-    pub app_event_sink: AppEventSinkSlot,
 }
 
 impl Harness {
@@ -336,16 +334,12 @@ impl Harness {
             },
             host_rewrite: Some(mock.origin.clone()),
         };
-        let app_event_sink = AppEventSinkSlot::default();
-        let transport =
-            NativeSlackTransport::new_with_app_event_sink(tx, options, app_event_sink.clone())
-                .expect("transport");
+        let transport = NativeSlackTransport::new(tx, options).expect("transport");
         Self {
             mock,
             transport,
             events,
             seen: Vec::new(),
-            app_event_sink,
         }
     }
 

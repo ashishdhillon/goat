@@ -145,7 +145,9 @@ CREATE TABLE IF NOT EXISTS app_event_queue (
     event_count INTEGER NOT NULL,
     chars INTEGER NOT NULL,
     events_json TEXT NOT NULL,
-    claim_epoch TEXT
+    claim_epoch TEXT,
+    scope TEXT NOT NULL DEFAULT '',
+    target_thread_id TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_app_event_queue_state_due ON app_event_queue(state, due_at_ms);
 CREATE TABLE IF NOT EXISTS app_event_attempts (

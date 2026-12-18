@@ -20,6 +20,11 @@ const DEDUP_RETENTION_MS: i64 = 14 * 24 * 60 * 60 * 1000;
 #[serde(rename_all = "camelCase")]
 pub struct QueuedAppEvent {
     pub provider: AppEventProvider,
+    /// The connection and account the event arrived on (revalidated before the run).
+    #[serde(default)]
+    pub connection_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
     pub event_type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sender_id: Option<String>,
@@ -38,6 +43,11 @@ pub struct AppEventBatch {
     pub conversation_key: Option<String>,
     pub events: Vec<QueuedAppEvent>,
     pub first_at_ms: i64,
+    /// The routine's trigger as admitted (its stored schedule JSON); a changed trigger does not
+    /// run events admitted under the old one.
+    pub scope: String,
+    /// The chat the batch was dispatched to, recorded before dispatch (crash reconciliation).
+    pub target_thread_id: Option<String>,
 }
 
 impl AppEventBatch {
@@ -118,34 +128,20 @@ fn insert_attempt(
     })
 }
 
-fn read_batch(
-    row: &rusqlite::Row<'_>,
-) -> rusqlite::Result<(String, String, Option<String>, String, i64)> {
-    Ok((
-        row.get(0)?,
-        row.get(1)?,
-        row.get(2)?,
-        row.get(3)?,
-        row.get(4)?,
-    ))
-}
+const BATCH_COLUMNS: &str =
+    "id, task_id, conversation_key, events_json, first_at_ms, scope, target_thread_id";
 
-fn to_batch(
-    (id, task_id, conversation_key, events_json, first_at_ms): (
-        String,
-        String,
-        Option<String>,
-        String,
-        i64,
-    ),
-) -> AppEventBatch {
-    AppEventBatch {
-        id,
-        task_id,
-        conversation_key,
+fn read_batch(row: &rusqlite::Row<'_>) -> rusqlite::Result<AppEventBatch> {
+    let events_json: String = row.get(3)?;
+    Ok(AppEventBatch {
+        id: row.get(0)?,
+        task_id: row.get(1)?,
+        conversation_key: row.get(2)?,
         events: serde_json::from_str(&events_json).unwrap_or_default(),
-        first_at_ms,
-    }
+        first_at_ms: row.get(4)?,
+        scope: row.get(5)?,
+        target_thread_id: row.get(6)?,
+    })
 }
 
 impl ScheduleStore {
@@ -211,8 +207,8 @@ impl ScheduleStore {
             let chars = queued.text.chars().count() as i64;
             let open: Option<(String, i64, i64, String)> = if plan.coalesce_ms > 0 {
                 tx.query_row(
-                    "SELECT id, event_count, chars, events_json FROM app_event_queue WHERE task_id = ?1 AND state = 'open' AND conversation_key IS ?2 AND due_at_ms > ?3 ORDER BY first_at_ms DESC LIMIT 1",
-                    params![plan.task_id, plan.conversation_key, now_ms],
+                    "SELECT id, event_count, chars, events_json FROM app_event_queue WHERE task_id = ?1 AND state = 'open' AND conversation_key IS ?2 AND due_at_ms > ?3 AND scope = ?4 ORDER BY first_at_ms DESC LIMIT 1",
+                    params![plan.task_id, plan.conversation_key, now_ms, plan.scope],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
                 .optional()
@@ -246,7 +242,7 @@ impl ScheduleStore {
                     let json = serde_json::to_string(&vec![queued])
                         .map_err(|e| ScheduleError::Internal(e.to_string()))?;
                     tx.execute(
-                        "INSERT INTO app_event_queue (id, task_id, conversation_key, state, first_at_ms, due_at_ms, event_count, chars, events_json, claim_epoch) VALUES (?1, ?2, ?3, 'open', ?4, ?5, 1, ?6, ?7, NULL)",
+                        "INSERT INTO app_event_queue (id, task_id, conversation_key, state, first_at_ms, due_at_ms, event_count, chars, events_json, claim_epoch, scope) VALUES (?1, ?2, ?3, 'open', ?4, ?5, 1, ?6, ?7, NULL, ?8)",
                         params![
                             id,
                             plan.task_id,
@@ -254,7 +250,8 @@ impl ScheduleStore {
                             now_ms,
                             now_ms.saturating_add(plan.coalesce_ms),
                             chars,
-                            json
+                            json,
+                            plan.scope
                         ],
                     )
                     .map_err(db_err)?;
@@ -283,7 +280,7 @@ impl ScheduleStore {
             .map_err(db_err)?;
         let rows = {
             let mut stmt = tx
-                .prepare("SELECT id, task_id, conversation_key, events_json, first_at_ms FROM app_event_queue WHERE state = 'open' AND due_at_ms <= ?1 ORDER BY due_at_ms, id LIMIT ?2")
+                .prepare(&format!("SELECT {BATCH_COLUMNS} FROM app_event_queue WHERE state = 'open' AND due_at_ms <= ?1 ORDER BY due_at_ms, id LIMIT ?2"))
                 .map_err(db_err)?;
             stmt.query_map(params![now_ms, limit as i64], read_batch)
                 .map_err(db_err)?
@@ -293,12 +290,12 @@ impl ScheduleStore {
         for row in &rows {
             tx.execute(
                 "UPDATE app_event_queue SET state = 'dispatching', claim_epoch = ?2 WHERE id = ?1",
-                params![row.0, epoch],
+                params![row.id, epoch],
             )
             .map_err(db_err)?;
         }
         tx.commit().map_err(db_err)?;
-        Ok(rows.into_iter().map(to_batch).collect())
+        Ok(rows)
     }
 
     /// Takes over batches a previous process claimed and never finished (it stopped mid-way).
@@ -313,7 +310,7 @@ impl ScheduleStore {
             .map_err(db_err)?;
         let rows = {
             let mut stmt = tx
-                .prepare("SELECT id, task_id, conversation_key, events_json, first_at_ms FROM app_event_queue WHERE state = 'dispatching' AND (claim_epoch IS NULL OR claim_epoch <> ?1) ORDER BY first_at_ms, id")
+                .prepare(&format!("SELECT {BATCH_COLUMNS} FROM app_event_queue WHERE state = 'dispatching' AND (claim_epoch IS NULL OR claim_epoch <> ?1) ORDER BY first_at_ms, id"))
                 .map_err(db_err)?;
             stmt.query_map(params![epoch], read_batch)
                 .map_err(db_err)?
@@ -323,12 +320,27 @@ impl ScheduleStore {
         for row in &rows {
             tx.execute(
                 "UPDATE app_event_queue SET claim_epoch = ?2 WHERE id = ?1",
-                params![row.0, epoch],
+                params![row.id, epoch],
             )
             .map_err(db_err)?;
         }
         tx.commit().map_err(db_err)?;
-        Ok(rows.into_iter().map(to_batch).collect())
+        Ok(rows)
+    }
+
+    /// Records the chat a batch is about to be dispatched to (before the dispatch).
+    pub fn set_app_event_batch_target(
+        &mut self,
+        id: &str,
+        thread_id: &str,
+    ) -> Result<(), ScheduleError> {
+        self.conn
+            .execute(
+                "UPDATE app_event_queue SET target_thread_id = ?2 WHERE id = ?1",
+                params![id, thread_id],
+            )
+            .map_err(db_err)?;
+        Ok(())
     }
 
     /// Removes a batch after its firing was recorded.
