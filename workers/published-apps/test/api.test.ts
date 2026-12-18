@@ -246,6 +246,68 @@ describe("account API", () => {
     expect(serializedKv).toContain("hashHex");
   });
 
+  it("reports committed visibility even when its KV mirror fails, and retries the mirror", async () => {
+    const h = await readyHarness();
+    const id = await createSnapshot(h, { visibility: "private_owner_only" });
+    const put = h.kv.put.bind(h.kv);
+    let fail = true;
+    vi.spyOn(h.kv, "put").mockImplementation(async (key, value, options) => {
+      if (fail && key.includes(`:meta:${id}`)) throw new Error("mirror unavailable");
+      return put(key, value, options);
+    });
+    const response = await h.api(`/v1/snapshots/${id}/visibility`, TOKEN_A, {
+      method: "POST", body: JSON.stringify({ visibility: "anyone_with_link" }),
+    });
+    expect(response.status).toBe(200);
+    expect((await h.fetch(`/a/${id}`)).status).toBe(200);
+    fail = false;
+    await h.fetch(`/a/${id}`);
+    expect(JSON.stringify([...h.kv.values.values()])).toContain("anyone_with_link");
+  });
+
+  it("returns account-scoped authoritative snapshot state", async () => {
+    const h = await readyHarness();
+    const id = await createSnapshot(h, { visibility: "private_owner_only" });
+    const response = await h.api(`/v1/snapshots/${id}`, TOKEN_A);
+    expect(response.status).toBe(200);
+    expect(await responseJson(response)).toEqual({ visibility: "private_owner_only", state: "active" });
+    expect((await h.api(`/v1/snapshots/${id}`, TOKEN_B)).status).toBe(404);
+    expect((await h.fetch(`/v1/snapshots/${id}`)).status).toBe(401);
+    expect((await h.api(`/v1/snapshots/${id}`, TOKEN_A, { method: "DELETE" })).status).toBe(200);
+    const revoked = await h.api(`/v1/snapshots/${id}`, TOKEN_A);
+    expect(revoked.status).toBe(200);
+    expect(await responseJson(revoked)).toEqual({ visibility: "private_owner_only", state: "revoked" });
+  });
+
+  it("does not serve a snapshot from a stale public mirror after it becomes private", async () => {
+    const h = await readyHarness();
+    const id = await createSnapshot(h);
+    const put = h.kv.put.bind(h.kv);
+    vi.spyOn(h.kv, "put").mockImplementation(async (key, value, options) => {
+      if (key.includes(`:meta:${id}`)) throw new Error("mirror unavailable");
+      return put(key, value, options);
+    });
+    expect((await h.api(`/v1/snapshots/${id}/visibility`, TOKEN_A, {
+      method: "POST", body: JSON.stringify({ visibility: "private_owner_only" }),
+    })).status).toBe(200);
+    expect((await h.fetch(`/a/${id}`)).status).toBe(404);
+  });
+
+  it("retries a failed metadata deletion on a later access", async () => {
+    const h = await readyHarness();
+    const id = await createSnapshot(h);
+    const remove = h.kv.delete.bind(h.kv);
+    let fail = true;
+    vi.spyOn(h.kv, "delete").mockImplementation(async key => {
+      if (fail && key.includes(`:meta:${id}`)) throw new Error("mirror unavailable");
+      return remove(key);
+    });
+    expect((await h.api(`/v1/snapshots/${id}`, TOKEN_A, { method: "DELETE" })).status).toBe(200);
+    fail = false;
+    await h.fetch(`/a/${id}`);
+    expect([...h.kv.values.keys()].some(key => key.includes(`:meta:${id}`))).toBe(false);
+  });
+
   it.each([
     ["passcode_protected", undefined, 400],
     ["passcode_protected", "short", 400],

@@ -15,6 +15,7 @@ pub enum RequestState {
 
 pub struct PublishIndex {
     conn: Mutex<Connection>,
+    replay_key: ring::hmac::Key,
 }
 
 impl PublishIndex {
@@ -91,9 +92,68 @@ impl PublishIndex {
                 .map_err(|_| "publish_index_schema")?;
         }
         migration.commit().map_err(|_| "publish_index_schema")?;
+        let replay_key = Self::load_replay_key(&dir)?;
         Ok(Self {
             conn: Mutex::new(conn),
+            replay_key,
         })
+    }
+    fn load_replay_key(dir: &Path) -> Result<ring::hmac::Key, String> {
+        use std::io::{Read, Write};
+        let path = dir.join("publish-replay.key");
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        match options.open(&path) {
+            Ok(mut file) => {
+                use ring::rand::SecureRandom;
+                let mut key = [0u8; 32];
+                ring::rand::SystemRandom::new()
+                    .fill(&mut key)
+                    .map_err(|_| "publish_index_io")?;
+                file.write_all(&key)
+                    .and_then(|()| file.sync_all())
+                    .map_err(|_| "publish_index_io")?;
+                key.fill(0);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return Err("publish_index_io".into()),
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW);
+        }
+        let mut file = options.open(path).map_err(|_| "publish_index_io")?;
+        let metadata = file.metadata().map_err(|_| "publish_index_io")?;
+        if !metadata.is_file() || metadata.len() != 32 {
+            return Err("publish_index_io".into());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.permissions().mode() & 0o077 != 0 {
+                return Err("publish_index_io".into());
+            }
+        }
+        let mut key = [0u8; 32];
+        file.read_exact(&mut key).map_err(|_| "publish_index_io")?;
+        let result = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &key);
+        key.fill(0);
+        Ok(result)
+    }
+    pub fn passcode_fingerprint(&self, passcode: &str) -> String {
+        ring::hmac::sign(&self.replay_key, passcode.as_bytes())
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
     }
     pub fn reserve(
         &self,
@@ -286,6 +346,29 @@ impl PublishIndex {
         tx.commit().map_err(|_| "publish_index_io")?;
         Ok(())
     }
+    pub fn begin_revocation(&self, summary: &PublishedAppSummary) -> Result<(), String> {
+        let mut c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = c
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "publish_index_io")?;
+        let reply = serde_json::to_string(&Result::<PublishedAppSummary, String>::Err(
+            "revoked".into(),
+        ))
+        .map_err(|_| "publish_index_io")?;
+        tx.execute("UPDATE publish_requests SET state='done',reply_json=?2 WHERE state='in_flight' AND client_request_id IN (SELECT request_id FROM visibility_intents WHERE snapshot_id=?1)", params![summary.snapshot_id.as_str(), reply]).map_err(|_| "publish_index_io")?;
+        tx.execute(
+            "DELETE FROM visibility_intents WHERE snapshot_id=?1",
+            [summary.snapshot_id.as_str()],
+        )
+        .map_err(|_| "publish_index_io")?;
+        if summary.state == PublishedSnapshotState::Active {
+            let mut revoking = summary.clone();
+            revoking.state = PublishedSnapshotState::Revoking;
+            if tx.execute("UPDATE snapshots SET state='revoking', summary_json=?2 WHERE snapshot_id=?1 AND state='active'", params![summary.snapshot_id.as_str(), serde_json::to_string(&revoking).map_err(|_| "publish_index_io")?]).map_err(|_| "publish_index_io")? != 1 { return Err("invalid_transition".into()); }
+        }
+        tx.commit().map_err(|_| "publish_index_io")?;
+        Ok(())
+    }
     pub fn complete_visibility(
         &self,
         summary: &PublishedAppSummary,
@@ -436,6 +519,23 @@ mod tests {
     use goat2_contracts::{
         ArtifactId, ArtifactPublishVisibility, ArtifactVersionId, PublishedSnapshotId,
     };
+    #[test]
+    fn replay_key_is_stable_and_restricts_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = PublishIndex::open(dir.path()).unwrap();
+        let fingerprint = index.passcode_fingerprint("first-passcode");
+        assert_ne!(fingerprint, index.passcode_fingerprint("other-passcode"));
+        drop(index);
+        let reopened = PublishIndex::open(dir.path()).unwrap();
+        assert_eq!(fingerprint, reopened.passcode_fingerprint("first-passcode"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let metadata =
+                std::fs::metadata(dir.path().join("artifacts/publish-replay.key")).unwrap();
+            assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+        }
+    }
     fn row() -> PublishedAppSummary {
         PublishedAppSummary {
             snapshot_id: PublishedSnapshotId::new("pub_11111111111111111111111111111111"),

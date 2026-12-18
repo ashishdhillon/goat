@@ -11,7 +11,7 @@ import {
   openOwnerLink,
   serveSnapshot,
 } from "./public";
-import { authenticate } from "./store";
+import { authenticate, readSnapshot } from "./store";
 import type { Env } from "./types";
 
 async function handleApi(
@@ -32,6 +32,10 @@ async function handleApi(
   const snapshotId = match[1] ?? "";
   const action = match[2];
 
+  if (action === undefined && request.method === "GET") {
+    const snapshot = await readSnapshot(env, accountId, snapshotId);
+    return snapshot === null ? apiError(404, "not_found") : jsonResponse(200, { visibility: snapshot.visibility, state: "active" });
+  }
   if (action === undefined && request.method === "PUT") {
     return putSnapshot(request, env, accountId, snapshotId, now);
   }

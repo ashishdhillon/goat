@@ -118,6 +118,7 @@ export function makeHarness(): Harness {
           const values = new Map<string, unknown>();
           instance = new SnapshotCoordinator({ storage: {
             get: async <T>(key: string) => values.get(key) as T | undefined,
+            list: async <T>({ prefix }: { prefix: string }) => new Map([...values].filter(([key]) => key.startsWith(prefix))) as Map<string, T>,
             put: async <T>(key: string, value: T) => { values.set(key, value); },
             delete: async (key: string) => values.delete(key),
           } }, env);

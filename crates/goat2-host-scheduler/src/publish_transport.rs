@@ -3,7 +3,7 @@ use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use goat2_contracts::{ArtifactPublishVisibility, PublishedAppOpenResult};
 use goat2_host_assets::artifact_snapshot::{
-    publish::transport::{PublishTransport, UploadReceipt, UploadRequest},
+    publish::transport::{PublishTransport, RemoteSnapshot, UploadReceipt, UploadRequest},
     published::PublishGate,
 };
 use goat2_host_mcp::oauth::net_guard::{EndpointPolicy, NetGuard};
@@ -179,6 +179,10 @@ fn response_result(
 
 #[async_trait]
 impl PublishTransport for NetGuardPublishTransport {
+    async fn snapshot(&self, id: &str) -> Result<RemoteSnapshot, String> {
+        let result = self.send(Method::GET, id, None, None, false).await?;
+        serde_json::from_value(result).map_err(|_| "publish_unavailable".into())
+    }
     async fn account_id(&self) -> Result<String, String> {
         let mut url = self.endpoint.clone().ok_or("publish_unavailable")?;
         if url.scheme() != "https" {

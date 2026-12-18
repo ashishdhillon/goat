@@ -196,6 +196,178 @@ async fn recovery_at_another_destination_never_revokes_or_releases() {
     assert!(other.tombstones.lock().await.is_empty());
 }
 #[tokio::test]
+async fn ambiguous_visibility_after_remote_commit_is_reconciled() {
+    let dir = tempfile::tempdir().unwrap();
+    let transport = Arc::new(FakeTransport::default());
+    let service = PublishService::new(
+        Arc::new(PublishIndex::open(dir.path()).unwrap()),
+        Arc::new(Holds::default()),
+        transport.clone(),
+        true,
+        "https://example.invalid".into(),
+    )
+    .with_account_id("account".into());
+    service.recover().await.unwrap();
+    let (manifest, challenge) = fixture();
+    let challenge = service
+        .challenges
+        .issue(challenge, &ArtifactCapabilities::default(), 0)
+        .unwrap();
+    service
+        .challenges
+        .attach_payload(&challenge.approval_id, manifest, "body".into())
+        .unwrap();
+    let row = service
+        .publish(
+            "pub",
+            "session",
+            &challenge.approval_id,
+            &challenge.challenge_sha256,
+            None,
+            false,
+            false,
+            1,
+        )
+        .await
+        .unwrap();
+    *transport.fail.lock().await = Some("visibility_after_commit".into());
+    let updated = service
+        .visibility_request(
+            "vis",
+            "account",
+            row.snapshot_id.as_str(),
+            ArtifactPublishVisibility::PrivateOwnerOnly,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        updated.visibility,
+        ArtifactPublishVisibility::PrivateOwnerOnly
+    );
+    assert!(updated.url.is_none());
+}
+#[tokio::test]
+async fn revocation_supersedes_pending_public_visibility() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = Arc::new(PublishIndex::open(dir.path()).unwrap());
+    let transport = Arc::new(FakeTransport::default());
+    let service = PublishService::new(
+        index.clone(),
+        Arc::new(Holds::default()),
+        transport.clone(),
+        true,
+        "https://example.invalid".into(),
+    )
+    .with_account_id("account".into());
+    service.recover().await.unwrap();
+    let (manifest, challenge) = fixture();
+    let challenge = service
+        .challenges
+        .issue(challenge, &ArtifactCapabilities::default(), 0)
+        .unwrap();
+    service
+        .challenges
+        .attach_payload(&challenge.approval_id, manifest, "body".into())
+        .unwrap();
+    let row = service
+        .publish(
+            "pub",
+            "session",
+            &challenge.approval_id,
+            &challenge.challenge_sha256,
+            None,
+            false,
+            false,
+            1,
+        )
+        .await
+        .unwrap();
+    let id = row.snapshot_id.as_str();
+    index.begin_request("vis", "visibility", "hash").unwrap();
+    index
+        .visibility_intent(id, "vis", ArtifactPublishVisibility::AnyoneWithLink, false)
+        .unwrap();
+    *transport.fail.lock().await = Some("visibility".into());
+    assert_eq!(
+        service.unpublish("account", id).await.unwrap().state,
+        PublishedSnapshotState::Revoked
+    );
+    assert!(transport.tombstones.lock().await.contains(id));
+    assert!(index.visibility_intents().unwrap().is_empty());
+}
+#[tokio::test]
+async fn failed_visibility_does_not_block_another_snapshots_expiry() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = Arc::new(PublishIndex::open(dir.path()).unwrap());
+    let transport = Arc::new(FakeTransport::default());
+    let service = PublishService::new(
+        index.clone(),
+        Arc::new(Holds::default()),
+        transport.clone(),
+        true,
+        "https://example.invalid".into(),
+    )
+    .with_account_id("account".into());
+    service.recover().await.unwrap();
+    let mut ids = Vec::new();
+    for i in 0..2 {
+        let (mut manifest, mut challenge) = fixture();
+        manifest.snapshot_id = PublishedSnapshotId::new(format!("pub_{:032x}", i + 10));
+        if i == 1 {
+            manifest.expires_at_ms = 50_000;
+            challenge.expires_at_ms = 50_000;
+        }
+        challenge.external_manifest_sha256 =
+            canonical_sha256(&serde_json::to_value(&manifest).unwrap()).unwrap();
+        let challenge = service
+            .challenges
+            .issue(challenge, &ArtifactCapabilities::default(), 0)
+            .unwrap();
+        service
+            .challenges
+            .attach_payload(&challenge.approval_id, manifest, "body".into())
+            .unwrap();
+        let row = service
+            .publish(
+                &format!("pub{i}"),
+                "session",
+                &challenge.approval_id,
+                &challenge.challenge_sha256,
+                None,
+                false,
+                false,
+                1,
+            )
+            .await
+            .unwrap();
+        ids.push(row.snapshot_id.as_str().to_owned());
+    }
+    index.begin_request("vis", "visibility", "hash").unwrap();
+    index
+        .visibility_intent(
+            &ids[0],
+            "vis",
+            ArtifactPublishVisibility::PrivateOwnerOnly,
+            false,
+        )
+        .unwrap();
+    *transport.fail.lock().await = Some("visibility".into());
+    assert!(service.sweep_expired(60_000).await.is_err());
+    assert!(transport.tombstones.lock().await.contains(&ids[1]));
+    assert_eq!(
+        service
+            .list("account")
+            .unwrap()
+            .apps
+            .iter()
+            .find(|s| s.snapshot_id.as_str() == ids[1])
+            .unwrap()
+            .state,
+        PublishedSnapshotState::Revoked
+    );
+}
+#[tokio::test]
 async fn visibility_after_remote_change_is_reconciled_and_replayed() {
     let dir = tempfile::tempdir().unwrap();
     let index = Arc::new(PublishIndex::open(dir.path()).unwrap());
@@ -267,7 +439,7 @@ async fn visibility_after_remote_change_is_reconciled_and_replayed() {
         "account",
         id,
         ArtifactPublishVisibility::PasscodeProtected,
-        true
+        index.passcode_fingerprint("12345678")
     ]);
     let hash = canonical_sha256(&args).unwrap();
     assert_eq!(
@@ -816,6 +988,42 @@ async fn replay_and_expiry_release_quota() {
                 snapshot,
                 ArtifactPublishVisibility::AnyoneWithLink,
                 None
+            )
+            .await
+            .unwrap_err(),
+        "idempotency_key_reused"
+    );
+    let protected = service
+        .visibility_request(
+            "protected",
+            "account",
+            snapshot,
+            ArtifactPublishVisibility::PasscodeProtected,
+            Some("first-passcode".into()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        protected,
+        service
+            .visibility_request(
+                "protected",
+                "account",
+                snapshot,
+                ArtifactPublishVisibility::PasscodeProtected,
+                Some("first-passcode".into())
+            )
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        service
+            .visibility_request(
+                "protected",
+                "account",
+                snapshot,
+                ArtifactPublishVisibility::PasscodeProtected,
+                Some("other-passcode".into())
             )
             .await
             .unwrap_err(),

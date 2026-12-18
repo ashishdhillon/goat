@@ -170,6 +170,7 @@ impl PublishService {
         &self,
         mut s: PublishedAppSummary,
     ) -> Result<PublishedAppSummary, String> {
+        self.index.begin_revocation(&s)?;
         match s.state {
             PublishedSnapshotState::Pending => {
                 self.transport.fence_revoked(s.snapshot_id.as_str()).await?;
@@ -178,7 +179,6 @@ impl PublishService {
             }
             PublishedSnapshotState::Active => {
                 s.state = PublishedSnapshotState::Revoking;
-                self.index.transition(&s, PublishedSnapshotState::Active)?;
                 self.transport.delete(s.snapshot_id.as_str()).await?;
                 s.state = PublishedSnapshotState::Revoked;
                 self.index
@@ -513,7 +513,7 @@ impl PublishService {
     }
     pub async fn recover(&self) -> Result<(), String> {
         let _guard = self.gate.lock().await;
-        self.reconcile_visibility().await?;
+        let mut failure = None;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| "clock_unavailable")?
@@ -523,9 +523,17 @@ impl PublishService {
             if !self.matches_transport(&s)? {
                 continue;
             }
-            if s.state != PublishedSnapshotState::Active || s.expires_at_ms <= now {
-                self.revoke_locked(s).await?;
+            if (s.state != PublishedSnapshotState::Active || s.expires_at_ms <= now)
+                && let Err(error) = self.revoke_locked(s).await
+            {
+                failure.get_or_insert(error);
             }
+        }
+        if let Err(error) = self.reconcile_visibility().await {
+            failure.get_or_insert(error);
+        }
+        if let Some(error) = failure {
+            return Err(error);
         }
         if !self.is_recovered() {
             self.index.interrupt_requests()?;
@@ -535,12 +543,12 @@ impl PublishService {
     }
     pub async fn sweep_expired(&self, now: u64) -> Result<(), String> {
         let _guard = self.gate.lock().await;
-        self.reconcile_visibility().await?;
+        let mut failure = None;
         for (_, s) in self.index.all()? {
             if !self.matches_transport(&s)? {
                 continue;
             }
-            if s.state == PublishedSnapshotState::Revoking
+            if (s.state == PublishedSnapshotState::Revoking
                 || (s.state == PublishedSnapshotState::Active && s.expires_at_ms <= now)
                 || (s.state == PublishedSnapshotState::Pending
                     && self.index.needs_cleanup(s.snapshot_id.as_str())?
@@ -550,10 +558,17 @@ impl PublishService {
                         .unwrap_or_else(|e| e.into_inner())
                         .contains(s.snapshot_id.as_str()))
                 || (s.state == PublishedSnapshotState::Revoked
-                    && self.index.needs_cleanup(s.snapshot_id.as_str())?)
+                    && self.index.needs_cleanup(s.snapshot_id.as_str())?))
+                && let Err(error) = self.revoke_locked(s).await
             {
-                self.revoke_locked(s).await?;
+                failure.get_or_insert(error);
             }
+        }
+        if let Err(error) = self.reconcile_visibility().await {
+            failure.get_or_insert(error);
+        }
+        if let Some(error) = failure {
+            return Err(error);
         }
         Ok(())
     }
@@ -667,7 +682,11 @@ impl PublishService {
         passcode: Option<String>,
     ) -> Result<PublishedAppSummary, String> {
         self.require_bound(account, snapshot)?;
-        let args = serde_json::json!([account, snapshot, visibility, passcode.is_some()]);
+        let fingerprint = passcode
+            .as_deref()
+            .map(|value| serde_json::json!(self.index.passcode_fingerprint(value)))
+            .unwrap_or(serde_json::json!(false));
+        let args = serde_json::json!([account, snapshot, visibility, fingerprint]);
         if request_id.is_empty() {
             return Err("invalid_request".into());
         }
@@ -696,9 +715,13 @@ impl PublishService {
             }
             self.index
                 .visibility_intent(snapshot, request_id, visibility, passcode.is_some())?;
-            self.transport
-                .set_visibility(snapshot, visibility, passcode)
-                .await?;
+            let has_passcode = passcode.is_some();
+            if let Err(error) = self.transport.set_visibility(snapshot, visibility, passcode).await {
+                let remote = self.transport.snapshot(snapshot).await;
+                if has_passcode || !matches!(remote, Ok(ref state) if state.state == PublishedSnapshotState::Active && state.visibility == visibility) {
+                    return Err(error);
+                }
+            }
             self.apply_visibility(&mut s, visibility);
             self.index.complete_visibility(&s, request_id)?;
             Ok(s)
@@ -728,33 +751,41 @@ impl PublishService {
         };
     }
     async fn reconcile_visibility(&self) -> Result<(), String> {
+        let mut failure = None;
         for (snapshot, request, visibility, passcode) in self.index.visibility_intents()? {
-            let Some((_, mut s)) = self
-                .index
-                .all()?
-                .into_iter()
-                .find(|(_, s)| s.snapshot_id.as_str() == snapshot)
-            else {
-                return Err("publish_index_corrupt".into());
-            };
-            if !self.matches_transport(&s)? {
-                continue;
+            let result: Result<(), String> = async {
+                let Some((_, mut s)) = self
+                    .index
+                    .all()?
+                    .into_iter()
+                    .find(|(_, s)| s.snapshot_id.as_str() == snapshot)
+                else {
+                    return Err("publish_index_corrupt".into());
+                };
+                if !self.matches_transport(&s)? {
+                    return Ok(());
+                }
+                if passcode {
+                    self.index.visibility_needs_passcode(&request)?;
+                    return Ok(());
+                }
+                if s.state != PublishedSnapshotState::Active {
+                    return Err("invalid_transition".into());
+                }
+                self.transport
+                    .set_visibility(&snapshot, visibility, None)
+                    .await?;
+                self.apply_visibility(&mut s, visibility);
+                self.index.complete_visibility(&s, &request)?;
+                Ok(())
             }
-            if passcode {
-                self.index.visibility_needs_passcode(&request)?;
-                continue;
+            .await;
+            if let Err(error) = result {
+                failure.get_or_insert(error);
             }
-            if s.state != PublishedSnapshotState::Active {
-                return Err("invalid_transition".into());
-            }
-            self.transport
-                .set_visibility(&snapshot, visibility, None)
-                .await?;
-            self.apply_visibility(&mut s, visibility);
-            self.index.complete_visibility(&s, &request)?;
         }
         self.changed.notify_waiters();
-        Ok(())
+        failure.map_or(Ok(()), Err)
     }
     pub async fn owner_link_request(
         &self,
@@ -776,7 +807,6 @@ impl PublishService {
         snapshot: &str,
     ) -> Result<PublishedAppSummary, String> {
         let _guard = self.gate.lock().await;
-        self.reconcile_visibility().await?;
         let s = self
             .index
             .list(account)?
@@ -794,7 +824,6 @@ impl PublishService {
         snapshot: &str,
     ) -> Result<PublishedAppOpenResult, String> {
         let _guard = self.gate.lock().await;
-        self.reconcile_visibility().await?;
         let s = self
             .index
             .list(account)?

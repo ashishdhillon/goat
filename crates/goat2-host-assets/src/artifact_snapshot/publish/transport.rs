@@ -1,7 +1,7 @@
 //! The network boundary. Implementations own authentication and TLS.
 use super::manifest::ExternalPublishedManifest;
 use async_trait::async_trait;
-use goat2_contracts::{ArtifactPublishVisibility, PublishedAppOpenResult};
+use goat2_contracts::{ArtifactPublishVisibility, PublishedAppOpenResult, PublishedSnapshotState};
 
 #[derive(Clone)]
 pub struct UploadRequest {
@@ -22,10 +22,16 @@ impl std::fmt::Debug for UploadRequest {
 pub struct UploadReceipt {
     pub url: String,
 }
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct RemoteSnapshot {
+    pub visibility: ArtifactPublishVisibility,
+    pub state: PublishedSnapshotState,
+}
 #[async_trait]
 pub trait PublishTransport: Send + Sync {
     async fn account_id(&self) -> Result<String, String>;
     async fn put(&self, request: UploadRequest) -> Result<UploadReceipt, String>;
+    async fn snapshot(&self, snapshot_id: &str) -> Result<RemoteSnapshot, String>;
     async fn delete(&self, snapshot_id: &str) -> Result<(), String>;
     async fn fence_revoked(&self, snapshot_id: &str) -> Result<(), String>;
     async fn set_visibility(
@@ -70,6 +76,15 @@ pub mod fake {
         async fn account_id(&self) -> Result<String, String> {
             Ok("account".into())
         }
+        async fn snapshot(&self, id: &str) -> Result<RemoteSnapshot, String> {
+            self.check("snapshot").await?;
+            let objects = self.objects.lock().await;
+            let object = objects.get(id).ok_or("not_found")?;
+            Ok(RemoteSnapshot {
+                visibility: object.manifest.visibility,
+                state: PublishedSnapshotState::Active,
+            })
+        }
         async fn put(&self, mut request: UploadRequest) -> Result<UploadReceipt, String> {
             self.check("put").await?;
             if self.pause_put.load(std::sync::atomic::Ordering::Acquire) {
@@ -109,6 +124,9 @@ pub mod fake {
             let object = objects.get_mut(id).ok_or("not_found")?;
             object.manifest.visibility = visibility;
             let _ = passcode;
+            if self.fail.lock().await.as_deref() == Some("visibility_after_commit") {
+                return Err("transport_failure".into());
+            }
             Ok(())
         }
         async fn owner_link(&self, id: &str) -> Result<PublishedAppOpenResult, String> {

@@ -54,6 +54,7 @@ export interface AccountUsage {
 
 export interface DurableObjectStorage {
   get<T>(key: string): Promise<T | undefined>;
+  list<T>(options: { prefix: string }): Promise<Map<string, T>>;
   put<T>(key: string, value: T): Promise<void>;
   delete(key: string): Promise<boolean>;
 }
