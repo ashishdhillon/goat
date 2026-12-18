@@ -6,6 +6,7 @@ import type {
 } from "@goat2/contracts-rs";
 import type { RoutineWebhookDedupe, RoutineWebhookSchedule } from "./types.ts";
 import {
+  classifyWebhookDeliverySource,
   getWebhookPreset,
   inferWebhookPreset,
   type WebhookCapturedSample,
@@ -160,14 +161,79 @@ export function capturedSampleFromDelivery(
 ): WebhookCapturedSample | null {
   if (parsed.status !== "captured" && row.outcome !== "captured") return null;
   const payload = row.body ?? parsed.payloadPreview ?? "";
+  const source = parsed.source ?? classifyWebhookDeliverySource(parsed.deliveryId);
   return {
     receivedAt: parsed.receivedAt,
     verified: row.signatureVerified,
+    source,
     reason: parsed.reason,
     eventType: parsed.eventType ?? extractEventTypeFromJson(payload),
     headers: row.headers ?? null,
     payload,
   };
+}
+
+const TASK_ID_WRAPPER_KEYS: readonly string[] = [
+  "webhookSecretRotation",
+  "webhook_secret_rotation",
+  "webhookRotation",
+  "webhook_rotation",
+  "result",
+  "data",
+  "rotation",
+  "webhook",
+  "delivery",
+  "delivery_record",
+  "deliveryRecord",
+  "task",
+  "scheduledTask",
+  "scheduled_task",
+];
+
+const TASK_OBJECT_KEYS: readonly string[] = ["task", "scheduledTask", "scheduled_task"];
+const EXPLICIT_TASK_ID_KEYS: readonly string[] = [
+  "scheduledTaskId",
+  "scheduled_task_id",
+  "taskId",
+  "task_id",
+];
+
+function collectTaskIdsFromRecord(
+  record: Record<string, unknown>,
+  includeGenericId: boolean,
+  out: string[],
+): void {
+  const keys = includeGenericId ? [...EXPLICIT_TASK_ID_KEYS, "id"] : EXPLICIT_TASK_ID_KEYS;
+  for (const key of keys) {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+    const value = record[key];
+    if (typeof value === "string") {
+      out.push(value.trim());
+    }
+  }
+}
+
+/**
+ * Returns true if any top-level or nested task identifier in a webhook extension response
+ * explicitly disagrees with the requested `expectedTaskId`.
+ */
+export function hasMismatchedWebhookTaskId(raw: unknown, expectedTaskId: string): boolean {
+  if (!isRecord(raw)) return false;
+  const found: string[] = [];
+  collectTaskIdsFromRecord(raw, false, found);
+  for (const wrapperKey of TASK_ID_WRAPPER_KEYS) {
+    const nested = raw[wrapperKey];
+    if (!isRecord(nested)) continue;
+    const isTaskObj = TASK_OBJECT_KEYS.includes(wrapperKey);
+    collectTaskIdsFromRecord(nested, isTaskObj, found);
+    for (const innerTaskKey of TASK_OBJECT_KEYS) {
+      const innerTask = nested[innerTaskKey];
+      if (isRecord(innerTask)) {
+        collectTaskIdsFromRecord(innerTask, true, found);
+      }
+    }
+  }
+  return found.some((taskId) => taskId !== expectedTaskId);
 }
 
 /**

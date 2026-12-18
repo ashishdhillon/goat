@@ -346,8 +346,17 @@ export function WebhookRoutinePanel({
       try {
         const result = await onSendTestEvent(routine.id);
         if (result.ok) {
-          setPanelNotice(result.routine?.message || copy.webhook.testEventSuccess);
           const testDelivery = result.routine?.delivery ?? null;
+          const isOwnerDelivery =
+            testDelivery !== null &&
+            ((testDelivery.source !== undefined && testDelivery.source !== "external") ||
+              testDelivery.signatureVerified === false);
+          setPanelNotice(
+            result.routine?.message ||
+              (isOwnerDelivery
+                ? copy.webhook.testEventOwnerSuccess
+                : copy.webhook.testEventSuccess),
+          );
           if (testDelivery) {
             deliveriesSeqRef.current += 1;
             setDeliveriesLoading(false);
@@ -787,7 +796,14 @@ export function WebhookRoutinePanel({
             }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <span style={text(12, INK, 600)}>{copy.webhook.captureSampleTitle}</span>
+              <span style={text(12, INK, 600)}>
+                {capturedSample &&
+                !capturedSample.verified &&
+                capturedSample.source &&
+                capturedSample.source !== "external"
+                  ? copy.webhook.captureSampleOwnerTitle
+                  : copy.webhook.captureSampleTitle}
+              </span>
               {capturedSample ? (
                 <>
                   <span
@@ -799,16 +815,27 @@ export function WebhookRoutinePanel({
                         12,
                         capturedSample.verified
                           ? "var(--signal-success, var(--goat2-status-ready))"
-                          : "var(--signal-danger, var(--goat2-danger))",
+                          : capturedSample.source && capturedSample.source !== "external"
+                            ? MUTED
+                            : "var(--signal-danger, var(--goat2-danger))",
                         600,
                       ),
                     }}
                   >
-                    {capturedSample.verified ? <CheckIcon size={13} /> : <CrossIcon size={13} />}
+                    {capturedSample.verified ||
+                    (capturedSample.source && capturedSample.source !== "external") ? (
+                      <CheckIcon size={13} />
+                    ) : (
+                      <CrossIcon size={13} />
+                    )}
                     <span>
                       {capturedSample.verified
                         ? copy.webhook.captureSampleVerified
-                        : copy.webhook.captureSampleUnverified}
+                        : capturedSample.source === "owner_replay"
+                          ? copy.webhook.deliveryStatusOwnerReplay
+                          : capturedSample.source === "owner_test"
+                            ? copy.webhook.deliveryStatusOwnerTest
+                            : copy.webhook.captureSampleUnverified}
                     </span>
                   </span>
                   {capturedSample.eventType ? (
@@ -930,6 +957,8 @@ export function WebhookRoutinePanel({
           errorFallback: copy.webhook.deliveriesError,
           retryLabel: copy.retryButton,
           statusVerified: copy.webhook.deliveryStatusVerified,
+          statusOwnerTest: copy.webhook.deliveryStatusOwnerTest,
+          statusOwnerReplay: copy.webhook.deliveryStatusOwnerReplay,
           statusFailed: copy.webhook.deliveryStatusFailed,
           statusCaptured: copy.webhook.deliveryStatusCaptured,
           statusFiltered: copy.webhook.deliveryStatusFiltered,

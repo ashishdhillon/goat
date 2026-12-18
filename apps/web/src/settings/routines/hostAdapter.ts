@@ -26,6 +26,7 @@ import {
   buildReplacementSigningSecretSchedule,
   capturedSampleFromDelivery,
   extractUrlTokenFromHookEndpoint,
+  hasMismatchedWebhookTaskId,
   parseWebhookDedupe,
   parseWebhookEncoding,
   parseWebhookFilters,
@@ -36,8 +37,8 @@ import {
 } from "./webhookHostCodec.ts";
 import {
   hasExplicitFailureSignal,
-  hasMismatchedWebhookTaskId,
   inferWebhookPreset,
+  isOwnerWebhookDeliveryId,
   parseWebhookCapturedSample,
   parseWebhookDeliveriesPayload,
   parseWebhookDeliveryRecord,
@@ -809,19 +810,30 @@ export function createHostRoutinesStore(client: HostClient | null): RoutinesStor
               code: "error",
             };
           }
+          const ownerNotice =
+            detail.parsed.source && detail.parsed.source !== "external"
+              ? webT("settings.routines.webhook.testEventOwnerSuccess")
+              : null;
           return {
             ok: true,
             routine: {
               ok: true,
               delivery: detail.parsed,
               capturedSample: capturedSampleFromDelivery(detail.raw, detail.parsed),
-              message: null,
+              message: ownerNotice,
             },
           };
         }
         return {
           ok: true,
-          routine: { ok: true, delivery: null, capturedSample: null, message: null },
+          routine: {
+            ok: true,
+            delivery: null,
+            capturedSample: null,
+            message: isOwnerWebhookDeliveryId(deliveryId)
+              ? webT("settings.routines.webhook.testEventOwnerSuccess")
+              : null,
+          },
         };
       }
       const parsed = parseWebhookTestEventPayload(result.value);

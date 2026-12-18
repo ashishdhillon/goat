@@ -1,6 +1,7 @@
 import type { RoutineEntry, RoutinesStorePort } from "./types.ts";
 import { extractEventTypeFromJson } from "./webhookHostCodec.ts";
 import {
+  classifyWebhookDeliverySource,
   maskWebhookSecret,
   type WebhookCapturedSample,
   type WebhookDeliveryRecord,
@@ -150,9 +151,11 @@ export function reconcileWebhookRoutineList(
 export function capturedSampleFromDeliveryRecord(
   delivery: WebhookDeliveryRecord,
 ): WebhookCapturedSample {
+  const source = delivery.source ?? classifyWebhookDeliverySource(delivery.deliveryId);
   return {
     receivedAt: delivery.receivedAt,
-    verified: delivery.ok,
+    verified: delivery.signatureVerified ?? (source === "external" ? delivery.ok : false),
+    source,
     reason: delivery.reason,
     eventType: delivery.eventType ?? extractEventTypeFromJson(delivery.payloadPreview),
     headers: null,

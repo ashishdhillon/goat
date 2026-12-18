@@ -217,12 +217,14 @@ export interface RoutinesCopy {
     readonly captureModeToggleLabel: (title: string) => string;
     readonly captureModeError: string;
     readonly captureSampleTitle: string;
+    readonly captureSampleOwnerTitle: string;
     readonly captureSampleWaiting: string;
     readonly captureSampleVerified: string;
     readonly captureSampleUnverified: string;
     readonly testEventButton: string;
     readonly testingEventButton: string;
     readonly testEventSuccess: string;
+    readonly testEventOwnerSuccess: string;
     readonly testEventError: string;
     readonly deliveriesButton: string;
     readonly deliveriesTitle: string;
@@ -232,6 +234,8 @@ export interface RoutinesCopy {
     readonly deliveriesEmptyBody: string;
     readonly deliveriesError: string;
     readonly deliveryStatusVerified: string;
+    readonly deliveryStatusOwnerTest: string;
+    readonly deliveryStatusOwnerReplay: string;
     readonly deliveryStatusFailed: string;
     readonly deliveryStatusCaptured: string;
     readonly deliveryStatusFiltered: string;
@@ -498,12 +502,14 @@ export function getRoutinesCopy(locale: WebLocale): RoutinesCopy {
         t("settings.routines.webhook.captureModeToggleLabel", { title }, locale),
       captureModeError: t("settings.routines.webhook.captureModeError", undefined, locale),
       captureSampleTitle: t("settings.routines.webhook.captureSampleTitle", undefined, locale),
+      captureSampleOwnerTitle: t("settings.routines.webhook.captureSampleOwnerTitle", undefined, locale),
       captureSampleWaiting: t("settings.routines.webhook.captureSampleWaiting", undefined, locale),
       captureSampleVerified: t("settings.routines.webhook.captureSampleVerified", undefined, locale),
       captureSampleUnverified: t("settings.routines.webhook.captureSampleUnverified", undefined, locale),
       testEventButton: t("settings.routines.webhook.testEventButton", undefined, locale),
       testingEventButton: t("settings.routines.webhook.testingEventButton", undefined, locale),
       testEventSuccess: t("settings.routines.webhook.testEventSuccess", undefined, locale),
+      testEventOwnerSuccess: t("settings.routines.webhook.testEventOwnerSuccess", undefined, locale),
       testEventError: t("settings.routines.webhook.testEventError", undefined, locale),
       deliveriesButton: t("settings.routines.webhook.deliveriesButton", undefined, locale),
       deliveriesTitle: t("settings.routines.webhook.deliveriesTitle", undefined, locale),
@@ -513,6 +519,8 @@ export function getRoutinesCopy(locale: WebLocale): RoutinesCopy {
       deliveriesEmptyBody: t("settings.routines.webhook.deliveriesEmptyBody", undefined, locale),
       deliveriesError: t("settings.routines.webhook.deliveriesError", undefined, locale),
       deliveryStatusVerified: t("settings.routines.webhook.deliveryStatusVerified", undefined, locale),
+      deliveryStatusOwnerTest: t("settings.routines.webhook.deliveryStatusOwnerTest", undefined, locale),
+      deliveryStatusOwnerReplay: t("settings.routines.webhook.deliveryStatusOwnerReplay", undefined, locale),
       deliveryStatusFailed: t("settings.routines.webhook.deliveryStatusFailed", undefined, locale),
       deliveryStatusCaptured: t("settings.routines.webhook.deliveryStatusCaptured", undefined, locale),
       deliveryStatusFiltered: t("settings.routines.webhook.deliveryStatusFiltered", undefined, locale),

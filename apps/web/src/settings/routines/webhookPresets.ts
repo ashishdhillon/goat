@@ -34,22 +34,40 @@ export interface WebhookPresetConfig {
   readonly editableSignatureFields: boolean;
 }
 
+export type WebhookDeliverySource = "external" | "owner_test" | "owner_replay";
+
+export function classifyWebhookDeliverySource(
+  deliveryId: string | null | undefined,
+): WebhookDeliverySource {
+  if (!deliveryId) return "external";
+  if (deliveryId.startsWith("whtest-")) return "owner_test";
+  if (deliveryId.startsWith("whreplay-")) return "owner_replay";
+  return "external";
+}
+
+export function isOwnerWebhookDeliveryId(deliveryId: string | null | undefined): boolean {
+  return classifyWebhookDeliverySource(deliveryId) !== "external";
+}
+
 export interface WebhookCapturedSample {
   readonly receivedAt: string;
   readonly verified: boolean;
+  readonly source?: WebhookDeliverySource;
   readonly reason: string | null;
   readonly eventType: string | null;
   readonly headers: Readonly<Record<string, string>> | null;
   readonly payload: string;
 }
 
-export type WebhookDeliveryStatus = "verified" | "failed" | "captured" | "filtered";
+export type WebhookDeliveryStatus = "verified" | "owner" | "failed" | "captured" | "filtered";
 
 export interface WebhookDeliveryRecord {
   readonly deliveryId: string;
   readonly receivedAt: string;
   readonly status: WebhookDeliveryStatus;
   readonly ok: boolean;
+  readonly source?: WebhookDeliverySource;
+  readonly signatureVerified?: boolean;
   readonly reason: string | null;
   readonly payloadPreview: string | null;
   readonly bodyBytes?: number | null;
@@ -553,10 +571,17 @@ export function parseWebhookCapturedSample(raw: unknown): WebhookCapturedSample 
   };
 }
 
-const DELIVERY_STATUSES: readonly WebhookDeliveryStatus[] = ["verified", "failed", "captured", "filtered"];
+const DELIVERY_STATUSES: readonly WebhookDeliveryStatus[] = [
+  "verified",
+  "owner",
+  "failed",
+  "captured",
+  "filtered",
+];
 
 const OUTCOME_TO_STATUS: Readonly<Record<string, WebhookDeliveryStatus>> = {
   verified: "verified",
+  owner: "owner",
   accepted: "verified",
   duplicate: "verified",
   coalesced: "verified",
@@ -583,28 +608,77 @@ function statusFromLabel(value: string): WebhookDeliveryStatus | null {
   return OUTCOME_TO_STATUS[key] ?? null;
 }
 
-function readDeliveryStatus(record: Record<string, unknown>): WebhookDeliveryStatus | null {
-  const signatureVerified = readStrictBoolean(record, ["signatureVerified", "signature_verified", "verified"]);
-  if (signatureVerified === false) return "failed";
+function resolveDeliverySource(
+  record: Record<string, unknown>,
+  deliveryId?: string | null,
+): WebhookDeliverySource {
+  const explicitSource = readNonEmptyString(record, ["source", "deliverySource", "delivery_source"])
+    ?.toLowerCase();
+  if (explicitSource === "owner_test" || explicitSource === "test") return "owner_test";
+  if (explicitSource === "owner_replay" || explicitSource === "replay") return "owner_replay";
+  if (explicitSource === "owner") return "owner_test";
+  const id =
+    deliveryId ??
+    readNonEmptyString(record, [
+      "deliveryId",
+      "delivery_id",
+      "id",
+      "webhookDeliveryId",
+      "webhook_delivery_id",
+    ]);
+  return classifyWebhookDeliverySource(id);
+}
+
+function isOwnerFiringRefused(record: Record<string, unknown>): boolean {
+  const outcome = readNonEmptyString(record, ["outcome"])?.toLowerCase();
+  const firingAccepted = readStrictBoolean(record, ["firingAccepted", "firing_accepted"]);
+  return outcome === "accepted" && firingAccepted === false;
+}
+
+function readDeliveryStatus(
+  record: Record<string, unknown>,
+  source: WebhookDeliverySource,
+): WebhookDeliveryStatus | null {
+  const isOwner = source !== "external";
+  const signatureVerified = readStrictBoolean(record, ["signatureVerified", "signature_verified"]);
+  const verifiedFlag = readStrictBoolean(record, ["verified"]);
+  if (!isOwner && (signatureVerified === false || verifiedFlag === false)) return "failed";
+  if (isOwner && verifiedFlag === false) return "failed";
+  if (isOwner && isOwnerFiringRefused(record)) return "failed";
+
   const explicit = readNonEmptyString(record, ["status"]);
   if (explicit) {
     const status = statusFromLabel(explicit);
-    if (status) return status;
+    if (status) {
+      if (isOwner && status === "verified" && signatureVerified !== true) return "owner";
+      return status;
+    }
   }
   const outcome = readNonEmptyString(record, ["outcome"]);
   if (outcome) {
     const status = statusFromLabel(outcome);
-    if (status) return status;
+    if (status) {
+      if (isOwner && status === "verified" && signatureVerified !== true) return "owner";
+      return status;
+    }
   }
   if (readBoolean(record, ["captureMode", "capture_mode"]) === true) return "captured";
-  if (signatureVerified === true) return "verified";
+  if (signatureVerified === true || verifiedFlag === true) return "verified";
   return null;
 }
 
-function readDeliveryOk(record: Record<string, unknown>, status: WebhookDeliveryStatus): boolean {
-  const signatureVerified = readStrictBoolean(record, ["signatureVerified", "signature_verified", "verified"]);
-  if (signatureVerified === false || status === "failed" || status === "filtered") return false;
-  const explicit = readStrictBoolean(record, ["ok", "success"]);
+function readDeliveryOk(
+  record: Record<string, unknown>,
+  status: WebhookDeliveryStatus,
+  source: WebhookDeliverySource,
+): boolean {
+  const isOwner = source !== "external";
+  const signatureVerified = readStrictBoolean(record, ["signatureVerified", "signature_verified"]);
+  const verifiedFlag = readStrictBoolean(record, ["verified"]);
+  if (status === "failed" || status === "filtered") return false;
+  if (!isOwner && (signatureVerified === false || verifiedFlag === false)) return false;
+  if (isOwner && (verifiedFlag === false || isOwnerFiringRefused(record))) return false;
+  const explicit = readStrictBoolean(record, ["ok", "success", "accepted", "queued", "replayed"]);
   if (explicit !== null) return explicit;
   return true;
 }
@@ -622,7 +696,8 @@ export function parseWebhookDeliveryRecord(raw: unknown): WebhookDeliveryRecord 
   if (!record) return null;
   const deliveryId = readNonEmptyString(record, ["deliveryId", "delivery_id", "id"]);
   const receivedAt = readTimestamp(record, ["receivedAt", "received_at", "received_at_ms"]);
-  const status = readDeliveryStatus(record);
+  const source = resolveDeliverySource(record, deliveryId);
+  const status = readDeliveryStatus(record, source);
   if (!deliveryId || !receivedAt || !status) return null;
   const preview = readJsonishString(
     readField(record, ["payloadPreview", "payload_preview", "preview", "body", "payload"]),
@@ -636,11 +711,15 @@ export function parseWebhookDeliveryRecord(raw: unknown): WebhookDeliveryRecord 
     typeof rawBodyBytes === "number" && Number.isFinite(rawBodyBytes) && rawBodyBytes >= 0
       ? Math.floor(rawBodyBytes)
       : undefined;
+  const sigVerified = readStrictBoolean(record, ["signatureVerified", "signature_verified", "verified"]);
+  const ok = readDeliveryOk(record, status, source);
   return {
     deliveryId,
     receivedAt,
     status,
-    ok: readDeliveryOk(record, status),
+    ok,
+    source,
+    signatureVerified: sigVerified !== null ? sigVerified : source === "external" ? ok : false,
     reason: readNonEmptyString(record, ["reason", "error", "failureReason", "failure_reason"]),
     payloadPreview: preview,
     ...(bodyBytes !== undefined ? { bodyBytes } : {}),
@@ -790,7 +869,15 @@ export function hasExplicitFailureSignal(raw: unknown): boolean {
   if (readStrictBoolean(raw, ["ok", "success", "accepted", "queued", "replayed"]) === false) {
     return true;
   }
-  if (readStrictBoolean(raw, ["verified", "signatureVerified", "signature_verified"]) === false) return true;
+  const isOwner = resolveDeliverySource(raw) !== "external";
+  if (isOwner) {
+    if (readStrictBoolean(raw, ["verified"]) === false) return true;
+    if (isOwnerFiringRefused(raw)) return true;
+  } else if (
+    readStrictBoolean(raw, ["verified", "signatureVerified", "signature_verified"]) === false
+  ) {
+    return true;
+  }
   const statusLabel = readNonEmptyString(raw, ["status"]);
   if (statusLabel) {
     const mapped = statusFromLabel(statusLabel);
@@ -802,69 +889,6 @@ export function hasExplicitFailureSignal(raw: unknown): boolean {
     if (mapped === "failed" || mapped === "filtered") return true;
   }
   return false;
-}
-
-const TASK_ID_WRAPPER_KEYS: readonly string[] = [
-  "webhookSecretRotation",
-  "webhook_secret_rotation",
-  "webhookRotation",
-  "webhook_rotation",
-  "result",
-  "data",
-  "rotation",
-  "webhook",
-  "delivery",
-  "delivery_record",
-  "deliveryRecord",
-  "task",
-  "scheduledTask",
-  "scheduled_task",
-];
-
-const TASK_OBJECT_KEYS: readonly string[] = ["task", "scheduledTask", "scheduled_task"];
-const EXPLICIT_TASK_ID_KEYS: readonly string[] = [
-  "scheduledTaskId",
-  "scheduled_task_id",
-  "taskId",
-  "task_id",
-];
-
-function collectTaskIdsFromRecord(
-  record: Record<string, unknown>,
-  includeGenericId: boolean,
-  out: string[],
-): void {
-  const keys = includeGenericId ? [...EXPLICIT_TASK_ID_KEYS, "id"] : EXPLICIT_TASK_ID_KEYS;
-  for (const key of keys) {
-    if (!hasOwnKey(record, key)) continue;
-    const value = record[key];
-    if (typeof value === "string") {
-      out.push(value.trim());
-    }
-  }
-}
-
-/**
- * Returns true if any top-level or nested task identifier in a webhook extension response
- * explicitly disagrees with the requested `expectedTaskId`.
- */
-export function hasMismatchedWebhookTaskId(raw: unknown, expectedTaskId: string): boolean {
-  if (!isRecord(raw)) return false;
-  const found: string[] = [];
-  collectTaskIdsFromRecord(raw, false, found);
-  for (const wrapperKey of TASK_ID_WRAPPER_KEYS) {
-    const nested = raw[wrapperKey];
-    if (!isRecord(nested)) continue;
-    const isTaskObj = TASK_OBJECT_KEYS.includes(wrapperKey);
-    collectTaskIdsFromRecord(nested, isTaskObj, found);
-    for (const innerTaskKey of TASK_OBJECT_KEYS) {
-      const innerTask = nested[innerTaskKey];
-      if (isRecord(innerTask)) {
-        collectTaskIdsFromRecord(innerTask, true, found);
-      }
-    }
-  }
-  return found.some((taskId) => taskId !== expectedTaskId);
 }
 
 export interface WebhookReplayResult {
@@ -917,8 +941,13 @@ export function parseWebhookTestEventPayload(raw: unknown): WebhookTestEventResu
   const topLevelFailed = hasExplicitFailureSignal(raw);
   const deliveryFailed =
     (delivery !== null && !delivery.ok) || hasExplicitFailureSignal(rawDelivery);
+  const sampleIsOwner =
+    capturedSample !== null &&
+    capturedSample.source !== undefined &&
+    capturedSample.source !== "external";
   const sampleUnverified =
-    (capturedSample !== null && !capturedSample.verified) || hasExplicitFailureSignal(rawSample);
+    (capturedSample !== null && !capturedSample.verified && !sampleIsOwner) ||
+    hasExplicitFailureSignal(rawSample);
   const ok =
     !topLevelFailed &&
     !deliveryFailed &&

@@ -324,6 +324,8 @@ describe("webhook wire parsers", () => {
       receivedAt: "2026-12-18T00:00:00Z",
       status: "verified",
       ok: true,
+      source: "external",
+      signatureVerified: true,
       reason: null,
       payloadPreview: "hi",
       eventType: "push",
@@ -473,6 +475,8 @@ describe("webhook wire parsers", () => {
         receivedAt: "2026-12-18T00:00:00Z",
         status: "verified",
         ok: true,
+        source: "external",
+        signatureVerified: true,
         reason: null,
         payloadPreview: null,
         eventType: null,
@@ -617,5 +621,108 @@ describe("webhook wire parsers", () => {
     const circular: Record<string, unknown> = { name: "loop" };
     circular.self = circular;
     expect(formatJsonPreview(circular)).toBe("");
+  });
+
+  it("handles W1-A owner-initiated whtest-/whreplay- deliveries with signatureVerified:false honestly while keeping non-owner fail-closed", () => {
+    const ownerTestAccepted = parseWebhookDeliveryRecord({
+      id: "whtest-abc123",
+      taskId: "sched-1",
+      receivedAt: "2026-12-18T14:00:00Z",
+      outcome: "accepted",
+      signatureVerified: false,
+      firingAccepted: true,
+      body: '{"event_type":"test"}',
+    });
+    expect(ownerTestAccepted).toMatchObject({
+      deliveryId: "whtest-abc123",
+      status: "owner",
+      ok: true,
+      source: "owner_test",
+      signatureVerified: false,
+    });
+
+    const ownerReplayAccepted = parseWebhookDeliveryRecord({
+      id: "whreplay-def456",
+      taskId: "sched-1",
+      receivedAt: "2026-12-18T14:01:00Z",
+      outcome: "accepted",
+      signatureVerified: false,
+      firingAccepted: true,
+      headers: { "x-goat-replay-of": "whdel-orig" },
+    });
+    expect(ownerReplayAccepted).toMatchObject({
+      deliveryId: "whreplay-def456",
+      status: "owner",
+      ok: true,
+      source: "owner_replay",
+      signatureVerified: false,
+      replayedFromDeliveryId: "whdel-orig",
+    });
+
+    const ownerCaptured = parseWebhookDeliveryRecord({
+      id: "whtest-cap1",
+      taskId: "sched-1",
+      receivedAt: "2026-12-18T14:02:00Z",
+      outcome: "captured",
+      signatureVerified: false,
+      firingAccepted: false,
+      body: '{"event_type":"deploy.sample"}',
+    });
+    expect(ownerCaptured).toMatchObject({
+      deliveryId: "whtest-cap1",
+      status: "captured",
+      ok: true,
+      source: "owner_test",
+      signatureVerified: false,
+    });
+
+    const ownerFailed = parseWebhookDeliveryRecord({
+      id: "whtest-fail1",
+      taskId: "sched-1",
+      receivedAt: "2026-12-18T14:03:00Z",
+      outcome: "dispatch_failed",
+      signatureVerified: false,
+      firingAccepted: false,
+      error: "team routines cannot be triggered by webhooks yet",
+    });
+    expect(ownerFailed).toMatchObject({
+      status: "failed",
+      ok: false,
+      source: "owner_test",
+      signatureVerified: false,
+      reason: "team routines cannot be triggered by webhooks yet",
+    });
+
+    const ownerRefusedFiring = parseWebhookDeliveryRecord({
+      id: "whtest-refused",
+      taskId: "sched-1",
+      receivedAt: "2026-12-18T14:03:30Z",
+      outcome: "accepted",
+      signatureVerified: false,
+      firingAccepted: false,
+    });
+    expect(ownerRefusedFiring).toMatchObject({ status: "failed", ok: false });
+
+    const externalUnverified = parseWebhookDeliveryRecord({
+      id: "whdel-ext1",
+      taskId: "sched-1",
+      receivedAt: "2026-12-18T14:04:00Z",
+      outcome: "accepted",
+      signatureVerified: false,
+      firingAccepted: true,
+    });
+    expect(externalUnverified).toMatchObject({
+      status: "failed",
+      ok: false,
+      source: "external",
+      signatureVerified: false,
+    });
+
+    expect(parseWebhookReplayPayload({ webhookDeliveryId: "whreplay-1", accepted: false })).toMatchObject({
+      ok: false,
+    });
+    expect(parseWebhookReplayPayload({ webhookDeliveryId: "whreplay-1", replayed: false })).toMatchObject({
+      ok: false,
+    });
   });
 });

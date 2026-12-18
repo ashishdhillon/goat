@@ -22,6 +22,8 @@ export interface WebhookDeliveriesDrawerLabels {
   readonly errorFallback: string;
   readonly retryLabel: string;
   readonly statusVerified: string;
+  readonly statusOwnerTest?: string;
+  readonly statusOwnerReplay?: string;
   readonly statusFailed: string;
   readonly statusCaptured: string;
   readonly statusFiltered: string;
@@ -41,8 +43,10 @@ export interface WebhookDeliveriesDrawerLabels {
 export interface WebhookDeliveryDrawerItem {
   readonly deliveryId: string;
   readonly receivedAt: string;
-  readonly status: "verified" | "failed" | "captured" | "filtered";
+  readonly status: "verified" | "owner" | "failed" | "captured" | "filtered";
   readonly ok: boolean;
+  readonly source?: "external" | "owner_test" | "owner_replay";
+  readonly signatureVerified?: boolean;
   readonly reason: string | null;
   readonly payloadPreview: string | null;
   readonly bodyBytes?: number | null;
@@ -154,11 +158,16 @@ export function WebhookDeliveriesDrawer({
 
   if (!open) return null;
 
-  const statusLabels: Readonly<Record<WebhookDeliveryDrawerItem["status"], string>> = {
-    verified: labels.statusVerified,
-    failed: labels.statusFailed,
-    captured: labels.statusCaptured,
-    filtered: labels.statusFiltered,
+  const statusLabelFor = (delivery: WebhookDeliveryDrawerItem): string => {
+    if (delivery.status === "owner") {
+      return delivery.source === "owner_replay"
+        ? (labels.statusOwnerReplay ?? labels.replayedBadge)
+        : (labels.statusOwnerTest ?? labels.title);
+    }
+    if (delivery.status === "verified") return labels.statusVerified;
+    if (delivery.status === "captured") return labels.statusCaptured;
+    if (delivery.status === "filtered") return labels.statusFiltered;
+    return labels.statusFailed;
   };
 
   const loadDeliveryPayload = async (deliveryId: string) => {
@@ -379,8 +388,17 @@ export function WebhookDeliveriesDrawer({
                       <span style={{ color: statusColor }}>
                         {delivery.ok ? <CheckIcon size={14} /> : <CrossIcon size={14} />}
                       </span>
-                      <span>{statusLabels[delivery.status]}</span>
+                      <span>{statusLabelFor(delivery)}</span>
                     </span>
+                    {delivery.status === "captured" &&
+                    delivery.source &&
+                    delivery.source !== "external" ? (
+                      <span style={BADGE_STYLE}>
+                        {delivery.source === "owner_replay"
+                          ? (labels.statusOwnerReplay ?? labels.replayedBadge)
+                          : (labels.statusOwnerTest ?? labels.title)}
+                      </span>
+                    ) : null}
                     {delivery.eventType ? <span style={BADGE_STYLE}>{delivery.eventType}</span> : null}
                     {delivery.replayedFromDeliveryId ? <span style={BADGE_STYLE}>{labels.replayedBadge}</span> : null}
                     <time

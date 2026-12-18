@@ -739,4 +739,154 @@ describe("W1-A real wire contract end-to-end UI integration", () => {
     expect(samplePreview()).toContain("v2");
     expect(samplePreview()).not.toContain("deploy.stale");
   });
+
+  it("treats real W1-A owner whtest-/whreplay- deliveries with signatureVerified:false honestly while keeping external unverified rows failed", async () => {
+    const ownerTestRow = makeDeliveryRow({
+      id: "whtest-live-1",
+      taskId: "sched-owner",
+      outcome: "accepted",
+      signatureVerified: false,
+      firingAccepted: true,
+      headers: { "x-goat-test": "1", "content-type": "application/json" },
+      body: JSON.stringify({ event_type: "owner.ping" }),
+    });
+    const ownerReplayRow = makeDeliveryRow({
+      id: "whreplay-live-2",
+      taskId: "sched-owner",
+      outcome: "accepted",
+      signatureVerified: false,
+      firingAccepted: true,
+      headers: { "x-goat-replay-of": "whtest-live-1" },
+      body: JSON.stringify({ event_type: "owner.ping" }),
+    });
+    const ownerCapturedSummary = makeDeliveryRow({
+      id: "whtest-cap-3",
+      taskId: "sched-owner",
+      outcome: "captured",
+      signatureVerified: false,
+      firingAccepted: false,
+      bodyBytes: 36,
+    });
+    const ownerCapturedFull = makeDeliveryRow({
+      ...ownerCapturedSummary,
+      body: JSON.stringify({ event_type: "owner.sample", ok: true }),
+    });
+    const externalUnverifiedRow = makeDeliveryRow({
+      id: "whdel-bad-4",
+      taskId: "sched-owner",
+      outcome: "accepted",
+      signatureVerified: false,
+      firingAccepted: true,
+    });
+    let replayQueued = false;
+
+    const { client } = makeHostClient(async (body) => {
+      if (body.type === "list_scheduled_tasks") {
+        return {
+          ok: true,
+          value: {
+            scheduledTasks: [
+              makeTaskView({
+                scheduledTaskId: "sched-owner",
+                title: "Owner Flow Hook",
+                webhookAuth: "github",
+                webhookSignature: "set",
+                schedule: {
+                  type: "webhook",
+                  signature: {
+                    header: "X-Hub-Signature-256",
+                    prefix: "sha256=",
+                    encoding: "hex",
+                    secretSet: true,
+                  },
+                },
+              }),
+            ],
+          },
+        };
+      }
+      if (body.type === "test_webhook_task") {
+        return { ok: true, value: { webhookDeliveryId: "whtest-live-1" } };
+      }
+      if (body.type === "replay_webhook_delivery") {
+        replayQueued = true;
+        return { ok: true, value: { webhookDeliveryId: "whreplay-live-2" } };
+      }
+      if (body.type === "list_webhook_deliveries") {
+        if (body.deliveryId === "whtest-live-1") {
+          return { ok: true, value: { webhookDeliveries: [ownerTestRow] } };
+        }
+        if (body.deliveryId === "whreplay-live-2") {
+          return { ok: true, value: { webhookDeliveries: [ownerReplayRow] } };
+        }
+        if (body.deliveryId === "whtest-cap-3") {
+          return { ok: true, value: { webhookDeliveries: [ownerCapturedFull] } };
+        }
+        return {
+          ok: true,
+          value: {
+            webhookDeliveries: replayQueued
+              ? [ownerReplayRow, ownerTestRow, ownerCapturedSummary, externalUnverifiedRow]
+              : [ownerTestRow, ownerCapturedSummary, externalUnverifiedRow],
+          },
+        };
+      }
+      return { ok: false, error: { code: "internal", message: body.type, reason: body.type, retryable: false } };
+    });
+
+    const container = await mountWithHost(client);
+
+    // 1. Captured owner sample (whtest-cap-3 with signatureVerified:false) is preserved and labeled honestly (NOT "Verified").
+    const sampleEl = container.querySelector<HTMLElement>("[data-webhook-captured-sample]");
+    expect(sampleEl?.textContent).toContain("owner.sample");
+    expect(sampleEl?.textContent).toContain("Captured sample payload");
+    expect(sampleEl?.textContent).toContain("Owner test");
+    expect(sampleEl?.textContent).not.toContain("Verified sample payload");
+
+    // 2. Send test event -> W1-A returns whtest-live-1 (signatureVerified:false, accepted) -> succeeds honestly (NOT "verified").
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-webhook-test-event]")?.click();
+    });
+    await flush();
+    expect(container.textContent).toContain(
+      "Test event queued from host (owner request; sender signature not checked).",
+    );
+    expect(container.textContent).not.toContain("Test event delivered and verified.");
+
+    // 3. Open Recent Deliveries drawer -> owner rows show Owner test / Captured (0-LLM)+Owner test; external unverified shows Failed.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-webhook-deliveries-toggle]")?.click();
+    });
+    await flush();
+    const testItem = container.querySelector<HTMLElement>('[data-webhook-delivery-id="whtest-live-1"]');
+    expect(testItem?.textContent).toContain("Owner test");
+    expect(testItem?.textContent).not.toContain("Verified");
+    expect(testItem?.textContent).not.toContain("Failed");
+
+    const capItem = container.querySelector<HTMLElement>('[data-webhook-delivery-id="whtest-cap-3"]');
+    expect(capItem?.textContent).toContain("Captured (0-LLM)");
+    expect(capItem?.textContent).toContain("Owner test");
+
+    const badExternal = container.querySelector<HTMLElement>('[data-webhook-delivery-id="whdel-bad-4"]');
+    expect(badExternal?.textContent).toContain("Failed");
+
+    // 4. Replay on whtest-live-1 -> W1-A returns whreplay-live-2 (signatureVerified:false, accepted) -> succeeds cleanly and shows Owner replay.
+    await act(async () => {
+      [...(testItem?.querySelectorAll<HTMLButtonElement>("button") ?? [])]
+        .find((b) => b.textContent?.trim() === "Replay")
+        ?.click();
+    });
+    await flush();
+    expect(testItem?.textContent).toContain("Delivery queued for replay.");
+    await act(async () => {
+      [...container.querySelectorAll<HTMLButtonElement>("button")]
+        .find((b) => b.textContent?.includes("Refresh"))
+        ?.click();
+    });
+    await flush();
+    const replayItem = container.querySelector<HTMLElement>('[data-webhook-delivery-id="whreplay-live-2"]');
+    expect(replayItem?.textContent).toContain("Owner replay");
+    expect(replayItem?.textContent).not.toContain("Verified");
+    expect(replayItem?.textContent).not.toContain("Failed");
+  });
 });

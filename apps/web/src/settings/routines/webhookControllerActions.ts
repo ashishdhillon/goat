@@ -337,7 +337,15 @@ export function createWebhookControllerActions(ctx: WebhookControllerActionsCont
             };
           });
         }
-        setStatusNotice(copy.webhook.testEventSuccess);
+        const delivery = result.routine.delivery;
+        const isOwnerTest =
+          delivery !== null &&
+          ((delivery.source !== undefined && delivery.source !== "external") ||
+            delivery.signatureVerified === false);
+        setStatusNotice(
+          result.routine.message ??
+            (isOwnerTest ? copy.webhook.testEventOwnerSuccess : copy.webhook.testEventSuccess),
+        );
       }
       return result;
     });
