@@ -9,7 +9,7 @@ public struct ThreadFeedScrollView: View {
     @Bindable public var viewModel: ThreadDetailViewModel
     public let detail: ThreadDetailSnapshot
     @Binding public var scrolledRowID: String?
-    public let onOpenThread: (String) -> Void
+    public let onOpenThread: @MainActor @Sendable (String) -> Void
     public let onOpenTurnDiff: (ThreadFeedCheckpoint) -> Void
     public let onOpenArtifact: (GoatTurnArtifactItem) -> Void
     @State private var disclosureSettling = false
@@ -19,7 +19,7 @@ public struct ThreadFeedScrollView: View {
         viewModel: ThreadDetailViewModel,
         detail: ThreadDetailSnapshot,
         scrolledRowID: Binding<String?>,
-        onOpenThread: @escaping (String) -> Void = { _ in },
+        onOpenThread: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         onOpenTurnDiff: @escaping (ThreadFeedCheckpoint) -> Void = { _ in },
         onOpenArtifact: @escaping (GoatTurnArtifactItem) -> Void = { _ in }
     ) {
@@ -80,6 +80,10 @@ public struct ThreadFeedScrollView: View {
         .onChange(of: resolved.source.latestRun, initial: true) { _, latest in
             feedState.observeLatestRun(latest)
         }
+        // goat-thread links and thread chips open the thread in the app (RN `useThreadFeedMarkdown.tsx:181-194`, U3-19).
+        .environment(\.goatOpenThreadReference, { [onOpenThread] threadID in
+            Task { @MainActor in onOpenThread(threadID) }
+        })
     }
 
     /// Holds the toggled row in place while the opened or closed rows lay out (RN pauses end-following for

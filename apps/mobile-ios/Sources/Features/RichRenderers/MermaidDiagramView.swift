@@ -883,9 +883,10 @@ public struct MermaidDiagramView: View {
 
     private func headerBar(parsed: ParsedMermaidDiagram) -> some View {
         HStack(spacing: 4) {
-            Text("Mermaid · \(parsed.diagramType.displayName)")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(palette.foreground.color)
+            // RN header: "Mermaid", icon-only Show code / Show diagram and Copy code (`MermaidCodeBlock.tsx:121-140`).
+            Text("Mermaid")
+                .font(ThreadRNFeedStyle.codeHeaderFont)
+                .foregroundStyle(ThreadRNFeedStyle.footerSecondaryInk(for: palette).color)
                 .lineLimit(1)
 
             Spacer(minLength: 8)
@@ -894,18 +895,14 @@ public struct MermaidDiagramView: View {
                 Button {
                     showSource.toggle()
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: showSource ? "rectangle.3.group" : "chevron.left.forwardslash.chevron.right")
-                            .font(.system(size: 12, weight: .medium))
-                        Text(showSource ? "Diagram" : "Source")
-                            .font(.system(size: 12, weight: .medium))
-                    }
-                    .foregroundStyle(palette.foreground.color)
-                    .padding(.horizontal, 8)
-                    .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                    Image(systemName: showSource ? "flowchart" : "chevron.left.forwardslash.chevron.right")
+                        .font(.system(size: 13, weight: .regular))
+                        .foregroundStyle(ThreadRNFeedStyle.footerSecondaryInk(for: palette).color)
+                        .padding(.horizontal, 6)
+                        .frame(minHeight: GoatTokens.Layout.minTouchTarget)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(showSource ? "Show Mermaid diagram" : "Show Mermaid source")
+                .accessibilityLabel(showSource ? "Show diagram" : "Show code")
             }
 
             Button {
