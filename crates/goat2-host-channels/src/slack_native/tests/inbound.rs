@@ -1,12 +1,33 @@
 //! Socket Mode: connect, ACK only after the host commits, redelivery, dedup, routing, agent
 //! signals, reconnects, lease fencing and shutdown.
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::json;
 
 use super::mock::{APP_TOKEN, Answer, BOT_TOKEN, Harness, dm, events_api};
+use crate::app_event_sink::{AppEventAdmission, AppEventEnvelope, AppEventSink, AppEventSinkError};
 use crate::slack_transport::{SlackBridgeEvent, SlackTransport, SlackTransportError};
+
+#[derive(Default)]
+struct RecordingAppEvents(Mutex<Vec<AppEventEnvelope>>);
+
+impl RecordingAppEvents {
+    fn snapshot(&self) -> Vec<AppEventEnvelope> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl AppEventSink for RecordingAppEvents {
+    fn accept_app_event(
+        &self,
+        event: AppEventEnvelope,
+    ) -> Result<AppEventAdmission, AppEventSinkError> {
+        self.0.lock().unwrap().push(event);
+        Ok(AppEventAdmission::default())
+    }
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auth_test_checks_both_tokens_and_refuses_without_echoing_them() {
@@ -61,6 +82,8 @@ async fn auth_test_checks_both_tokens_and_refuses_without_echoing_them() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_dm_is_acked_only_after_the_host_commits_it() {
     let mut h = Harness::new().await;
+    let app_events = Arc::new(RecordingAppEvents::default());
+    h.app_event_sink.install(app_events.clone());
     let started = h.start(json!({})).await;
     assert_eq!(started["state"], "connecting");
     assert_eq!(started["leaseKey"], "slack.socket/slack-main");
@@ -109,6 +132,12 @@ async fn a_dm_is_acked_only_after_the_host_commits_it() {
         )
         .await;
     assert_eq!(again, json!({ "settled": false }));
+    let events = app_events.snapshot();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event_type, "message.direct");
+    assert_eq!(events[0].text, "hello");
+    assert_eq!(events[0].dedup_key, "slack:T0123:D0DM:1700000001.000100");
+    assert!(events[0].ingress_signature_verified);
 
     // Slack redelivers an envelope it saw ACKed late: ACKed again, never handed off twice.
     h.mock.push(events_api(
@@ -220,8 +249,10 @@ async fn a_slow_handoff_never_holds_the_ack_past_slacks_window() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn channel_messages_route_by_mention_tracking_and_scope() {
     let mut h = Harness::new().await;
+    let app_events = Arc::new(RecordingAppEvents::default());
     h.start(json!({ "channelScope": "listed", "allowedChannelIds": ["C0OPEN"] }))
         .await;
+    h.app_event_sink.install(app_events.clone());
     let channel = |channel: &str, text: &str, ts: &str, thread: Option<&str>| {
         let mut event = json!({ "type": "message", "channel": channel, "channel_type": "channel",
             "user": "U0ALICE", "text": text, "ts": ts });
@@ -243,10 +274,24 @@ async fn channel_messages_route_by_mention_tracking_and_scope() {
         channel("C0OPEN", "chatter", "1.000002", None),
     ));
     assert_eq!(h.mock.next_ack().await["envelope_id"], "e2");
+    let events = app_events.snapshot();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event_type, "message");
+    assert_eq!(events[0].text, "chatter");
+    assert_eq!(events[0].dedup_key, "slack:T0123:C0OPEN:1.000002");
     let mut own = channel("C0OPEN", "my reply", "1.000003", None);
     own["user"] = json!("U0BOT");
     h.mock.push(events_api("e3", "Ev0103", own));
     assert_eq!(h.mock.next_ack().await["envelope_id"], "e3");
+    let mut bot_message = channel("C0OPEN", "bot echo", "1.0000031", None);
+    bot_message["bot_id"] = json!("B0BOT");
+    h.mock.push(events_api("e3b", "Ev01031", bot_message));
+    assert_eq!(h.mock.next_ack().await["envelope_id"], "e3b");
+    let mut external = channel("C0OPEN", "external", "1.0000032", None);
+    external["source_team"] = json!("T0OTHER");
+    h.mock.push(events_api("e3e", "Ev01032", external));
+    assert_eq!(h.mock.next_ack().await["envelope_id"], "e3e");
+    assert_eq!(app_events.snapshot().len(), 1);
 
     let mention = json!({ "type": "app_mention", "channel": "C0OPEN", "user": "U0ALICE",
         "text": "<@U0BOT> build it", "ts": "1.000004" });
@@ -261,6 +306,15 @@ async fn channel_messages_route_by_mention_tracking_and_scope() {
     )
     .await;
     assert_eq!(h.mock.next_ack().await["envelope_id"], "e4");
+    let events = app_events.snapshot();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1].event_type, "app_mention");
+    assert_eq!(events[1].text, "build it");
+
+    let reaction = json!({"type":"reaction_added","user":"U0ALICE","reaction":"thumbsup",
+        "item":{"type":"message","channel":"C0OPEN","ts":"1.000004"}});
+    h.mock.push(events_api("e4r", "Ev0104R", reaction));
+    assert_eq!(h.mock.next_ack().await["envelope_id"], "e4r");
 
     let tracked = h
         .ok(
@@ -282,6 +336,19 @@ async fn channel_messages_route_by_mention_tracking_and_scope() {
     )
     .await;
     assert_eq!(h.mock.next_ack().await["envelope_id"], "e5");
+    let events = app_events.snapshot();
+    assert_eq!(events.len(), 4);
+    assert_eq!(events[2].event_type, "reaction_added");
+    assert_eq!(
+        events[2].dedup_key,
+        "slack:T0123:reaction:C0OPEN:1.000004:U0ALICE:thumbsup"
+    );
+    assert_eq!(
+        events[2].payload,
+        json!({"reaction":"thumbsup","itemChannel":"C0OPEN","itemTs":"1.000004","user":"U0ALICE"})
+    );
+    assert_eq!(events[3].event_type, "message");
+    assert_eq!(events[3].text, "and tests");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

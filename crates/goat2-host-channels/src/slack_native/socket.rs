@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
+use goat2_contracts::AppEventProvider;
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
@@ -18,9 +19,10 @@ use super::agent_routing::{InteractionDecision, route_slack_interaction};
 use super::error::SlackError;
 use super::rate_limit::{MAX_RETRY_AFTER_MS, parse_retry_after_ms};
 use super::redact::redact_slack_tokens;
-use super::routing::{RoutingDecision, route_slack_event};
+use super::routing::{RoutedMessage, RoutedReaction, RoutingDecision, route_slack_event};
 use super::sidecar::{ActiveSocket, Phase, Sidecar, now_iso, until_stopped};
 use super::web_api::connections_open;
+use crate::app_event_sink::AppEventEnvelope;
 
 /// Bound for `apps.connections.open` and the WebSocket handshake.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
@@ -498,6 +500,79 @@ impl Sidecar {
         event
     }
 
+    fn offer_app_event(&self, event: AppEventEnvelope) {
+        if self.app_event_sink.offer(event).is_err() {
+            tracing::warn!(kind = "retryable", "Slack app event admission failed");
+        }
+    }
+
+    fn message_app_event(&self, message: &RoutedMessage) -> AppEventEnvelope {
+        let event_type = if message.surface == "mention" {
+            "app_mention"
+        } else if message.is_direct_message {
+            "message.direct"
+        } else {
+            "message"
+        };
+        AppEventEnvelope {
+            provider: AppEventProvider::Slack,
+            connection_id: self.connection_id.clone(),
+            account_id: None,
+            event_type: event_type.into(),
+            channel_id: Some(message.dedup.channel_id.clone()),
+            conversation_key: Some(message.dedup.conversation_key.clone()),
+            sender_id: Some(message.dedup.user_id.clone()),
+            dedup_key: format!(
+                "slack:{}:{}:{}",
+                message.dedup.team_id, message.dedup.channel_id, message.dedup.message_ts
+            ),
+            text: message.text.clone(),
+            payload: json!({
+                "teamId": message.dedup.team_id,
+                "channelId": message.dedup.channel_id,
+                "ts": message.dedup.message_ts,
+                "threadTs": message.dedup.thread_ts,
+                "senderId": message.dedup.user_id,
+                "text": message.text,
+                "isDirect": message.is_direct_message,
+            }),
+            ingress_signature_verified: true,
+            received_at_ms: i64::try_from(super::sidecar::now_ms()).unwrap_or(i64::MAX),
+        }
+    }
+
+    fn reaction_app_event(&self, reaction: &RoutedReaction) -> AppEventEnvelope {
+        AppEventEnvelope {
+            provider: AppEventProvider::Slack,
+            connection_id: self.connection_id.clone(),
+            account_id: None,
+            event_type: "reaction_added".into(),
+            channel_id: Some(reaction.channel_id.clone()),
+            conversation_key: Some(format!(
+                "{}:{}:{}",
+                reaction.team_id, reaction.channel_id, reaction.item_ts
+            )),
+            sender_id: Some(reaction.user_id.clone()),
+            dedup_key: format!(
+                "slack:{}:reaction:{}:{}:{}:{}",
+                reaction.team_id,
+                reaction.channel_id,
+                reaction.item_ts,
+                reaction.user_id,
+                reaction.reaction
+            ),
+            text: format!(":{}:", reaction.reaction),
+            payload: json!({
+                "reaction": reaction.reaction,
+                "itemChannel": reaction.channel_id,
+                "itemTs": reaction.item_ts,
+                "user": reaction.user_id,
+            }),
+            ingress_signature_verified: true,
+            received_at_ms: i64::try_from(super::sidecar::now_ms()).unwrap_or(i64::MAX),
+        }
+    }
+
     async fn on_events_api(
         self: Arc<Self>,
         generation: u64,
@@ -521,7 +596,10 @@ impl Sidecar {
                     let decision = route_slack_event(&payload, &state.routing, &state.tracked);
                     if matches!(
                         decision,
-                        RoutingDecision::Route(_) | RoutingDecision::Revocation { .. }
+                        RoutingDecision::Route(_)
+                            | RoutingDecision::AppEventOnly(_)
+                            | RoutingDecision::ReactionAdded(_)
+                            | RoutingDecision::Revocation { .. }
                     ) {
                         state.in_flight.insert(id.clone());
                     }
@@ -621,6 +699,7 @@ impl Sidecar {
                     Ok(())
                 }
                 RoutingDecision::Route(routed) => {
+                    let app_event = self.message_app_event(&routed);
                     let mut envelope = serde_json::to_value(&routed).map_err(|e| e.to_string())?;
                     if let Some(fields) = envelope.as_object_mut() {
                         fields.insert("connectionId".into(), json!(self.connection_id));
@@ -628,7 +707,17 @@ impl Sidecar {
                         fields.insert("envelopeId".into(), json!(envelope_id.unwrap_or_default()));
                         fields.insert("receivedAt".into(), json!(now_iso()));
                     }
-                    self.hooks.hand_off(envelope).await
+                    self.hooks.hand_off(envelope).await?;
+                    self.offer_app_event(app_event);
+                    Ok(())
+                }
+                RoutingDecision::AppEventOnly(routed) => {
+                    self.offer_app_event(self.message_app_event(&routed));
+                    Ok(())
+                }
+                RoutingDecision::ReactionAdded(reaction) => {
+                    self.offer_app_event(self.reaction_app_event(&reaction));
+                    Ok(())
                 }
                 _ => Ok(()),
             }

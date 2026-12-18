@@ -42,9 +42,11 @@ use goat2_host_channels::slack_bridge::delivery_of;
 use goat2_host_channels::slack_bridge::{HelperVerifier, REQUEST_TIMEOUT, TransportSlot, post};
 pub use goat2_host_channels::slack_bridge::{
     TransportFactory, slack_factory, slack_factory_checked,
+    slack_factory_checked_with_app_event_sink,
 };
 use goat2_host_channels::slack_transport::{SlackBridgeEvent, SlackTransportError};
 
+use goat2_host_channels::app_event_sink::AppEventSinkSlot;
 use goat2_host_channels::slack::SLACK_OWNER_ACCOUNT_ID as OWNER_ACCOUNT_ID;
 /// The default Slack connection (the settings page edits one workspace).
 pub use goat2_host_channels::slack_oauth::DEFAULT_SLACK_CONNECTION_ID as DEFAULT_CONNECTION_ID;
@@ -265,11 +267,24 @@ pub(crate) fn start(host: &Host) {
     // A retired GOAT2_SLACK_NATIVE that asks for the removed engine helper is refused (Node Exit EH-2).
     let check =
         goat2_engine_api::retired_switch::check_env(goat2_engine_api::retired_switch::SLACK);
-    install(host, Some(slack_factory_checked(check)));
+    install_with_factory(host, move |app_event_sink| {
+        Some(slack_factory_checked_with_app_event_sink(
+            check,
+            app_event_sink,
+        ))
+    });
 }
 
 /// [start] with an explicit transport factory (tests pass a fake transport).
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn install(host: &Host, factory: Option<TransportFactory>) -> Option<Arc<SlackRuntime>> {
+    install_with_factory(host, move |_| factory)
+}
+
+fn install_with_factory(
+    host: &Host,
+    factory: impl FnOnce(AppEventSinkSlot) -> Option<TransportFactory>,
+) -> Option<Arc<SlackRuntime>> {
     let rt = match open(host, factory) {
         Ok(rt) => rt,
         Err(err) => {
@@ -413,21 +428,25 @@ fn abort_all(rt: &SlackRuntime) {
     rt.retire(bridges.into_iter().flat_map(|bridge| bridge.tasks));
 }
 
-fn open(host: &Host, factory: Option<TransportFactory>) -> Result<Arc<SlackRuntime>, String> {
+fn open(
+    host: &Host,
+    factory: impl FnOnce(AppEventSinkSlot) -> Option<TransportFactory>,
+) -> Result<Arc<SlackRuntime>, String> {
     let state_dir = host.options().data_dir.join("channels").join("slack");
+    let manager = SlackChannelManager::open_at(
+        &state_dir,
+        state_dir.join("secrets"),
+        Arc::new(InMemoryControlLeaseBackend::new()),
+    )
+    .map_err(|err| err.to_string())?;
+    let factory = factory(manager.app_event_sink_slot());
     let (events_tx, events_rx) = mpsc::unbounded_channel();
     let slot = Arc::new(TransportSlot::new(factory, events_tx));
     let verifier = Arc::new(HelperVerifier::new(
         slot.clone(),
         tokio::runtime::Handle::current(),
     ));
-    let manager = SlackChannelManager::open_at(
-        &state_dir,
-        state_dir.join("secrets"),
-        Arc::new(InMemoryControlLeaseBackend::new()),
-    )
-    .map_err(|err| err.to_string())?
-    .with_token_verifier(verifier);
+    let manager = manager.with_token_verifier(verifier);
     let conversations = SlackConversationStore::open(state_dir.join("state.sqlite"))
         .map_err(|err| err.to_string())?;
     let rt = Arc::new(SlackRuntime {

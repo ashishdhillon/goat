@@ -16,6 +16,7 @@ use super::error::SlackError;
 use super::sidecar::{DEFAULT_ACK_TIMEOUT, ReconnectPolicy, Sidecar, SidecarHooks};
 use super::streams::StreamRegistry;
 use super::web_api::{SLACK_API_BASE_URL, SlackHttp};
+use crate::app_event_sink::AppEventSinkSlot;
 use crate::slack_transport::{SlackBridgeEvent, SlackTransport, SlackTransportError};
 
 /// How the runtime is built (tests point it at a mock Slack).
@@ -65,6 +66,7 @@ pub(super) struct Runtime {
     closed: AtomicBool,
     pub(super) handoff_timeout: Duration,
     pub(super) reconnect: ReconnectPolicy,
+    pub(super) app_event_sink: AppEventSinkSlot,
 }
 
 impl Runtime {
@@ -193,6 +195,14 @@ impl NativeSlackTransport {
         events: mpsc::UnboundedSender<SlackBridgeEvent>,
         options: NativeSlackOptions,
     ) -> Result<Arc<Self>, SlackTransportError> {
+        Self::new_with_app_event_sink(events, options, AppEventSinkSlot::default())
+    }
+
+    pub fn new_with_app_event_sink(
+        events: mpsc::UnboundedSender<SlackBridgeEvent>,
+        options: NativeSlackOptions,
+        app_event_sink: AppEventSinkSlot,
+    ) -> Result<Arc<Self>, SlackTransportError> {
         let mut http = SlackHttp::new(&options.api_base_url)
             .map_err(|e: SlackError| SlackTransportError::NotSent(e.redacted()))?;
         http.host_rewrite = options.host_rewrite;
@@ -205,6 +215,7 @@ impl NativeSlackTransport {
                 closed: AtomicBool::new(false),
                 handoff_timeout: options.handoff_timeout,
                 reconnect: options.reconnect,
+                app_event_sink,
             }),
         }))
     }

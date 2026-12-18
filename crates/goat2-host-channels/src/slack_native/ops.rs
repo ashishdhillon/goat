@@ -172,6 +172,7 @@ impl Runtime {
             emit_agent_events: params.get("agentEvents") == Some(&Value::Bool(true)),
             ack_timeout: self.handoff_timeout,
             reconnect: self.reconnect.clone(),
+            app_event_sink: self.app_event_sink.clone(),
         };
         let sidecar = Sidecar::new(options, self.http.clone(), self.hooks(&connection_id));
         let entry = Arc::new(Connection {

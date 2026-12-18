@@ -18,6 +18,7 @@ use super::redact::redact_slack_tokens;
 use super::routing::RoutingConfig;
 use super::token::SecretToken;
 use super::web_api::{ApiCtx, SlackHttp};
+use crate::app_event_sink::AppEventSinkSlot;
 
 /// How long an inbound message waits for the host's commit before it is left un-ACKed. Slack
 /// redelivers an envelope it has not seen ACKed within 3 s, so this is also the longest wait a
@@ -80,6 +81,7 @@ pub struct SidecarOptions {
     pub emit_agent_events: bool,
     pub ack_timeout: Duration,
     pub reconnect: ReconnectPolicy,
+    pub app_event_sink: AppEventSinkSlot,
 }
 
 /// `SlackSidecarState`.
@@ -171,6 +173,7 @@ pub struct Sidecar {
     pub(super) emit_agent_events: bool,
     pub(super) ack_timeout: Duration,
     pub(super) reconnect: ReconnectPolicy,
+    pub(super) app_event_sink: AppEventSinkSlot,
     pub(super) max_dedup: usize,
     pub(super) state: Mutex<State>,
     granted_scopes: Mutex<Option<Vec<String>>>,
@@ -210,6 +213,7 @@ impl Sidecar {
                 .ack_timeout
                 .clamp(Duration::from_millis(1), DEFAULT_ACK_TIMEOUT),
             reconnect: options.reconnect,
+            app_event_sink: options.app_event_sink,
             max_dedup: DEFAULT_MAX_ENVELOPE_DEDUP,
             granted_scopes: Mutex::new(None),
             user_cache: Arc::new(Mutex::new(std::collections::HashMap::new())),
