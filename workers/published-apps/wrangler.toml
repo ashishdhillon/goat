@@ -11,3 +11,11 @@ kv_namespaces = [
 ]
 
 # COOKIE_KEY is provisioned with `wrangler secret put COOKIE_KEY`.
+
+[[durable_objects.bindings]]
+name = "COORDINATOR"
+class_name = "SnapshotCoordinator"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SnapshotCoordinator"]

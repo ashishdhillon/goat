@@ -22,10 +22,11 @@ export interface Env {
   SNAPSHOTS: R2Bucket;
   META: KVNamespace;
   COOKIE_KEY: string;
+  COORDINATOR: DurableObjectNamespace;
 }
 
 export type Visibility =
-  | "any_with_link"
+  | "anyone_with_link"
   | "private_owner_only"
   | "passcode_protected";
 
@@ -49,4 +50,15 @@ export interface SnapshotRecord {
 export interface AccountUsage {
   count: number;
   bytes: number;
+}
+
+export interface DurableObjectStorage {
+  get<T>(key: string): Promise<T | undefined>;
+  put<T>(key: string, value: T): Promise<void>;
+  delete(key: string): Promise<boolean>;
+}
+export interface DurableObjectState { storage: DurableObjectStorage }
+export interface DurableObjectNamespace {
+  idFromName(name: string): unknown;
+  get(id: unknown): { fetch(request: Request): Promise<Response> };
 }

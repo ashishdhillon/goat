@@ -52,7 +52,7 @@ async function readyHarness() {
 }
 
 describe("public snapshot routes", () => {
-  it("serves any_with_link content with exact sandbox headers", async () => {
+  it("serves anyone_with_link content with exact sandbox headers", async () => {
     const h = await readyHarness();
     const id = await createSnapshot(h, { content: "<h1>Hello</h1>" });
     const response = await h.fetch(`/a/${id}`);
@@ -332,4 +332,23 @@ describe("public snapshot routes", () => {
       expectSecurityHeaders(response);
     }
   });
+});
+
+it("serializes concurrent redemptions of an owner link", async () => {
+  const h = await readyHarness();
+  const id = await createSnapshot(h, { visibility: "private_owner_only" });
+  const link = await responseJson<{ url: string }>(await h.api(`/v1/snapshots/${id}/owner-link`, TOKEN_A, { method: "POST" }));
+  const url = new URL(link.url);
+  const results = await Promise.all(Array.from({ length: 12 }, () => h.fetch(url.pathname + url.search)));
+  expect(results.filter(r => r.status === 303)).toHaveLength(1);
+  expect(results.filter(r => r.headers.has("Set-Cookie"))).toHaveLength(1);
+});
+
+it("records every concurrent rejected passcode attempt", async () => {
+  const h = await readyHarness();
+  const id = await createSnapshot(h, { visibility: "passcode_protected", passcode: "a-secure-passcode" });
+  const results = await Promise.all(Array.from({ length: 8 }, () => h.fetch(`/p/${id}`, { method: "POST", headers: { "CF-Connecting-IP": "192.0.2.44" }, body: new URLSearchParams({ passcode: "wrong-passcode" }) })));
+  expect(results.every(r => r.status === 401 || r.status === 429)).toBe(true);
+  const entry = [...h.kv.values.entries()].find(([key]) => key.includes(":lock:"));
+  expect(JSON.parse(entry?.[1].value ?? "{}").failures).toBe(8);
 });

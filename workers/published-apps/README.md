@@ -47,3 +47,10 @@ pnpm --filter @goat2/published-apps-worker typecheck
 ```
 
 Tests use in-memory R2 and KV fakes. No Cloudflare account or network access is needed for verification.
+
+
+### Account identity and coordination
+
+`GET /v1/account` with `Authorization: Bearer <token>` returns `{ "accountId": "..." }`, the account ID assigned by the Worker. Unknown tokens return 401.
+
+The `COORDINATOR` Durable Object binding and SQLite migration are required. Each snapshot ID has a durable owner and permanent revocation fence. Owner-link redemption, passcode attempts, public reads, and snapshot changes are serialized per ID. A first PUT reserves the ID for its authenticated account even if the upload later fails; retries by that account are allowed until the ID is fenced. Requests rejected during a passcode lockout count as attempts without extending the current lockout.

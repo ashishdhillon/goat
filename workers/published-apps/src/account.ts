@@ -34,7 +34,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 function isVisibility(value: unknown): value is Visibility {
   return (
-    value === "any_with_link" ||
+    value === "anyone_with_link" ||
     value === "private_owner_only" ||
     value === "passcode_protected"
   );

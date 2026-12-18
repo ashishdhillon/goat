@@ -12,7 +12,7 @@ interface LockoutRecord {
 }
 
 function cacheControl(record: SnapshotRecord): string {
-  return record.visibility === "any_with_link"
+  return record.visibility === "anyone_with_link"
     ? "private, max-age=60"
     : "no-store";
 }
@@ -160,6 +160,7 @@ export async function handlePasscode(
   );
   const previous = await readLockout(env, lockKey);
   if (previous !== null && previous.lockedUntilMs > now) {
+    await env.META.put(lockKey, JSON.stringify({ ...previous, failures: previous.failures + 1 }), { expirationTtl: Math.max(24 * 60 * 60, Math.ceil((previous.lockedUntilMs - now) / 500)) });
     return lockedResponse(snapshotId, now, previous.lockedUntilMs);
   }
 

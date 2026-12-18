@@ -1,7 +1,7 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { vi } from "vitest";
-import worker from "../src/index";
+import worker, { SnapshotCoordinator } from "../src/index";
 import type {
   Env,
   KVNamespace,
@@ -106,7 +106,27 @@ export function makeHarness(): Harness {
   vi.setSystemTime(NOW);
   const kv = new MemoryKV();
   const r2 = new MemoryR2();
-  const env: Env = { SNAPSHOTS: r2, META: kv, COOKIE_KEY };
+  const instances = new Map<string, SnapshotCoordinator>();
+  const env: Env = {
+    SNAPSHOTS: r2, META: kv, COOKIE_KEY,
+    COORDINATOR: {
+      idFromName: name => name,
+      get: id => {
+        const name = String(id);
+        let instance = instances.get(name);
+        if (!instance) {
+          const values = new Map<string, unknown>();
+          instance = new SnapshotCoordinator({ storage: {
+            get: async <T>(key: string) => values.get(key) as T | undefined,
+            put: async <T>(key: string, value: T) => { values.set(key, value); },
+            delete: async (key: string) => values.delete(key),
+          } }, env);
+          instances.set(name, instance);
+        }
+        return instance;
+      },
+    },
+  };
   return {
     env,
     kv,
@@ -163,7 +183,7 @@ export async function upload(
     },
     contentBase64: Buffer.from(bytes).toString("base64"),
     publishedSha256,
-    visibility: options.visibility ?? "any_with_link",
+    visibility: options.visibility ?? "anyone_with_link",
     expiresAtMs: options.expiresAtMs ?? NOW + 60 * 60 * 1000,
     ...(options.passcode === undefined
       ? {}

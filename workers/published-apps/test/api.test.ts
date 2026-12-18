@@ -219,7 +219,7 @@ describe("account API", () => {
       (
         await h.api(`/v1/snapshots/${id}/visibility`, TOKEN_B, {
           method: "POST",
-          body: JSON.stringify({ visibility: "any_with_link" }),
+          body: JSON.stringify({ visibility: "anyone_with_link" }),
         })
       ).status,
     ).toBe(404);
@@ -249,11 +249,11 @@ describe("account API", () => {
   it.each([
     ["passcode_protected", undefined, 400],
     ["passcode_protected", "short", 400],
-    ["any_with_link", "unexpected-passcode", 400],
+    ["anyone_with_link", "unexpected-passcode", 400],
   ])("validates passcode presence for %s", async (visibility, passcode, status) => {
     const h = await readyHarness();
     const response = await upload(h, {
-      visibility: visibility as "any_with_link" | "passcode_protected",
+      visibility: visibility as "anyone_with_link" | "passcode_protected",
       ...(passcode === undefined ? {} : { passcode }),
     });
 
@@ -266,4 +266,37 @@ describe("account API", () => {
     expect((await h.fetch("/not-a-route")).status).toBe(404);
     expect((await h.api("/v1/not-a-route")).status).toBe(404);
   });
+});
+
+it("accepts the host visibility and returns the authoritative account", async () => {
+  const h = await readyHarness();
+  const id = snapshotId(91);
+  const content = "body";
+  const { hashHex } = await import("./helpers");
+  const digest = hashHex(content);
+  const manifest = { snapshotId: id, artifactId: "art_1", versionId: "ver_1", version: 1, kind: "html", title: "title", metadata: {}, publishedSha256: digest, bytes: 4, visibility: "anyone_with_link", createdAtMs: NOW, expiresAtMs: NOW + 60000 };
+  const response = await h.api(`/v1/snapshots/${id}`, TOKEN_A, { method: "PUT", body: JSON.stringify({ manifest, contentBase64: "Ym9keQ==", publishedSha256: digest, visibility: manifest.visibility, expiresAtMs: manifest.expiresAtMs }) });
+  expect(response.status).toBe(201);
+  expect(await responseJson(await h.api('/v1/account'))).toEqual({ accountId: 'account-a' });
+  expect((await h.api('/v1/account', 'unknown')).status).toBe(401);
+});
+
+it("permanently fences a snapshot against every account", async () => {
+  const h = await readyHarness();
+  const id = await createSnapshot(h);
+  await h.api(`/v1/snapshots/${id}/fence-revoked`, TOKEN_A, { method: 'POST' });
+  expect((await upload(h, { id, token: TOKEN_B })).status).not.toBe(201);
+  expect((await h.fetch(`/a/${id}`)).status).toBe(404);
+});
+
+it("serializes competing accounts and fencing of an ID", async () => {
+  const h = await readyHarness();
+  const id = snapshotId(92);
+  const attempts = await Promise.all([upload(h, { id, token: TOKEN_A }), upload(h, { id, token: TOKEN_B })]);
+  expect(attempts.map(r => r.status).sort()).toEqual([201, 404]);
+  const winner = attempts[0]?.status === 201 ? TOKEN_A : TOKEN_B;
+  const loser = winner === TOKEN_A ? TOKEN_B : TOKEN_A;
+  expect((await h.api(`/v1/snapshots/${id}/fence-revoked`, winner, { method: "POST" })).status).toBe(200);
+  expect((await upload(h, { id, token: loser })).status).toBe(404);
+  expect((await upload(h, { id, token: winner })).status).toBe(409);
 });

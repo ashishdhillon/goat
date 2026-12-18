@@ -5,7 +5,7 @@ import {
   putSnapshot,
   updateVisibility,
 } from "./account";
-import { apiError, publicNotFound } from "./http";
+import { apiError, jsonResponse, publicNotFound } from "./http";
 import {
   handlePasscode,
   openOwnerLink,
@@ -19,6 +19,10 @@ async function handleApi(
   env: Env,
   now: number,
 ): Promise<Response> {
+  if (new URL(request.url).pathname === "/v1/account" && request.method === "GET") {
+    const accountId = await authenticate(request, env);
+    return accountId === null ? apiError(401, "unauthorized") : jsonResponse(200, { accountId });
+  }
   const match = /^\/v1\/snapshots\/([^/]+)(?:\/(fence-revoked|visibility|owner-link))?$/.exec(
     new URL(request.url).pathname,
   );
@@ -46,8 +50,7 @@ async function handleApi(
   return apiError(404, "not_found");
 }
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+export async function handleSnapshotRequest(request: Request, env: Env): Promise<Response> {
     const now = Date.now();
     const pathname = new URL(request.url).pathname;
     if (pathname.startsWith("/v1/")) return handleApi(request, env, now);
@@ -71,5 +74,16 @@ export default {
       return publicNotFound();
     }
     return new Response("Not found", { status: 404 });
+}
+
+export { SnapshotCoordinator } from "./coordinator";
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const path = new URL(request.url).pathname;
+    if (path === "/v1/account") return handleApi(request, env, Date.now());
+    const match = /^\/v1\/snapshots\/([^/]+)(?:\/[^/]+)?$/.exec(path) ?? /^\/(?:a|o|p)\/([^/]+)$/.exec(path);
+    if (match) return env.COORDINATOR.get(env.COORDINATOR.idFromName(match[1] ?? "")).fetch(request);
+    return handleSnapshotRequest(request, env);
   },
 };
