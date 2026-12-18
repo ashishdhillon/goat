@@ -76,8 +76,8 @@ impl AppEventCatalogSource for FakeCatalog {
     fn catalog(&self) -> Vec<AppEventCatalogItem> {
         self.items.clone()
     }
-    fn delivery_signature_verified(&self, _delivery_id: &str) -> bool {
-        self.verified
+    fn delivery_signature_verified(&self, _delivery_id: &str) -> Result<bool, String> {
+        Ok(self.verified)
     }
 }
 
@@ -406,7 +406,7 @@ async fn admin_endpoints_without_app_event_listeners_still_fail_as_orphans() {
 
 #[tokio::test]
 async fn polled_github_items_advance_a_composite_cursor_and_an_overflow_moves_on() {
-    use crate::app_events::{ItemCursor, PolledItem};
+    use crate::app_event_poll::{ItemCursor, PolledItem};
     let dir = tempfile::tempdir().unwrap();
     let host = host_in(dir.path()).await;
     let config = AppEventSourceConfig {
@@ -428,14 +428,13 @@ async fn polled_github_items_advance_a_composite_cursor_and_an_overflow_moves_on
             url: format!("https://github.com/acme/api/pull/{n}"),
         })
         .collect();
-    let ids = [id.clone()];
     let cursor = runner.admit_polled(
         "github:github.com",
         "acme/api",
         &items[..2],
         None,
         false,
-        &ids,
+        &id,
     );
     assert_eq!(
         cursor,
@@ -445,7 +444,7 @@ async fn polled_github_items_advance_a_composite_cursor_and_an_overflow_moves_on
         })
     );
     // Equal timestamps are read again; only the item past the cursor is new.
-    let cursor = runner.admit_polled("github:github.com", "acme/api", &items, cursor, false, &ids);
+    let cursor = runner.admit_polled("github:github.com", "acme/api", &items, cursor, false, &id);
     assert_eq!(
         cursor,
         Some(ItemCursor {
@@ -461,7 +460,7 @@ async fn polled_github_items_advance_a_composite_cursor_and_an_overflow_moves_on
         3
     );
     // A truncated page with nothing new moves the watermark one second on and says so.
-    let moved = runner.admit_polled("github:github.com", "acme/api", &items, cursor, true, &ids);
+    let moved = runner.admit_polled("github:github.com", "acme/api", &items, cursor, true, &id);
     assert_eq!(
         moved,
         Some(ItemCursor {

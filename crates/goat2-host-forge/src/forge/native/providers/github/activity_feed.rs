@@ -223,6 +223,7 @@ fn parse_issue(
     row: &Value,
     host: &str,
     repository: &str,
+    is_pull_request: bool,
 ) -> Result<(DateTime<FixedOffset>, u64, Value), ForgeError> {
     let _obj = row.as_object().ok_or(ForgeError::Transport)?;
     let number = row["number"]
@@ -252,7 +253,11 @@ fn parse_issue(
         }
     }
     let html_url = text(&row["html_url"], 2048)?;
-    verify_issue_url(host, repository, number, html_url)?;
+    if is_pull_request {
+        verify_pr_url(host, repository, number, html_url)?;
+    } else {
+        verify_issue_url(host, repository, number, html_url)?;
+    }
     Ok((
         updated_dt,
         number,
@@ -341,6 +346,7 @@ async fn fetch_issues(
     route: &str,
     since: Option<&str>,
     limit: u8,
+    include_pull_requests: bool,
 ) -> Result<(Vec<Value>, bool), ForgeError> {
     let mut by_number: HashMap<u64, (DateTime<FixedOffset>, Value)> = HashMap::new();
     let mut truncated = false;
@@ -374,10 +380,15 @@ async fn fetch_issues(
         let body = reply.json().ok_or(ForgeError::Transport)?;
         let rows = body.as_array().ok_or(ForgeError::Transport)?;
         for row in rows {
-            if row.get("pull_request").is_some_and(|v| !v.is_null()) {
+            let is_pull_request = row.get("pull_request").is_some_and(|v| !v.is_null());
+            if is_pull_request && !include_pull_requests {
                 continue;
             }
-            let (updated_dt, number, item) = parse_issue(row, host, repository)?;
+            let (updated_dt, number, mut item) =
+                parse_issue(row, host, repository, is_pull_request)?;
+            if is_pull_request {
+                item["isPullRequest"] = Value::Bool(true);
+            }
             match by_number.get(&number) {
                 Some((existing_dt, _)) if *existing_dt > updated_dt => {}
                 _ => {
@@ -412,6 +423,7 @@ pub(crate) async fn rpc_activity_feed(cx: &Ctx, params: &Value) -> Result<Value,
         "watermarkIso",
         "prWatermarkIso",
         "issueWatermarkIso",
+        "includePullRequestsInIssues",
         "limit",
         "pauses",
     ];
@@ -456,6 +468,10 @@ pub(crate) async fn rpc_activity_feed(cx: &Ctx, params: &Value) -> Result<Value,
     let route = repo_route(repository).ok_or(ForgeError::BadRequest)?;
     let (pull_requests, prs_truncated) =
         fetch_pulls(cx, host, repository, &route, pr_wm.map(|(_, dt)| dt), limit).await?;
+    let include_pull_requests = params
+        .get("includePullRequestsInIssues")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let (issues, issues_truncated) = fetch_issues(
         cx,
         host,
@@ -463,6 +479,7 @@ pub(crate) async fn rpc_activity_feed(cx: &Ctx, params: &Value) -> Result<Value,
         &route,
         issue_wm.map(|(s, _)| s),
         limit,
+        include_pull_requests,
     )
     .await?;
     let viewer_login = cx

@@ -239,7 +239,9 @@ async fn notice(rt: &Rt, cid: &str, seq: u64, k: &str, a: ReplyAddress, t: &str)
 type Meta<'a> = (&'a str, &'a str, bool);
 type Ba = (String, Vec<ChatAttachment>);
 
-async fn go(h: &Host, rt: &Rt, tid: &ThreadId, m: Meta<'_>, ea: (&Ev, &Acc), ba: Ba) -> Res {
+/// Sends one admitted message. `Ok(true)`: the input was accepted; `Ok(false)`: refused by the
+/// conversation's runtime ceiling (the sender was told), so no app event follows.
+async fn go(h: &Host, rt: &Rt, tid: &ThreadId, m: Meta<'_>, ea: (&Ev, &Acc), ba: Ba) -> Res<bool> {
     const DENY: &str = "This conversation runs with more access than your Slack account allows, so I did not pass your message on.";
     let ((cid, mk, created), (ev, acc), (text, atts)) = (m, ea, ba);
     let addr = conversation_of(ev).1;
@@ -284,10 +286,12 @@ async fn go(h: &Host, rt: &Rt, tid: &ThreadId, m: Meta<'_>, ea: (&Ev, &Acc), ba:
                 ag::rename_session(rt, &target, ev.lease_seq, &ev.text);
             }
             ag::respin_status(rt, tid.as_str());
-            Ok(())
+            Ok(true)
         }
         Err(SendErr::Refused(r)) if r.code == Reason::NotAllowed => {
-            notice(rt, cid, ev.lease_seq, mk, addr, DENY).await
+            notice(rt, cid, ev.lease_seq, mk, addr, DENY)
+                .await
+                .map(|()| false)
         }
         Err(SendErr::Refused(r)) => Err(r.message),
         Err(SendErr::Resolve(e)) => Err(e.message),
@@ -339,42 +343,58 @@ async fn deliver(
                 .await?
                 .is_some()
             {
-                return commit(rt, cid, ev, env, &acc).await;
+                return commit(rt, cid, Some((ev, env)), &acc).await;
             }
         }
     }
     let Some((tid, created)) = conv_tid(h, rt, cid, ev, &acc).await? else {
         notice(rt, cid, ev.lease_seq, key, addr, UNAVAIL).await?;
-        return commit(rt, cid, ev, env, &acc).await;
+        return commit(rt, cid, Some((ev, env)), &acc).await;
     };
     let framed = frame_channel_inbound("slack", &ev.user_id, acc.linked, &acc.text);
     if inb.refs.is_empty() {
         let txt = ext::append_failure_notices(framed, &inb.pre_rejected, CAP);
-        go(h, rt, &tid, (cid, key, created), (ev, &acc), (txt, vec![])).await?;
-        return commit(rt, cid, ev, env, &acc).await;
+        let delivered = go(h, rt, &tid, (cid, key, created), (ev, &acc), (txt, vec![])).await?;
+        return commit(rt, cid, delivered.then_some((ev, env)), &acc).await;
     }
     let (m, id) = (rt.manager.clone(), cid.to_owned());
     let cred = blocking(move || Ok::<_, SlackManagerError>(m.socket_credentials(&id).ok()));
     let tok = cred.await.ok().flatten().map(|c| c.bot_token);
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-    let (h2, r2, ev2, acc2) = (h.clone(), rt.clone(), ev.clone(), acc.clone());
+    let (h2, r2, ev2, acc2, env2) = (h.clone(), rt.clone(), ev.clone(), acc.clone(), env.clone());
     let (cid2, mk) = (cid.to_owned(), key.to_owned());
     if !rt.spawn_owned(async move {
         if rx.await.is_err() { return; }
         let (dir, scope) = (staging_dir_for_host(&h2), format!("slack:{cid2}:{mk}"));
         let sink = HostAttachmentStageSink::new(h2.clone(), tid.clone(), scope);
         let ba = ext::download_slack_attachments_with_text(inb, tok.as_deref(), &dir, &sink, framed, CAP).await;
-        if let Err(e) = go(&h2, &r2, &tid, (&cid2, &mk, created), (&ev2, &acc2), ba).await {
-            tracing::warn!(connection_id = %cid2, thread_id = %tid, error = %red(&r2, &cid2, e), "Slack inbound with attachments failed after ACK");
+        match go(&h2, &r2, &tid, (&cid2, &mk, created), (&ev2, &acc2), ba).await {
+            // Attachments are delivered after the ACK, so the app event follows the delivery
+            // and a failure to store it can only be logged.
+            Ok(true) => {
+                let offered = message_app_event(&cid2, &ev2, &env2)
+                    .and_then(|event| offer_app_event(&r2, &cid2, event));
+                if offered.is_err() {
+                    tracing::warn!(connection_id = %cid2, "Slack app event after attachment delivery was not stored");
+                }
+            }
+            Ok(false) => {}
+            Err(e) => {
+                tracing::warn!(connection_id = %cid2, thread_id = %tid, error = %red(&r2, &cid2, e), "Slack inbound with attachments failed after ACK");
+            }
         }
     }) { return Err("Slack runtime is closing".into()); }
-    commit(rt, cid, ev, env, &acc).await?;
+    commit(rt, cid, None, &acc).await?;
     let _ = tx.send(());
     Ok(())
 }
 
-async fn commit(rt: &Rt, cid: &str, ev: &Ev, env: &Value, acc: &Acc) -> Res {
-    offer_app_event(rt, cid, message_app_event(cid, ev, env)?)?;
+/// Offers the app event (when given) and then records the chat deduplication keys. A retryable
+/// app event failure returns before the keys are recorded, so Slack redelivers the message.
+async fn commit(rt: &Rt, cid: &str, app_event: Option<(&Ev, &Value)>, acc: &Acc) -> Res {
+    if let Some((ev, env)) = app_event {
+        offer_app_event(rt, cid, message_app_event(cid, ev, env)?)?;
+    }
     let (m, keys) = (rt.manager.clone(), acc.dedup_keys.clone());
     blocking(move || m.commit_admitted(&keys, now_ms()))
         .await

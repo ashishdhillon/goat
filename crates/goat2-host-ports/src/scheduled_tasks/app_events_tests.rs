@@ -403,3 +403,34 @@ fn app_event_firings_count_as_scheduled_and_are_event_driven() {
     assert!(s.is_event_driven() && s.is_app_event() && !s.is_webhook());
     assert_eq!(super::super::compute_next_run_ms(&s, 0), None);
 }
+
+#[test]
+fn a_queue_created_without_scope_and_target_columns_is_migrated() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scheduled-tasks.sqlite");
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE app_event_queue (id TEXT PRIMARY KEY NOT NULL, task_id TEXT NOT NULL,              conversation_key TEXT, state TEXT NOT NULL, first_at_ms INTEGER NOT NULL,              due_at_ms INTEGER NOT NULL, event_count INTEGER NOT NULL, chars INTEGER NOT NULL,              events_json TEXT NOT NULL, claim_epoch TEXT);",
+        )
+        .unwrap();
+    }
+    let svc = ScheduledTaskService::open(dir.path(), None).unwrap();
+    let cfg = AppEventSourceConfig::default();
+    create(
+        &svc,
+        schedule(AppEventProvider::Slack, "slack-1", cfg, None),
+    );
+    assert_eq!(
+        svc.admit_app_event(chat("hello", "m1"), None).unwrap()[0].outcome,
+        O::Started
+    );
+    let batch = svc
+        .store()
+        .lock()
+        .unwrap()
+        .claim_due_app_event_batches(i64::MAX, "e", 16)
+        .unwrap();
+    assert_eq!(batch.len(), 1);
+    assert!(!batch[0].scope.is_empty());
+}

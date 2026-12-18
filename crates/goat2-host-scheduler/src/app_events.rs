@@ -5,7 +5,6 @@
 //! claimed are reconciled (from the routine's run records and the target chat's log) before a
 //! single re-dispatch with the same firing id. Permission is checked again right before a run.
 
-use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -32,12 +31,10 @@ const DRAIN_MAX_SLEEP: Duration = Duration::from_secs(30);
 const BUSY_RETRY_MS: i64 = 5_000;
 /// GitHub polling period.
 pub const GITHUB_POLL_INTERVAL: Duration = Duration::from_secs(5 * 60);
-/// Items requested per GitHub harvest.
-const GITHUB_PAGE: u8 = 100;
 /// Batches claimed per drain pass.
 const DRAIN_BATCH_LIMIT: usize = 16;
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
@@ -218,9 +215,12 @@ impl Runner {
         if !endpoint_has_listeners(&tasks, &delivery.webhook_id) {
             return Ok(false);
         }
-        let verified = self
-            .app_event_catalog_source()
-            .is_some_and(|s| s.delivery_signature_verified(&delivery.delivery_id));
+        let verified = match self.app_event_catalog_source() {
+            Some(source) => source
+                .delivery_signature_verified(&delivery.delivery_id)
+                .map_err(ScheduleError::Internal)?,
+            None => false,
+        };
         if let Some(envelope) = gateway_envelope(delivery, verified) {
             self.admit_app_event(envelope, None)?;
         }
@@ -374,6 +374,13 @@ impl Runner {
         let Some(source) = self.app_event_catalog_source() else {
             return Gate::Wait;
         };
+        if matches!(provider, AppEventProvider::Github) && connection_id.starts_with("github:") {
+            return match source.source_health(connection_id) {
+                None => Gate::Wait,
+                Some(false) => Gate::Reject(PERMISSION_REVOKED_BEFORE_RUN),
+                Some(true) => Gate::Run,
+            };
+        }
         let gateway_connection = matches!(provider, AppEventProvider::Email)
             || (matches!(provider, AppEventProvider::Github)
                 && !connection_id.starts_with("github:"));
@@ -442,15 +449,17 @@ impl Runner {
             task.bound_thread_id = Some(fresh_target.clone());
         }
         let target = task.bound_thread_id.clone().unwrap_or(fresh_target);
-        if let Err(err) = self
+        let recorded = self
             .store()
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .set_app_event_batch_target(&batch.id, &target)
-        {
+            .set_app_event_batch_target(&batch.id, &target);
+        if let Err(err) = recorded {
             tracing::warn!(%err, "app event target not recorded; batch kept");
             return self.retry_later(&batch);
         }
+        let mut batch = batch;
+        batch.target_thread_id = Some(target);
         let task_id = task.id.clone();
         let reused = task.bound_thread_id.is_some();
         let result = self
@@ -610,270 +619,6 @@ impl Runner {
             }
         }
     }
-
-    /// One GitHub polling pass over every polled GitHub routine's repositories.
-    pub(crate) async fn poll_github_once(&self, host: &Host) {
-        let tasks = match self
-            .store()
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .list_tasks(None)
-        {
-            Ok(tasks) => tasks,
-            Err(_) => return,
-        };
-        let mut sources: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
-        let mut activated: BTreeMap<(String, String), i64> = BTreeMap::new();
-        for task in &tasks {
-            if let StoredSchedule::AppEvent {
-                provider: AppEventProvider::Github,
-                connection_id,
-                config,
-                ..
-            } = &task.schedule
-                && task.enabled
-                && config.transport == Some(AppEventTransport::Poll)
-                && let Some(forge_host) = connection_id.strip_prefix("github:")
-            {
-                for repo in config.repositories.iter().flatten() {
-                    let source = (forge_host.to_owned(), repo.to_ascii_lowercase());
-                    let at = activated
-                        .entry(source.clone())
-                        .or_insert(task.updated_at_ms);
-                    *at = (*at).min(task.updated_at_ms);
-                    sources.entry(source).or_default().push(task.id.clone());
-                }
-            }
-        }
-        for ((forge_host, repo), task_ids) in sources {
-            let since = activated
-                .get(&(forge_host.clone(), repo.clone()))
-                .copied()
-                .unwrap_or_else(now_ms);
-            if host.is_shutting_down() {
-                return;
-            }
-            self.poll_github_repo(host, &forge_host, &repo, &task_ids, since)
-                .await;
-        }
-    }
-
-    async fn poll_github_repo(
-        &self,
-        host: &Host,
-        forge_host: &str,
-        repo: &str,
-        task_ids: &[String],
-        activated_at_ms: i64,
-    ) {
-        let key = format!("github:{forge_host}/{repo}");
-        let stored = self
-            .store()
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .app_event_cursor(&key);
-        let cursor: PollCursor = match stored {
-            Ok(Some(raw)) => match serde_json::from_str(&raw) {
-                Ok(cursor) => cursor,
-                Err(_) => {
-                    tracing::warn!("github app event cursor unreadable; poll skipped");
-                    return;
-                }
-            },
-            Ok(None) => {
-                // First poll: start at the routine's activation so past activity never runs.
-                let start = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(activated_at_ms)
-                    .unwrap_or_else(chrono::Utc::now)
-                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-                let seed = ItemCursor {
-                    updated_at: start,
-                    number: 0,
-                };
-                PollCursor {
-                    pr: Some(seed.clone()),
-                    issue: Some(seed),
-                }
-            }
-            Err(err) => {
-                tracing::warn!(%err, "github app event cursor read failed; poll skipped");
-                return;
-            }
-        };
-        let input = goat2_host_core::forge::host::RepoActivityHarvestInput {
-            cwd: None,
-            host: forge_host.to_owned(),
-            repository: repo.to_owned(),
-            watermark_iso: None,
-            pr_watermark_iso: cursor.pr.as_ref().map(|c| c.updated_at.clone()),
-            issue_watermark_iso: cursor.issue.as_ref().map(|c| c.updated_at.clone()),
-            limit: Some(GITHUB_PAGE),
-        };
-        let harvest = match host.forge().harvest_repo_activity(input).await {
-            Ok(h) => h,
-            Err(err) => {
-                tracing::debug!(error = %err, "github app event poll failed");
-                return;
-            }
-        };
-        let connection = format!("github:{forge_host}");
-        let prs: Vec<PolledItem> = harvest
-            .pull_requests
-            .iter()
-            .map(|p| PolledItem {
-                kind: "pull_request",
-                number: p.number,
-                updated_at: p.updated_at.clone(),
-                title: p.title.clone(),
-                state: p.state.clone(),
-                author: p.author_login.clone(),
-                url: p.html_url.clone(),
-            })
-            .collect();
-        let issues: Vec<PolledItem> = harvest
-            .issues
-            .iter()
-            .map(|i| PolledItem {
-                kind: "issues",
-                number: i.number,
-                updated_at: i.updated_at.clone(),
-                title: i.title.clone(),
-                state: i.state.clone(),
-                author: i.author_login.clone(),
-                url: i.html_url.clone(),
-            })
-            .collect();
-        let mut next = cursor.clone();
-        next.pr = self.admit_polled(
-            &connection,
-            repo,
-            &prs,
-            cursor.pr.clone(),
-            harvest.prs_truncated,
-            task_ids,
-        );
-        if harvest.prs_truncated {
-            // Pull requests come newest first and at most three pages: older updates in between
-            // cannot be fetched. Say so in every listening routine's history.
-            self.record_poll_skip(task_ids, "pull_request", "github_older_items_not_fetched");
-        }
-        next.issue = self.admit_polled(
-            &connection,
-            repo,
-            &issues,
-            cursor.issue.clone(),
-            harvest.issues_truncated,
-            task_ids,
-        );
-        if next != cursor
-            && let Ok(json) = serde_json::to_string(&next)
-        {
-            let _ = self
-                .store()
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .set_app_event_cursor(&key, &json, now_ms());
-        }
-    }
-
-    fn record_poll_skip(&self, task_ids: &[String], event_type: &str, reason: &str) {
-        let mut store = self.store().lock().unwrap_or_else(|p| p.into_inner());
-        for task_id in task_ids {
-            let _ = store.record_app_event_attempt(&AttemptRecord {
-                task_id,
-                provider: AppEventProvider::Github,
-                event_type,
-                received_at_ms: now_ms(),
-                outcome: AppEventAttemptOutcome::Skipped,
-                reason: Some(reason),
-                firing_id: None,
-                summary: None,
-            });
-        }
-    }
-
-    /// Admits polled items in order; returns the cursor after the last admitted item. A retryable
-    /// failure stops the batch so later items are offered again next time.
-    pub(crate) fn admit_polled(
-        &self,
-        connection: &str,
-        repo: &str,
-        items: &[PolledItem],
-        cursor: Option<ItemCursor>,
-        truncated: bool,
-        task_ids: &[String],
-    ) -> Option<ItemCursor> {
-        let mut current = cursor;
-        let mut progressed = false;
-        for item in items {
-            let position = ItemCursor {
-                updated_at: item.updated_at.clone(),
-                number: item.number,
-            };
-            if current.as_ref().is_some_and(|c| position <= *c) {
-                continue;
-            }
-            let envelope = AppEventEnvelope {
-                provider: AppEventProvider::Github,
-                connection_id: connection.to_owned(),
-                account_id: None,
-                event_type: item.kind.to_owned(),
-                channel_id: None,
-                conversation_key: Some(format!("{repo}#{}", item.number)),
-                sender_id: Some(item.author.clone()),
-                dedup_key: format!(
-                    "{connection}/{repo}:{}:{}:{}",
-                    item.kind, item.number, item.updated_at
-                ),
-                text: format!(
-                    "GitHub {} #{} in {repo} ({}) by {}: {}\n{}",
-                    item.kind, item.number, item.state, item.author, item.title, item.url
-                ),
-                payload: serde_json::json!({
-                    "repository": repo, "number": item.number, "state": item.state,
-                    "title": item.title, "author": item.author, "url": item.url,
-                    "updatedAt": item.updated_at, "kind": item.kind,
-                }),
-                ingress_signature_verified: true,
-                received_at_ms: now_ms(),
-            };
-            match self.admit_app_event(envelope, None) {
-                Ok(_) => {
-                    current = Some(position);
-                    progressed = true;
-                }
-                Err(err) => {
-                    tracing::warn!(%err, "github app event admission failed; cursor kept");
-                    return current;
-                }
-            }
-        }
-        if truncated && !progressed {
-            // More items than one page share the cursor's timestamp: note it and move on by one
-            // second so polling always progresses.
-            self.record_poll_skip(
-                task_ids,
-                items.first().map_or("pull_request", |i| i.kind),
-                "github_page_overflow",
-            );
-            let base = current.clone().or_else(|| {
-                items.last().map(|i| ItemCursor {
-                    updated_at: i.updated_at.clone(),
-                    number: i.number,
-                })
-            })?;
-            let bumped = chrono::DateTime::parse_from_rfc3339(&base.updated_at)
-                .map(|t| {
-                    (t + chrono::Duration::seconds(1))
-                        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-                })
-                .unwrap_or(base.updated_at.clone());
-            return Some(ItemCursor {
-                updated_at: bumped,
-                number: 0,
-            });
-        }
-        current
-    }
 }
 
 /// The pre-run decision for a batch.
@@ -891,39 +636,13 @@ enum Recorded {
     Unknown,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct PolledItem {
-    pub(crate) kind: &'static str,
-    pub(crate) number: u64,
-    pub(crate) updated_at: String,
-    pub(crate) title: String,
-    pub(crate) state: String,
-    pub(crate) author: String,
-    pub(crate) url: String,
-}
-
-/// Position of the last admitted item: (updated_at, number), compared in that order.
-#[derive(
-    Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
-)]
-pub(crate) struct ItemCursor {
-    pub(crate) updated_at: String,
-    pub(crate) number: u64,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct PollCursor {
-    #[serde(default)]
-    pub(crate) pr: Option<ItemCursor>,
-    #[serde(default)]
-    pub(crate) issue: Option<ItemCursor>,
-}
-
 /// The host's app event connections: chat connections, gateway endpoints (email relay and
 /// GitHub push), and GitHub polling through the signed-in forge account.
 pub struct HostAppEventCatalog {
     host: crate::core::WeakHost,
     gateway: Mutex<Option<Arc<GatewayStore>>>,
+    /// Last GitHub polling result per connection (false: signed out or forge disabled).
+    poll_health: Mutex<std::collections::BTreeMap<String, bool>>,
 }
 
 impl HostAppEventCatalog {
@@ -931,6 +650,7 @@ impl HostAppEventCatalog {
         Self {
             host: host.downgrade(),
             gateway: Mutex::new(None),
+            poll_health: Mutex::new(std::collections::BTreeMap::new()),
         }
     }
 
@@ -1055,13 +775,15 @@ impl AppEventCatalogSource for HostAppEventCatalog {
                 ));
             }
         }
+        let github = "github:github.com";
+        let health = self.source_health(github);
         out.push(item(
             AppEventProvider::Github,
-            "github:github.com".to_owned(),
+            github.to_owned(),
             "GitHub (github.com, signed-in account)".to_owned(),
             AppEventTransport::Poll,
-            true,
-            None,
+            health != Some(false),
+            Some("GitHub sign-in on this host is not available"),
         ));
         out
     }
@@ -1070,9 +792,28 @@ impl AppEventCatalogSource for HostAppEventCatalog {
         *self.gateway.lock().unwrap_or_else(|p| p.into_inner()) = Some(gateway);
     }
 
-    fn delivery_signature_verified(&self, delivery_id: &str) -> bool {
-        self.gateway()
-            .is_some_and(|g| g.delivery_signature_verified(delivery_id))
+    fn delivery_signature_verified(&self, delivery_id: &str) -> Result<bool, String> {
+        match self.gateway() {
+            Some(g) => g
+                .delivery_signature_verified(delivery_id)
+                .map_err(|e| format!("signature proof unreadable: {}", e.kind())),
+            None => Ok(false),
+        }
+    }
+
+    fn note_source_health(&self, connection_id: &str, ok: bool) {
+        self.poll_health
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(connection_id.to_owned(), ok);
+    }
+
+    fn source_health(&self, connection_id: &str) -> Option<bool> {
+        self.poll_health
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(connection_id)
+            .copied()
     }
 
     fn knows_gateway_endpoints(&self) -> bool {

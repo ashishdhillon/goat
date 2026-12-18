@@ -241,6 +241,21 @@ fn migrate_columns(conn: &Connection) -> Result<(), rusqlite::Error> {
             ))?;
         }
     }
+    // App event queue rows keep the trigger they were admitted under and their dispatch target.
+    let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('app_event_queue')")?;
+    let queue_columns = stmt
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (column, ty) in [
+        ("scope", "TEXT NOT NULL DEFAULT ''"),
+        ("target_thread_id", "TEXT"),
+    ] {
+        if !queue_columns.iter().any(|n| n == column) {
+            conn.execute_batch(&format!(
+                "ALTER TABLE app_event_queue ADD COLUMN {column} {ty};"
+            ))?;
+        }
+    }
     Ok(())
 }
 

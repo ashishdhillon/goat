@@ -424,6 +424,17 @@ impl ScheduleStore {
             .map_err(db_err)
     }
 
+    /// Forgets every cursor whose key starts with `prefix`.
+    pub fn delete_app_event_cursors(&mut self, prefix: &str) -> Result<(), ScheduleError> {
+        self.conn
+            .execute(
+                "DELETE FROM app_event_cursors WHERE substr(source_key, 1, length(?1)) = ?1",
+                params![prefix],
+            )
+            .map_err(db_err)?;
+        Ok(())
+    }
+
     pub fn set_app_event_cursor(
         &mut self,
         source_key: &str,

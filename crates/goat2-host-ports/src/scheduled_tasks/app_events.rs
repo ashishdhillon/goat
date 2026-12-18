@@ -563,12 +563,18 @@ pub trait AppEventCatalogSource: Send + Sync {
     /// Whether this gateway delivery was verified at ingress by a signature scheme (HMAC,
     /// GitHub, Slack or Standard Webhooks), as recorded with the delivery. A URL token alone,
     /// an unknown delivery or no gateway: false.
-    fn delivery_signature_verified(&self, _delivery_id: &str) -> bool {
-        false
+    fn delivery_signature_verified(&self, _delivery_id: &str) -> Result<bool, String> {
+        Ok(false)
     }
     /// Whether the source can already list gateway endpoints (false until the gateway opened).
     fn knows_gateway_endpoints(&self) -> bool {
         true
+    }
+    /// A polling source reports whether its last access worked (credentials present).
+    fn note_source_health(&self, _connection_id: &str, _ok: bool) {}
+    /// Last reported health of a polling source: None until it was polled once.
+    fn source_health(&self, _connection_id: &str) -> Option<bool> {
+        None
     }
 }
 

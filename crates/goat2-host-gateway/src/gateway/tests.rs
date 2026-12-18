@@ -2511,7 +2511,11 @@ fn webhook_outbox_verifies_hmac_then_redacts_credentials_before_persisting() {
         "api_key=[redacted]&Token=[redacted]&repo=goat2"
     );
     // B-05: the delivery carries its own proof that a signature scheme verified it.
-    assert!(store.delivery_signature_verified(&saved.delivery_id));
+    assert!(
+        store
+            .delivery_signature_verified(&saved.delivery_id)
+            .unwrap()
+    );
     drop(store);
 
     // Defense in depth: none of the raw credential values or signature hex may exist at rest.
@@ -2619,7 +2623,7 @@ fn owner_queued_deliveries_carry_no_signature_proof() {
         received_at_ms: 1_000,
     };
     assert!(store.enqueue_webhook(&pending, &[], 1_000, 1_000).unwrap());
-    assert!(!store.delivery_signature_verified("owner-1"));
+    assert!(!store.delivery_signature_verified("owner-1").unwrap());
     store.complete_webhook("owner-1").unwrap();
-    assert!(!store.delivery_signature_verified("owner-1"));
+    assert!(!store.delivery_signature_verified("owner-1").unwrap());
 }

@@ -72,14 +72,20 @@ impl GatewayStore {
 
     /// Whether this delivery was verified by a signature scheme at ingress (recorded with the
     /// delivery, so a later change to the endpoint cannot change it). Unknown: false.
-    pub fn delivery_signature_verified(&self, delivery_id: &str) -> bool {
+    pub fn delivery_signature_verified(
+        &self,
+        delivery_id: &str,
+    ) -> Result<bool, GatewayStoreError> {
         let conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
-        conn.query_row(
+        match conn.query_row(
             "SELECT verified FROM webhook_signature_proofs WHERE delivery_id = ?1",
             params![delivery_id],
             |r| r.get::<_, bool>(0),
-        )
-        .unwrap_or(false)
+        ) {
+            Ok(verified) => Ok(verified),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
+            Err(_) => Err(GatewayStoreError::Sqlite),
+        }
     }
 
     /// Remove an outbox row after the scheduler has durably recorded its outcome.
