@@ -126,6 +126,10 @@ CREATE TABLE IF NOT EXISTS webhook_admissions (
 CREATE TABLE IF NOT EXISTS webhook_orphan_failures (
     delivery_id TEXT PRIMARY KEY NOT NULL, task_id TEXT NOT NULL, error TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS webhook_capture_arms (
+    task_id TEXT PRIMARY KEY NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
+    armed_at_ms INTEGER NOT NULL
+);
 ";
 
 const SELECT_TASK_COLUMNS: &str = "
@@ -339,6 +343,50 @@ impl ScheduleStore {
     }
 
     pub fn insert_task(&mut self, task: &TaskRecord) -> Result<(), ScheduleError> {
+        self.insert_task_row(task)?;
+        self.note_capture_arm(&task.id, false, task)
+    }
+
+    /// When capture mode turns on, remember that moment: only requests received from then on
+    /// may become the sample (dispatching other requests moves `updated_at_ms`, never this).
+    fn note_capture_arm(
+        &mut self,
+        id: &str,
+        was_armed: bool,
+        task: &TaskRecord,
+    ) -> Result<(), ScheduleError> {
+        let armed = task.schedule.capture_armed();
+        if armed && !was_armed {
+            self.conn
+                .execute(
+                    "INSERT OR REPLACE INTO webhook_capture_arms (task_id, armed_at_ms) VALUES (?1, ?2)",
+                    params![id, task.updated_at_ms],
+                )
+                .map_err(db_err)?;
+        } else if !armed {
+            self.conn
+                .execute(
+                    "DELETE FROM webhook_capture_arms WHERE task_id = ?1",
+                    params![id],
+                )
+                .map_err(db_err)?;
+        }
+        Ok(())
+    }
+
+    /// When capture mode was armed for `task_id` (`None`: not armed, or armed by an older host).
+    pub fn capture_armed_at(&self, task_id: &str) -> Result<Option<i64>, ScheduleError> {
+        self.conn
+            .query_row(
+                "SELECT armed_at_ms FROM webhook_capture_arms WHERE task_id = ?1",
+                params![task_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db_err)
+    }
+
+    fn insert_task_row(&mut self, task: &TaskRecord) -> Result<(), ScheduleError> {
         let schedule_json = serde_json::to_string(&task.schedule).map_err(ser_err)?;
         let last_run_json = task
             .last_run
@@ -453,6 +501,14 @@ impl ScheduleStore {
     }
 
     pub fn update_task(&mut self, task: &TaskRecord) -> Result<(), ScheduleError> {
+        let was_armed = self
+            .get_task(&task.id)?
+            .is_some_and(|old| old.schedule.capture_armed());
+        self.update_task_row(task)?;
+        self.note_capture_arm(&task.id, was_armed, task)
+    }
+
+    fn update_task_row(&mut self, task: &TaskRecord) -> Result<(), ScheduleError> {
         let schedule_json = serde_json::to_string(&task.schedule).map_err(ser_err)?;
         let last_run_json = task
             .last_run
@@ -1284,6 +1340,11 @@ impl ScheduleStore {
         tx.execute(
             "UPDATE webhook_admissions SET state = 'captured' WHERE delivery_id = ?1",
             params![id],
+        )
+        .map_err(db_err)?;
+        tx.execute(
+            "DELETE FROM webhook_capture_arms WHERE task_id = ?1",
+            params![task_id],
         )
         .map_err(db_err)?;
         let stored: Option<String> = tx

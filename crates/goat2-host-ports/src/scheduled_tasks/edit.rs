@@ -90,6 +90,7 @@ pub fn new_task_record(
     let is_webhook = schedule.is_webhook();
     if is_webhook {
         check_webhook_secret(&schedule, None, req.webhook_secret.as_deref())?;
+        refuse_webhook_team_routine(prompt)?;
     }
 
     let (webhook_token, webhook_secret_digest, webhook_signature_secret_ref) = if is_webhook {
@@ -312,6 +313,7 @@ pub fn updated_task_record(
         }
     }
     if next_schedule.is_webhook() {
+        refuse_webhook_team_routine(&next_prompt)?;
         let new_secret = match &req.webhook_secret {
             Some(Some(raw)) => Some(raw.as_str()),
             _ => None,
@@ -452,6 +454,17 @@ pub fn updated_task_record(
     };
 
     Ok(updated)
+}
+
+/// A team routine definition is not a webhook prompt: the webhook template would rewrite its
+/// step tokens before the team runner parses it, so the combination is refused on save.
+pub(crate) fn refuse_webhook_team_routine(prompt: &str) -> Result<(), ScheduleError> {
+    if is_team_routine_prompt(prompt) {
+        return Err(ScheduleError::InvalidRequest(
+            "team routines cannot use a webhook trigger yet; use an interval or fixed_time schedule".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// A signed webhook routine needs its signing secret: on create, and again whenever the way it

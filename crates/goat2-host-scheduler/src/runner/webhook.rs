@@ -94,6 +94,17 @@ impl Runner {
                 )?;
             return Ok(());
         }
+        if goat2_host_ports::scheduled_tasks::edit::is_team_routine_prompt(&task.prompt) {
+            self.store()
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .finish_webhook(
+                    &delivery.delivery_id,
+                    false,
+                    Some("team routines cannot be triggered by webhooks yet"),
+                )?;
+            return Ok(());
+        }
         let filters = match &task.schedule {
             StoredSchedule::Webhook { filters, .. } => filters.as_deref().unwrap_or(&[]),
             _ => unreachable!(),
@@ -102,11 +113,19 @@ impl Runner {
             goat2_host_ports::scheduled_tasks::webhook_template::failed_filter(filters, delivery)
                 .is_some();
         let nonce = uuid::Uuid::new_v4().simple().to_string();
-        // Capture mode keeps the first fresh request received after it was armed (the arming write
-        // set `updated_at_ms`) as a sample, never runs it (0 LLM) and switches itself off. A request
+        // Capture mode keeps the first fresh request received after it was armed (the durable
+        // arming time; `updated_at_ms` only for a capture armed by an older host) as a sample, never runs it (0 LLM) and switches itself off. A request
         // queued before arming, or one already admitted before a restart, takes the normal path.
-        if task.schedule.capture_armed() && target.is_none() && received_at_ms >= task.updated_at_ms
-        {
+        let armed_at = if task.schedule.capture_armed() {
+            self.store()
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .capture_armed_at(&task.id)?
+                .or(Some(task.updated_at_ms))
+        } else {
+            None
+        };
+        if armed_at.is_some_and(|at| target.is_none() && received_at_ms >= at) {
             let (rendered, missing) = goat2_host_ports::scheduled_tasks::webhook_template::render(
                 &task.prompt,
                 delivery,
