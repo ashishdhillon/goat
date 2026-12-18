@@ -306,9 +306,12 @@ public final class ThreadsViewModel {
         terminalsLoaded = true
     }
 
-    public func scopedTerminalSessions() -> [TerminalSessionItem] {
-        guard let machine = selectedMachineID else { return terminalSessions }
-        return terminalSessions.filter { $0.environmentID == machine }
+    /// RN lists terminals of connected machines only, narrowed to the chosen machine (`useThreadsTabTerminals`).
+    public func scopedTerminalSessions(connectedMachineIDs: Set<String>) -> [TerminalSessionItem] {
+        terminalSessions.filter { session in
+            connectedMachineIDs.contains(session.environmentID)
+                && (selectedMachineID == nil || session.environmentID == selectedMachineID)
+        }
     }
 
     // MARK: Undo notice

@@ -126,4 +126,18 @@ final class ThreadsViewModelTests: XCTestCase {
         vm.invalidateForMachineChange(validMachineIDs: ["mac-studio"])
         XCTAssertNil(vm.selectedMachineID)
     }
+
+    func testTerminalRosterListsOnlyConnectedMachinesAndTheChosenOne() async {
+        let vm = F.viewModel()
+        await vm.loadTerminals(client: PreviewGoatCoreClient())
+        let all = vm.terminalSessions
+        XCTAssertFalse(all.isEmpty)
+        let machine = all[0].environmentID
+        XCTAssertEqual(vm.scopedTerminalSessions(connectedMachineIDs: []), [], "RN lists terminals of connected machines only")
+        XCTAssertEqual(vm.scopedTerminalSessions(connectedMachineIDs: [machine]).map(\.environmentID),
+                       all.filter { $0.environmentID == machine }.map(\.environmentID))
+        vm.selectMachine("other")
+        XCTAssertEqual(vm.scopedTerminalSessions(connectedMachineIDs: [machine, "other"]).count,
+                       all.filter { $0.environmentID == "other" }.count)
+    }
 }

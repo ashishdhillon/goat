@@ -34,6 +34,7 @@ struct ThreadsFilterRow: View {
                                       isSelected: terminalsSelected, isGlass: true) {
                             Image(systemName: "terminal")
                                 .font(.footnote.weight(.medium))
+                                .foregroundStyle(terminalsSelected ? palette.primaryForeground.color : palette.iconMuted.color)
                                 .accessibilityHidden(true)
                         }
                         .frame(minHeight: GoatTokens.Layout.minTouchTarget)

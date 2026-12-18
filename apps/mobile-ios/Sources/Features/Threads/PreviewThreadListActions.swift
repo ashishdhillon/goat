@@ -1,6 +1,6 @@
 import Foundation
 
-/// Demo thread list state for `PreviewGoatCoreClient` (SwiftUI previews and the DEBUG `-goat-preview-demo` run),
+/// Demo thread list state for `PreviewGoatCoreClient` (SwiftUI previews and the DEBUG preview demo launch),
 /// so the preview shows the Working, Snoozed and Settled shelves and the full row menus.
 /// Kept beside the client in a side table because an extension cannot add stored properties.
 final class PreviewThreadListState: @unchecked Sendable {

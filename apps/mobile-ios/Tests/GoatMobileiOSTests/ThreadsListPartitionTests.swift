@@ -145,4 +145,15 @@ final class ThreadsListPartitionTests: XCTestCase {
         XCTAssertTrue(result.items.isEmpty)
         XCTAssertFalse(result.hasAnyThreads)
     }
+
+    func testSearchRanksATypoMatchAndDropsSubstringOnlyPreviewHits() {
+        let keychain = ThreadSummary(id: "k", title: "Refactor keychain cutover", projectName: "goat", machineName: "m",
+                                     previewText: "", updatedRelativeLabel: "1m", runState: .idle, unreadCount: 0,
+                                     isPinned: false, machineID: "m")
+        let other = ThreadSummary(id: "o", title: "Polish dock", projectName: "goat", machineName: "m",
+                                  previewText: "mentions keychain", updatedRelativeLabel: "1m", runState: .idle,
+                                  unreadCount: 0, isPinned: false, machineID: "m")
+        let typo = layout([other, keychain], F.snapshot([:])) { $0.searchQuery = "keychian" }
+        XCTAssertEqual(ids(typo), ["row:k"], "RN palette search tolerates one transposition and ignores the preview")
+    }
 }

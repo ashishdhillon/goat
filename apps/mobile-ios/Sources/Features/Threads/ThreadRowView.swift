@@ -76,7 +76,7 @@ struct ThreadRowView: View {
                 } label: {
                     Label(primary.label, systemImage: primary.systemImage)
                 }
-                .tint(primary.destructive ? palette.danger.color : palette.primary.color)
+                .tint(primary.destructive ? palette.danger.color : Self.swipeTint(palette, primary: true))
                 .accessibilityLabel(primary.accessibilityLabel)
             }
             if let snooze = swipe.snooze {
@@ -85,10 +85,19 @@ struct ThreadRowView: View {
                 } label: {
                     Label("Snooze", systemImage: "clock")
                 }
-                .tint(palette.foregroundMuted.color)
+                .tint(Self.swipeTint(palette, primary: false))
                 .accessibilityLabel("Choose when to snooze \(thread.title)")
             }
         }
+    }
+
+    /// System swipe labels are always white, so Dark uses the dark grey surfaces instead of RN's light
+    /// primary circle with dark ink (listed under native look deviations).
+    static func swipeTint(_ palette: GoatColorPalette, primary: Bool) -> Color {
+        if RNWorkspaceSurfaces.isDark(palette) {
+            return primary ? palette.border.color : palette.groupedCard.color
+        }
+        return primary ? palette.primary.color : palette.foregroundMuted.color
     }
 
     private var titleLine: some View {

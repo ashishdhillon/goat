@@ -15,12 +15,21 @@ public struct ThreadsTabView: View {
         self.destinationsOverride = destinations
     }
 
+    /// Starts on a prepared view model (previews and snapshot evidence of states reached by gestures).
+    init(workspace: WorkspaceViewModel, destinations: ThreadsTabDestinations? = nil, viewModel: ThreadsViewModel) {
+        self.workspace = workspace
+        self.destinationsOverride = destinations
+        self._viewModel = State(initialValue: viewModel)
+    }
+
     private var destinations: ThreadsTabDestinations {
         destinationsOverride ?? .workspaceDefaults(workspace)
     }
 
     private var threads: [ThreadSummary] { viewModel.allThreads(snapshot: workspace.snapshot) }
     private var machines: [MachineSummary] { workspace.snapshot?.machines ?? [] }
+    /// RN: enabled and connected environments (`ThreadsTerminalsView.tsx:30-40`).
+    private var connectedMachineIDs: Set<String> { Set(machines.filter { $0.status == .online }.map(\.id)) }
 
     public var body: some View {
         let layout = viewModel.layout(threads: threads, selectedThreadID: workspace.selectedThreadID)
@@ -80,7 +89,7 @@ public struct ThreadsTabView: View {
             selectedMachineName: selectedName,
             needsYouCount: workspace.needsYouCount,
             terminalsCount: viewModel.terminalsLoaded
-                ? ThreadsTerminalsModel.chipCount(viewModel.scopedTerminalSessions()) : nil,
+                ? ThreadsTerminalsModel.chipCount(viewModel.scopedTerminalSessions(connectedMachineIDs: connectedMachineIDs)) : nil,
             showsTerminalsChip: showsChip,
             terminalsSelected: viewModel.showsTerminals,
             projects: viewModel.projectOptions(from: threads),
@@ -98,7 +107,7 @@ public struct ThreadsTabView: View {
             machine.status == .online && (viewModel.selectedMachineID == nil || viewModel.selectedMachineID == machine.id)
         }
         return ThreadsTerminalsView(
-            sessions: viewModel.scopedTerminalSessions(),
+            sessions: viewModel.scopedTerminalSessions(connectedMachineIDs: connectedMachineIDs),
             machines: connected,
             threadTitles: Dictionary(threads.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first }),
             onNewTerminal: destinations.newTerminal,

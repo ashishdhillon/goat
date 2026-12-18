@@ -270,10 +270,8 @@ public enum ThreadListPartition {
         section: (ThreadSummary) -> Section,
         hasAny: Bool
     ) -> ThreadListLayout {
-        let local = scoped.filter { thread in
-            [thread.title, thread.projectName, thread.previewText, thread.machineName]
-                .contains { $0.localizedCaseInsensitiveContains(query) }
-        }
+        // RN ranks listed threads with the command palette's scoring, typos included (`threadListV2.ts:501-530`).
+        let local = ThreadsSearchRanking.rank(scoped, query: query, now: input.now)
         let scopedIDs = Set(scoped.map(\.id))
         var seen = Set(local.map(\.id))
         var results = local
