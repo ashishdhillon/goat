@@ -177,6 +177,55 @@ impl HostBoardRuntime {
         .await
     }
 
+    /// A launched thread that reports to its launcher's board (`reportDelivery: "inbox"`, B-14):
+    /// enrolled like a remote child (the board is created `board_only` when the owner has none)
+    /// and given the per-thread policy `board_only`, so its routine results are posted there and
+    /// never wake the owner, whatever the board's own policy is.
+    pub async fn enrol_inbox_child(
+        &self,
+        owner: ThreadId,
+        child: ThreadId,
+        parts: (BoardTrustPartition, BoardTrustPartition),
+    ) -> BoardServiceResult<()> {
+        let (o, c) = (owner.clone(), child.clone());
+        if (self
+            .with_store(move |store| store.member_principal(&o, &c))
+            .await?)
+            .is_some()
+        {
+            return Ok(());
+        }
+        self.enrol_remote_child(owner.clone(), child.clone(), parts)
+            .await?;
+        self.with_store(move |store| {
+            let board = BoardId::for_owner(&owner);
+            store.set_wake_policy(&board, BoardEffectiveWakePolicy::BoardOnly, Some(&child))
+        })
+        .await
+    }
+
+    /// Posts a launched thread's report (`label: summary`, a `done` event when `done`) on
+    /// `owner`'s board as `child`'s membership, idempotent on `key` (B-14 inbox). `Ok(false)` when
+    /// `child` is not an active member of a writable board there (nothing is posted or created).
+    pub async fn post_report(
+        &self,
+        owner: ThreadId,
+        child: ThreadId,
+        (label, done): (&str, bool),
+        summary: &str,
+        key: &str,
+    ) -> BoardServiceResult<bool> {
+        let board = BoardId::for_owner(&owner);
+        let input = goat2_board::wake::report_post(&board, label, done, summary, key);
+        let principal = self
+            .with_store(move |store| store.member_principal(&owner, &child))
+            .await?;
+        let Some(principal) = principal else {
+            return Ok(false);
+        };
+        self.service.post(&principal, input).await.map(|_| true)
+    }
+
     /// Writes every open board's snapshot (clean shutdown). The journal is already durable, so a
     /// host that stops without this only replays the journal on the next open.
     pub fn flush(&self) -> BoardResult<()> {

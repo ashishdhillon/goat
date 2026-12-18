@@ -18,8 +18,6 @@ pub enum Unshipped {
     CheckpointMergeBack,
     /// `attachment.send` to a thread other than the caller's.
     CrossThreadAttachment,
-    /// `reportDelivery: "inbox"` on a launch.
-    InboxReportDelivery,
     /// A `watch_*` feed this host does not provide.
     Feed,
 }
@@ -38,9 +36,6 @@ impl Unshipped {
             Self::CheckpointMergeBack => "checkpoint merge-back is not available yet",
             Self::CrossThreadAttachment => {
                 "Attachments can be sent only to the calling thread; other threads are not available yet"
-            }
-            Self::InboxReportDelivery => {
-                "reportDelivery 'inbox' is not available yet; use 'wake' or 'none'"
             }
             Self::Feed => "this feed is not available yet",
         }

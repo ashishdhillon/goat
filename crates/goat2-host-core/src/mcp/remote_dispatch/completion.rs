@@ -9,7 +9,7 @@ use goat2_host_ports::thread_rules::ChildResult;
 pub(super) fn spawn_remote_completion_watcher(host: Host, binding: RemoteOriginBinding) {
     let thread_id = binding.thread_id.clone();
     let wakes_on_completion =
-        completion_wakes(binding.notify_on_completion, binding.report_delivery);
+        completion_delivered(binding.notify_on_completion, binding.report_delivery);
     // Subscribe synchronously BEFORE returning so we never miss a fast completion.
     let (mut rx, _) = host.watch_thread(&thread_id);
     let now_seq = host.inner.store.last_seq(&thread_id).unwrap_or(0);

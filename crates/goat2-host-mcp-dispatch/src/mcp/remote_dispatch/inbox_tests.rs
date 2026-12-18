@@ -271,6 +271,7 @@ async fn remote_report(
         OriginReportSource::Runtime,
         None,
         AgentFiles::default(),
+        true,
     )
     .await)
 }

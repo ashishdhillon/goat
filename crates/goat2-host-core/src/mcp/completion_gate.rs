@@ -146,6 +146,15 @@ pub(super) fn completion_wakes(notify_on_completion: bool, delivery: ReportDeliv
     notify_on_completion && delivery == ReportDeliveryMode::Wake
 }
 
+/// Whether a launch's completed run ends are delivered at all: woken for (`wake`) or posted to
+/// the launcher's board (`inbox`, B-14). The launch watchers send them only then.
+pub(super) fn completion_delivered(
+    notify_on_completion: bool,
+    delivery: ReportDeliveryMode,
+) -> bool {
+    notify_on_completion && delivery != ReportDeliveryMode::None
+}
+
 /// Whether the origin takes a report although the launch asked for no report delivery: only
 /// what GOAT observed going wrong (a failed run end or preparation, an open question), never the
 /// agent's own reports or a completed run end.

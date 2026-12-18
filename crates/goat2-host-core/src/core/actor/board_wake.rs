@@ -27,6 +27,26 @@ pub(crate) async fn route(h: &Host, result: ChildResult, recovering: bool) -> bo
         .is_ok()
 }
 
+/// Posts a launched thread's report on its launcher's board (`reportDelivery: "inbox"`, B-14).
+/// True once it is durably there; false (not a member, or the post failed): wake as before.
+pub(crate) async fn post_report(
+    h: &Host,
+    (owner, child): (&ThreadId, &ThreadId),
+    status: crate::api::OriginReportStatus,
+    summary: &str,
+    key: &str,
+) -> bool {
+    let label = serde_json::to_value(status).ok();
+    let label = label.as_ref().and_then(|v| v.as_str()).unwrap_or_default();
+    let done = status == crate::api::OriginReportStatus::Completed;
+    let posted = (h.board())
+        .post_report(owner.clone(), child.clone(), (label, done), summary, key)
+        .await;
+    posted
+        .inspect_err(|e| tracing::warn!(%owner, %e, "inbox report post failed; waking"))
+        .unwrap_or(false)
+}
+
 pub(crate) async fn route_child(h: &Host, owner: &ThreadId, o: &ChildOutcome, rec: bool) -> bool {
     let run = o.child_run_id.as_ref().map(|r| r.as_str());
     let result = ChildResult::new(owner, &o.child_thread_id, &o.status, &o.summary, run);

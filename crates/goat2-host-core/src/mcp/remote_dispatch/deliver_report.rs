@@ -18,6 +18,7 @@ pub async fn handle_deliver_origin_report(
     source: OriginReportSource,
     idempotency_key: Option<String>,
     files: AgentFiles,
+    full_peer: bool,
 ) -> SurfaceResult {
     if !valid_id_token(&correlation_id) || !valid_id_token(remote_thread_id.as_str()) {
         return SurfaceResult::err(
@@ -155,21 +156,6 @@ pub async fn handle_deliver_origin_report(
             false,
         );
     }
-    if dispatched.report_delivery != ReportDeliveryMode::Wake
-        && !wakes_without_delivery(source, status)
-    {
-        return SurfaceResult::ok(json!({
-            "delivered": false,
-            "suppressed": true,
-            "originThreadId": dispatched.origin_thread_id,
-        }));
-    }
-    host.inner
-        .mesh
-        .remote_dispatch()
-        .pause_point(&format!("origin-report-admit:{correlation_id}"))
-        .await;
-
     let req_key = if let Some(k) = idempotency_key {
         format!("remote-report:{correlation_id}:key:{k}")
     } else if let Some(seq) = sequence {
@@ -179,6 +165,46 @@ pub async fn handle_deliver_origin_report(
     } else {
         format!("remote-report:{correlation_id}:{}", new_id("rpt"))
     };
+    if dispatched.report_delivery != ReportDeliveryMode::Wake
+        && !wakes_without_delivery(source, status)
+    {
+        if dispatched.report_delivery != ReportDeliveryMode::Inbox {
+            return SurfaceResult::ok(json!({
+                "delivered": false,
+                "suppressed": true,
+                "originThreadId": dispatched.origin_thread_id,
+            }));
+        }
+        // B-14: an inbox launch's routine report goes to the launcher's board (the remote thread
+        // is enrolled there first) and wakes nobody; if the board cannot take it, it wakes below.
+        let origin = &dispatched.origin_thread_id;
+        let parts = (
+            goat2_host_peer::rpc::remote_partition(full_peer),
+            crate::bot::capabilities::board_partition(host, origin),
+        );
+        let enrol = host
+            .board()
+            .enrol_inbox_child(origin.clone(), remote_thread_id.clone(), parts);
+        let pair = (origin, &remote_thread_id);
+        if enrol.await.is_ok()
+            && crate::core::actor::board_wake::post_report(host, pair, status, &summary, &req_key)
+                .await
+        {
+            if is_terminal_report(status) {
+                (host.inner.mesh.remote_dispatch()).settle_awaited(host, &correlation_id);
+            }
+            return SurfaceResult::ok(json!({
+                "delivered": true,
+                "delivery": "inbox",
+                "originThreadId": dispatched.origin_thread_id,
+            }));
+        }
+    }
+    host.inner
+        .mesh
+        .remote_dispatch()
+        .pause_point(&format!("origin-report-admit:{correlation_id}"))
+        .await;
 
     // Deduplicate against origin thread's log.
     {

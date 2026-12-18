@@ -511,8 +511,8 @@ pub mod artifact_transfer;
 #[path = "completion_gate.rs"]
 pub mod completion_gate;
 use completion_gate::{
-    AwaitedResult, CompletionGate, RunEndDecision, completion_wakes, due_held_completion,
-    gate_run_end, is_terminal_report, recheck_after, wakes_without_delivery,
+    AwaitedResult, CompletionGate, RunEndDecision, completion_delivered, completion_wakes,
+    due_held_completion, gate_run_end, is_terminal_report, recheck_after, wakes_without_delivery,
 };
 
 mod completion;
