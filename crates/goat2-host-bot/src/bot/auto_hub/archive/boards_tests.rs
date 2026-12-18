@@ -295,37 +295,43 @@ async fn legacy_manifest_stages_and_a_tampered_board_is_refused() {
     b.shutdown().await;
 }
 
+fn ledger_put(host: &Host, record: goat2_host_peer::framing::DispatchedThread) {
+    let svc = host.remote_dispatch();
+    let mut state = svc.state.lock().unwrap();
+    state
+        .persisted
+        .dispatched
+        .insert(record.correlation_id.clone(), record);
+}
+
+fn ledger_take(host: &Host, correlation: &str) {
+    let svc = host.remote_dispatch();
+    svc.state
+        .lock()
+        .unwrap()
+        .persisted
+        .dispatched
+        .remove(correlation);
+}
+
+fn ledger_get(
+    host: &Host,
+    correlation: &str,
+) -> Option<goat2_host_peer::framing::DispatchedThread> {
+    let svc = host.remote_dispatch();
+    let state = svc.state.lock().unwrap();
+    state.persisted.dispatched.get(correlation).cloned()
+}
+
 /// B-17 G2-11: a move carries the dispatch records of threads the moved conversations launched on
 /// other machines (archive v2), and the new Hub keeps them under the renamed origin; a v1 reader
 /// refuses such an archive instead of dropping them.
 #[tokio::test]
 async fn a_move_carries_remote_dispatch_records_under_the_renamed_origin() {
-    use goat2_host_api::ReportDeliveryMode;
-    use goat2_host_peer::framing::DispatchedThread;
-    use goat2_host_peer::rpc::RemoteWorkKind;
     let (_src, a) = desk().await;
     let (_dst, b) = desk().await;
     let (owner, _, _) = busy_board(&a).await;
-    {
-        let svc = a.remote_dispatch();
-        let mut state = svc.state.lock().unwrap();
-        state.persisted.dispatched.insert(
-            "corr-g211".into(),
-            DispatchedThread {
-                correlation_id: "corr-g211".into(),
-                origin_thread_id: owner.clone(),
-                remote_peer_node_id: "peer-x".into(),
-                remote_peer_name: "peer-x".into(),
-                remote_thread_id: Some(ThreadId::new(CHILD)),
-                remote_device_id: None,
-                work_kind: RemoteWorkKind::Launch,
-                notify_on_completion: false,
-                report_delivery: ReportDeliveryMode::Wake,
-                created_at: "2026-12-18T00:00:00Z".into(),
-                caller_runtime_ceiling: None,
-            },
-        );
-    }
+    ledger_put(&a, g211_record(&owner, "corr-g211"));
     let bytes = export(&a, &roster()).await.unwrap();
     let wire: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(wire["boards"]["v"], 2);
@@ -336,16 +342,9 @@ async fn a_move_carries_remote_dispatch_records_under_the_renamed_origin() {
         .bot(&BotId::new(&map["A/goat"]))
         .unwrap()
         .session_thread_id;
-    let svc = b.remote_dispatch();
-    let state = svc.state.lock().unwrap();
-    let record = state
-        .persisted
-        .dispatched
-        .get("corr-g211")
-        .expect("carried");
+    let record = ledger_get(&b, "corr-g211").expect("carried");
     assert_eq!(record.origin_thread_id, moved);
     assert_ne!(record.origin_thread_id, owner);
-    drop(state);
     // A reader of only v1 boards refuses the archive (the move fails closed).
     let mut boards: Value = wire["boards"].clone();
     boards["v"] = 1.into();
@@ -379,55 +378,25 @@ async fn a_move_without_boards_still_carries_remote_records_and_refuses_a_collis
     let (_src, a) = desk().await;
     let (_dst, b) = desk().await;
     let owner = a.bot(&BotId::new("goat")).unwrap().session_thread_id;
-    {
-        let svc = a.remote_dispatch();
-        svc.state
-            .lock()
-            .unwrap()
-            .persisted
-            .dispatched
-            .insert("corr-only".into(), g211_record(&owner, "corr-only"));
-    }
+    ledger_put(&a, g211_record(&owner, "corr-only"));
     let bytes = export(&a, &roster()).await.unwrap();
     let wire: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(wire["boards"]["v"], 2);
     assert_eq!(wire["boards"]["boards"], json!({}));
     // A different record under the same correlation is already on the destination.
-    {
-        let svc = b.remote_dispatch();
-        let mut other = g211_record(&ThreadId::new("thr_somebody_else"), "corr-only");
-        other.remote_peer_node_id = "peer-y".into();
-        svc.state
-            .lock()
-            .unwrap()
-            .persisted
-            .dispatched
-            .insert("corr-only".into(), other);
-    }
-    stage(&b, "collide-move", &bytes).await.unwrap();
-    assert!(activate(&b, "collide-move").await.is_err());
-    {
-        let svc = b.remote_dispatch();
-        svc.state
-            .lock()
-            .unwrap()
-            .persisted
-            .dispatched
-            .remove("corr-only");
-    }
+    let mut other = g211_record(&ThreadId::new("thr_somebody_else"), "corr-only");
+    other.remote_peer_node_id = "peer-y".into();
+    ledger_put(&b, other);
+    // Refused at staging, before the move could commit.
+    assert!(stage(&b, "collide-move", &bytes).await.is_err());
+    ledger_take(&b, "corr-only");
     let map = stage(&b, "carry-move", &bytes).await.unwrap();
     activate(&b, "carry-move").await.unwrap();
     let moved = b
         .bot(&BotId::new(&map["A/goat"]))
         .unwrap()
         .session_thread_id;
-    let svc = b.remote_dispatch();
-    let state = svc.state.lock().unwrap();
-    assert_eq!(
-        state.persisted.dispatched["corr-only"].origin_thread_id,
-        moved
-    );
-    drop(state);
+    assert_eq!(ledger_get(&b, "corr-only").unwrap().origin_thread_id, moved);
     assert!(super::super::super::rebind::awaiting_rebind(
         &b,
         "peer-x",

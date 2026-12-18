@@ -2,18 +2,20 @@
 //!
 //! A conversation the Hub moves may have launched threads on other machines. Each of those machines
 //! binds such a thread to the launching node, so after the move it would keep taking board wakes
-//! only from the old Hub. The rebind works from committed state only:
+//! only from the old Hub. The rebind works from committed state and exact evidence only:
 //!
-//! 1. The boards archive carries the old Hub's dispatch records of those threads ([captured]) and
-//!    the new Hub installs them under the renamed origin ([install_carried]), refusing a collision
-//!    and failing the install when its ledger cannot be saved. Until each child is rebound, the new
-//!    Hub retries a push wake the child refuses as not authorized ([awaiting_rebind]).
-//! 2. While this machine owns the Hub it records the generation it owns
-//!    (`<dataDir>/hub-rebind-state.json`). When the control state shows the next generation
-//!    committed and installed on another machine, that publication is the move of its conversations:
-//!    it builds one [RebindOriginNotice] per remote child of a bot conversation, naming the origin
-//!    exactly as the destination renamed it ([super::archive::moved_thread], from the published
-//!    operation and digest), and queues them durably. A missed intermediate move fails closed.
+//! 1. The boards archive carries the old Hub's dispatch records of those threads ([captured]). The
+//!    new Hub installs them under the renamed origin ([install_carried]); staging refuses a record
+//!    that collides with another dispatch before the move commits ([precheck_carried]), and a ledger
+//!    that cannot be saved fails the install. Until each child is rebound, a push wake the child
+//!    refuses as not authorized waits without spending its attempts ([awaiting_rebind]).
+//! 2. Each copy this machine exports while it owns the Hub records which dispatch records it carries,
+//!    under the digest a move of that copy publishes ([note_export]), and the machine records the
+//!    generation it owns. When the control state shows the next generation committed and installed on
+//!    another machine, the publication's digest names the copy that moved: it builds one
+//!    [RebindOriginNotice] per record that copy carried, naming the origin exactly as the destination
+//!    renamed it ([super::archive::moved_thread]), and queues them durably. An adoption of the
+//!    destination's own seal carries none of ours; a missed intermediate move fails closed.
 //! 3. A notice is sent only while that exact operation is the installed publication; an answer or a
 //!    terminal refusal removes it, an offline child is retried with backoff, and a notice whose move
 //!    was superseded before it reached its child is dropped (the child stays bound to this machine
@@ -22,7 +24,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use goat2_contracts::{ThreadId, ThreadKind};
+use goat2_contracts::ThreadId;
 use goat2_control::state::HubState;
 use goat2_host_peer::framing::DispatchedThread;
 use goat2_host_peer::rebind::{RebindOriginNotice, RebindOutbox, RebindOutboxEntry};
@@ -40,8 +42,10 @@ type ResultOf<T> = Result<T, String>;
 const SEND_WAIT: Duration = Duration::from_secs(20);
 /// Notices sent per pass, so a tick never stalls on many offline machines.
 const SEND_PER_PASS: usize = 16;
-/// How long the new Hub keeps retrying wakes to a child that has not been rebound yet.
+/// How long the new Hub keeps a wake waiting for a child that has not been rebound yet.
 const AWAIT_REBIND_MS: i64 = 24 * 60 * 60 * 1000;
+/// Exports remembered: a move publishes one of the last few copies.
+const MAX_EXPORTS: usize = 8;
 const STATE_FILE: &str = "hub-rebind-state.json";
 
 fn now_ms() -> i64 {
@@ -62,6 +66,15 @@ struct Awaiting {
     until_ms: i64,
 }
 
+/// The dispatch records one export of this machine's Hub carried, by the digest a publication of
+/// that export names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Export {
+    digest: String,
+    correlations: Vec<String>,
+}
+
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct State {
@@ -70,7 +83,12 @@ struct State {
     owned_generation: Option<u64>,
     #[serde(default)]
     awaiting: Vec<Awaiting>,
+    #[serde(default)]
+    exports: Vec<Export>,
 }
+
+/// Serializes every read-modify-write of the state file.
+static STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn read_state(host: &Host) -> ResultOf<State> {
     let path = host.options().data_dir.join(STATE_FILE);
@@ -81,17 +99,36 @@ fn read_state(host: &Host) -> ResultOf<State> {
     }
 }
 
-fn write_state(host: &Host, state: &State) -> ResultOf<()> {
-    let bytes = serde_json::to_vec(state).map_err(|_| "cannot encode Hub rebind state")?;
-    goat2_host_kit::durable_fs::write_file_atomic(&host.options().data_dir.join(STATE_FILE), &bytes)
-        .map_err(|_| "cannot save Hub rebind state".into())
+fn with_state<T>(
+    host: &Host,
+    change: impl FnOnce(&mut State) -> ResultOf<(T, bool)>,
+) -> ResultOf<T> {
+    let _held = STATE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut state = read_state(host)?;
+    let (answer, changed) = change(&mut state)?;
+    if changed {
+        let bytes = serde_json::to_vec(&state).map_err(|_| "cannot encode Hub rebind state")?;
+        let path = host.options().data_dir.join(STATE_FILE);
+        goat2_host_kit::durable_fs::write_file_atomic(&path, &bytes)
+            .map_err(|_| "cannot save Hub rebind state")?;
+    }
+    Ok(answer)
 }
 
-/// Whether a record's origin is a Hub bot conversation (what a move carries).
-fn bot_conversation(host: &Host, origin: &ThreadId) -> bool {
-    host.store()
-        .card(origin)
-        .is_some_and(|c| c.bot_id.is_some() && c.kind == ThreadKind::Bot && c.machine.is_none())
+/// Remembers which dispatch records the export with `digest` carries.
+pub(super) fn note_export(host: &Host, digest: &str, correlations: Vec<String>) -> ResultOf<()> {
+    with_state(host, |state| {
+        if state.exports.iter().any(|e| e.digest == digest) {
+            return Ok(((), false));
+        }
+        state.exports.push(Export {
+            digest: digest.to_owned(),
+            correlations,
+        });
+        let excess = state.exports.len().saturating_sub(MAX_EXPORTS);
+        state.exports.drain(..excess);
+        Ok(((), true))
+    })
 }
 
 /// The dispatch records of threads that `moved` conversations launched elsewhere.
@@ -148,15 +185,23 @@ fn renamed_records(remote: &[Value], map: &Mapping) -> ResultOf<Vec<DispatchedTh
     Ok(records)
 }
 
-/// Refuses, before the move writes anything, a carried record whose correlation is already here
-/// with different content.
+/// A record already here under a carried correlation is the same dispatch when it names the same
+/// remote machine and thread (the Hub moving back, or a copy installed before): the carried one,
+/// under the conversation's current name, replaces it. Anything else is a real collision.
+fn same_dispatch(existing: &DispatchedThread, carried: &DispatchedThread) -> bool {
+    existing.remote_peer_node_id == carried.remote_peer_node_id
+        && existing.remote_thread_id == carried.remote_thread_id
+}
+
+/// Refuses a carried record whose correlation is already here for another dispatch. Staging runs
+/// it, so the move is refused before it commits.
 pub(super) fn precheck_carried(host: &Host, remote: &[Value], map: &Mapping) -> ResultOf<()> {
     let records = renamed_records(remote, map)?;
     let svc = host.remote_dispatch();
     let state = svc.state.lock().unwrap_or_else(|p| p.into_inner());
     for d in &records {
         if let Some(existing) = state.persisted.dispatched.get(&d.correlation_id)
-            && serde_json::to_value(existing).ok() != serde_json::to_value(d).ok()
+            && !same_dispatch(existing, d)
         {
             return Err("Hub dispatch record collision".into());
         }
@@ -164,9 +209,8 @@ pub(super) fn precheck_carried(host: &Host, remote: &[Value], map: &Mapping) -> 
     Ok(())
 }
 
-/// Installs the carried records under the renamed origin threads. A record already here under the
-/// same correlation must be the same record (an install replayed); anything else refuses the
-/// install, as does a ledger that cannot be saved. The children wait for their rebind.
+/// Installs the carried records under the renamed origin threads (refusing a collision) and fails
+/// when the ledger cannot be saved. The children wait for their rebind.
 pub(super) fn install_carried(host: &Host, remote: &[Value], map: &Mapping) -> ResultOf<()> {
     if remote.is_empty() {
         return Ok(());
@@ -176,11 +220,10 @@ pub(super) fn install_carried(host: &Host, remote: &[Value], map: &Mapping) -> R
         let svc = host.remote_dispatch();
         let mut state = svc.state.lock().unwrap_or_else(|p| p.into_inner());
         for d in &records {
-            if let Some(existing) = state.persisted.dispatched.get(&d.correlation_id) {
-                let same = serde_json::to_value(existing).ok() == serde_json::to_value(d).ok();
-                if !same {
-                    return Err("Hub dispatch record collision".into());
-                }
+            if let Some(existing) = state.persisted.dispatched.get(&d.correlation_id)
+                && !same_dispatch(existing, d)
+            {
+                return Err("Hub dispatch record collision".into());
             }
         }
         for d in &records {
@@ -192,25 +235,25 @@ pub(super) fn install_carried(host: &Host, remote: &[Value], map: &Mapping) -> R
         svc.persist_checked(&state.persisted)
             .map_err(|_| "cannot save moved Hub dispatch records")?;
     }
-    let mut state = read_state(host)?;
     let until_ms = now_ms().saturating_add(AWAIT_REBIND_MS);
-    for d in records {
-        if let Some(thread) = d.remote_thread_id {
-            state
-                .awaiting
-                .retain(|a| !(a.node == d.remote_peer_node_id && a.thread == thread));
-            state.awaiting.push(Awaiting {
-                node: d.remote_peer_node_id,
-                thread,
-                until_ms,
-            });
+    with_state(host, |state| {
+        for d in records {
+            if let Some(thread) = d.remote_thread_id {
+                state
+                    .awaiting
+                    .retain(|a| !(a.node == d.remote_peer_node_id && a.thread == thread));
+                state.awaiting.push(Awaiting {
+                    node: d.remote_peer_node_id,
+                    thread,
+                    until_ms,
+                });
+            }
         }
-    }
-    write_state(host, &state)
+        Ok(((), true))
+    })
 }
 
-/// Whether `thread` on `node` came here in a move and may not have been rebound yet: a push
-/// wake it refuses as not authorized is retried instead of dead-lettered.
+/// Whether `thread` on `node` came here in a move and may not have been rebound yet.
 pub(super) fn awaiting_rebind(host: &Host, node: &str, thread: &ThreadId) -> bool {
     let now = now_ms();
     read_state(host).is_ok_and(|s| {
@@ -220,19 +263,16 @@ pub(super) fn awaiting_rebind(host: &Host, node: &str, thread: &ThreadId) -> boo
     })
 }
 
-/// Forgets a child the new Hub reached (its wake was accepted).
+/// Forgets a child the new Hub reached (its wake was accepted), and expired entries.
 pub(super) fn rebound(host: &Host, node: &str, thread: &ThreadId) {
-    let Ok(mut state) = read_state(host) else {
-        return;
-    };
-    let before = state.awaiting.len();
     let now = now_ms();
-    state
-        .awaiting
-        .retain(|a| a.until_ms > now && !(a.node == node && &a.thread == thread));
-    if state.awaiting.len() != before {
-        let _ = write_state(host, &state);
-    }
+    let _ = with_state(host, |state| {
+        let before = state.awaiting.len();
+        state
+            .awaiting
+            .retain(|a| a.until_ms > now && !(a.node == node && &a.thread == thread));
+        Ok(((), state.awaiting.len() != before))
+    });
 }
 
 /// What one tick learns about this machine's ownership.
@@ -240,8 +280,7 @@ pub(super) fn rebound(host: &Host, node: &str, thread: &ThreadId) {
 pub(super) enum Ownership {
     /// This machine owns the Hub at this generation: remember it.
     Owns(u64),
-    /// The next generation moved this machine's conversations to another machine and is installed:
-    /// queue the notices, then forget the ownership.
+    /// The next generation moved this machine's conversations to another machine and is installed.
     MovedAway,
     /// A later move than the next one is published: this machine missed one; forget, fail closed.
     Missed,
@@ -267,69 +306,92 @@ pub(super) fn ownership(hub: &HubState, me: &str, owned: Option<u64>) -> Ownersh
 
 /// One step: remember ownership, or queue the notices of the move that took it.
 pub(super) fn prepare(host: &Host, hub: &HubState, me: &str, cluster: &str) -> ResultOf<()> {
-    let mut state = read_state(host)?;
-    match ownership(hub, me, state.owned_generation) {
-        Ownership::Wait => Ok(()),
-        Ownership::Owns(generation) => {
-            if state.owned_generation != Some(generation) {
+    with_state(host, |state| {
+        match ownership(hub, me, state.owned_generation) {
+            Ownership::Wait => Ok(((), false)),
+            Ownership::Owns(generation) => {
+                let changed = state.owned_generation != Some(generation);
                 state.owned_generation = Some(generation);
-                write_state(host, &state)?;
+                Ok(((), changed))
             }
-            Ok(())
-        }
-        Ownership::Missed => {
-            tracing::warn!(
-                "Hub moved more than once while away; remote children keep their bindings"
-            );
-            state.owned_generation = None;
-            write_state(host, &state)
-        }
-        Ownership::MovedAway => {
-            let p = hub.publication.as_ref().ok_or("missing Hub publication")?;
-            let old_epoch = state.owned_generation.ok_or("missing Hub ownership")?;
-            let entries = notices(host, hub, me, cluster, old_epoch, (&p.operation, &p.digest));
-            if !entries.is_empty() {
-                RebindOutbox::at(&host.options().data_dir)
-                    .enqueue(entries)
-                    .map_err(|e| format!("cannot queue Hub rebind notices: {e}"))?;
+            Ownership::Missed => {
+                tracing::warn!(
+                    "Hub moved more than once while away; remote children keep their bindings"
+                );
+                state.owned_generation = None;
+                state.exports.clear();
+                Ok(((), true))
             }
-            state.owned_generation = None;
-            write_state(host, &state)
+            Ownership::MovedAway => {
+                let p = hub.publication.as_ref().ok_or("missing Hub publication")?;
+                let old_epoch = state.owned_generation.ok_or("missing Hub ownership")?;
+                // Exactly what the published copy carried: an adoption of the destination's own seal,
+                // or any copy this machine did not export, carries nothing of ours.
+                let carried: BTreeSet<String> = state
+                    .exports
+                    .iter()
+                    .find(|e| e.digest == p.digest)
+                    .map(|e| e.correlations.iter().cloned().collect())
+                    .unwrap_or_default();
+                let move_ = Move {
+                    cluster,
+                    me,
+                    old_epoch,
+                    operation: &p.operation,
+                    digest: &p.digest,
+                };
+                let entries = notices(host, hub, &move_, &carried);
+                if !entries.is_empty() {
+                    RebindOutbox::at(&host.options().data_dir)
+                        .enqueue(entries)
+                        .map_err(|e| format!("cannot queue Hub rebind notices: {e}"))?;
+                }
+                state.owned_generation = None;
+                state.exports.clear();
+                Ok(((), true))
+            }
         }
-    }
+    })
+}
+
+/// The published move that took this machine's Hub.
+struct Move<'a> {
+    cluster: &'a str,
+    me: &'a str,
+    old_epoch: u64,
+    operation: &'a str,
+    digest: &'a str,
 }
 
 fn notices(
     host: &Host,
     hub: &HubState,
-    me: &str,
-    cluster: &str,
-    old_epoch: u64,
-    (operation, digest): (&str, &str),
+    m: &Move<'_>,
+    carried: &BTreeSet<String>,
 ) -> Vec<RebindOutboxEntry> {
-    let scope = scope_of(cluster);
+    let scope = scope_of(m.cluster);
     let svc = host.remote_dispatch();
     let state = svc.state.lock().unwrap_or_else(|p| p.into_inner());
     state
         .persisted
         .dispatched
         .values()
-        .filter(|d| bot_conversation(host, &d.origin_thread_id))
+        .filter(|d| carried.contains(&d.correlation_id))
         .filter_map(|d| {
             let child = d.remote_thread_id.clone()?;
-            let renamed = super::archive::moved_thread(operation, digest, &d.origin_thread_id);
+            let renamed = super::archive::moved_thread(m.operation, m.digest, &d.origin_thread_id);
             let notice = RebindOriginNotice::new(
                 &scope,
-                me,
+                m.me,
                 &hub.owner,
-                old_epoch,
+                m.old_epoch,
                 hub.generation,
                 child,
                 &d.correlation_id,
                 (d.origin_thread_id.clone(), renamed),
             );
             Some(RebindOutboxEntry {
-                operation: operation.to_owned(),
+                operation: m.operation.to_owned(),
                 target_node_id: d.remote_peer_node_id.clone(),
                 notice,
                 attempts: 0,

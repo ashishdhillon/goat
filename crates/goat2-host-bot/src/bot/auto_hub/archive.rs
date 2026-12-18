@@ -505,6 +505,8 @@ fn install(host: &Host, op: &str, bytes: &[u8], action: Operation) -> ResultOf<R
     ledger::validate(&manifest.ledger, &map)?;
     if let Some(boards) = &manifest.boards {
         boards.validate(&map)?;
+        // At staging too, so a collision refuses the move before it commits.
+        super::rebind::precheck_carried(host, boards.carried(), &map)?;
     }
     history::build(host, &manifest, &map, &mut used, activate, &receipt)?;
     if used.len() != manifest.blobs.len() {
@@ -544,6 +546,25 @@ fn install(host: &Host, op: &str, bytes: &[u8], action: Operation) -> ResultOf<R
         publish(&dir.join("ready"), &receipt)?;
     }
     Ok(map.roster)
+}
+
+/// The correlations of the dispatch records an exported copy carries.
+pub(super) fn carried_correlations(bytes: &[u8]) -> ResultOf<Vec<String>> {
+    let manifest = decode(bytes)?;
+    Ok(manifest
+        .boards
+        .as_ref()
+        .map(|b| {
+            b.carried()
+                .iter()
+                .filter_map(|r| {
+                    r.get("correlationId")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                })
+                .collect()
+        })
+        .unwrap_or_default())
 }
 
 #[cfg(test)]

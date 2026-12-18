@@ -35,6 +35,8 @@ use crate::core::Host;
 const TICK: Duration = Duration::from_secs(5);
 /// One push wake, from dial to answer.
 const SEND_WAIT: Duration = Duration::from_secs(20);
+/// How long a wake waits before it is offered again to a child whose rebind has not arrived.
+const REBIND_WAIT_MS: u64 = 60_000;
 /// How long a mention keeps trying to reach a member on another machine.
 const MENTION_TTL_MS: u64 = 24 * 60 * 60 * 1000;
 
@@ -277,16 +279,21 @@ async fn send(host: &Host, outbox: &BoardWakeOutbox, entry: OutboxEntry) -> Resu
     let wake = entry.wake;
     let body = PeerRpcBody::BoardPushWake { wake: wake.clone() };
     let sent = board_peer_rpc(host, &entry.node, body, SEND_WAIT).await;
+    // A child the new Hub took over in a move refuses until its rebind arrives (G2-11): the wake
+    // waits without spending its send attempts.
+    if let Err(e) = &sent
+        && e.reason() == "not_authorized"
+        && super::rebind::awaiting_rebind(host, &entry.node, &wake.thread_id)
+    {
+        let (outbox, id) = (outbox.clone(), wake.wake_id.clone());
+        return tokio::task::spawn_blocking(move || outbox.defer(&id, now_ms() + REBIND_WAIT_MS))
+            .await
+            .map_err(|_| "board wake outbox interrupted")?
+            .map_err(|e| e.to_string());
+    }
     let verdict = match &sent {
         Ok(_) => None,
         Err(BoardPeerError::UnsupportedPeer) => Some(DeadReason::Unsupported),
-        // A child the new Hub took over in a move refuses until its rebind arrives (G2-11).
-        Err(e)
-            if e.reason() == "not_authorized"
-                && super::rebind::awaiting_rebind(host, &entry.node, &wake.thread_id) =>
-        {
-            None
-        }
         Err(e) if !e.retryable() => Some(match e.reason() {
             "stale_generation" => DeadReason::Stale,
             "expired" => DeadReason::Expired,

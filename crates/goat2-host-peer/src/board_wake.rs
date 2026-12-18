@@ -264,6 +264,18 @@ impl BoardWakeOutbox {
         })
     }
 
+    /// Puts a pending wake off until `until_ms` without counting a send: the receiver is not ready
+    /// for it yet (a child the new Hub took over in a move, before its rebind).
+    pub fn defer(&self, wake_id: &str, until_ms: u64) -> io::Result<()> {
+        self.edit(|file| match file.pending.get_mut(wake_id) {
+            Some(entry) => {
+                entry.next_at_ms = until_ms;
+                ((), true)
+            }
+            None => ((), false),
+        })
+    }
+
     /// Moves a pending wake to the dead letters.
     pub fn dead_letter(
         &self,

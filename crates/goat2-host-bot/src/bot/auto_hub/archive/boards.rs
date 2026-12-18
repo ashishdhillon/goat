@@ -436,6 +436,11 @@ fn rename(map: &BTreeMap<ThreadId, ThreadId>, value: &mut Value) {
 }
 
 impl Boards {
+    /// The carried remote dispatch records (v2).
+    pub(in crate::bot::auto_hub) fn carried(&self) -> &[Value] {
+        &self.remote
+    }
+
     /// Checks the snapshot against the move's mapping: every board belongs to a moved conversation,
     /// every journal is whole and matches its digest, and every wake and receipt is one of theirs.
     pub(super) fn validate(&self, map: &Mapping) -> ResultOf<()> {

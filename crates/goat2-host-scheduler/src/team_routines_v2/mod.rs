@@ -55,30 +55,64 @@ fn public_reason(reason: &str) -> String {
     "the step failed".to_owned()
 }
 
-/// A question as clients see it: redacted, with anything that looks like a local path replaced.
+/// A question as clients see it: redacted, with every local path in it replaced, wherever it sits
+/// in a word (`path=/home/x/y`, quoted, bracketed, followed by punctuation).
 fn public_question(question: &str) -> String {
-    goat2_secret_redaction::redact_text(question)
-        .split_inclusive(char::is_whitespace)
-        .map(|word| {
-            // A path quoted, bracketed or followed by punctuation is still a path.
-            let bare = word
-                .trim()
-                .trim_matches(|c: char| "\"'`()[]{}<>,;!?".contains(c))
-                .trim_end_matches(['.', ':']);
-            let bytes = bare.as_bytes();
-            let path = (bare.starts_with('/') && bare[1..].contains('/'))
-                || bare.starts_with("~/")
-                || (bytes.len() > 3 && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/'));
-            if path {
-                word.replace(bare, "[path]")
-            } else {
-                word.to_owned()
-            }
-        })
-        .collect::<String>()
+    scrub_paths(&goat2_secret_redaction::redact_text(question))
         .chars()
         .take(spec::MAX_APPROVAL_QUESTION_CHARS)
         .collect()
+}
+
+fn path_char(c: char) -> bool {
+    c.is_alphanumeric()
+        || matches!(
+            c,
+            '/' | '\\' | '.' | '_' | '-' | '~' | ':' | '+' | '@' | '%' | '='
+        )
+}
+
+fn looks_like_path(run: &str) -> bool {
+    let b = run.as_bytes();
+    (run.starts_with('/') && run[1..].contains('/'))
+        || run.starts_with("~/")
+        || (b.len() > 3
+            && b[0].is_ascii_alphabetic()
+            && b[1] == b':'
+            && matches!(b[2], b'\\' | b'/'))
+}
+
+/// One run of path characters: the path inside it (after a `key=` prefix, before trailing
+/// sentence punctuation) becomes `[path]`.
+fn scrub_run(run: &str, out: &mut String) {
+    let body = run.trim_end_matches(['.', ':', ',']);
+    let tail = &run[body.len()..];
+    let start = body.rfind('=').map_or(0, |i| i + 1);
+    let (head, path) = body.split_at(start);
+    if looks_like_path(path) {
+        out.push_str(head);
+        out.push_str("[path]");
+        out.push_str(tail);
+    } else {
+        out.push_str(run);
+    }
+}
+
+/// Replaces every local path in `text` with `[path]`.
+fn scrub_paths(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut run = String::new();
+    for c in text.chars() {
+        if path_char(c) {
+            run.push(c);
+        } else {
+            scrub_run(&run, &mut out);
+            run.clear();
+            out.push(c);
+        }
+    }
+    scrub_run(&run, &mut out);
+    out
 }
 
 fn short(text: &str) -> String {

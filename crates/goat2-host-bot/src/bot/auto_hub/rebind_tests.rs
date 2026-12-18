@@ -93,3 +93,75 @@ fn the_renamed_origin_is_the_name_the_destination_installs() {
     );
     assert_eq!(entry("op1", "new").notice.new_origin_thread_id, moved);
 }
+
+fn record(origin: &str, correlation: &str) -> DispatchedThread {
+    DispatchedThread {
+        correlation_id: correlation.into(),
+        origin_thread_id: ThreadId::new(origin),
+        remote_peer_node_id: "child-machine".into(),
+        remote_peer_name: "child-machine".into(),
+        remote_thread_id: Some(ThreadId::new(format!("thr_child_{correlation}"))),
+        remote_device_id: None,
+        work_kind: goat2_host_peer::rpc::RemoteWorkKind::Launch,
+        notify_on_completion: false,
+        report_delivery: goat2_host_api::ReportDeliveryMode::Wake,
+        created_at: "2026-12-18T00:00:00Z".into(),
+        caller_runtime_ceiling: None,
+    }
+}
+
+fn put(host: &Host, d: DispatchedThread) {
+    let svc = host.remote_dispatch();
+    let mut state = svc.state.lock().unwrap();
+    state
+        .persisted
+        .dispatched
+        .insert(d.correlation_id.clone(), d);
+}
+
+#[tokio::test]
+async fn the_old_hub_rebinds_exactly_what_the_published_copy_carried() {
+    let (_dir, host) = crate::bot::auto_hub::archive::boards::tests::desk().await;
+    put(&host, record("thr_conv_a", "carried"));
+    put(&host, record("thr_conv_b", "not-carried"));
+    note_export(&host, "dg", vec!["carried".into()]).unwrap();
+    prepare(&host, &hub(4, "old", None), "old", "cluster").unwrap();
+    prepare(&host, &hub(5, "new", Some(("op1", true))), "old", "cluster").unwrap();
+    let queued = RebindOutbox::at(&host.options().data_dir)
+        .entries()
+        .unwrap();
+    assert_eq!(queued.len(), 1);
+    let n = &queued[0].notice;
+    assert_eq!(n.correlation_id, "carried");
+    assert_eq!((n.old_hub_epoch, n.new_hub_epoch), (4, 5));
+    assert_eq!(
+        n.new_origin_thread_id,
+        super::super::archive::moved_thread("op1", "dg", &ThreadId::new("thr_conv_a"))
+    );
+    // Handled once: a later tick queues nothing more.
+    prepare(&host, &hub(5, "new", Some(("op1", true))), "old", "cluster").unwrap();
+    assert_eq!(
+        RebindOutbox::at(&host.options().data_dir)
+            .entries()
+            .unwrap()
+            .len(),
+        1
+    );
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_adoption_of_another_seal_rebinds_nothing_of_ours() {
+    let (_dir, host) = crate::bot::auto_hub::archive::boards::tests::desk().await;
+    put(&host, record("thr_conv_a", "carried"));
+    note_export(&host, "some-other-digest", vec!["carried".into()]).unwrap();
+    prepare(&host, &hub(4, "old", None), "old", "cluster").unwrap();
+    prepare(&host, &hub(5, "new", Some(("op1", true))), "old", "cluster").unwrap();
+    assert!(
+        RebindOutbox::at(&host.options().data_dir)
+            .entries()
+            .unwrap()
+            .is_empty()
+    );
+    host.shutdown().await;
+}

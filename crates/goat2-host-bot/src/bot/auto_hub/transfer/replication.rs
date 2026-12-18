@@ -394,6 +394,9 @@ pub(super) async fn snapshot(host: &Host, v: &View) -> Outcome<(Manifest, Vec<u8
         body_hash: hash(&body),
     };
     let meta = encode(&manifest)?;
+    // G2-11: which remote dispatch records this copy carries, by the digest a move publishes.
+    let carried = archive::carried_correlations(&body)?;
+    super::super::rebind::note_export(host, &manifest.digest()?, carried)?;
     let bytes = spool(host, move |db| {
         db.save(OUT, &key, &meta, &body)?;
         Ok(body)

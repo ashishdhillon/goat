@@ -628,6 +628,14 @@ fn clients_see_fixed_reasons_and_no_paths() {
         "{json}"
     );
     assert!(json.contains("Ship [path] to prod?"), "{json}");
+    assert_eq!(
+        public_question("read path=/home/guest/private.txt now"),
+        "read path=[path] now"
+    );
+    assert_eq!(
+        public_question("see (/srv/a/b), done."),
+        "see ([path]), done."
+    );
     for leaked in ["/Users/someone", "C:\\\\Users", "~/notes"] {
         assert!(!json.contains(leaked), "{leaked} leaked: {json}");
     }

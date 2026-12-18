@@ -102,21 +102,33 @@ unbound. Phases, proofs and open items are recorded here instead.
   notice's old Hub, for a live binding with the same correlation and origin, at an epoch strictly newer
   than `binding.scope_epoch` (new field, default 0). The rebound ledger is saved before the answer
   (`serve`); a failed save restores the old binding and answers retryable. After the rebind the existing
-  `launched_by` check refuses the old Hub's push wakes.
-- `RebindOutbox` (`<dataDir>/remote-rebind-outbox.json`, atomic writes, at most 256 notices, backoff
-  5 s to 15 min) keeps notices for offline children across restarts.
+  `launched_by` check refuses the old Hub's push wakes. `RebindOutbox`
+  (`<dataDir>/remote-rebind-outbox.json`, atomic writes, at most 4096 notices, backoff 5 s to 15 min)
+  keeps notices for offline children across restarts.
 - Boards archive v2 (`auto_hub/archive/boards.rs`) carries the moved conversations' remote dispatch
-  records; the new Hub installs them under the renamed origin, so it verifies those children's board calls
-  and can rebind them on a later move. v2 is written only when such records exist.
-- `auto_hub/rebind.rs`: while this machine is a transfer's source it queues one notice per remote child of
-  a bot conversation, naming the renamed origin `local("thr", operation, old)` and the epochs (transfer
-  generation, commit generation); it sends them only once that operation committed and installed on the
-  target, drops them when the move was cancelled, and forgets the records the new Hub now holds.
+  records, also when no board journal exists yet; v2 is written only then. Staging refuses a record whose
+  correlation is already used by another dispatch, before the move commits; the same dispatch coming back
+  (a Hub moving back) is replaced by the carried record under its current name. The install fails when the
+  ledger cannot be saved.
+- `auto_hub/rebind.rs` works from committed state and exact evidence: every copy this machine exports
+  while it owns the Hub records which dispatch records it carries under the digest a move publishes, and
+  the machine records the generation it owns (`<dataDir>/hub-rebind-state.json`, one lock for every
+  read-modify-write). When the control state shows the next generation committed and installed elsewhere,
+  the publication digest names the copy that moved; the machine queues one notice per record that copy
+  carried, naming the origin exactly as the destination renamed it
+  (`local("thr", hash("publish-<operation>-<digest>"), old)`). A notice is sent only while that exact
+  operation is the installed publication. An adoption of the destination's own seal carries none of this
+  machine's records, so it sends nothing.
+- The new Hub keeps a wake to a child that has not been rebound yet waiting (24 h) without spending its
+  send attempts (`BoardWakeOutbox::defer`); a delivered wake clears it.
 - Deviations from the approved wording, recorded for review: the notice is authenticated by the Pen
   channel identity plus its digest, not a signature (no portable signing key exists between peers, so only
   the old Hub may send it); capability negotiation is by content (a v1-only destination refuses a v2
   archive and the move fails closed) instead of an explicit exchange; the epochs travel in the notice, not
   in the archive.
+- Known limitation (liveness, not safety): a child whose old Hub was offline across two consecutive moves,
+  or whose notice was superseded before it was delivered, stays bound to the old machine and takes no
+  wakes from later Hubs; the move does not yet report this per child.
 
 ### G2-12: child offline Hub in Fleet status
 
@@ -136,6 +148,8 @@ unbound. Phases, proofs and open items are recorded here instead.
   `HostStatus.teamRoutinesV2` through the client capability feed. All nine locales.
 
 ## Review
+
+Astra 6.3 (high, default tier), one conversation continued across rounds:
 
 - Astra 6.3 round 1 on Part B: FAIL with 7 P1. Fixed in `ad7260806f`: one run per firing and no schedule
   gate on v2 schedules; a gated step whose input never arrived fails closed after a restart; definition,

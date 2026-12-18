@@ -189,3 +189,22 @@ fn a_moved_wake_leaves_an_old_dead_letter_here() {
     assert_eq!(outbox.pending().unwrap().len(), 1);
     assert!(outbox.dead().unwrap().is_empty());
 }
+
+/// B-17 G2-11: a wake to a child still waiting for its rebind is put off without spending its
+/// attempts, however often that happens.
+#[test]
+fn a_deferred_wake_keeps_its_attempts() {
+    let dir = tempfile::tempdir().unwrap();
+    let outbox = BoardWakeOutbox::at(dir.path());
+    outbox
+        .enqueue("peer-b", wake("bwt_1", u64::MAX), 0)
+        .unwrap();
+    for round in 0..(2 * MAX_ATTEMPTS as u64) {
+        outbox.defer("w:thr_child:bwt_1", 1_000 + round).unwrap();
+    }
+    assert!(outbox.due(999).unwrap().is_empty());
+    let due = outbox.due(2_000 + 2 * MAX_ATTEMPTS as u64).unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].attempts, 0);
+    assert!(outbox.dead().unwrap().is_empty());
+}
