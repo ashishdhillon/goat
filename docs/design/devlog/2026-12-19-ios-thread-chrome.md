@@ -26,22 +26,29 @@ menu, Find in thread and the Board sheet. The fabricated second bar of Diff / Fi
 - Floating control: lane 12B's types are canonical (coordinator ruling 2026-12-19); this lane mounts it after 12B reaches
   the trunk. `JumpToBottomPill` stays until then.
 - Copy thread needs the composer-context clipboard contract; it is a destination, waiting on its owner.
+- Header items are tinted with the palette ink: RN's native-stack tints iOS header items with the theme's primary, which GOAT sets to
+  `--color-primary-text` (`useHeaderConfigProps.tsx:247-248`, `useMobileNavigationTheme.ts:16`); the app root's blue focus tint must not reach them.
 
 ## Active Branches/SHAs
 | Branch | Owner (lane/thread) | Scope | Tip or landed SHA (date) |
 |---|---|---|---|
-| goat2_nt_ios_s6_thread_chrome | s6 thread chrome | PR #6524 to goat2_native_ios_trunk | a068e8473c (2026-12-19) |
+| goat2_nt_ios_s6_thread_chrome | s6 thread chrome | PR #6524 to goat2_native_ios_trunk | see the PR head (2026-12-19) |
 
 ## Verification Proofs
-- Observed: pure logic tests (`ThreadChromeLogicTests.swift`, 29 cases) compiled with swiftc and a local XCTest shim -> 29 run,
-  0 failures, at a068e8473c. Three mutations (split order, pull gate, draft/remote gate) each turn the matching tests red.
-- Observed: `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD`-> 0 findings.
-- Plan audit: round 1 FAIL (folded/rebutted), round 2 NEAR-PASS, no P0/P1.
-- NOT RUN: swift test, the -warnings-as-errors builds, the iOS simulator compile, headless and simulator evidence (no Xcode on
-  the lane's Mac or the Mac mini; the repo CI has no mobile-ios job).
+- Observed, 7444c63705, a second Mac, run relayed by the coordinator (Xcode 27.0): `swift build --build-tests -Xswiftc -warnings-as-errors` exit 0;
+  `swift test --filter 'ThreadChrome|Wave11C|NativeDesignGate|ThreadDetail'` 66 executed, 2 skipped, 0 failures; `xcodebuild -scheme GoatMobileiOS`
+  for the generic iOS Simulator with warnings as errors: BUILD SUCCEEDED; check-discipline 0 findings.
+- Observed, 362a747389, the lane machine with Xcode 27.3: the same build exit 0; full `swift test` 428 executed, 5 skipped,
+  0 failures; filtered suites 66 executed, 2 skipped, 0 failures; iOS Simulator build with warnings as errors BUILD SUCCEEDED; check-discipline
+  0 findings; `ThreadChromeSnapshotTests` on GOAT Dev iPhone 1 executed, 0 failures (four headless PNGs).
+- Observed: pure logic tests through a swiftc harness, 29 run, 0 failures; three mutations of RN rules each turn tests red.
+- Headless capture limits (observed): host-less XCTest has no render server, so `drawHierarchy` draws black and `CALayer.render(in:)` skips
+  iOS 26 glass, vibrancy and the scroll-edge effect. Light toolbar glyphs come out pale whatever the tint, and feed text shows through
+  the iPhone bar. The first upload's empty iPhone feed was a render-timing gap, fixed by a second layout pass.
+- NOT RUN: simulator captures of the app and its open menus (no xcodegen on the lane machine; the trunk keeper captures after merge).
 
 ## Open Gaps
-1. Run the Xcode checks and upload evidence on a Mac with Xcode.
+1. Simulator captures of the header and open menus after merge (trunk keeper).
 2. Map destinations to the shell navigator's routes when goat2_nt_ios_s1_shell_nav reaches the trunk.
 3. Mount lane 12B's floating control and build its status label when goat2_wave12b_ios_agent_awareness_triggers lands.
 4. Find bar Load older and Search history wait on the feed lane's history paging (U3-31).
