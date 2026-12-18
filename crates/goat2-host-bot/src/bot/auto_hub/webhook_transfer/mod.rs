@@ -200,6 +200,7 @@ pub fn export_portable_webhook(
                 version: 1,
                 transfer_id: request.transfer_id.clone(),
                 webhook_id: request.task_id.clone(),
+                source_hub_node_id: source_node_id.clone(),
                 target_hub_node_id: request.target_hub_node_id.clone(),
                 old_hub_epoch: request.old_hub_epoch,
                 task_created_at_ms: task.task.created_at_ms,
@@ -224,6 +225,8 @@ pub fn export_portable_webhook(
         });
     }
     if let Err(error) = relay.hold(&request.task_id, &binding) {
+        // Once a bundle has left (Exported) the fence is never released locally: only the relay can prove the
+        // target never activated (recovery or an abort with relay proof).
         abort_export(source_data_dir, gateway, &mut journal)?;
         return Err(error);
     }
@@ -254,6 +257,15 @@ pub fn export_portable_webhook(
         .snapshot_webhook(&request.task_id, request.now_ms)
         .map_err(|_| TransferError::Gateway)?
         .ok_or(TransferError::TaskNotFound)?;
+    // A row with a source admission was started here (including rows from before the claim column existed):
+    // it finishes on the source and is never exported.
+    if gateway_snapshot.outbox.iter().any(|row| {
+        task.admissions
+            .iter()
+            .any(|admission| admission.delivery_id == row.delivery_id)
+    }) {
+        return Err(TransferError::Draining);
+    }
     let sealed_secret = crypto::seal_webhook_secret(
         &gateway_snapshot.endpoint.secret,
         &request.transfer_id,
@@ -291,11 +303,39 @@ pub fn export_portable_webhook(
     Ok(bundle)
 }
 
+/// Release the fence of an export whose bundle never left this machine (journal `Fenced`). An `Exported` journal
+/// keeps its fence: the caller gets its error and the fence stays until relay-proven recovery or abort.
 fn abort_export(
     source_data_dir: &Path,
     gateway: &GatewayStore,
     journal: &mut ExportJournal,
 ) -> Result<(), TransferError> {
+    if journal.state != ExportJournalState::Fenced {
+        return Ok(());
+    }
+    gateway
+        .release_webhook_export_fence(&journal.webhook_id, &journal.transfer_id)
+        .map_err(|_| TransferError::Gateway)?;
+    journal.state = ExportJournalState::Aborted;
+    journal.save(source_data_dir)
+}
+
+/// Release the fence of an `Exported` journal only on relay proof that the target never activated: the binding is
+/// back at the old epoch, on this source node, out of the hold. Anything else keeps the fence.
+fn abort_exported_with_proof(
+    source_data_dir: &Path,
+    gateway: &GatewayStore,
+    relay: &dyn WebhookRelayControl,
+    journal: &mut ExportJournal,
+) -> Result<(), TransferError> {
+    let binding = relay.binding(&journal.webhook_id)?;
+    let back_on_source = binding.hub_epoch == journal.old_hub_epoch
+        && binding.active_hub_node_id.as_deref() == Some(journal.source_hub_node_id.as_str())
+        && binding.state == PublicWebhookBindingState::Active
+        && !binding.expired;
+    if !back_on_source {
+        return Err(TransferError::RelayState);
+    }
     gateway
         .release_webhook_export_fence(&journal.webhook_id, &journal.transfer_id)
         .map_err(|_| TransferError::Gateway)?;
@@ -577,34 +617,38 @@ pub(super) fn retire_export(
     journal.save(source_data_dir)
 }
 
-/// Source side abort before the target activated: drop this transfer's export fence so the webhook's rows are the
-/// source consumer's again, and journal `Aborted`. (Lifting the relay hold is the relay adapter's job, Stage 2.)
-/// Refused once the export is retiring or retired.
+/// Source side abort: drop this transfer's export fence so the webhook's rows are the source consumer's again, and
+/// journal `Aborted`. A `Fenced` export (no bundle left the machine) aborts locally. An `Exported` one aborts only on
+/// relay proof that the target never activated (the binding back at the old epoch, on this source node, out of the
+/// hold); otherwise the fence stays and the error says why. Retiring/retired exports and unknown transfers are
+/// refused. (Lifting the relay hold is the relay adapter's job, Stage 2.)
 pub fn abort_portable_export(
     source_data_dir: &Path,
     source_gateway: &GatewayStore,
     webhook_id: &str,
     transfer_id: &str,
+    relay: &dyn WebhookRelayControl,
 ) -> Result<bool, TransferError> {
     validate_transfer_id(transfer_id)?;
-    let journal = ExportJournal::find(source_data_dir, transfer_id)?;
-    if let Some(j) = &journal
-        && (j.webhook_id != webhook_id
-            || matches!(
-                j.state,
-                ExportJournalState::Retiring | ExportJournalState::Retired
-            ))
-    {
+    let mut journal =
+        ExportJournal::find(source_data_dir, transfer_id)?.ok_or(TransferError::InvalidState)?;
+    if journal.webhook_id != webhook_id {
         return Err(TransferError::InvalidState);
     }
-    let released = source_gateway
-        .release_webhook_export_fence(webhook_id, transfer_id)
-        .map_err(|_| TransferError::Gateway)?;
-    if let Some(mut j) = journal {
-        j.state = ExportJournalState::Aborted;
-        j.save(source_data_dir)?;
+    match journal.state {
+        ExportJournalState::Aborted => Ok(false),
+        ExportJournalState::Fenced => {
+            abort_export(source_data_dir, source_gateway, &mut journal)?;
+            Ok(true)
+        }
+        ExportJournalState::Exported => {
+            abort_exported_with_proof(source_data_dir, source_gateway, relay, &mut journal)?;
+            Ok(true)
+        }
+        ExportJournalState::Retiring | ExportJournalState::Retired => {
+            Err(TransferError::InvalidState)
+        }
     }
-    Ok(released)
 }
 
 fn verify_activation_proof(

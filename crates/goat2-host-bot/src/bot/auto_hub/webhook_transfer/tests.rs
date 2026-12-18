@@ -35,6 +35,7 @@ struct FakeRelay {
 struct FakeRelayState {
     bindings: BTreeMap<String, RelayBinding>,
     unavailable: bool,
+    fail_holds: bool,
     holds: usize,
     published: Vec<WebhookBindUpdate>,
 }
@@ -70,12 +71,29 @@ impl FakeRelay {
     fn set_unreachable(&self, unreachable: bool) {
         self.state.lock().unwrap().unavailable = unreachable;
     }
+
+    fn set_hold_fails(&self, fails: bool) {
+        self.state.lock().unwrap().fail_holds = fails;
+    }
+
+    /// The relay lifted the hold: the binding is back on `node` at `epoch`, active.
+    fn back_on(&self, webhook_id: &str, node: &PenIdentity, epoch: u64) {
+        self.set_binding(
+            webhook_id,
+            RelayBinding {
+                hub_epoch: epoch,
+                active_hub_node_id: Some(node.node_id()),
+                state: PublicWebhookBindingState::Active,
+                expired: false,
+            },
+        );
+    }
 }
 
 impl WebhookRelayControl for FakeRelay {
     fn hold(&self, webhook_id: &str, old_hub: &RelayBinding) -> Result<(), TransferError> {
         let mut state = self.state.lock().unwrap();
-        if state.unavailable {
+        if state.unavailable || state.fail_holds {
             return Err(TransferError::RelayUnavailable);
         }
         let binding = state
@@ -870,12 +888,15 @@ fn default_refusal_gate_script_bad_signature_and_unavailable_relay_stage_nothing
         world.export("transfer-target-disabled", true).unwrap_err(),
         TransferError::Fenced
     );
+    // An exported bundle aborts only on relay proof that the binding is back on the source.
+    world.relay.back_on("hook", &world.old, 7);
     assert!(
         abort_portable_export(
             &world.source_dir,
             &world.source_gateway,
             "hook",
-            "transfer-bad-proof"
+            "transfer-bad-proof",
+            &world.relay,
         )
         .unwrap()
     );
@@ -1063,12 +1084,33 @@ fn source_fence_blocks_source_consumer_and_ingress_until_abort_or_retire() {
     );
     assert!(world.export("transfer-fence", true).is_ok());
 
+    // While the relay still holds the binding there is no proof the target never activated: the fence stays.
+    assert_eq!(
+        abort_portable_export(
+            &world.source_dir,
+            &world.source_gateway,
+            "hook",
+            "transfer-fence",
+            &world.relay,
+        )
+        .unwrap_err(),
+        TransferError::RelayState
+    );
+    assert!(
+        world
+            .source_gateway
+            .pending_webhooks(64)
+            .unwrap()
+            .is_empty()
+    );
+    world.relay.back_on("hook", &world.old, 7);
     assert!(
         abort_portable_export(
             &world.source_dir,
             &world.source_gateway,
             "hook",
-            "transfer-fence"
+            "transfer-fence",
+            &world.relay,
         )
         .unwrap()
     );
@@ -1324,4 +1366,145 @@ fn boot_recovery_defers_ambiguous_epochs() {
                 .is_some()
         );
     }
+}
+
+/// #6402 probe 1: once a bundle has left (Exported), a re-export whose relay hold fails must not hand the exported
+/// row back to the source consumer: the target may activate it.
+#[test]
+fn reexport_hold_failure_keeps_the_exported_fence() {
+    let world = World::new();
+    world
+        .source_ingress
+        .verify_delivery(&world.request("github-delivery-1"))
+        .unwrap();
+    let bundle = world.export("transfer-rehold", true).unwrap();
+    world.stage(&bundle, true).unwrap();
+    world.relay.set_hold_fails(true);
+    assert!(world.export("transfer-rehold", true).is_err());
+    assert!(
+        world
+            .source_gateway
+            .pending_webhooks(64)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        ExportJournal::load(&world.source_dir, "transfer-rehold")
+            .unwrap()
+            .state,
+        ExportJournalState::Exported
+    );
+    world.relay.set_hold_fails(false);
+    world.activate("transfer-rehold").unwrap();
+    assert_eq!(world.target_gateway.pending_webhooks(64).unwrap().len(), 1);
+    assert!(
+        world
+            .source_gateway
+            .pending_webhooks(64)
+            .unwrap()
+            .is_empty(),
+        "the same delivery is pending on both Hubs"
+    );
+}
+
+/// #6402 probe 2: an abort after the target activated (before the source retired) is refused and keeps the fence.
+#[test]
+fn late_abort_after_target_activation_is_refused() {
+    let world = World::new();
+    world
+        .source_ingress
+        .verify_delivery(&world.request("github-delivery-1"))
+        .unwrap();
+    let bundle = world.export("transfer-late-abort", true).unwrap();
+    world.stage(&bundle, true).unwrap();
+    world.activate("transfer-late-abort").unwrap();
+    assert_eq!(world.target_gateway.pending_webhooks(64).unwrap().len(), 1);
+    assert_eq!(
+        abort_portable_export(
+            &world.source_dir,
+            &world.source_gateway,
+            "hook",
+            "transfer-late-abort",
+            &world.relay,
+        )
+        .unwrap_err(),
+        TransferError::RelayState
+    );
+    assert!(
+        world
+            .source_gateway
+            .pending_webhooks(64)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        ExportJournal::load(&world.source_dir, "transfer-late-abort")
+            .unwrap()
+            .state,
+        ExportJournalState::Exported
+    );
+}
+
+/// #6402 probe 3: another node active at the old epoch is not proof that the target never activated; recovery
+/// keeps the fence.
+#[test]
+fn recovery_does_not_abort_for_another_node_at_the_old_epoch() {
+    let world = World::new();
+    world
+        .source_ingress
+        .verify_delivery(&world.request("github-delivery-1"))
+        .unwrap();
+    world.export("transfer-other-node", true).unwrap();
+    world.relay.back_on("hook", &world.target, 7);
+    let report = world.recover_source().unwrap();
+    assert_eq!((report.aborted, report.deferred), (0, 1));
+    assert!(
+        world
+            .source_gateway
+            .webhook_transfer_fence("hook")
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        world
+            .source_gateway
+            .pending_webhooks(64)
+            .unwrap()
+            .is_empty()
+    );
+    // Back on the source itself: now the abort is proven.
+    world.relay.back_on("hook", &world.old, 7);
+    assert_eq!(world.recover_source().unwrap().aborted, 1);
+    assert_eq!(world.source_gateway.pending_webhooks(64).unwrap().len(), 1);
+}
+
+/// #6402 probe 4: a row the source already admitted (e.g. from before claims existed) is never exported, even when
+/// its outbox row reads as unstarted.
+#[test]
+fn export_never_carries_a_row_with_a_source_admission() {
+    let world = World::new();
+    world
+        .source_ingress
+        .verify_delivery(&world.request("github-delivery-legacy"))
+        .unwrap();
+    let row = world.source_gateway.pending_webhooks(64).unwrap().remove(0);
+    assert_eq!(
+        world.source_gateway.claimed_webhook_rows("hook").unwrap(),
+        0
+    );
+    let mut tasks = ScheduleStore::open(&world.source_dir).unwrap();
+    let admitted = scheduled_delivery(&row.delivery_id);
+    tasks.intake_webhook(&admitted).unwrap();
+    assert_eq!(
+        world.export("transfer-legacy", true).unwrap_err(),
+        TransferError::Draining
+    );
+    tasks.finish_webhook(&admitted.id, true, None).unwrap();
+    drop(tasks);
+    world
+        .source_gateway
+        .complete_webhook(&row.delivery_id)
+        .unwrap();
+    let bundle = world.export("transfer-legacy", true).unwrap();
+    assert!(bundle.outbox.is_empty());
 }

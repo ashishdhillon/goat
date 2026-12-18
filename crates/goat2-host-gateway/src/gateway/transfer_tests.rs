@@ -448,3 +448,37 @@ fn fenced_endpoint_can_not_be_replaced_and_retirement_is_idempotent() {
     assert!(store.retire_exported_webhook("wh-f", "t-f").is_err());
     assert!(store.load_webhook_endpoint("wh-f").unwrap().is_some());
 }
+
+/// #6402 probe 4: rows already in the outbox when the claim column is added came from a consumer without claims
+/// and may have been admitted: they migrate as started, so a fence keeps them draining here.
+#[test]
+fn legacy_outbox_rows_migrate_as_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("g.sqlite");
+    let now = Arc::new(AtomicU64::new(START_MS));
+    let secret = WebhookSecret::new(b"legacy".to_vec()).unwrap();
+    {
+        let store = Arc::new(GatewayStore::open(&path).unwrap());
+        let gw = WebhookIngressGateway::with_store(clock(&now), store.clone()).unwrap();
+        gw.register_endpoint(WebhookEndpoint::github("wh-l", secret.clone()))
+            .unwrap();
+        gw.verify_delivery(&github_request("wh-l", &secret, "l-1"))
+            .unwrap();
+    }
+    // Downgrade the file to the pre-claim schema, as an older host left it.
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch("ALTER TABLE webhook_outbox DROP COLUMN claimed")
+            .unwrap();
+    }
+    let store = GatewayStore::open(&path).unwrap();
+    assert_eq!(store.claimed_webhook_rows("wh-l").unwrap(), 1);
+    store.fence_webhook_for_export("wh-l", "t-l").unwrap();
+    let pending = store.pending_webhooks(64).unwrap();
+    assert_eq!(
+        pending.len(),
+        1,
+        "a migrated row keeps draining under the fence"
+    );
+    assert!(store.claim_webhook(&pending[0].delivery_id).unwrap());
+}

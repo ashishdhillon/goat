@@ -36,6 +36,8 @@ pub struct ExportJournal {
     pub version: u32,
     pub transfer_id: String,
     pub webhook_id: String,
+    /// This (the source) node: an abort needs the relay to show the binding back on exactly this node.
+    pub source_hub_node_id: String,
     pub target_hub_node_id: String,
     pub old_hub_epoch: u64,
     pub task_created_at_ms: i64,
@@ -82,7 +84,9 @@ impl ExportJournal {
         validate_transfer_id(&self.transfer_id)?;
         if self.version != 1
             || self.webhook_id.is_empty()
+            || self.source_hub_node_id.is_empty()
             || self.target_hub_node_id.is_empty()
+            || self.source_hub_node_id == self.target_hub_node_id
             || self.old_hub_epoch == 0
             || self.old_hub_epoch == u64::MAX
         {

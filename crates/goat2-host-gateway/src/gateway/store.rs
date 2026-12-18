@@ -126,6 +126,8 @@ impl GatewayStore {
         }
         // Auto-Hub transfer claim (B-02): 1 once the consumer has started a delivery (it then keeps retrying it even
         // under a transfer fence); 0 for a delivery nobody has started, which a fence holds back for the transfer.
+        // Rows already in the outbox when the column is added came from a consumer without claims and may have
+        // been admitted: the same transaction marks them started, so they drain here and are never exported.
         {
             let has_claimed: bool = conn
                 .query_row(
@@ -136,7 +138,10 @@ impl GatewayStore {
                 .map_err(|_| GatewayStoreError::Sqlite)?;
             if !has_claimed {
                 conn.execute_batch(
-                    "ALTER TABLE webhook_outbox ADD COLUMN claimed INTEGER NOT NULL DEFAULT 0",
+                    "BEGIN IMMEDIATE; \
+                     ALTER TABLE webhook_outbox ADD COLUMN claimed INTEGER NOT NULL DEFAULT 0; \
+                     UPDATE webhook_outbox SET claimed = 1; \
+                     COMMIT;",
                 )
                 .map_err(|_| GatewayStoreError::Sqlite)?;
             }

@@ -185,6 +185,23 @@ Stage 1 production that path can not start: the relay adapter answers `relay_una
 is written, and `portable_webhooks` defaults to false. The parts round 2 confirmed (edge, listener, contracts, relay
 edge, target ordering, redaction) do not depend on it.
 
+## PR #6402 verifier round (hub, 2026-12-18)
+
+Reported (hub thread, BOT-VERIFIER-ASTRA on `40d6d45cdb`): the hub published the bundle as PR #6402. Its standing
+verifier passed 50 existing tests and the relay boundary, and found four source-transfer P1s by probe plus a
+Wire Budget CI failure (run 50318549599). Fixed in a follow-up commit on top of `40d6d45cdb` (no rebase):
+
+| Finding | Fix | Red -> green |
+|---|---|---|
+| P1 a re-export whose relay hold failed released an `Exported` fence, so source and activated target both held the row | `abort_export` releases only a `Fenced` journal (no bundle left); an `Exported` fence stays on any local failure | `reexport_hold_failure_keeps_the_exported_fence` |
+| P1 a late abort after the target activated released the fence | `abort_portable_export` takes the relay: `Fenced` aborts locally, `Exported` only on proof (binding back at the old epoch, on this source node, out of the hold, not expired) | `late_abort_after_target_activation_is_refused` |
+| P1 recovery aborted when another node was active at the old epoch | the export journal records `source_hub_node_id`; recovery aborts an `Exported` export only through the same proof; a `Fenced` one aborts locally | `recovery_does_not_abort_for_another_node_at_the_old_epoch` |
+| P1 pre-upgrade outbox rows migrated as unstarted | the migration adds `claimed` and marks existing rows started in one transaction; the export also refuses (`Draining`) while any snapshotted row has a source admission | `legacy_outbox_rows_migrate_as_started`, `export_never_carries_a_row_with_a_source_admission` |
+| CI `every_get_route_is_wire_classified`: `/healthz` and `fallback:not_found` of the isolated listener unclassified | both classified `Exempt` with reasons, like `/health` | the test failed with the entries removed (4 lines unclassified) |
+
+Each red run disabled the guard in place and ran the named test (all failed), then restored the file; the
+green runs are listed in the hand-off report.
+
 ## Open Gaps
 
 1. Stage 2 (after P3-D): serve `webhook_ingress` from the relay listener, implement `HubUplink` over the Pen framing

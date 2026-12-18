@@ -92,7 +92,12 @@ fn recover_export(
             super::retire_export(data_dir, gateway, journal)?;
             return Ok(ExportOutcome::Retired);
         }
-        S::Fenced | S::Exported => {}
+        // No bundle left the machine: releasing the fence locally is safe without asking the relay.
+        S::Fenced => {
+            super::abort_export(data_dir, gateway, journal)?;
+            return Ok(ExportOutcome::Aborted);
+        }
+        S::Exported => {}
     }
     let binding = relay.binding(&journal.webhook_id)?;
     let target_live = binding.hub_epoch == journal.old_hub_epoch + 1
@@ -102,13 +107,10 @@ fn recover_export(
         super::retire_export(data_dir, gateway, journal)?;
         return Ok(ExportOutcome::Retired);
     }
-    let back_here = binding.hub_epoch == journal.old_hub_epoch
-        && binding.state == goat2_contracts::public_webhook::PublicWebhookBindingState::Active;
-    if back_here {
-        super::abort_export(data_dir, gateway, journal)?;
-        return Ok(ExportOutcome::Aborted);
-    }
-    Err(TransferError::RelayState)
+    // Abort only on proof the target never activated: the binding back at the old epoch on this source node and
+    // out of the hold (another node active at the old epoch is not that proof). Otherwise the fence stays.
+    super::abort_exported_with_proof(data_dir, gateway, relay, journal)?;
+    Ok(ExportOutcome::Aborted)
 }
 
 enum RecoveryOutcome {
