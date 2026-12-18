@@ -1,6 +1,6 @@
 // Fail-closed classification for pages and fields where agent actions require a person.
 
-import { isRecord } from "./protocol.ts";
+import { BridgeOperationError, isRecord } from "./protocol.ts";
 
 export type SensitivePageKind = "payment" | "oauth_consent";
 export type SensitiveTargetKind =
@@ -192,4 +192,59 @@ export function parseSensitiveSurfaceProbe(raw: unknown): SensitiveSurfaceProbe 
     return null;
   }
   return { pageKind, targetKind, hasSecretInputs: value["hasSecretInputs"] };
+}
+
+/**
+ * Refuses (nothing sent) an agent action that would act on a payment or authorization page, type into a secret,
+ * one-time-code or card field, fill from script while secret fields are present, or act on a frame the page cannot
+ * inspect. Runs right before the command reaches the browser; an inspection that fails refuses too (fail closed).
+ */
+export async function assertSensitiveSurfaceAllowed(
+  sendCommand: (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown> | undefined>,
+  tabUrl: string | undefined,
+  method: string,
+  params?: Record<string, unknown>,
+): Promise<void> {
+  if (!isSensitiveSurfaceMutation(method, params)) return;
+  const pageKind = classifySensitivePageUrl(tabUrl);
+  if (pageKind !== null) throw sensitiveSurfaceRefusal(pageKind);
+  let probeRaw: Record<string, unknown> | undefined;
+  try {
+    probeRaw = await sendCommand("Runtime.evaluate", {
+      expression: buildSensitiveSurfaceProbeExpression(method, params),
+      returnByValue: true,
+    });
+  } catch {
+    throw sensitiveSurfaceRefusal();
+  }
+  const probe = parseSensitiveSurfaceProbe(probeRaw);
+  if (probe === null) throw sensitiveSurfaceRefusal();
+  if (probe.pageKind !== null) throw sensitiveSurfaceRefusal(probe.pageKind);
+  if (probe.targetKind !== null) throw sensitiveSurfaceRefusal(probe.targetKind);
+  if (probe.hasSecretInputs && isUnscopedSensitiveMutation(method)) {
+    throw sensitiveSurfaceRefusal("secret_input");
+  }
+}
+
+function sensitiveSurfaceRefusal(
+  kind?: SensitivePageKind | SensitiveTargetKind,
+): BridgeOperationError {
+  const message =
+    kind === "payment" || kind === "payment_input"
+      ? "Payment and checkout actions require the person."
+      : kind === "oauth_consent"
+        ? "Authorization approval requires the person."
+        : kind === "one_time_code"
+          ? "One-time codes require the person."
+          : kind === "unverifiable_frame"
+            ? "The target is in a frame GOAT cannot inspect from this page, so the action was refused."
+            : kind === "secret_input"
+              ? "Typing or filling secret fields requires the person."
+              : "The sensitive-surface check was unavailable, so the action was refused.";
+  return new BridgeOperationError({
+    code: "sensitive_surface",
+    message,
+    nothingSent: true,
+    nextStep: "Ask the person to complete the sensitive step, then observe the page again.",
+  });
 }
