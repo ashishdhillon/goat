@@ -27120,6 +27120,13 @@
         "scheduledTaskId": {
           "type": "string"
         },
+        "teamRoutineV2Ref": {
+          "description": "The `goat-team-routine/v2` routine this schedule runs; omitted for every other schedule.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "title": {
           "type": "string"
         },

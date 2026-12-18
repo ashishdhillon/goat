@@ -453,6 +453,11 @@ fn decode(root: &str, value: Value) -> Result<Value, String> {
         "bot_waits_snapshot" => roundtrip::<BotWaitsSnapshot>(value),
         "bot_wait_cancel_result" => roundtrip::<BotWaitCancelResult>(value),
         "team_routines_list_result" => roundtrip::<TeamRoutinesListResult>(value),
+        "team_routine_runs_list_result" => roundtrip::<TeamRoutineRunsListResult>(value),
+        "team_routine_definition_input" => roundtrip::<TeamRoutineDefinitionInput>(value),
+        "team_routine_save_result" => roundtrip::<TeamRoutineSaveResult>(value),
+        "team_routine_delete_receipt" => roundtrip::<TeamRoutineDeleteReceipt>(value),
+        "team_routine_restore_result" => roundtrip::<TeamRoutineRestoreResult>(value),
         _ => panic!("unknown root {root}"),
     }
 }
@@ -873,6 +878,11 @@ fn schema(root: &str) -> Value {
         "bot_waits_snapshot" => s!(BotWaitsSnapshot),
         "bot_wait_cancel_result" => s!(BotWaitCancelResult),
         "team_routines_list_result" => s!(TeamRoutinesListResult),
+        "team_routine_runs_list_result" => s!(TeamRoutineRunsListResult),
+        "team_routine_definition_input" => s!(TeamRoutineDefinitionInput),
+        "team_routine_save_result" => s!(TeamRoutineSaveResult),
+        "team_routine_delete_receipt" => s!(TeamRoutineDeleteReceipt),
+        "team_routine_restore_result" => s!(TeamRoutineRestoreResult),
         _ => panic!("unknown root {root}"),
     }
 }

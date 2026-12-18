@@ -31,6 +31,52 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
+/// The reasons a client may see: fixed phrases the host wrote. Anything else (a gate's stderr, an
+/// engine message, a local path) becomes a generic phrase.
+fn public_reason(reason: &str) -> String {
+    const KNOWN: [&str; 10] = [
+        "the approval expired",
+        "the approval was rejected",
+        "skipped due to failed dependency",
+        "an approval above this step was not granted",
+        "gate_script_outcome_uncertain",
+        "step_outcome_uncertain_after_restart",
+        "the schedule was deleted",
+        "the routine was deleted",
+        "the run was cancelled",
+        engine::INTEGRITY_FAILED,
+    ];
+    if KNOWN.contains(&reason) {
+        return reason.to_owned();
+    }
+    if reason.starts_with("step '") && reason.ends_with("' ended the run") && reason.len() < 100 {
+        return short(reason);
+    }
+    "the step failed".to_owned()
+}
+
+/// A question as clients see it: redacted, with anything that looks like a local path replaced.
+fn public_question(question: &str) -> String {
+    goat2_secret_redaction::redact_text(question)
+        .split_inclusive(char::is_whitespace)
+        .map(|word| {
+            let bare = word.trim();
+            let bytes = bare.as_bytes();
+            let path = (bare.starts_with('/') && bare[1..].contains('/'))
+                || bare.starts_with("~/")
+                || (bytes.len() > 3 && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/'));
+            if path {
+                word.replace(bare, "[path]")
+            } else {
+                word.to_owned()
+            }
+        })
+        .collect::<String>()
+        .chars()
+        .take(spec::MAX_APPROVAL_QUESTION_CHARS)
+        .collect()
+}
+
 fn short(text: &str) -> String {
     goat2_secret_redaction::redact_text(text)
         .chars()
@@ -60,14 +106,10 @@ pub fn run_view(run: &RunRecord) -> TeamRoutineRunSummaryView {
                 depends_on: def.depends_on().to_vec(),
                 bot_id,
                 status: state.status,
-                reason: state.reason.as_deref().map(short),
+                reason: state.reason.as_deref().map(public_reason),
                 approval: state.approval.as_ref().map(|a| TeamRoutineApprovalView {
                     approval_request_id: a.approval_request_id.clone(),
-                    question: a
-                        .question
-                        .chars()
-                        .take(spec::MAX_APPROVAL_QUESTION_CHARS)
-                        .collect(),
+                    question: public_question(&a.question),
                     requested_at_ms: a.requested_at_ms,
                     expires_at_ms: a.expires_at_ms,
                     decision: a.receipt.as_ref().map(|r| r.decision),
@@ -121,6 +163,16 @@ pub fn save_routine(
     replace: bool,
 ) -> Result<TeamRoutineSaveResult, ScheduleError> {
     let saved = spec::definition_from_input(input)?;
+    let encoded = match &saved {
+        SavedDefinition::V1(spec) => serde_json::to_vec_pretty(spec),
+        SavedDefinition::V2(spec) => serde_json::to_vec_pretty(spec),
+    }
+    .map_err(|e| ScheduleError::Internal(format!("encode team routine: {e}")))?;
+    if encoded.len() > 128 * 1024 {
+        return Err(ScheduleError::InvalidRequest(
+            "team routine definition exceeds maximum allowed size".into(),
+        ));
+    }
     let id = match &saved {
         SavedDefinition::V1(spec) => spec.id.clone(),
         SavedDefinition::V2(spec) => spec.id.clone(),
@@ -212,6 +264,7 @@ pub fn decide(
     request: DecideRequest,
 ) -> Result<TeamRoutineRunSummaryView, ScheduleError> {
     let store = RunStore::new(&host.options().data_dir);
+    executor::cancel_if_unscheduled(runner, &store, &request.run_id)?;
     let (_, run) = store.commit(&request.run_id, |run| {
         engine::apply_decision(run, &request, now_ms())
     })?;
@@ -234,7 +287,7 @@ fn cancel_waiting_runs(data_dir: &Path, reason: &str, matches: impl Fn(&RunRecor
     let mut cancelled = 0;
     for run in runs.iter().filter(|run| matches(run)) {
         let done = store.commit(&run.run_id, |run| {
-            Ok(if engine::cancel_waiting(run, reason, now_ms()) {
+            Ok(if engine::cancel_run(run, reason, now_ms()) {
                 Commit::Write(true)
             } else {
                 Commit::Keep(false)
@@ -262,6 +315,7 @@ pub fn schedule_uses_routine((prompt, v2_ref): &(String, Option<String>), id: &s
         || prompt
             .trim()
             .strip_prefix(crate::team_routines::TEAM_ROUTINE_REF_PREFIX)
+            .map(str::trim)
             == Some(id)
 }
 

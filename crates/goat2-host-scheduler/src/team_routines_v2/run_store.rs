@@ -218,6 +218,14 @@ pub fn fresh_run_id() -> String {
     format!("trr_{}", uuid::Uuid::new_v4().simple())
 }
 
+/// The run id of one firing of one schedule: a replayed firing (a webhook delivery retried, a
+/// restart mid-dispatch) finds its run instead of starting a second one.
+pub fn run_id_for(task_id: &str, firing_id: &str) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(format!("{task_id}\0{firing_id}").as_bytes());
+    format!("trr_{}", &format!("{digest:x}")[..32])
+}
+
 /// The run records of one data dir.
 #[derive(Clone)]
 pub struct RunStore {

@@ -199,13 +199,45 @@ fn settle_once(run: &mut RunRecord, now_ms: i64, starts: &mut Vec<StartBot>) -> 
     changed
 }
 
+/// Whether the stored definition is still the one the run started with: version, ids, a valid DAG
+/// and the snapshot SHA-256 the approval receipts are bound to, recomputed now.
+pub fn integrity_ok(run: &RunRecord) -> bool {
+    run.definition_version == 2
+        && run.routine_id == run.definition.id
+        && run.definition.validate().is_ok()
+        && run
+            .definition
+            .snapshot_sha256()
+            .is_ok_and(|sha| sha == run.definition_snapshot_sha256)
+        && run.steps.len() == run.definition.steps.len()
+        && run
+            .steps
+            .iter()
+            .zip(&run.definition.steps)
+            .all(|(state, def)| state.step_id == def.id())
+}
+
+/// The reason a run fails when its stored definition no longer matches its snapshot.
+pub const INTEGRITY_FAILED: &str = "definition_integrity_failed";
+
 /// Settles `run` at `now_ms`. Returns the bot steps it marked started and whether the record
-/// changed (the caller writes it only then).
+/// changed (the caller writes it only then). A run whose definition fails [integrity_ok] starts
+/// nothing more and fails.
 pub fn settle(run: &mut RunRecord, now_ms: i64) -> (Vec<StartBot>, bool) {
     let mut starts = Vec::new();
     let mut changed = false;
     if run.status.is_terminal() && run.status != TeamRoutineRunStatus::Cancelled {
         return (starts, false);
+    }
+    if !integrity_ok(run) && run.error.as_deref() != Some(INTEGRITY_FAILED) {
+        run.error = Some(INTEGRITY_FAILED.into());
+        for step in &mut run.steps {
+            if matches!(step.status, S::Pending | S::WaitingApproval) {
+                step.status = S::DependencySkipped;
+                step.reason = Some(INTEGRITY_FAILED.into());
+            }
+        }
+        changed = true;
     }
     // Skips and approvals can free further steps in the same instant.
     for _ in 0..=run.steps.len() {
@@ -299,6 +331,9 @@ pub fn apply_decision(
     request: &DecideRequest,
     now_ms: i64,
 ) -> Result<Commit<()>, ScheduleError> {
+    if !integrity_ok(run) {
+        return Err(ScheduleError::Conflict(INTEGRITY_FAILED.into()));
+    }
     let sha = request.sha256();
     if let Some(prior) = run.decisions.get(&request.client_request_id) {
         return if prior.request_sha256 == sha {
@@ -308,6 +343,9 @@ pub fn apply_decision(
                 "{IDEMPOTENCY_CONFLICT}: this clientRequestId already answered differently"
             )))
         };
+    }
+    if run.status.is_terminal() {
+        return Err(ScheduleError::Conflict("this run is over".into()));
     }
     if run.revision != request.expected_revision {
         return Err(ScheduleError::Conflict(format!(
@@ -375,11 +413,11 @@ pub fn apply_decision(
     Ok(Commit::Write(()))
 }
 
-/// Cancels a run that waits for a person (its schedule or definition was deleted): its waiting
-/// approvals fail closed and nothing below them starts. A run with a bot step in flight, or
-/// already over, is left alone. Returns whether it changed.
-pub fn cancel_waiting(run: &mut RunRecord, reason: &str, now_ms: i64) -> bool {
-    if run.status != TeamRoutineRunStatus::WaitingApproval {
+/// Cancels a run that is not over (its schedule or definition was deleted): waiting approvals fail
+/// closed, nothing pending starts, and the cancel is sticky: a step still in flight finishes, but
+/// the run never starts another step or takes an answer. Returns whether it changed.
+pub fn cancel_run(run: &mut RunRecord, reason: &str, now_ms: i64) -> bool {
+    if run.status.is_terminal() {
         return false;
     }
     for step in &mut run.steps {
@@ -397,7 +435,9 @@ pub fn cancel_waiting(run: &mut RunRecord, reason: &str, now_ms: i64) -> bool {
     }
     run.status = TeamRoutineRunStatus::Cancelled;
     run.error = Some(reason.to_owned());
-    run.finished_at_ms = Some(now_ms);
+    if run.steps.iter().all(|s| s.status.is_terminal()) {
+        run.finished_at_ms = Some(now_ms);
+    }
     true
 }
 

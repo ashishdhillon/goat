@@ -130,6 +130,12 @@ pub fn new_task_record(
     let gate_script = normalize_gate_script(req.gate_script)?;
     let gate_timeout_ms = normalize_gate_timeout_ms(req.gate_timeout_ms)?;
     let team_routine_v2_ref = normalize_team_routine_v2_ref(req.team_routine_v2_ref, prompt)?;
+    if team_routine_v2_ref.is_some() && gate_script.is_some() {
+        return Err(ScheduleError::InvalidRequest(
+            "a goat-team-routine/v2 schedule takes no gateScript; give the routine its own"
+                .to_owned(),
+        ));
+    }
     let now_ms = now_ms();
     let id = goat2_host_kit::util::new_id("sched");
     let timing = StoredTiming::default();
@@ -392,6 +398,12 @@ pub fn updated_task_record(
         Some(None) => None,
         Some(Some(raw)) => normalize_gate_script(Some(raw))?,
     };
+    if existing.team_routine_v2_ref.is_some() && next_gate_script.is_some() {
+        return Err(ScheduleError::InvalidRequest(
+            "a goat-team-routine/v2 schedule takes no gateScript; give the routine its own"
+                .to_owned(),
+        ));
+    }
     let next_gate_timeout_ms = match req.gate_timeout_ms {
         None => existing.gate_timeout_ms,
         Some(None) => None,
@@ -499,9 +511,18 @@ pub fn normalize_team_routine_v2_ref(
     prompt: &str,
 ) -> Result<Option<String>, ScheduleError> {
     let Some(id) = raw else {
-        if prompt.trim().starts_with("team-routine:v2/") {
+        let trimmed = prompt.trim();
+        if trimmed.starts_with("team-routine:v2/") {
             return Err(ScheduleError::InvalidRequest(
                 "a goat-team-routine/v2 schedule needs teamRoutineV2Ref".to_owned(),
+            ));
+        }
+        // Only v1 may travel inline; a later format is refused before it is stored.
+        if trimmed.starts_with("goat-team-routine/")
+            && !trimmed.starts_with("goat-team-routine/v1\n")
+        {
+            return Err(ScheduleError::InvalidRequest(
+                "unsupported team routine format".to_owned(),
             ));
         }
         return Ok(None);
@@ -793,5 +814,11 @@ mod team_routine_v2_ref_tests {
             None
         );
         assert!(is_team_routine_prompt("goat-team-routine/v2\n{}"));
+    }
+    #[test]
+    fn an_inline_later_format_or_a_gate_on_a_v2_schedule_is_refused() {
+        assert!(normalize_team_routine_v2_ref(None, "goat-team-routine/v2\n{}").is_err());
+        assert!(normalize_team_routine_v2_ref(None, "goat-team-routine/v1 {}").is_err());
+        assert!(normalize_team_routine_v2_ref(None, "goat-team-routine/v1\n{}").is_ok());
     }
 }

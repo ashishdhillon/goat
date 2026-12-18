@@ -552,3 +552,117 @@ fn an_expired_receipt_cannot_be_restored() {
         Err(ScheduleError::NotFound(_))
     ));
 }
+
+// ---- review round 1 fixes ----
+
+#[test]
+fn a_changed_definition_under_an_approved_receipt_starts_nothing() {
+    let mut run = run_of(release_spec(P::Abort));
+    engine::settle(&mut run, NOW);
+    finish(&mut run, "build", S::Succeeded);
+    finish(&mut run, "notes", S::Succeeded);
+    engine::settle(&mut run, NOW);
+    let request = decide(&run, "approve", D::Approved, "c1");
+    let _ = engine::apply_decision(&mut run, &request, NOW + 1).expect("decided");
+    // The stored downstream prompt is edited after the approval; the snapshot SHA is not.
+    if let spec::TeamRoutineStepV2::Bot(bot) = &mut run.definition.steps[2] {
+        bot.prompt = "delete everything".into();
+    }
+    let (starts, _) = engine::settle(&mut run, NOW + 2);
+    assert!(starts.is_empty());
+    assert_eq!(status(&run, "publish"), S::DependencySkipped);
+    assert_eq!(run.error.as_deref(), Some(engine::INTEGRITY_FAILED));
+    assert_eq!(run.status, R::Failed);
+    let late = decide(&run, "approve", D::Approved, "c9");
+    assert!(engine::apply_decision(&mut run, &late, NOW + 3).is_err());
+}
+
+#[test]
+fn a_cancel_is_sticky_even_with_a_step_in_flight() {
+    let spec = v2(vec![
+        step("approve", K::Approval, &[], P::SkipDependents),
+        step("ship", K::Bot, &["approve"], P::Abort),
+        step("side", K::Bot, &[], P::Abort),
+    ]);
+    let mut run = run_of(spec);
+    engine::settle(&mut run, NOW);
+    assert_eq!(status(&run, "approve"), S::WaitingApproval);
+    assert_eq!(status(&run, "side"), S::Running);
+    assert!(engine::cancel_run(
+        &mut run,
+        "the schedule was deleted",
+        NOW + 1
+    ));
+    assert_eq!(status(&run, "approve"), S::Failed);
+    assert_eq!(status(&run, "ship"), S::DependencySkipped);
+    let answer = decide(&run, "approve", D::Approved, "c1");
+    assert!(engine::apply_decision(&mut run, &answer, NOW + 2).is_err());
+    finish(&mut run, "side", S::Succeeded);
+    let (starts, _) = engine::settle(&mut run, NOW + 3);
+    assert!(starts.is_empty());
+    assert_eq!(run.status, R::Cancelled);
+}
+
+#[test]
+fn clients_see_fixed_reasons_and_no_paths() {
+    let mut run = run_of(release_spec(P::Abort));
+    if let Some(step) = run.step_mut("build") {
+        step.status = S::Failed;
+        step.reason = Some("sh: /Users/someone/bin/check: not found (exit 127)".into());
+    }
+    let approval_id = workflow_approval_id(&run.run_id, "approve");
+    if let Some(step) = run.step_mut("approve") {
+        step.status = S::WaitingApproval;
+        step.approval = Some(super::run_store::ApprovalRecord {
+            approval_request_id: approval_id,
+            question: "Ship /home/someone/release/out.tar to prod?".into(),
+            requested_at_ms: NOW,
+            expires_at_ms: NOW + 1,
+            receipt: None,
+        });
+    }
+    let json = serde_json::to_string(&run_view(&run)).expect("json");
+    assert!(json.contains("the step failed"), "{json}");
+    assert!(
+        !json.contains("/Users/someone") && !json.contains("/home/someone"),
+        "{json}"
+    );
+    assert!(json.contains("Ship [path] to prod?"), "{json}");
+}
+
+#[test]
+fn one_firing_has_one_run_id() {
+    let a = super::run_store::run_id_for("task-1", "sched:1");
+    assert_eq!(a, super::run_store::run_id_for("task-1", "sched:1"));
+    assert_ne!(a, super::run_store::run_id_for("task-1", "sched:2"));
+    assert!(super::run_store::is_run_id(&a));
+}
+
+#[test]
+fn a_reference_with_spaces_still_counts_as_using_the_routine() {
+    assert!(schedule_uses_routine(
+        &("team-routine: release".to_owned(), None),
+        "release"
+    ));
+    assert!(!schedule_uses_routine(
+        &("team-routine: other".to_owned(), None),
+        "release"
+    ));
+}
+
+#[test]
+fn an_oversized_definition_is_refused_before_it_replaces_anything() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    save_routine(
+        dir.path(),
+        input(vec![step("a", K::Bot, &[], P::Abort)]),
+        false,
+    )
+    .expect("saved");
+    let mut big = step("a", K::Bot, &[], P::Abort);
+    big.prompt = "x".repeat(130 * 1024);
+    assert!(save_routine(dir.path(), input(vec![big]), true).is_err());
+    let kept =
+        std::fs::read_to_string(dir.path().join("team-routines/release.json")).expect("kept");
+    assert!(kept.contains("do a"));
+}

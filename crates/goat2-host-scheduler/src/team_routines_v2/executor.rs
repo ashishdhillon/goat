@@ -12,7 +12,7 @@ use goat2_host_ports::scheduled_tasks::ScheduleError;
 use tokio::task::JoinSet;
 
 use super::engine::{self, StartBot};
-use super::run_store::{Commit, RoutineGate, RunRecord, RunStore, fresh_run_id, new_run};
+use super::run_store::{Commit, RoutineGate, RunRecord, RunStore, new_run, run_id_for};
 use super::spec::{TeamRoutineSpecV2, TeamRoutineStepV2};
 use crate::core::Host;
 use crate::gate_script::{GateDecision, GateExecutionRequest, run_gate_script};
@@ -73,10 +73,16 @@ pub async fn start(
         )));
     }
     let store = store(host);
+    // One run per firing: a replay finds the run it started and drives it on instead of running a
+    // gate again.
+    let run_id = run_id_for(task_id, firing_id);
+    if let Ok(existing) = store.load(&run_id) {
+        return reconcile_existing(runner, host, existing).await;
+    }
     let gate = spec.gate_script.clone();
     let gate_timeout = spec.gate_timeout_ms;
     let mut run = new_run(
-        fresh_run_id(),
+        run_id.clone(),
         firing_id,
         task_id,
         spec,
@@ -88,7 +94,12 @@ pub async fn start(
     if gate.is_some() {
         run.gate = RoutineGate::Running;
     }
-    store.create(&run)?;
+    if let Err(error) = store.create(&run) {
+        return match store.load(&run_id) {
+            Ok(existing) => reconcile_existing(runner, host, existing).await,
+            Err(_) => Err(error),
+        };
+    }
     if let Some(script) = gate.as_deref() {
         let decision = run_gate_script(GateExecutionRequest {
             task_id: &run.routine_id,
@@ -132,6 +143,51 @@ pub async fn start(
     drive(runner.clone(), host.clone(), run.run_id.clone()).await
 }
 
+/// A firing that already has a run: a routine gate left running fails closed (never runs again),
+/// anything else is driven on.
+async fn reconcile_existing(
+    runner: &Runner,
+    host: &Host,
+    existing: RunRecord,
+) -> Result<RunRecord, ScheduleError> {
+    if existing.status.is_terminal() {
+        return Ok(existing);
+    }
+    let store = store(host);
+    store.commit(&existing.run_id, |run| {
+        let (_, changed) = engine::recover(run, now_ms());
+        Ok(if changed {
+            Commit::Write(())
+        } else {
+            Commit::Keep(())
+        })
+    })?;
+    drive(runner.clone(), host.clone(), existing.run_id).await
+}
+
+/// Cancels the run when its schedule is gone (deleted by any path, not only the one that tells
+/// the scheduler), so it never starts another step or takes an answer.
+pub(super) fn cancel_if_unscheduled(
+    runner: &Runner,
+    store: &RunStore,
+    run_id: &str,
+) -> Result<(), ScheduleError> {
+    let run = store.load(run_id)?;
+    if run.status.is_terminal() || runner.0.get_task(&run.task_id)?.is_some() {
+        return Ok(());
+    }
+    store.commit(run_id, |run| {
+        Ok(
+            if engine::cancel_run(run, "the schedule was deleted", now_ms()) {
+                Commit::Write(())
+            } else {
+                Commit::Keep(())
+            },
+        )
+    })?;
+    Ok(())
+}
+
 /// Advances the run until nothing more can start: it finished, or it waits for a person (an
 /// expiry timer is then armed). Safe to call concurrently for one run: every start is claimed in
 /// a commit under the run's lock, so no step starts twice.
@@ -139,6 +195,7 @@ pub async fn drive(runner: Runner, host: Host, run_id: String) -> Result<RunReco
     let store = store(&host);
     let mut tasks: JoinSet<Result<(), ScheduleError>> = JoinSet::new();
     loop {
+        cancel_if_unscheduled(&runner, &store, &run_id)?;
         let (starts, run) = store.commit(&run_id, |run| {
             let (starts, changed) = engine::settle(run, now_ms());
             Ok(if changed {
@@ -363,6 +420,12 @@ async fn recover_one(
     for step_id in running {
         let thread = run.step(&step_id).and_then(|s| s.thread_id.clone());
         let key = step_request_id(&run, &step_id);
+        // A gated step's gate already passed; running it again could repeat its effect, and the
+        // exact post-gate input is not kept, so it fails closed unless its input already arrived.
+        let gated = run.definition.steps.iter().any(|s| {
+            s.id() == step_id
+                && matches!(s, TeamRoutineStepV2::Bot(bot) if bot.gate_script.is_some())
+        });
         let admitted = match thread {
             Some(thread) => host
                 .input_with_key(&goat2_contracts::ThreadId::new(thread), &key)
@@ -377,6 +440,9 @@ async fn recover_one(
                 if admitted {
                     step.status = S::Failed;
                     step.reason = Some("step_outcome_uncertain_after_restart".into());
+                } else if gated {
+                    step.status = S::Failed;
+                    step.reason = Some("gate_script_outcome_uncertain".into());
                 } else {
                     step.status = S::Pending;
                 }
