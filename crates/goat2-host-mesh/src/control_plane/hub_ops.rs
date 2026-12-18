@@ -8,7 +8,7 @@ use goat2_contracts::{FleetSnapshot, HostPressureLevel, MachineState};
 use goat2_control::node::ProposeError;
 use goat2_control::status::{MemberRole, MemberStatus, PauseReason, Writes};
 use goat2_control::{Command, ControlNode, Response};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::handle::{ControlPlaneError, ControlPlaneHandle};
 
@@ -39,7 +39,8 @@ pub struct HubMutationOutcome {
 }
 
 /// HTTP/surface error class for Hub mutations.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum HubOpErrorKind {
     InvalidRequest,
     NotFound,

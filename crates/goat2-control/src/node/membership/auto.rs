@@ -38,6 +38,35 @@ impl ControlNode {
         self.auto_change(None, false).await
     }
 
+    /// Returns `(demoted_machines, promoted_machines)` for any pending non-replacement voter
+    /// transition so callers can idempotently reconcile `VOTER_STANDBY_KEY` before committing the
+    /// uniform membership (including during `auto_resume_voters` crash recovery).
+    pub async fn auto_pending_voter_standby_delta(
+        &self,
+    ) -> Result<Option<(BTreeSet<String>, BTreeSet<String>)>, ProposeError> {
+        let view = self.auto_leader_view().await?;
+        let Some(intent) = view.pending.as_ref() else {
+            return Ok(None);
+        };
+        if intent.replacement.is_some() {
+            return Ok(None);
+        }
+        let name = |id: &NodeId| view.nodes.get(id).map(|n| n.addr.clone());
+        let demoted = intent
+            .old
+            .difference(&intent.new)
+            .filter_map(name)
+            .collect();
+        let promoted = intent.new.iter().filter_map(name).collect();
+        Ok(Some((demoted, promoted)))
+    }
+
+    /// Returns true if an automatic or explicit voter membership transition is currently pending
+    /// (either committed as an intent pre-joint or actively in joint consensus).
+    pub async fn auto_has_pending_voters(&self) -> bool {
+        self.auto_view().await.is_ok_and(|v| v.pending.is_some())
+    }
+
     async fn auto_change(
         &self,
         requested: Option<Voters>,
@@ -67,8 +96,13 @@ impl ControlNode {
                 }
                 self.check_explicit_voter_targets(&view, &new).await?;
             }
-            self.formats_at_least(old.union(&new).copied(), ENTRY_VERSION)
-                .await?;
+            if explicit && !old.is_subset(&new) {
+                self.formats_at_least(new.iter().copied(), ENTRY_VERSION)
+                    .await?;
+            } else {
+                self.formats_at_least(old.union(&new).copied(), ENTRY_VERSION)
+                    .await?;
+            }
             let replacement = if old.is_subset(&new) || explicit {
                 None
             } else {
@@ -110,8 +144,13 @@ impl ControlNode {
             .pending
             .as_ref()
             .ok_or_else(|| refused("missing voter intent"))?;
-        self.formats_at_least(intent.old.union(&intent.new).copied(), ENTRY_VERSION)
-            .await?;
+        if intent.replacement.is_none() && !intent.old.is_subset(&intent.new) {
+            self.formats_at_least(intent.new.iter().copied(), ENTRY_VERSION)
+                .await?;
+        } else {
+            self.formats_at_least(intent.old.union(&intent.new).copied(), ENTRY_VERSION)
+                .await?;
+        }
         if view.sets.len() == 1 {
             #[cfg(test)]
             self.gate_paused(GateStep::VotersChecked).await;
@@ -190,8 +229,13 @@ impl ControlNode {
         if receipts != view.messages(&self.lineage, "durable-v1")? {
             return Err(refused("missing or mismatched joint acknowledgments"));
         }
-        self.formats_at_least(intent.old.union(&intent.new).copied(), ENTRY_VERSION)
-            .await?;
+        if intent.replacement.is_none() && !intent.old.is_subset(&intent.new) {
+            self.formats_at_least(intent.new.iter().copied(), ENTRY_VERSION)
+                .await?;
+        } else {
+            self.formats_at_least(intent.old.union(&intent.new).copied(), ENTRY_VERSION)
+                .await?;
+        }
         self.auto_append(&view, vec![intent.new.clone()], view.nodes.clone())
             .await?;
         Ok(())
@@ -481,7 +525,17 @@ impl ControlNode {
         if record.generation <= intent.base.index() {
             return Err(refused("voter intent predates its base"));
         }
-        let cancelled = intent.replacement.is_some() && intent.replacement != view.transfer;
+        let explicit_cancelled = intent.replacement.is_none()
+            && view.sets.len() == 1
+            && view.sets[0] == intent.old
+            && view.log == intent.base
+            && ((!intent.old.is_subset(&intent.new) && view.transfer.is_some())
+                || self
+                    .check_explicit_voter_targets(&view, &intent.new)
+                    .await
+                    .is_err());
+        let cancelled = (intent.replacement.is_some() && intent.replacement != view.transfer)
+            || explicit_cancelled;
         match view.sets.as_slice() {
             // Completed and aborted operations stay terminal even if more learners join.
             [current] if *current == intent.new && log.index() > record.generation => {

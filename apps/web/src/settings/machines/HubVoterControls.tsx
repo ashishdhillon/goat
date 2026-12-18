@@ -128,15 +128,20 @@ export function HubVoterSection({
     live &&
     overview.controlPlanePresent &&
     overview.controlPlaneState === "healthy" &&
+    snapshot?.controlPlane?.raftServiceHealthy !== false &&
     !overview.quorumLost &&
     !overview.noLeader &&
     !overview.superseded;
 
   const canQuickDemoteToHome =
-    onSetVoters !== undefined &&
-    quorumHealthy &&
     overview.hubNodeId !== null &&
-    activeVoters.length === 3;
+    activeVoters.length === 3 &&
+    evaluateFleetVoterPlan({
+      snapshot,
+      live,
+      desiredVoterIds: [overview.hubNodeId],
+      hostControlsAvailable: onSetVoters !== undefined,
+    }).valid;
   const canEditVoters =
     onSetVoters !== undefined && quorumHealthy && allMemberIds.length >= 3;
 
@@ -163,6 +168,7 @@ export function HubVoterSection({
   };
 
   const openEditor = () => {
+    onCancelSetHome();
     setDemoteConfirmOpen(false);
     setSelectedVoters([...activeVoters]);
     setEditingVoters(true);
@@ -333,7 +339,10 @@ export function HubVoterSection({
                     type="button"
                     data-home-voter-demote={entry.nodeId}
                     disabled={busy}
-                    onClick={() => setDemoteConfirmOpen(true)}
+                    onClick={() => {
+                      onCancelSetHome();
+                      setDemoteConfirmOpen(true);
+                    }}
                     style={{
                       all: "unset",
                       borderRadius: 8,

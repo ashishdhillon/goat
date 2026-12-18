@@ -386,16 +386,15 @@ async fn dispatch(host: &Host, mesh: &Mesh, peer: &str, request: Value) -> Resul
         } => {
             member(&n, peer, &cluster)?;
             leader(&n)?;
-            let outcome = voters::set_voters_local(
+            let reply = voters::set_voters_reply(
                 host,
                 crate::control_plane::SetVotersRequest {
                     voter_node_ids,
                     confirm_shrink,
                 },
             )
-            .await
-            .map_err(|e| e.message)?;
-            json(outcome)
+            .await;
+            json(reply)
         }
         other => {
             leader(&n)?;
@@ -782,6 +781,9 @@ async fn switch_local(host: &Host, target: &str, takeover: bool) -> Result<()> {
     let snapshot = host.fleet().ok_or("Fleet unavailable")??;
     crate::control_plane::hub_ops::check_machine_eligibility(&snapshot, target)
         .map_err(|e| e.message)?;
+    if node(host)?.auto_has_pending_voters().await {
+        return Err("Wait for the pending voter change to finish before switching Hub.".into());
+    }
     let hub = state(host).await?;
     if crate::control_plane::hub_ops::is_machine_online(&snapshot, &hub.owner) == takeover {
         return Err("Hub availability changed. Refresh before switching.".into());

@@ -11,7 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::api::WsHost as _;
 use crate::bot::HostBots as _;
 use crate::control_plane::voter_ops::{
-    is_auto_voter_eligible, map_voter_writes_paused, validate_voter_target,
+    is_auto_voter_eligible, map_voter_writes_paused, static_voter_error_reason,
+    validate_voter_target,
 };
 use crate::control_plane::{HubOpError, HubOpErrorKind, SetVotersRequest, VoterMutationOutcome};
 use crate::core::Host;
@@ -20,23 +21,56 @@ use goat2_control::{
     Command, ControlNode, Response, VOTER_STANDBY_KEY, encode_voter_standby_machines,
     state::HubState, voter_standby_machines,
 };
+use serde::{Deserialize, Serialize};
 
 use super::{Mesh, Request, Result, enabled, node, state};
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub(super) enum SetVotersReply {
+    Ok {
+        outcome: VoterMutationOutcome,
+    },
+    Err {
+        kind: HubOpErrorKind,
+        reason: String,
+        message: String,
+    },
+}
+
+fn local_me(host: &Host) -> Result<String> {
+    #[cfg(test)]
+    if let Some(test) = host.bot_services().auto_hub.test_mesh.get() {
+        return Ok(test.me.clone());
+    }
+    host.this_machine()
+        .map(|m| m.node_id)
+        .ok_or_else(|| "device identity not ready".into())
+}
 
 pub(super) async fn finish_voters(
     host: &Host,
     n: &ControlNode,
     requests: BTreeMap<String, String>,
 ) -> Result<()> {
-    let mesh = Mesh::current(host)?;
+    let me = local_me(host)?;
+    let has_remote = requests.keys().any(|device| device != &me);
+    let mesh = if has_remote {
+        Some(Mesh::current(host)?)
+    } else {
+        None
+    };
     let mut receipts = BTreeMap::new();
     for (device, challenge) in requests {
-        let reply = if device == mesh.me {
-            n.auto_ack_voters(&mesh.me, &challenge)
+        let reply = if device == me {
+            n.auto_ack_voters(&me, &challenge)
                 .await
                 .map_err(|e| e.to_string())?
         } else {
-            mesh.ask(
+            let Some(m) = &mesh else {
+                return Err("Hub mesh unavailable".into());
+            };
+            m.ask(
                 host,
                 &device,
                 Request::Joint {
@@ -48,12 +82,25 @@ pub(super) async fn finish_voters(
         };
         receipts.insert(device, reply);
     }
-    let current = Mesh::current(host)?;
-    if receipts
-        .keys()
-        .any(|id| id != &mesh.me && current.peers.get(id) != mesh.peers.get(id))
+    if let Some(m) = &mesh {
+        let current = Mesh::current(host)?;
+        if receipts
+            .keys()
+            .any(|id| id != &me && current.peers.get(id) != m.peers.get(id))
+        {
+            return Err("Hub voter binding changed".into());
+        }
+    }
+    // Reconcile standby pins idempotently while this node still leads joint consensus (even if
+    // it is demoting itself in the final uniform step) and across auto_resume_voters() recovery.
+    if let Some((demoted, promoted)) = n
+        .auto_pending_voter_standby_delta()
+        .await
+        .map_err(|e| e.to_string())?
     {
-        return Err("Hub voter binding changed".into());
+        update_standby_pins(n, &demoted, &promoted)
+            .await
+            .map_err(|e| e.message)?;
     }
     n.auto_finish_voters(receipts)
         .await
@@ -332,14 +379,6 @@ pub(super) async fn set_voters_local(
                 )
             })?
         {
-            // Persist standby pins after the voter intent is committed (and while this node still
-            // leads joint consensus, even if it is demoting itself in the final uniform step).
-            update_standby_pins(
-                &n,
-                &validated.demoted_machine_ids,
-                &validated.promoted_machine_ids,
-            )
-            .await?;
             finish_voters(host, &n, requests).await.map_err(|msg| {
                 HubOpError::new(HubOpErrorKind::Unavailable, "voter_ack_failed", msg)
             })?;
@@ -367,6 +406,17 @@ pub(super) async fn set_voters_local(
         previous_voter_node_ids: validated.previous_voter_ids,
         changed,
     })
+}
+
+pub(super) async fn set_voters_reply(host: &Host, req: SetVotersRequest) -> SetVotersReply {
+    match set_voters_local(host, req).await {
+        Ok(outcome) => SetVotersReply::Ok { outcome },
+        Err(err) => SetVotersReply::Err {
+            kind: err.kind,
+            reason: err.reason.to_owned(),
+            message: err.message,
+        },
+    }
 }
 
 pub(crate) async fn set_voters(
@@ -403,7 +453,7 @@ pub(crate) async fn set_voters(
             "No Hub leader is currently elected. Wait for an election or bring voters online.",
         )
     })?;
-    let outcome: VoterMutationOutcome = Mesh::current(host)
+    let reply: SetVotersReply = Mesh::current(host)
         .map_err(|msg| HubOpError::new(HubOpErrorKind::Unavailable, "mesh_unavailable", msg))?
         .ask(
             host,
@@ -415,15 +465,22 @@ pub(crate) async fn set_voters(
             },
         )
         .await
-        .map_err(|msg| {
-            HubOpError::new(
-                HubOpErrorKind::FailedPrecondition,
-                "voter_change_failed",
-                msg,
-            )
-        })?;
-    host.notify_host_status();
-    Ok(outcome)
+        .map_err(|msg| HubOpError::new(HubOpErrorKind::Unavailable, "mesh_unavailable", msg))?;
+    match reply {
+        SetVotersReply::Ok { outcome } => {
+            host.notify_host_status();
+            Ok(outcome)
+        }
+        SetVotersReply::Err {
+            kind,
+            reason,
+            message,
+        } => Err(HubOpError::new(
+            kind,
+            static_voter_error_reason(&reason),
+            message,
+        )),
+    }
 }
 
 #[cfg(test)]

@@ -351,5 +351,25 @@ describe("HubRoleControls", () => {
       saveBtn?.click();
     });
     expect(onPromoteVoters).toHaveBeenCalledWith(["mac-mini", "mbp", "lap-2"], {});
+
+    // Unhealthy Raft service or offline Home hides quick-demote / editor controls (P1-3).
+    const snapUnhealthyRaft: FleetSnapshot = {
+      ...snap3,
+      controlPlane: { ...snap3.controlPlane!, raftServiceHealthy: false },
+    };
+    const elUnhealthy = render(
+      <MachinesHomeSubpage snapshot={snapUnhealthyRaft} live onBack={vi.fn()} onSetHome={vi.fn()} onSetVoters={vi.fn()} />,
+    );
+    expect(elUnhealthy.querySelector('[data-home-voter-demote="mbp"]')).toBeNull();
+    expect(elUnhealthy.querySelector("[data-home-voter-edit]")).toBeNull();
+
+    const snapOfflineHome: FleetSnapshot = {
+      ...snap3,
+      machines: [makeMachine("mac-mini", "Mac mini", { state: "offline" }), mbp, makeMachine("aws-dev", "aws-dev"), lap2],
+    };
+    const elOfflineHome = render(
+      <MachinesHomeSubpage snapshot={snapOfflineHome} live onBack={vi.fn()} onSetHome={vi.fn()} onSetVoters={vi.fn()} />,
+    );
+    expect(elOfflineHome.querySelector('[data-home-voter-demote="mbp"]')).toBeNull();
   });
 });

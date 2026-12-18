@@ -301,19 +301,22 @@ async fn reserve_write(host: &Host, g: &Gates, ordinary: bool) -> Outcome<()> {
     } else {
         false
     };
-    let local =
-        ordinary && !unprotected_alone(&v) && (local_owner(&v) || (sealed && sole_owner(&v)));
-    require(!sealed || local, "Hub copy awaiting acknowledgment")?;
-    if v.me == v.leader {
-        if local {
-            v.require_leader()?;
-            v.apply(HubCommand::Dirty {
-                dirty: local_reservation(&v, sealed)?,
-            })
-            .await?;
+    let unprotected = ordinary && unprotected_alone(&v);
+    let local = ordinary && !unprotected && (local_owner(&v) || (sealed && sole_owner(&v)));
+    require(
+        !sealed || local || unprotected,
+        "Hub copy awaiting acknowledgment",
+    )?;
+    if v.me == v.leader && (unprotected || local) {
+        v.require_leader()?;
+        let dirty = if unprotected {
+            unprotected_reservation(&v, v.fence.ok_or("Hub needs a live lease")?)
         } else {
-            reserve(host, &v, None).await?;
-        }
+            local_reservation(&v, sealed)?
+        };
+        v.apply(HubCommand::Dirty { dirty }).await?;
+    } else if v.me == v.leader {
+        reserve(host, &v, None).await?;
     } else {
         let reply = if local {
             reserve_follower(host, &v, sealed).await?

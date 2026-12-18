@@ -96,7 +96,13 @@ pub fn validate_voter_target(
                 "Each voter nodeId must be a non-empty machine ID.",
             ));
         }
-        target_machines.insert(trimmed.to_owned());
+        if !target_machines.insert(trimmed.to_owned()) {
+            return Err(HubOpError::new(
+                HubOpErrorKind::InvalidRequest,
+                "duplicate_voter",
+                format!("Duplicate voter machine ID: {trimmed}."),
+            ));
+        }
     }
 
     if !matches!(target_machines.len(), 1 | 3 | 5) {
@@ -282,6 +288,41 @@ impl ControlPlaneHandle {
             previous_voter_node_ids: validated.previous_voter_ids,
             changed,
         })
+    }
+}
+
+/// Maps a wire reason string from forwarded voter mutations back to a static reason token.
+pub fn static_voter_error_reason(reason: &str) -> &'static str {
+    match reason {
+        "invalid_node_id" => "invalid_node_id",
+        "duplicate_voter" => "duplicate_voter",
+        "invalid_voter_count" => "invalid_voter_count",
+        "not_a_member" => "not_a_member",
+        "cannot_demote_home" => "cannot_demote_home",
+        "confirm_shrink_required" => "confirm_shrink_required",
+        "quorum_lost" => "quorum_lost",
+        "machine_not_found" => "machine_not_found",
+        "machine_disabled" => "machine_disabled",
+        "machine_offline" => "machine_offline",
+        "machine_incompatible" => "machine_incompatible",
+        "machine_unhealthy" => "machine_unhealthy",
+        "voter_not_caught_up" => "voter_not_caught_up",
+        "worker_ineligible" => "worker_ineligible",
+        "voter_not_ready" => "voter_not_ready",
+        "hub_not_ready" => "hub_not_ready",
+        "hub_transfer_in_progress" => "hub_transfer_in_progress",
+        "hub_transition_in_progress" => "hub_transition_in_progress",
+        "control_plane_unavailable" => "control_plane_unavailable",
+        "fleet_unavailable" => "fleet_unavailable",
+        "voter_change_refused" => "voter_change_refused",
+        "voter_ack_failed" => "voter_ack_failed",
+        "voter_policy_conflict" => "voter_policy_conflict",
+        "voter_policy_update_failed" => "voter_policy_update_failed",
+        "voter_policy_encode_failed" => "voter_policy_encode_failed",
+        "no_leader" => "no_leader",
+        "not_leader" => "not_leader",
+        "mesh_unavailable" => "mesh_unavailable",
+        _ => "voter_change_failed",
     }
 }
 

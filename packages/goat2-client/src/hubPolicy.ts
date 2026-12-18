@@ -377,7 +377,10 @@ export function evaluateFleetVoterPlan(input: {
   } else {
     for (const id of desired) {
       const m = byId.get(id);
-      if (!m) continue;
+      if (!m) {
+        disabledReason = "voter_offline";
+        break;
+      }
       if (machineIsSwitchedOff(m)) {
         disabledReason = "voter_switched_off";
         break;

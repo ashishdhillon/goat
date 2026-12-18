@@ -263,6 +263,13 @@ pub(super) async fn reserve(host: &Host, v: &View, target: Option<&str>) -> Outc
     .map(Some)
 }
 
+/// Builds an unprotected empty-replica dirty reservation for a sole voting owner whose standby
+/// learners are all offline. When a prior `OUT` archive was sealed to non-empty `dirty.replicas`,
+/// committing empty `replicas` advances `hub.revision` and fences the stale `OUT` copy (#6394).
+pub(super) fn unprotected_reservation(v: &View, fence: u64) -> HubDirty {
+    reservation(v, fence, BTreeSet::new())
+}
+
 fn reservation(v: &View, fence: u64, replicas: BTreeSet<String>) -> HubDirty {
     if let Some(d) = &v.hub.dirty
         && d.fence == fence

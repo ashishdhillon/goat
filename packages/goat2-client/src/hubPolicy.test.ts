@@ -482,6 +482,16 @@ describe("hubPolicy", () => {
     expect(shrink.isShrink).toBe(true);
     expect(shrink.demotedNodeIds).toEqual(["mbp", "aws-dev"]);
 
+    // Unknown desired voter missing from snapshot.machines fails closed
+    expect(
+      evaluateFleetVoterPlan({
+        snapshot: snap3,
+        live: true,
+        desiredVoterIds: ["mac-mini", "mbp", "ghost-node"],
+        hostControlsAvailable: true,
+      }).disabledReason,
+    ).toBe("voter_offline");
+
     // Promoting an offline machine rejected
     expect(
       evaluateFleetVoterPlan({

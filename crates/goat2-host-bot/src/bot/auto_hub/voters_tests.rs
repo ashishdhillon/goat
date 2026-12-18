@@ -8,11 +8,11 @@ use goat2_contracts::{
 };
 use goat2_control::voter_standby_machines;
 
-use super::{promote, set_voters};
+use super::{finish_voters, promote, set_voters};
 use crate::bot::HostBots as _;
 use crate::bot::auto_hub::tests::{TestMesh, join_learners};
 use crate::bot::auto_hub::{node, state, transfer};
-use crate::control_plane::SetVotersRequest;
+use crate::control_plane::{HubOpErrorKind, SetVotersRequest};
 use crate::core::Host;
 
 fn fleet_machine(
@@ -239,6 +239,31 @@ pub(crate) async fn issue_6394_voter_policy_demote_and_repromote(hosts: &BTreeMa
     .unwrap_err();
     assert_eq!(err.reason, "confirm_shrink_required");
 
+    // 3b. Follower forwarding preserves structured HubOpErrorKind & reason (P1-2).
+    let fwd_even = set_voters(
+        &hosts["second"],
+        SetVotersRequest {
+            voter_node_ids: vec!["first".into(), "second".into()],
+            confirm_shrink: false,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(fwd_even.kind, HubOpErrorKind::InvalidRequest);
+    assert_eq!(fwd_even.reason, "invalid_voter_count");
+
+    let fwd_shrink = set_voters(
+        &hosts["second"],
+        SetVotersRequest {
+            voter_node_ids: vec!["first".into()],
+            confirm_shrink: false,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(fwd_shrink.kind, HubOpErrorKind::FailedPrecondition);
+    assert_eq!(fwd_shrink.reason, "confirm_shrink_required");
+
     // 4. Demote 3 -> 1 while `third` is offline (simulating stopped EC2 VM).
     set_fleet(
         owner,
@@ -303,9 +328,15 @@ pub(crate) async fn issue_6394_voter_policy_demote_and_repromote(hosts: &BTreeMa
     promote(owner, &n, &hub).await.unwrap();
     assert_eq!(n.metrics_view().voters, ["first"]);
 
-    // 6. Both standby learners go offline while all non-Hub transports are detached: Hub keeps 1/1
-    //    quorum and commits unprotected writes + timer claims with zero quorum pause!
+    // 6. P0-1 regression: start a write and seal OUT to online standby learners, then detach all
+    //    non-Hub transports before Clean is acknowledged. Sole voter `first` must still fence the
+    //    stale sealed OUT copy via an unprotected Dirty revision and commit writes + timer claims!
     let _owner_lock = owner.bot_services().auto_hub.transitions.lock().await;
+    let guard = transfer::begin(owner).await.unwrap();
+    drop(guard);
+    let rev_before_seal = state(owner).await.unwrap().revision;
+    transfer::interrupt_seal(owner).await;
+
     owner.control_plane().detach_transport();
     tokio::time::timeout(Duration::from_secs(10), async {
         while !transfer::online(owner).await.iter().all(|m| m == "first") {
@@ -314,9 +345,19 @@ pub(crate) async fn issue_6394_voter_policy_demote_and_repromote(hosts: &BTreeMa
     })
     .await
     .expect("standby learners dropped from online set");
+    let guard_after = transfer::begin(owner).await.unwrap();
+    drop(guard_after);
+    let hub_after = state(owner).await.unwrap();
+    assert!(hub_after.revision > rev_before_seal);
+    assert!(
+        hub_after
+            .dirty
+            .as_ref()
+            .is_some_and(|d| d.replicas.is_empty())
+    );
     let mut timer_claims = 0;
     transfer::claim_timers(owner, &mut || timer_claims += 1, &mut |reason| {
-        panic!("1-voter Hub with 2 sleeping learners failed timer claim: {reason}")
+        panic!("1-voter Hub with 2 offline learners failed timer claim: {reason}")
     })
     .await
     .unwrap();
@@ -337,6 +378,37 @@ pub(crate) async fn issue_6394_voter_policy_demote_and_repromote(hosts: &BTreeMa
         );
     }
     wait_caught_up(owner, &["second", "third"]).await;
+    // Worker refusal in set_voters_local (P1-4).
+    let (_, w_resp) = n
+        .propose(goat2_control::Command::DesiredSet {
+            key: goat2_control::state::pool_worker_key("third"),
+            spec_json: "1".into(),
+            expected: None,
+        })
+        .await
+        .unwrap();
+    let goat2_control::Response::Desired { generation: w_gen } = w_resp else {
+        panic!("expected Desired response");
+    };
+    let worker_err = set_voters(
+        &hosts["second"],
+        SetVotersRequest {
+            voter_node_ids: vec!["first".into(), "second".into(), "third".into()],
+            confirm_shrink: false,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(worker_err.kind, HubOpErrorKind::FailedPrecondition);
+    assert_eq!(worker_err.reason, "worker_ineligible");
+    n.propose(goat2_control::Command::DesiredSet {
+        key: goat2_control::state::pool_worker_key("third"),
+        spec_json: "0".into(),
+        expected: Some(w_gen),
+    })
+    .await
+    .unwrap();
+
     let promoted = set_voters(
         &hosts["second"],
         SetVotersRequest {
@@ -350,6 +422,21 @@ pub(crate) async fn issue_6394_voter_policy_demote_and_repromote(hosts: &BTreeMa
     assert_eq!(promoted.voter_node_ids, vec!["first", "second", "third"]);
     assert!(promoted.learner_node_ids.is_empty());
     assert!(n.read(voter_standby_machines).await.is_empty());
+
+    // 8. P1-1 regression: resuming a post-joint explicit shrink via auto_resume_voters +
+    //    finish_voters durably persists standby pins even if the original caller crashed.
+    let _started = n
+        .auto_begin_explicit_voters([n.id()].into())
+        .await
+        .unwrap()
+        .unwrap();
+    let resumed = n.auto_resume_voters().await.unwrap().unwrap();
+    finish_voters(owner, &n, resumed).await.unwrap();
+    assert_eq!(n.metrics_view().voters, ["first"]);
+    assert_eq!(
+        n.read(voter_standby_machines).await,
+        std::collections::BTreeSet::from(["second".to_owned(), "third".to_owned()])
+    );
 }
 
 struct ReattachRoute {

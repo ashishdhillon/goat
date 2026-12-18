@@ -125,6 +125,12 @@ async fn post_voters(
             );
         }
     };
+    if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return CliOutcome::error(
+            "unauthorized",
+            "the local host rejected the credential in host.json",
+        );
+    }
     let value: Value = match resp.json().await {
         Ok(v) => v,
         Err(e) => {
@@ -215,7 +221,12 @@ pub async fn execute(data_dir: &Path, cmd: &VotersCli) -> CliOutcome {
         } => {
             let mut next: BTreeSet<String> = cp.voter_node_ids.into_iter().collect();
             for id in node_ids {
-                next.remove(id);
+                if !next.remove(id) {
+                    return CliOutcome::error(
+                        "not_a_voter",
+                        format!("{id} is not currently a Hub voter."),
+                    );
+                }
             }
             if !matches!(next.len(), 1 | 3 | 5) {
                 return CliOutcome::error(
@@ -232,7 +243,12 @@ pub async fn execute(data_dir: &Path, cmd: &VotersCli) -> CliOutcome {
         VotersCli::Promote { node_ids } => {
             let mut next: BTreeSet<String> = cp.voter_node_ids.into_iter().collect();
             for id in node_ids {
-                next.insert(id.clone());
+                if !next.insert(id.clone()) {
+                    return CliOutcome::error(
+                        "already_a_voter",
+                        format!("{id} is already a Hub voter."),
+                    );
+                }
             }
             if !matches!(next.len(), 1 | 3 | 5) {
                 return CliOutcome::error(

@@ -5,8 +5,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 #[derive(Default)]
-struct Network {
-    nodes: Mutex<BTreeMap<NodeId, Arc<ControlNode>>>,
+pub(super) struct Network {
+    pub(super) nodes: Mutex<BTreeMap<NodeId, Arc<ControlNode>>>,
     revoked: std::sync::atomic::AtomicU64,
     refused: tokio::sync::Notify,
 }
@@ -35,7 +35,7 @@ impl ControlTransport for Network {
 }
 
 impl Network {
-    async fn start(self: &Arc<Self>, dir: &ControlDir, id: NodeId) -> Arc<ControlNode> {
+    pub(super) async fn start(self: &Arc<Self>, dir: &ControlDir, id: NodeId) -> Arc<ControlNode> {
         let lineage = LineageId {
             n: 1,
             id: "c31966bf-b92d-43d7-8419-5ad101390c78".into(),
@@ -65,16 +65,16 @@ impl Network {
         node
     }
 
-    fn connect(&self, node: &Arc<ControlNode>) {
+    pub(super) fn connect(&self, node: &Arc<ControlNode>) {
         self.nodes.lock().unwrap().insert(node.id(), node.clone());
     }
 
-    fn disconnect(&self, id: NodeId) {
+    pub(super) fn disconnect(&self, id: NodeId) {
         self.nodes.lock().unwrap().remove(&id);
     }
 }
 
-async fn retry<T>(mut f: impl AsyncFnMut() -> Result<T, ProposeError>) -> T {
+pub(super) async fn retry<T>(mut f: impl AsyncFnMut() -> Result<T, ProposeError>) -> T {
     tokio::time::timeout(Duration::from_secs(10), async {
         let mut tick = tokio::time::interval(Duration::from_millis(30));
         loop {
@@ -88,7 +88,7 @@ async fn retry<T>(mut f: impl AsyncFnMut() -> Result<T, ProposeError>) -> T {
     .expect("replica did not converge")
 }
 
-async fn fleet(network: &Arc<Network>, dirs: &[ControlDir; 3]) -> [Arc<ControlNode>; 3] {
+pub(super) async fn fleet(network: &Arc<Network>, dirs: &[ControlDir; 3]) -> [Arc<ControlNode>; 3] {
     let a = network.start(&dirs[0], 1).await;
     let b = network.start(&dirs[1], 2).await;
     let c = network.start(&dirs[2], 3).await;
@@ -101,7 +101,7 @@ async fn fleet(network: &Arc<Network>, dirs: &[ControlDir; 3]) -> [Arc<ControlNo
     [a, b, c]
 }
 
-async fn shutdown(network: &Network, nodes: [Arc<ControlNode>; 3]) {
+pub(super) async fn shutdown(network: &Network, nodes: [Arc<ControlNode>; 3]) {
     network.nodes.lock().unwrap().clear();
     for node in nodes {
         node.shutdown().await;

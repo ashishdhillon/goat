@@ -441,4 +441,6 @@ impl ControlNode {
 }
 
 #[cfg(test)]
+mod explicit_tests;
+#[cfg(test)]
 mod tests;

@@ -202,6 +202,19 @@ fn validate_voter_target_enforces_quorum_odd_count_home_and_confirm_shrink() {
     .unwrap_err();
     assert_eq!(err.reason, "invalid_voter_count");
 
+    // Duplicate voter IDs rejected explicitly (no silent deduplication).
+    let err = validate_voter_target(
+        &st,
+        &snap,
+        &SetVotersRequest {
+            voter_node_ids: vec!["mac-mini".into(), "mac-mini".into(), "mac-mini".into()],
+            confirm_shrink: true,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.kind, HubOpErrorKind::InvalidRequest);
+    assert_eq!(err.reason, "duplicate_voter");
+
     // Demoting active Hub rejected.
     let err = validate_voter_target(
         &st,
