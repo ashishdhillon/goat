@@ -858,6 +858,13 @@ pub(super) async fn locked_admission<'a>(
                 None => host.inner.command_lock.lock(command_label).await,
             };
             let (executed, live_rotation) = secret_once.split(executed);
+            if let Err(refused) = &executed
+                && secret_once.is_unrecorded_refusal(&refused.error)
+            {
+                let reply = Err(refused.error.clone());
+                finish.answer(reply.clone());
+                return reply;
+            }
             let executed = if git_receipt || client_settings_receipt {
                 let reply_ref = match &executed {
                     Ok(v) => Ok(v),

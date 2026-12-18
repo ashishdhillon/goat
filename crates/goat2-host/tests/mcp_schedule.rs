@@ -2163,3 +2163,59 @@ async fn ws_webhook_token_rotation_reveals_the_secret_once_and_replays_scrubbed(
         }
     }
 }
+
+/// Review r3 P1-1: request X rotated routine A and stopped before its receipt. X sent for routine B
+/// is refused as a conflict but never recorded, before or after a restart, so X's own retry on A
+/// still completes without a secret (Case B) instead of conflicting.
+#[tokio::test]
+async fn ws_webhook_rotation_conflict_on_another_routine_is_never_recorded() {
+    use goat2_host::scheduled_tasks::{
+        CreateTaskRequest, StoredNotificationPolicy, StoredSchedule, pending_rotations,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let clock: ScheduleClock = Arc::new(|| 1_764_616_800_000);
+    let env = TestEnv::start(dir.path(), clock.clone(), true).await;
+    let webhook = |title: &str| CreateTaskRequest {
+        project_id: "default".into(),
+        title: title.into(),
+        prompt: "Check the deploy".into(),
+        enabled: true,
+        schedule: StoredSchedule::Webhook {
+            signature: None,
+            max_delivery_age_minutes: None,
+            dedupe: None,
+            filters: None,
+            allow_checks_without_pull_request: None,
+        },
+        notification_policy: StoredNotificationPolicy::AllRuns,
+        ..Default::default()
+    };
+    let svc = env.host.scheduled_tasks().clone();
+    let a = svc.create_task(webhook("A")).unwrap().scheduled_task_id;
+    let b = svc.create_task(webhook("B")).unwrap().scheduled_task_id;
+    // X rotates A and the host stops before the receipt: the journal keeps X for A.
+    pending_rotations::rotate_webhook_token(dir.path(), &svc, "rot-x", &a).unwrap();
+    let a_digest = svc.get_task(&a).unwrap().unwrap().webhook_secret_digest;
+    let rotate = |task: &str| ClientFrame::RotateScheduledTaskWebhookToken {
+        req_id: format!("req-{task}"),
+        client_request_id: "rot-x".into(),
+        scheduled_task_id: task.to_owned(),
+    };
+
+    let err = env.host.command(rotate(&b)).await.unwrap_err();
+    assert_eq!(err.reason, "idempotency_conflict", "{err:?}");
+    env.shutdown().await;
+    let env = TestEnv::start(dir.path(), clock, true).await;
+    let err = env.host.command(rotate(&b)).await.unwrap_err();
+    assert_eq!(err.reason, "idempotency_conflict", "{err:?}");
+
+    let done = env.host.command(rotate(&a)).await.unwrap();
+    let done = done.scheduled_task_webhook_rotation.expect("rotation");
+    assert_eq!(done.webhook_secret_once, None);
+    assert!(done.secret_already_revealed);
+    let svc = env.host.scheduled_tasks().clone();
+    assert_eq!(svc.get_task(&a).unwrap().unwrap().webhook_secret_digest, a_digest);
+    assert!(pending_rotations::pending(dir.path()).unwrap().is_empty());
+    env.shutdown().await;
+}
+

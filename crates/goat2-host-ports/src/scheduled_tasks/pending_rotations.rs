@@ -336,6 +336,13 @@ impl SecretOnce {
         }
     }
 
+    /// A rotation refused because another routine's pending rotation owns this clientRequestId: the
+    /// admission answers it without recording it, so that owner's own retry still completes (Case B).
+    pub fn is_unrecorded_refusal(&self, error: &crate::api::CommandError) -> bool {
+        self.client_request_id.is_some()
+            && error.reason == crate::api::Reason::IdempotencyConflict.as_str()
+    }
+
     /// The scrubbed reply to keep, and the live reply when it carries a secret.
     pub fn split<E>(
         &self,

@@ -5,7 +5,7 @@ use crate::mcp::remote_dispatch::resolve_outside_client_model_selection as outsi
 pub(super) use goat2_host_ports::scheduled_tasks::edit::{
     is_team_routine_prompt, prepare_ws_update_authority, resolve_ws_create_authority,
     rotate_ws_command, schedule_command_error, validate_ws_create_fields, validate_ws_task_id,
-    validate_ws_update_fields,
+    validate_ws_update_fields, ws_project_filter,
 };
 
 pub(super) async fn execute_12(host: &Host, frame: Command) -> Executed {
@@ -13,15 +13,7 @@ pub(super) async fn execute_12(host: &Host, frame: Command) -> Executed {
     let svc = host.inner.bot.scheduled_tasks();
     match frame {
         Command::ListScheduledTasks { project_id, .. } => {
-            if let Some(pid) = project_id.as_deref()
-                && let Err(msg) = validate_nonblank_bounded("projectId", pid, MAX_ID_UTF16)
-            {
-                return Err(command_error(Reason::InvalidRequest, msg).into());
-            }
-            let filter = project_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
+            let filter = ws_project_filter(project_id.as_deref()).map_err(Refused::from)?;
             let tasks = svc
                 .list_tasks(filter)
                 .map_err(|e| Refused::from(schedule_command_error(e)))?;

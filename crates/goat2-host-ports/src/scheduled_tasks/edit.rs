@@ -421,6 +421,18 @@ pub fn updated_task_record(
 /// Maps a [ScheduleError] to the WebSocket [crate::api::CommandError] envelope.
 pub use super::pending_rotations::rotate_ws_command;
 
+/// A WebSocket `list_scheduled_tasks` project filter: validated when present, trimmed, blank as none.
+pub fn ws_project_filter(
+    project_id: Option<&str>,
+) -> Result<Option<&str>, crate::api::CommandError> {
+    use crate::mcp::schedule::{MAX_ID_UTF16, validate_nonblank_bounded};
+    if let Some(pid) = project_id {
+        validate_nonblank_bounded("projectId", pid, MAX_ID_UTF16)
+            .map_err(|msg| crate::api::command_error(crate::api::Reason::InvalidRequest, msg))?;
+    }
+    Ok(project_id.map(str::trim).filter(|s| !s.is_empty()))
+}
+
 /// A WebSocket command's `scheduledTaskId`: nonblank and within the id bound.
 pub fn validate_ws_task_id(id: &str) -> Result<(), crate::api::CommandError> {
     use crate::mcp::schedule::{MAX_ID_UTF16, validate_nonblank_bounded};
