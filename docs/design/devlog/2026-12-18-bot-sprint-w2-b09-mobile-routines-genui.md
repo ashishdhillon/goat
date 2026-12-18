@@ -102,7 +102,13 @@ UTF-16 check.
 - Round 2 on `099bfe107f`: FAIL, 5 P1 (3 closed). Phone binding changes on existing routines; a reused rotation
   request id on another routine; edits diffed against a newer poll instead of the editor's loaded task; `~` paths;
   fold budgets counted on raw text. Fixed in `688418ca7e`.
-- Round 3 on `688418ca7e`: see the PR.
+- Round 3 on `688418ca7e`: FAIL, 2 P1. A rotation conflict on another routine was recorded under the request id,
+  so the owning request's retry conflicted; fold budget counting recursed without a bound (3,200 nested folds threw).
+  Fixed in `61154a3d18`: the conflict is answered unrecorded, counting stops at 8 nested folds.
+- Round 4 on `61154a3d18`: FAIL, 1 P1. The routine lookup and kind check ran before the ownership check, so a
+  missing or non-webhook target recorded another refusal under the request id. Fixed in `b07e25404c`: ownership is
+  checked before validation and lookup, and a journal-read failure is answered unrecorded too.
+- Round 5 on `b07e25404c`: see the PR.
 - Accepted as is: the shipped viewer read policy that follows workspace-relative symlinks to non-secret files.
 
 ## Simulator evidence
@@ -119,3 +125,14 @@ webhook routine; GOAT 2 still refuses creating one on every path, so on a seeded
 NOT RUN: Release Hermes simulator build, splash check and screenshots (blocked above).
 NOT RUN: Android emulator (lidge-only builds).
 
+## Owner requirements (relayed by the fleet hub)
+
+- The RN GenUI renderer is pure presentation: it imports React, React Native, the app's text components, the copy
+  helper, i18n and the pure `@goat2/client/genui` runtime, never a store. Card state lives in component memory and is
+  never persisted; data arrives as props and callbacks. Thread replies (`AssistantMarkdownBlocks`) and GOAT Bot chat
+  (`GoatBotMarkdown`) both use it.
+- The card schema is JSON Schema 2020-12 in `packages/contracts-rs/schema/` (`GenUiCardSpec`, `GenUiNode`,
+  `GenUiIntent`, `GenUiStateBinding`), generated from `crates/goat2-contracts/src/genui` and checked by
+  `cargo test -p goat2-contracts --test generated`. It was not copied into the lifted `packages/contracts`, which
+  would make a second source.
+- No file overlaps with #6371 or #6410 (compared against this branch's diff from `origin/goat2` `5ff904673e`).
