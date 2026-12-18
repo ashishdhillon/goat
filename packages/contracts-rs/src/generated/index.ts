@@ -1235,6 +1235,8 @@ export type * from "./RuntimePolicyEnforcement.ts";
 export type * from "./SafeInteger.ts";
 export type * from "./ScheduledTaskLastRun.ts";
 export type * from "./ScheduledTaskLastRunStatus.ts";
+export type * from "./ScheduledTaskMcpEventFilter.ts";
+export type * from "./ScheduledTaskMcpEventKind.ts";
 export type * from "./ScheduledTaskNotificationPolicy.ts";
 export type * from "./ScheduledTaskRunResult.ts";
 export type * from "./ScheduledTaskSchedule.ts";

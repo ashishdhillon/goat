@@ -1,0 +1,245 @@
+//! B-15: the stored `mcp_event` schedule (validation, normalization, wire round trip, no timer).
+
+use serde_json::json;
+
+use super::*;
+
+fn mcp(server: &str, filter: Option<StoredMcpEventFilter>) -> StoredSchedule {
+    StoredSchedule::McpEvent {
+        server: server.to_owned(),
+        event_kind: StoredMcpEventKind::ResourcesUpdated,
+        filter,
+    }
+}
+
+fn pred(
+    path: &str,
+    op: StoredWebhookFilterOp,
+    value: Option<serde_json::Value>,
+) -> StoredWebhookFilter {
+    StoredWebhookFilter {
+        path: path.to_owned(),
+        op,
+        value,
+    }
+}
+
+#[test]
+fn wire_shape_is_tagged_snake_case_with_camel_case_fields() {
+    let wire = json!({
+        "type": "mcp_event",
+        "server": "github",
+        "eventKind": "resources_updated",
+        "filter": {
+            "method": "notifications/resources/updated",
+            "uriPrefix": "repo://",
+            "payload": [{"path": "state", "op": "equals", "value": "crashed"}]
+        }
+    });
+    let contract: goat2_contracts::ScheduledTaskSchedule =
+        serde_json::from_value(wire.clone()).expect("contract decodes");
+    let stored: StoredSchedule = contract.clone().into();
+    assert_eq!(serde_json::to_value(&stored).unwrap(), wire);
+    let back: goat2_contracts::ScheduledTaskSchedule = stored.into();
+    assert_eq!(back, contract);
+    assert_eq!(serde_json::to_value(&back).unwrap(), wire);
+    // The contract refuses unknown fields.
+    let mut extra = wire;
+    extra["everyMs"] = json!(60_000);
+    assert!(serde_json::from_value::<goat2_contracts::ScheduledTaskSchedule>(extra).is_err());
+}
+
+#[test]
+fn every_kind_round_trips_its_wire_name() {
+    for kind in StoredMcpEventKind::ALL {
+        let text = serde_json::to_value(kind).unwrap();
+        assert_eq!(text, json!(kind.as_str()));
+        assert_eq!(StoredMcpEventKind::parse(kind.as_str()), Some(kind));
+        let contract: goat2_contracts::ScheduledTaskMcpEventKind =
+            serde_json::from_value(text).unwrap();
+        assert_eq!(StoredMcpEventKind::from(contract), kind);
+    }
+    assert_eq!(StoredMcpEventKind::parse("Tools_List_Changed"), None);
+}
+
+#[test]
+fn validation_trims_the_server_and_refuses_bad_names() {
+    let ok = mcp("  github  ", None).validate_and_normalize().unwrap();
+    assert_eq!(ok, mcp("github", None));
+    for bad in [
+        "",
+        "   ",
+        "a..b",
+        "..",
+        "with space",
+        "a/b",
+        "ünï",
+        &"s".repeat(129),
+    ] {
+        assert!(
+            matches!(
+                mcp(bad, None).validate_and_normalize(),
+                Err(ScheduleError::InvalidRequest(_))
+            ),
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn empty_filter_parts_normalize_away() {
+    let empty = StoredMcpEventFilter {
+        method: None,
+        uri_prefix: None,
+        payload: Some(Vec::new()),
+    };
+    assert_eq!(
+        mcp("s", Some(empty)).validate_and_normalize().unwrap(),
+        mcp("s", None)
+    );
+    let trimmed = StoredMcpEventFilter {
+        method: Some("  notifications/message ".into()),
+        uri_prefix: None,
+        payload: None,
+    };
+    assert_eq!(
+        mcp("s", Some(trimmed)).validate_and_normalize().unwrap(),
+        mcp(
+            "s",
+            Some(StoredMcpEventFilter {
+                method: Some("notifications/message".into()),
+                uri_prefix: None,
+                payload: None,
+            })
+        )
+    );
+}
+
+#[test]
+fn filter_limits_and_predicate_rules_are_enforced() {
+    use StoredWebhookFilterOp::*;
+    let with = |filter: StoredMcpEventFilter| mcp("s", Some(filter)).validate_and_normalize();
+    let blank_method = StoredMcpEventFilter {
+        method: Some("  ".into()),
+        ..Default::default()
+    };
+    assert!(with(blank_method).is_err());
+    let long_prefix = StoredMcpEventFilter {
+        uri_prefix: Some("u".repeat(MAX_MCP_EVENT_URI_PREFIX_BYTES + 1)),
+        ..Default::default()
+    };
+    assert!(with(long_prefix).is_err());
+    let control = StoredMcpEventFilter {
+        method: Some("a\u{7}b".into()),
+        ..Default::default()
+    };
+    assert!(with(control).is_err());
+    let too_many = StoredMcpEventFilter {
+        payload: Some(vec![
+            pred("a", Exists, None);
+            MAX_MCP_EVENT_PAYLOAD_FILTERS + 1
+        ]),
+        ..Default::default()
+    };
+    assert!(with(too_many).is_err());
+    let max = StoredMcpEventFilter {
+        payload: Some(vec![pred("a", Exists, None); MAX_MCP_EVENT_PAYLOAD_FILTERS]),
+        ..Default::default()
+    };
+    assert!(with(max).is_ok());
+
+    let accepted = [
+        pred("state", Equals, Some(json!("crashed"))),
+        pred("attempt", NotEquals, Some(json!(3))),
+        pred("nested.name", StartsWith, Some(json!("build-"))),
+        pred("items[].id", In, Some(json!(["a", 2, true]))),
+        pred("x", Exists, None),
+        pred("x", Exists, Some(json!(false))),
+    ];
+    for (i, p) in accepted.iter().enumerate() {
+        assert!(validate_mcp_event_payload_filter(i, p).is_ok(), "{p:?}");
+    }
+    let refused = [
+        pred("", Exists, None),
+        pred(" state", Exists, None),
+        pred("a..b", Exists, None),
+        pred("state", Equals, None),
+        pred("state", Equals, Some(json!({"a": 1}))),
+        pred("state", StartsWith, Some(json!(""))),
+        pred("state", StartsWith, Some(json!(1))),
+        pred("state", In, Some(json!([]))),
+        pred("state", In, Some(json!("a"))),
+        pred("state", In, Some(json!([null]))),
+        pred("state", In, Some(json!([[1]]))),
+        pred("state", Exists, Some(json!("yes"))),
+        pred(
+            &"p".repeat(MAX_MCP_EVENT_FILTER_PATH_BYTES + 1),
+            Exists,
+            None,
+        ),
+    ];
+    for (i, p) in refused.iter().enumerate() {
+        assert!(validate_mcp_event_payload_filter(i, p).is_err(), "{p:?}");
+    }
+    let many_in = pred(
+        "state",
+        In,
+        Some(json!(
+            (0..=MAX_MCP_EVENT_FILTER_IN_VALUES).collect::<Vec<_>>()
+        )),
+    );
+    assert!(validate_mcp_event_payload_filter(0, &many_in).is_err());
+}
+
+#[test]
+fn mcp_event_schedules_have_no_timer() {
+    let schedule = mcp("s", None);
+    assert!(schedule.is_mcp_event());
+    assert!(schedule.is_event_triggered());
+    assert!(!schedule.is_webhook());
+    assert_eq!(compute_next_run_ms(&schedule, 1_796_153_400_000), None);
+    assert_eq!(
+        compute_next_run_for(
+            "sched_x",
+            &schedule,
+            &StoredTiming::default(),
+            1_796_153_400_000
+        ),
+        None
+    );
+    assert_eq!(store::catch_up_grace_ms(&schedule, 1_796_153_400_000), None);
+    assert!(
+        StoredSchedule::Webhook {
+            signature: None,
+            max_delivery_age_minutes: None,
+            dedupe: None,
+            filters: None,
+            allow_checks_without_pull_request: None,
+        }
+        .is_event_triggered()
+    );
+    assert!(!StoredSchedule::Interval { every_ms: 60_000 }.is_event_triggered());
+}
+
+#[test]
+fn created_mcp_event_task_is_never_due_and_gets_no_webhook_token() {
+    let service = ScheduledTaskService::in_memory(None).unwrap();
+    let view = service
+        .create_task(CreateTaskRequest {
+            project_id: "proj".into(),
+            title: "On resource change".into(),
+            prompt: "Summarize the change".into(),
+            enabled: true,
+            schedule: mcp(" fs ", None),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(view.schedule, mcp("fs", None));
+    assert_eq!(view.next_run_at, None);
+    assert_eq!(view.webhook_signature, None);
+    assert_eq!(view.webhook_url_unavailable_reason, None);
+    let record = service.get_task(&view.scheduled_task_id).unwrap().unwrap();
+    assert_eq!(record.webhook_token, None);
+    let store = service.store().lock().unwrap();
+    assert_eq!(store.earliest_next_run_ms().unwrap(), None);
+}

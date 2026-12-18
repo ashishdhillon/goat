@@ -15,8 +15,8 @@
       "openWorldHint": true
     },
     "summary": "Schedule a recurring task",
-    "description": "Create persistent recurring timer or webhook work in the host scheduler; runs continue without holding an active turn. Reconcile retries with schedule.list or pass clientRequestId.",
-    "guide": "Create a recurring scheduled task in the caller's project (or specified projectId). Schedule trigger types:\n- interval: {type:'interval', everyMs} with everyMs >= 60000.\n- fixed_time: {type:'fixed_time', timeOfDay:'HH:MM', weekdays?:[0..6]} (0=Sunday..6=Saturday, local wall clock).\n- webhook: schema accepted for GOAT 1 parity; returns not_available until the host webhook receiver lands.\n\nnotificationPolicy accepts all_runs (default), failed_runs_only, or important_updates (bound threads only). Runs in this thread's project post here by default; pass bindToCurrentThread:false for a fresh thread per run. freshSession:true returns not_available until per-run session reset lands. Pass clientRequestId for idempotent retries; reconcile with schedule.list. With host, a full peer of the mesh creates the task on that machine (a worker member is refused, not_authorized): projectId (a project there) is required and bindToCurrentThread cannot be true; each run is a fresh thread in that project's folder with its default model, at this thread's runtime mode. A machine running an older GOAT 2 answers remote_outdated and is not touched; if the answer is lost, the outcome is unknown_outcome: read schedule.list with host before trying again.",
+    "description": "Create persistent recurring timer, webhook or MCP event work in the host scheduler; runs continue without holding an active turn. Reconcile retries with schedule.list or clientRequestId.",
+    "guide": "Create a recurring scheduled task in the caller's project (or projectId). Triggers:\n- interval: {type:'interval', everyMs} with everyMs >= 60000.\n- fixed_time: {type:'fixed_time', timeOfDay:'HH:MM', weekdays?:[0..6]} (0=Sunday..6=Saturday).\n- webhook: accepted for GOAT 1 parity; returns not_available until webhook ingress lands.\n- mcp_event: {type:'mcp_event', server, eventKind, filter?}. server is 1-128 of [A-Za-z0-9._:-] with no '..'. filter may set method, uriPrefix, and up to 16 payload predicates (dot paths; in accepts numbers and booleans). On update, filter:null clears and omitting filter keeps it.\n\nnotificationPolicy: all_runs (default), failed_runs_only, or important_updates (bound threads only). Runs post here by default; bindToCurrentThread:false starts a fresh thread per run. freshSession:true returns not_available. Pass clientRequestId and reconcile with schedule.list. With host, a full peer creates the task there (a worker is not_authorized): projectId is required and bindToCurrentThread cannot be true. An older host answers remote_outdated; a lost answer is unknown_outcome, so read schedule.list with host before retrying.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -25,7 +25,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "description": "Project to use. Default: caller thread's project."
+          "description": "Default: this thread's project."
         },
         "prompt": {
           "type": "string",
@@ -35,21 +35,21 @@
         },
         "schedule": {
           "type": "object",
-          "description": "Trigger: {type:'interval',everyMs}, {type:'fixed_time',timeOfDay,weekdays?}, or {type:'webhook'}.",
+          "description": "Trigger type and its fields (see guide).",
           "properties": {
             "type": {
               "type": "string",
-              "enum": ["interval", "fixed_time", "webhook"]
+              "enum": ["interval", "fixed_time", "webhook", "mcp_event"]
             },
             "everyMs": {
               "type": "integer",
               "minimum": 60000,
-              "description": "Interval cadence in milliseconds (minimum 60000). Required for type=interval."
+              "description": "Required for interval."
             },
             "timeOfDay": {
               "type": "string",
               "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
-              "description": "24-hour local HH:MM run time. Required for type=fixed_time."
+              "description": "Required for fixed_time."
             },
             "weekdays": {
               "type": ["array", "null"],
@@ -60,7 +60,7 @@
               },
               "minItems": 1,
               "maxItems": 7,
-              "description": "Optional days of week (0=Sunday..6=Saturday). Null or omitted: every day."
+              "description": "0=Sunday..6=Saturday. Null: every day."
             },
             "signature": {
               "type": ["object", "null"],
@@ -141,6 +141,52 @@
             },
             "allowChecksWithoutPullRequest": {
               "type": ["boolean", "null"]
+            },
+            "server": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^(?!.*\\.\\.)[A-Za-z0-9._:-]+$",
+              "description": "Required for mcp_event."
+            },
+            "eventKind": {
+              "type": "string",
+              "enum": [
+                "tools_list_changed",
+                "resources_updated",
+                "resources_list_changed",
+                "prompts_list_changed",
+                "server_state_changed",
+                "tool_approval_blocked",
+                "notification"
+              ],
+              "description": "Required for mcp_event."
+            },
+            "filter": {
+              "type": ["object", "null"],
+              "description": "Null clears on update.",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "uriPrefix": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "payload": {
+                  "type": "array",
+                  "maxItems": 16,
+                  "description": "All must match. Dot paths into the event payload; webhook filter ops.",
+                  "items": {
+                    "type": "object",
+                    "required": ["path", "op"]
+                  }
+                }
+              },
+              "additionalProperties": false
             }
           },
           "required": ["type"],
@@ -149,31 +195,31 @@
         "notificationPolicy": {
           "type": "string",
           "enum": ["all_runs", "failed_runs_only", "important_updates"],
-          "description": "all_runs (default), failed_runs_only, or important_updates (bound threads only)."
+          "description": "important_updates needs a bound thread."
         },
         "title": {
           "type": "string",
           "minLength": 1,
           "maxLength": 200,
-          "description": "Short human-readable task title."
+          "description": "Short task title."
         },
         "enabled": {
           "type": "boolean",
-          "description": "Whether the task starts enabled (default true)."
+          "description": "Default true."
         },
         "bindToCurrentThread": {
           "type": "boolean",
-          "description": "Post runs into the calling thread (default true in same project; false starts a fresh thread per run)."
+          "description": "False starts a fresh thread per run."
         },
         "freshSession": {
           "type": "boolean",
-          "description": "Runs share one thread, each starting a fresh session."
+          "description": "One thread, fresh session each run."
         },
         "clientRequestId": {
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "description": "Optional idempotency key for safe retries."
+          "description": "Idempotency key."
         },
         "gateScript": {
           "type": "string",
@@ -185,7 +231,7 @@
           "type": "integer",
           "minimum": 100,
           "maximum": 120000,
-          "description": "gateScript timeout ms (default 15000)."
+          "description": "Default 15000."
         }
       },
       "required": ["prompt", "schedule"],
@@ -333,7 +379,7 @@
     },
     "summary": "Update a scheduled task",
     "description": "Update a scheduled task, pause it with enabled=false, or change its schedule, prompt, or thread binding. Omitted top-level fields stay unchanged. Retry with the same clientRequestId.",
-    "guide": "Pass scheduledTaskId from schedule.list. Omit top-level fields to keep stored values. Set enabled=false to pause without deleting. Set bindToCurrentThread=true to bind to this thread, or false to unbind (when unbinding an important_updates task, explicitly set notificationPolicy to all_runs or failed_runs_only). Updating prompt, schedule, binding, or re-enabling requires caller runtime mode >= the task's effective runtime mode. freshSession:true and webhook triggers return not_available until per-run session reset and host webhook ingress land. Pass clientRequestId for idempotent retries; reconcile with schedule.list. With host, a full peer of the mesh changes a task on that machine in any project (a worker member is refused, not_authorized); changing what or when it runs is refused (not_allowed) when the task runs above this thread's runtime mode, and bindToCurrentThread cannot be true. A machine running an older GOAT 2 answers remote_outdated and is not touched; if the answer is lost, the outcome is unknown_outcome: read schedule.list with host before trying again.",
+    "guide": "Pass scheduledTaskId from schedule.list. Omit top-level fields to keep stored values. Set enabled=false to pause without deleting. Set bindToCurrentThread=true to bind to this thread, or false to unbind (when unbinding an important_updates task, explicitly set notificationPolicy to all_runs or failed_runs_only). Updating prompt, schedule, binding, or re-enabling requires caller runtime mode >= the task's effective runtime mode. freshSession:true and webhook triggers return not_available until per-run session reset and host webhook ingress land. mcp_event runs on that server's eventKind; filter:null clears the filter and omitting filter keeps it. Pass clientRequestId for idempotent retries; reconcile with schedule.list. With host, a full peer of the mesh changes a task on that machine in any project (a worker member is refused, not_authorized); changing what or when it runs is refused (not_allowed) when the task runs above this thread's runtime mode, and bindToCurrentThread cannot be true. A machine running an older GOAT 2 answers remote_outdated and is not touched; if the answer is lost, the outcome is unknown_outcome: read schedule.list with host before trying again.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -359,7 +405,7 @@
           "properties": {
             "type": {
               "type": "string",
-              "enum": ["interval", "fixed_time", "webhook"]
+              "enum": ["interval", "fixed_time", "webhook", "mcp_event"]
             },
             "everyMs": {
               "type": "integer",
@@ -458,6 +504,64 @@
             },
             "allowChecksWithoutPullRequest": {
               "type": ["boolean", "null"]
+            },
+            "server": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^(?!.*\\.\\.)[A-Za-z0-9._:-]+$",
+              "description": "Required for mcp_event."
+            },
+            "eventKind": {
+              "type": "string",
+              "enum": [
+                "tools_list_changed",
+                "resources_updated",
+                "resources_list_changed",
+                "prompts_list_changed",
+                "server_state_changed",
+                "tool_approval_blocked",
+                "notification"
+              ],
+              "description": "Required for mcp_event."
+            },
+            "filter": {
+              "type": ["object", "null"],
+              "description": "Null clears on update.",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "uriPrefix": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "payload": {
+                  "type": "array",
+                  "maxItems": 16,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "op": {
+                        "type": "string",
+                        "enum": ["equals", "notEquals", "startsWith", "in", "exists"]
+                      },
+                      "value": {}
+                    },
+                    "required": ["path", "op"],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "additionalProperties": false
             }
           },
           "required": ["type"],
@@ -628,7 +732,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "description": "Optional idempotency key for safe retries."
+          "description": "Idempotency key."
         }
       },
       "required": ["taskId"],

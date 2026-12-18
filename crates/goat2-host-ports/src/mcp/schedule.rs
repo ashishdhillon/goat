@@ -78,6 +78,8 @@ pub enum ScheduleTriggerKind {
     Interval,
     FixedTime,
     Webhook,
+    /// Fires when an external MCP server publishes a matching event on this host.
+    McpEvent,
 }
 
 /// HMAC signature verification configuration for webhook triggers (GOAT 1 parity).
@@ -150,6 +152,18 @@ pub struct WebhookFilterInput {
     pub value: Option<Value>,
 }
 
+/// Optional narrowing of an `mcp_event` trigger. Every set field must match.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct McpEventFilterInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uri_prefix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<Vec<WebhookFilterInput>>,
+}
+
 /// Trigger configuration accepted by `schedule.create` and `schedule.update`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -196,6 +210,20 @@ pub struct ScheduleTriggerInput {
         skip_serializing_if = "Option::is_none"
     )]
     pub allow_checks_without_pull_request: Option<Option<bool>>,
+    /// MCP server name. Required when `type` is `mcp_event`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    /// Category of MCP event. Required when `type` is `mcp_event`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_kind: Option<crate::scheduled_tasks::StoredMcpEventKind>,
+    /// Narrowing for an `mcp_event` trigger. `None` leaves it unchanged on update;
+    /// `Some(None)` clears it.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub filter: Option<Option<McpEventFilterInput>>,
 }
 
 /// `schedule.create` (`goat_schedule_create`) MCP arguments.
@@ -494,7 +522,56 @@ pub fn validate_webhook_filter(index: usize, filter: &WebhookFilterInput) -> Res
     }
 }
 
-/// Validate a `ScheduleTriggerInput` across `interval`, `fixed_time`, and `webhook` kinds.
+pub(crate) fn to_stored_webhook_filter(
+    filter: &WebhookFilterInput,
+) -> crate::scheduled_tasks::StoredWebhookFilter {
+    use crate::scheduled_tasks::StoredWebhookFilterOp;
+    crate::scheduled_tasks::StoredWebhookFilter {
+        path: filter.path.clone(),
+        op: match filter.op {
+            WebhookFilterOp::Equals => StoredWebhookFilterOp::Equals,
+            WebhookFilterOp::NotEquals => StoredWebhookFilterOp::NotEquals,
+            WebhookFilterOp::StartsWith => StoredWebhookFilterOp::StartsWith,
+            WebhookFilterOp::In => StoredWebhookFilterOp::In,
+            WebhookFilterOp::Exists => StoredWebhookFilterOp::Exists,
+        },
+        value: filter.value.clone(),
+    }
+}
+
+fn mcp_event_fields_set(trigger: &ScheduleTriggerInput) -> bool {
+    trigger.server.is_some()
+        || trigger.event_kind.is_some()
+        || trigger.filter.as_ref().is_some_and(Option::is_some)
+}
+
+fn reject_mcp_event_fields(trigger: &ScheduleTriggerInput) -> Result<(), String> {
+    if mcp_event_fields_set(trigger) {
+        Err(
+            "schedule.server, schedule.eventKind, and schedule.filter are only valid for mcp_event schedules"
+                .into(),
+        )
+    } else {
+        Ok(())
+    }
+}
+
+fn validate_mcp_event_filter(filter: &McpEventFilterInput) -> Result<(), String> {
+    let stored = crate::scheduled_tasks::StoredMcpEventFilter {
+        method: filter.method.clone(),
+        uri_prefix: filter.uri_prefix.clone(),
+        payload: filter
+            .payload
+            .as_ref()
+            .map(|list| list.iter().map(to_stored_webhook_filter).collect()),
+    };
+    stored
+        .validate_and_normalize()
+        .map(|_| ())
+        .map_err(|err| err.to_string())
+}
+
+/// Validate a `ScheduleTriggerInput` across `interval`, `fixed_time`, `webhook`, and `mcp_event`.
 pub fn validate_trigger(trigger: &ScheduleTriggerInput) -> Result<(), String> {
     match trigger.kind {
         ScheduleTriggerKind::Interval => {
@@ -530,7 +607,7 @@ pub fn validate_trigger(trigger: &ScheduleTriggerInput) -> Result<(), String> {
             {
                 return Err("webhook options are only valid for webhook schedules".into());
             }
-            Ok(())
+            reject_mcp_event_fields(trigger)
         }
         ScheduleTriggerKind::FixedTime => {
             if trigger.every_ms.is_some() {
@@ -575,7 +652,7 @@ pub fn validate_trigger(trigger: &ScheduleTriggerInput) -> Result<(), String> {
                     seen |= bit;
                 }
             }
-            Ok(())
+            reject_mcp_event_fields(trigger)
         }
         ScheduleTriggerKind::Webhook => {
             if trigger.every_ms.is_some()
@@ -659,6 +736,51 @@ pub fn validate_trigger(trigger: &ScheduleTriggerInput) -> Result<(), String> {
                 for (index, filter) in filters.iter().enumerate() {
                     validate_webhook_filter(index, filter)?;
                 }
+            }
+            reject_mcp_event_fields(trigger)
+        }
+        ScheduleTriggerKind::McpEvent => {
+            if trigger.every_ms.is_some()
+                || trigger.time_of_day.is_some()
+                || trigger.weekdays.as_ref().is_some_and(Option::is_some)
+            {
+                return Err(
+                    "schedule.everyMs, timeOfDay, and weekdays are not valid for mcp_event schedules"
+                        .into(),
+                );
+            }
+            if trigger.signature.as_ref().is_some_and(Option::is_some)
+                || trigger
+                    .max_delivery_age_minutes
+                    .as_ref()
+                    .is_some_and(Option::is_some)
+                || trigger.dedupe.as_ref().is_some_and(Option::is_some)
+                || trigger.filters.as_ref().is_some_and(Option::is_some)
+                || trigger
+                    .allow_checks_without_pull_request
+                    .as_ref()
+                    .is_some_and(Option::is_some)
+            {
+                return Err("webhook options are only valid for webhook schedules".into());
+            }
+            let Some(server) = trigger.server.as_deref() else {
+                return Err(
+                    "schedule.server is required when schedule.type is \"mcp_event\"".into(),
+                );
+            };
+            if !crate::scheduled_tasks::is_valid_mcp_event_server_name(server.trim()) {
+                return Err(format!(
+                    "schedule.server must be 1-{} bytes of ASCII letters, digits, '.', '_', '-' or ':' (no '..')",
+                    crate::scheduled_tasks::MAX_MCP_EVENT_SERVER_BYTES
+                ));
+            }
+            if trigger.event_kind.is_none() {
+                return Err(
+                    "schedule.eventKind is required when schedule.type is \"mcp_event\"".into(),
+                );
+            }
+            if let Some(Some(filter)) = trigger.filter.as_ref() {
+                validate_mcp_event_filter(filter)?;
             }
             Ok(())
         }
@@ -756,4 +878,220 @@ pub fn validate_run(args: &ScheduleRunArgs) -> Result<(), String> {
 /// Pure pre-reservation validation for `schedule.delivery_list`.
 pub fn validate_delivery_list(args: &ScheduleDeliveryListArgs) -> Result<(), String> {
     validate_nonblank_bounded("scheduledTaskId", &args.scheduled_task_id, MAX_ID_UTF16)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn create(schedule: serde_json::Value) -> ScheduleCreateArgs {
+        serde_json::from_value(json!({
+            "prompt": "Watch the MCP server",
+            "schedule": schedule,
+        }))
+        .expect("schedule payload deserializes")
+    }
+
+    fn mcp(extra: serde_json::Value) -> serde_json::Value {
+        let mut schedule = json!({
+            "type": "mcp_event",
+            "server": "github",
+            "eventKind": "resources_updated",
+        });
+        if let (Some(base), Some(more)) = (schedule.as_object_mut(), extra.as_object()) {
+            for (key, value) in more {
+                base.insert(key.clone(), value.clone());
+            }
+        }
+        schedule
+    }
+
+    #[test]
+    fn mcp_event_accepts_server_kind_and_payload_filter() {
+        let args = create(mcp(json!({
+            "server": "  github.tools:prod  ",
+            "filter": {
+                "method": " notifications/resources/updated ",
+                "uriPrefix": "goat://files/",
+                "payload": [
+                    { "path": "state", "op": "equals", "value": "crashed" },
+                    { "path": "attempt", "op": "notEquals", "value": 3 },
+                    { "path": "nested.name", "op": "startsWith", "value": "build-" },
+                    { "path": "items[].id", "op": "in", "value": ["a", 2, true] },
+                    { "path": "flag", "op": "exists", "value": false }
+                ]
+            }
+        })));
+        assert!(validate_create(&args).is_ok());
+        assert_eq!(
+            args.schedule.filter.as_ref().map(Option::is_some),
+            Some(true)
+        );
+
+        let (stored, secret, secret_ref) =
+            crate::core::mcp_ops::convert_schedule_trigger(&args.schedule);
+        assert!(secret.is_none());
+        assert!(secret_ref.is_none());
+        match stored {
+            crate::scheduled_tasks::StoredSchedule::McpEvent {
+                server,
+                event_kind,
+                filter,
+            } => {
+                assert_eq!(server, "  github.tools:prod  ");
+                assert_eq!(
+                    event_kind,
+                    crate::scheduled_tasks::StoredMcpEventKind::ResourcesUpdated
+                );
+                let filter = filter.expect("filter");
+                assert_eq!(
+                    filter.method.as_deref(),
+                    Some(" notifications/resources/updated ")
+                );
+                assert_eq!(filter.payload.as_ref().map(Vec::len), Some(5));
+            }
+            other => panic!("expected mcp_event, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn mcp_event_distinguishes_omitted_and_null_filter() {
+        let omitted = create(mcp(json!({})));
+        assert_eq!(omitted.schedule.filter, None);
+        assert!(validate_create(&omitted).is_ok());
+
+        let cleared = create(mcp(json!({ "filter": null })));
+        assert_eq!(cleared.schedule.filter, Some(None));
+        assert!(validate_create(&cleared).is_ok());
+
+        let empty = create(mcp(json!({ "filter": {} })));
+        assert!(validate_create(&empty).is_ok());
+    }
+
+    #[test]
+    fn mcp_event_rejects_missing_fields_bad_names_and_foreign_options() {
+        let missing_server = create(json!({
+            "type": "mcp_event",
+            "eventKind": "notification",
+        }));
+        assert!(
+            validate_create(&missing_server)
+                .unwrap_err()
+                .contains("schedule.server is required")
+        );
+
+        let missing_kind = create(json!({
+            "type": "mcp_event",
+            "server": "github",
+        }));
+        assert!(
+            validate_create(&missing_kind)
+                .unwrap_err()
+                .contains("schedule.eventKind is required")
+        );
+
+        assert!(
+            serde_json::from_value::<ScheduleCreateArgs>(json!({
+                "prompt": "Watch",
+                "schedule": { "type": "mcp_event", "server": "github", "eventKind": "nope" }
+            }))
+            .is_err()
+        );
+
+        let long_server = "s".repeat(129);
+        for server in [
+            "",
+            "   ",
+            "a..b",
+            "..",
+            "with space",
+            "a/b",
+            "ünï",
+            long_server.as_str(),
+        ] {
+            let bad = create(mcp(json!({ "server": server })));
+            let err = validate_create(&bad).unwrap_err();
+            assert!(err.contains("schedule.server"), "{server:?}: {err}");
+        }
+
+        let with_interval = create(mcp(json!({ "everyMs": 60_000 })));
+        assert!(
+            validate_create(&with_interval)
+                .unwrap_err()
+                .contains("not valid for mcp_event")
+        );
+
+        let with_webhook = create(mcp(json!({
+            "filters": [{ "path": "body.action", "op": "exists" }]
+        })));
+        assert!(
+            validate_create(&with_webhook)
+                .unwrap_err()
+                .contains("webhook options")
+        );
+    }
+
+    #[test]
+    fn mcp_event_filter_reuses_payload_predicate_rules() {
+        let blank_method = create(mcp(json!({
+            "filter": { "method": "  " }
+        })));
+        assert!(
+            validate_create(&blank_method)
+                .unwrap_err()
+                .contains("schedule.filter.method")
+        );
+
+        let bad_path = create(mcp(json!({
+            "filter": { "payload": [{ "path": "a..b", "op": "exists" }] }
+        })));
+        assert!(
+            validate_create(&bad_path)
+                .unwrap_err()
+                .contains("schedule.filter.payload[0].path")
+        );
+
+        let null_in = create(mcp(json!({
+            "filter": { "payload": [{ "path": "state", "op": "in", "value": [null] }] }
+        })));
+        assert!(
+            validate_create(&null_in)
+                .unwrap_err()
+                .contains("schedule.filter.payload[0].value")
+        );
+
+        let too_many: Vec<_> = (0..17)
+            .map(|i| json!({ "path": format!("k{i}"), "op": "exists" }))
+            .collect();
+        let many = create(mcp(json!({ "filter": { "payload": too_many } })));
+        assert!(
+            validate_create(&many)
+                .unwrap_err()
+                .contains("schedule.filter.payload")
+        );
+    }
+
+    #[test]
+    fn other_trigger_kinds_reject_mcp_event_fields() {
+        for schedule in [
+            json!({ "type": "interval", "everyMs": 60_000, "server": "github" }),
+            json!({ "type": "fixed_time", "timeOfDay": "09:00", "eventKind": "notification" }),
+            json!({
+                "type": "webhook",
+                "filter": { "method": "notifications/message" }
+            }),
+        ] {
+            let args = create(schedule);
+            let err = validate_create(&args).unwrap_err();
+            assert!(err.contains("only valid for mcp_event"), "{err}");
+        }
+
+        let null_filter = create(json!({
+            "type": "interval",
+            "everyMs": 60_000,
+            "filter": null
+        }));
+        assert!(validate_create(&null_filter).is_ok());
+    }
 }

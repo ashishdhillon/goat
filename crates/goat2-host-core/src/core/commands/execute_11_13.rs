@@ -53,7 +53,8 @@ pub(super) fn validate_ws_schedule(
             }
             Ok(())
         }
-        ScheduledTaskSchedule::Webhook { .. } => Ok(()),
+        // `mcp_event` is checked in full by `StoredSchedule::validate_and_normalize` on create/update.
+        ScheduledTaskSchedule::Webhook { .. } | ScheduledTaskSchedule::McpEvent { .. } => Ok(()),
     }
 }
 

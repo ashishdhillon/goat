@@ -396,3 +396,76 @@ it("accepts only known policy writes and keeps future policies on task reads", (
     "future",
   );
 });
+
+describe("mcp_event schedules", () => {
+  const accepted = {
+    type: "mcp_event",
+    server: " github.tools:prod ",
+    eventKind: "resources_updated",
+    filter: {
+      method: " notifications/resources/updated ",
+      uriPrefix: "goat://files/",
+      payload: [
+        { path: "state", op: "equals", value: "crashed" },
+        { path: "attempt", op: "notEquals", value: 3 },
+        { path: "nested.name", op: "startsWith", value: "build-" },
+        { path: "items[].id", op: "in", value: ["a", 2, true] },
+        { path: "flag", op: "exists", value: false },
+      ],
+    },
+  };
+
+  it("accepts a server, event kind, and payload predicates on read and upsert", () => {
+    const schedule = decodeSchedule(accepted);
+    expect(schedule).toMatchObject({
+      type: "mcp_event",
+      server: "github.tools:prod",
+      eventKind: "resources_updated",
+    });
+    expect(decodeUpsertSchedule(accepted)).toMatchObject({ type: "mcp_event" });
+    expect(decodeUpsertSchedule({ type: "mcp_event", server: "github", eventKind: "notification" })).toEqual({
+      type: "mcp_event",
+      server: "github",
+      eventKind: "notification",
+    });
+  });
+
+  it("rejects a bad server, unknown kind, and payload predicates that do not fit", () => {
+    const rejects = (schedule: unknown) => {
+      expect(() => decodeUpsertSchedule(schedule)).toThrow();
+      expect(() => decodeSchedule(schedule)).toThrow();
+    };
+    rejects({ type: "mcp_event", eventKind: "notification" });
+    rejects({ type: "mcp_event", server: "a..b", eventKind: "notification" });
+    rejects({ type: "mcp_event", server: ".", eventKind: "notification" });
+    rejects({ type: "mcp_event", server: "with space", eventKind: "notification" });
+    rejects({ type: "mcp_event", server: "s".repeat(129), eventKind: "notification" });
+    rejects({ type: "mcp_event", server: "github", eventKind: "nope" });
+    rejects({
+      type: "mcp_event",
+      server: "github",
+      eventKind: "notification",
+      filter: { method: " " },
+    });
+    rejects({
+      type: "mcp_event",
+      server: "github",
+      eventKind: "notification",
+      filter: { payload: [{ path: "a..b", op: "exists" }] },
+    });
+    rejects({
+      type: "mcp_event",
+      server: "github",
+      eventKind: "notification",
+      filter: { payload: [{ path: "state", op: "in", value: [null] }] },
+    });
+    rejects({
+      type: "mcp_event",
+      server: "github",
+      eventKind: "notification",
+      filter: {
+        payload: Array.from({ length: 17 }, (_, index) => ({ path: `k${index}`, op: "exists" })),
+      },
+    });
+  });
+});

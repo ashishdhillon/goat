@@ -338,7 +338,7 @@ impl ScheduledTaskService {
                 )));
             }
             task.timing = timing;
-            if task.enabled && !task.schedule.is_webhook() {
+            if task.enabled && !task.schedule.is_event_triggered() {
                 task.next_run_at_ms =
                     compute_next_run_for(&task.id, &task.schedule, &task.timing, now_ms);
             }
@@ -454,7 +454,7 @@ impl ScheduledTaskService {
                     continue;
                 }
                 task.enabled = true;
-                task.next_run_at_ms = if task.schedule.is_webhook() {
+                task.next_run_at_ms = if task.schedule.is_event_triggered() {
                     None
                 } else {
                     compute_next_run_for(&task.id, &task.schedule, &task.timing, now_ms)

@@ -51,7 +51,7 @@ pub fn catch_up_grace_ms(schedule: &StoredSchedule, due_at_ms: i64) -> Option<i6
             let gap = following_ms.saturating_sub(due_at_ms);
             Some((gap / 2).clamp(MIN_INTERVAL_MS as i64, MAX_FIXED_TIME_GRACE_MS))
         }
-        StoredSchedule::Webhook { .. } => None,
+        StoredSchedule::Webhook { .. } | StoredSchedule::McpEvent { .. } => None,
     }
 }
 

@@ -14,6 +14,7 @@ use goat2_host_core::scheduled_tasks::{
 
 pub mod email_trigger;
 pub mod gate_script;
+pub mod mcp_event_trigger;
 pub mod quiet;
 pub mod runner;
 pub mod team_routines;
@@ -36,7 +37,10 @@ pub struct SchedulerDispatch;
 #[async_trait]
 impl SchedulerPort for SchedulerDispatch {
     fn start_background(&self, service: &Arc<ScheduledTaskService>, host: &Host) {
-        runner::Runner(Arc::clone(service)).start_background(host);
+        let runner = runner::Runner(Arc::clone(service));
+        runner.start_background(host);
+        // B-15: `mcp_event` routines fire from the host's `goat://mcp/events` bus.
+        mcp_event_trigger::start(&runner, host);
     }
 
     fn start_webhook_consumer(

@@ -88,6 +88,40 @@ pub struct ScheduledTaskWebhookFilter {
     pub value: Option<serde_json::Value>,
 }
 
+/// Category of an external MCP server event (`goat://mcp/events`) that can fire a scheduled task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduledTaskMcpEventKind {
+    ToolsListChanged,
+    ResourcesUpdated,
+    ResourcesListChanged,
+    PromptsListChanged,
+    ServerStateChanged,
+    ToolApprovalBlocked,
+    Notification,
+}
+
+/// Optional narrowing of an MCP event trigger. Every set field must match.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScheduledTaskMcpEventFilter {
+    /// Exact JSON-RPC notification method, e.g. `notifications/resources/updated`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[schemars(length(min = 1, max = 128))]
+    pub method: Option<String>,
+    /// Prefix the event's resource URI must start with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[schemars(length(min = 1, max = 512))]
+    pub uri_prefix: Option<String>,
+    /// Predicates over the event payload (paths are relative to the payload root).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[schemars(length(max = 16))]
+    pub payload: Option<Vec<ScheduledTaskWebhookFilter>>,
+}
+
 /// Trigger configuration for a scheduled task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(
@@ -129,6 +163,15 @@ pub enum ScheduledTaskSchedule {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         allow_checks_without_pull_request: Option<bool>,
+    },
+    /// Fires on each matching event an external MCP server publishes on this host.
+    McpEvent {
+        #[schemars(length(min = 1, max = 128))]
+        server: String,
+        event_kind: ScheduledTaskMcpEventKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        filter: Option<ScheduledTaskMcpEventFilter>,
     },
 }
 

@@ -6917,6 +6917,55 @@
       ],
       "type": "string"
     },
+    "ScheduledTaskMcpEventFilter": {
+      "additionalProperties": false,
+      "description": "Optional narrowing of an MCP event trigger. Every set field must match.",
+      "properties": {
+        "method": {
+          "description": "Exact JSON-RPC notification method, e.g. `notifications/resources/updated`.",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "payload": {
+          "description": "Predicates over the event payload (paths are relative to the payload root).",
+          "items": {
+            "$ref": "#/$defs/ScheduledTaskWebhookFilter"
+          },
+          "maxItems": 16,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "uriPrefix": {
+          "description": "Prefix the event's resource URI must start with.",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ScheduledTaskMcpEventKind": {
+      "description": "Category of an external MCP server event (`goat://mcp/events`) that can fire a scheduled task.",
+      "enum": [
+        "tools_list_changed",
+        "resources_updated",
+        "resources_list_changed",
+        "prompts_list_changed",
+        "server_state_changed",
+        "tool_approval_blocked",
+        "notification"
+      ],
+      "type": "string"
+    },
     "ScheduledTaskNotificationPolicy": {
       "description": "Notification policy for a scheduled task.",
       "enum": [
@@ -7036,6 +7085,40 @@
           },
           "required": [
             "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Fires on each matching event an external MCP server publishes on this host.",
+          "properties": {
+            "eventKind": {
+              "$ref": "#/$defs/ScheduledTaskMcpEventKind"
+            },
+            "filter": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ScheduledTaskMcpEventFilter"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "server": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": {
+              "const": "mcp_event",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "server",
+            "eventKind"
           ],
           "type": "object"
         }

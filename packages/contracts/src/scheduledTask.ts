@@ -172,11 +172,144 @@ const ScheduledTaskUpsertWebhookSchedule = Schema.Struct({
     "Run per webhook request. Prompt can use {{body.path}}, {{headers.name}}, {{query.name}}, {{body}}, {{request}}.",
 });
 
+const MCP_EVENT_SERVER_MAX_BYTES = 128;
+const MCP_EVENT_METHOD_MAX_BYTES = 128;
+const MCP_EVENT_URI_PREFIX_MAX_BYTES = 512;
+const MCP_EVENT_PAYLOAD_MAX = 16;
+const MCP_EVENT_PAYLOAD_PATH_MAX_BYTES = 256;
+const MCP_EVENT_FILTER_IN_MAX = 64;
+
+const hasNoControlCharacter = Schema.makeFilter((value: string) => !hasControlCharacter(value));
+
+function hasControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
+  }
+  return false;
+}
+
+function atMostUtf8Bytes(maxBytes: number) {
+  return Schema.makeFilter(
+    (value: string) => new TextEncoder().encode(value).length <= maxBytes,
+  );
+}
+
+/** 1-128 bytes of ASCII letters, digits, `.`, `_`, `-` or `:`, never `..`. */
+function isMcpEventServerName(value: string): boolean {
+  if (value === "." || value.includes("..")) return false;
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    const digit = code >= 48 && code <= 57;
+    const upper = code >= 65 && code <= 90;
+    const lower = code >= 97 && code <= 122;
+    const mark = code === 46 || code === 95 || code === 45 || code === 58;
+    if (!(digit || upper || lower || mark)) return false;
+  }
+  return value.length > 0;
+}
+
+const McpEventServerName = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(MCP_EVENT_SERVER_MAX_BYTES),
+  atMostUtf8Bytes(MCP_EVENT_SERVER_MAX_BYTES),
+  Schema.makeFilter(isMcpEventServerName),
+);
+
+function boundedMcpEventText(maxBytes: number) {
+  return TrimmedNonEmptyString.check(hasNoControlCharacter, atMostUtf8Bytes(maxBytes));
+}
+
+export const ScheduledTaskMcpEventKind = Schema.Literals([
+  "tools_list_changed",
+  "resources_updated",
+  "resources_list_changed",
+  "prompts_list_changed",
+  "server_state_changed",
+  "tool_approval_blocked",
+  "notification",
+]);
+export type ScheduledTaskMcpEventKind = typeof ScheduledTaskMcpEventKind.Type;
+
+function isMcpEventPayloadPath(path: string): boolean {
+  if (path.length === 0 || path.trim() !== path) return false;
+  if (new TextEncoder().encode(path).length > MCP_EVENT_PAYLOAD_PATH_MAX_BYTES) return false;
+  if (hasControlCharacter(path)) return false;
+  return path.split(".").every((segment) => segment.length > 0);
+}
+
+const McpEventPayloadPath = Schema.String.check(Schema.makeFilter(isMcpEventPayloadPath));
+
+const McpEventJsonScalar = Schema.Union([
+  Schema.String,
+  Schema.Number,
+  Schema.Boolean,
+  Schema.Null,
+]);
+
+const McpEventInValue = Schema.Union([Schema.String, Schema.Number, Schema.Boolean]);
+
+/** Payload predicates. Paths are dot paths from the event payload root, not webhook paths. */
+export const ScheduledTaskMcpEventPayloadFilter = Schema.Union([
+  Schema.Struct({
+    path: McpEventPayloadPath,
+    op: Schema.Literals(["equals", "notEquals"]),
+    value: McpEventJsonScalar,
+  }),
+  Schema.Struct({
+    path: McpEventPayloadPath,
+    op: Schema.Literal("startsWith"),
+    value: Schema.String.check(Schema.isMinLength(1)),
+  }),
+  Schema.Struct({
+    path: McpEventPayloadPath,
+    op: Schema.Literal("in"),
+    value: Schema.Array(McpEventInValue).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(MCP_EVENT_FILTER_IN_MAX),
+    ),
+  }),
+  Schema.Struct({
+    path: McpEventPayloadPath,
+    op: Schema.Literal("exists"),
+    value: Schema.optional(Schema.Boolean),
+  }),
+]);
+export type ScheduledTaskMcpEventPayloadFilter = typeof ScheduledTaskMcpEventPayloadFilter.Type;
+
+export const ScheduledTaskMcpEventFilter = Schema.Struct({
+  method: Schema.optional(boundedMcpEventText(MCP_EVENT_METHOD_MAX_BYTES)).annotate({
+    description: "Exact JSON-RPC notification method.",
+  }),
+  uriPrefix: Schema.optional(boundedMcpEventText(MCP_EVENT_URI_PREFIX_MAX_BYTES)).annotate({
+    description: "Resource URI prefix the event must start with.",
+  }),
+  payload: Schema.optional(
+    Schema.Array(ScheduledTaskMcpEventPayloadFilter).check(
+      Schema.isMaxLength(MCP_EVENT_PAYLOAD_MAX),
+    ),
+  ).annotate({
+    description: "Predicates over the event payload. Max 16. Paths are relative to the payload root.",
+  }),
+}).annotate({
+  description: "Every set field must match.",
+});
+export type ScheduledTaskMcpEventFilter = typeof ScheduledTaskMcpEventFilter.Type;
+
+const ScheduledTaskMcpEventSchedule = Schema.Struct({
+  type: Schema.Literal("mcp_event"),
+  server: McpEventServerName,
+  eventKind: ScheduledTaskMcpEventKind,
+  filter: Schema.optional(ScheduledTaskMcpEventFilter),
+}).annotate({
+  description: "Run when this host's MCP server publishes a matching event.",
+});
+
 /** Accept legacy sub-minute schedules so users can still manage them. */
 export const ScheduledTaskSchedule = Schema.Union([
   ScheduledTaskIntervalSchedule,
   ScheduledTaskFixedTimeSchedule,
   ScheduledTaskWebhookSchedule,
+  ScheduledTaskMcpEventSchedule,
 ]);
 export type ScheduledTaskSchedule = typeof ScheduledTaskSchedule.Type;
 
@@ -191,6 +324,7 @@ export const ScheduledTaskUpsertSchedule = Schema.Union([
   }),
   ScheduledTaskFixedTimeSchedule,
   ScheduledTaskUpsertWebhookSchedule,
+  ScheduledTaskMcpEventSchedule,
 ]);
 export type ScheduledTaskUpsertSchedule = typeof ScheduledTaskUpsertSchedule.Type;
 

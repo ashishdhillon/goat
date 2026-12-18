@@ -377,7 +377,18 @@ impl Host {
         ) = match &args.schedule {
             None => (None, false, false, None, None),
             Some(trigger) => {
-                let (sched, secret, secret_ref) = convert_schedule_trigger(trigger);
+                let (mut sched, secret, secret_ref) = convert_schedule_trigger(trigger);
+                // An omitted mcp_event filter keeps the stored one. Null clears it
+                // (convert already maps that to None); a value replaces it.
+                if trigger.kind == goat2_host_ports::mcp::schedule::ScheduleTriggerKind::McpEvent
+                    && trigger.filter.is_none()
+                    && let crate::scheduled_tasks::StoredSchedule::McpEvent { filter: old, .. } =
+                        &existing.schedule
+                    && let crate::scheduled_tasks::StoredSchedule::McpEvent { filter: new, .. } =
+                        &mut sched
+                {
+                    *new = old.clone();
+                }
                 let is_wh = matches!(
                     trigger.kind,
                     goat2_host_ports::mcp::schedule::ScheduleTriggerKind::Webhook

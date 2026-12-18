@@ -315,6 +315,32 @@ pub fn convert_schedule_trigger(
                 secret_ref,
             )
         }
+        ScheduleTriggerKind::McpEvent => {
+            let filter = trigger
+                .filter
+                .as_ref()
+                .and_then(Option::as_ref)
+                .map(|filter| crate::scheduled_tasks::StoredMcpEventFilter {
+                    method: filter.method.clone(),
+                    uri_prefix: filter.uri_prefix.clone(),
+                    payload: filter.payload.as_ref().map(|list| {
+                        list.iter()
+                            .map(crate::mcp::schedule::to_stored_webhook_filter)
+                            .collect()
+                    }),
+                });
+            (
+                StoredSchedule::McpEvent {
+                    server: trigger.server.clone().unwrap_or_default(),
+                    event_kind: trigger
+                        .event_kind
+                        .unwrap_or(crate::scheduled_tasks::StoredMcpEventKind::Notification),
+                    filter,
+                },
+                None,
+                None,
+            )
+        }
     }
 }
 
