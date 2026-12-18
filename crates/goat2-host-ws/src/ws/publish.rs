@@ -35,22 +35,28 @@ pub(super) async fn command(
     match result {
         Ok(value) => send(&tx, HostFrame::command_ok(req_id, value)),
         Err(reason) => {
-            let mut error = crate::api::command_error(
-                crate::api::Reason::InvalidRequest,
-                "Publication request could not be completed",
-            );
-            error.reason = if reason.len() <= 80
-                && reason
-                    .bytes()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
-            {
-                reason
-            } else {
-                "publish_unavailable".into()
-            };
+            let error = publication_error(reason);
             send(&tx, HostFrame::command_err(req_id, error));
         }
     }
+}
+
+fn publication_error(reason: String) -> goat2_contracts::CommandError {
+    let mut error = crate::api::command_error(
+        crate::api::Reason::InvalidRequest,
+        "Publication request could not be completed",
+    );
+    error.retryable = reason == "visibility_unconfirmed";
+    error.reason = if reason.len() <= 80
+        && reason
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+    {
+        reason
+    } else {
+        "publish_unavailable".into()
+    };
+    error
 }
 
 async fn execute(
@@ -207,4 +213,14 @@ async fn execute(
         registry::notify(&dir);
     }
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn publish_unconfirmed_visibility_is_retryable() {
+        let error = super::publication_error("visibility_unconfirmed".into());
+        assert_eq!(error.reason, "visibility_unconfirmed");
+        assert!(error.retryable);
+    }
 }

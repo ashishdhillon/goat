@@ -219,7 +219,7 @@ impl PublishService {
         Ok(s)
     }
     /// Scan an exact source version and mint the approval for its redacted external manifest.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)] // -- the owner review binds each challenge field explicitly
     pub fn review(
         &self,
         session: &str,
@@ -341,7 +341,7 @@ impl PublishService {
             .map_err(str::to_owned)?;
         Ok((challenge, manifest, scanned.body))
     }
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)] // -- publish takes the redeemed challenge fields one by one
     pub async fn publish(
         &self,
         request_id: &str,
@@ -412,7 +412,7 @@ impl PublishService {
             }
         }
     }
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)] // -- the started publish carries the same challenge fields
     async fn publish_started(
         &self,
         guard: tokio::sync::MutexGuard<'_, ()>,
@@ -562,9 +562,7 @@ impl PublishService {
                 failure.get_or_insert(error);
             }
         }
-        if let Err(error) = self.reconcile_visibility().await {
-            failure.get_or_insert(error);
-        }
+        self.reconcile_visibility().await?;
         if let Some(error) = failure {
             return Err(error);
         }
@@ -746,7 +744,16 @@ impl PublishService {
                 return serde_json::from_str(&reply)
                     .map_err(|_| "publish_index_corrupt".to_owned())?;
             }
-            RequestState::InFlight => return Err("request_in_flight".into()),
+            RequestState::InFlight => {
+                if !self
+                    .index
+                    .visibility_intents()?
+                    .iter()
+                    .any(|(id, request, _, _)| id == snapshot && request == request_id)
+                {
+                    return Err("request_in_flight".into());
+                }
+            }
             RequestState::New => {}
         }
         let result = async {
@@ -764,9 +771,26 @@ impl PublishService {
             self.index
                 .visibility_intent(snapshot, request_id, visibility, passcode.is_some())?;
             let has_passcode = passcode.is_some();
-            if let Err(error) = self.transport.set_visibility(snapshot, visibility, passcode).await {
-                let remote = self.transport.snapshot(snapshot).await;
-                if has_passcode || !matches!(remote, Ok(ref state) if state.state == PublishedSnapshotState::Active && state.visibility == visibility) {
+            if let Err(error) = self
+                .transport
+                .set_visibility(snapshot, visibility, passcode)
+                .await
+            {
+                let remote = self
+                    .transport
+                    .snapshot(snapshot)
+                    .await
+                    .map_err(|_| "visibility_unconfirmed")?;
+                if remote.state != PublishedSnapshotState::Active {
+                    return Err("visibility_unconfirmed".into());
+                }
+                if has_passcode && s.visibility == visibility && remote.visibility == visibility {
+                    return Err("visibility_unconfirmed".into());
+                }
+                if remote.visibility != visibility {
+                    let remote_visibility = remote.visibility;
+                    self.apply_visibility(&mut s, remote_visibility);
+                    self.index.fail_visibility(&s, request_id, &error)?;
                     return Err(error);
                 }
             }
@@ -813,18 +837,24 @@ impl PublishService {
                 if !self.matches_transport(&s)? {
                     return Ok(());
                 }
-                if passcode {
-                    self.index.visibility_needs_passcode(&request)?;
-                    return Ok(());
-                }
                 if s.state != PublishedSnapshotState::Active {
                     return Err("invalid_transition".into());
                 }
-                self.transport
-                    .set_visibility(&snapshot, visibility, None)
-                    .await?;
-                self.apply_visibility(&mut s, visibility);
-                self.index.complete_visibility(&s, &request)?;
+                let remote = match self.transport.snapshot(&snapshot).await {
+                    Ok(remote) if remote.state == PublishedSnapshotState::Active => remote,
+                    _ => return Ok(()),
+                };
+                if passcode && s.visibility == visibility && remote.visibility == visibility {
+                    return Ok(());
+                }
+                let remote_visibility = remote.visibility;
+                self.apply_visibility(&mut s, remote_visibility);
+                if remote_visibility == visibility {
+                    self.index.complete_visibility(&s, &request)?;
+                } else {
+                    self.index
+                        .fail_visibility(&s, &request, "visibility_failed")?;
+                }
                 Ok(())
             }
             .await;

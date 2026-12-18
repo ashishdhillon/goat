@@ -107,36 +107,97 @@ impl PublishIndex {
                 .map_err(|_| "publish_index_schema")?;
         }
         migration.commit().map_err(|_| "publish_index_schema")?;
-        let replay_key = Self::load_replay_key(&dir)?;
+        let key_guard = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "publish_index_io")?;
+        let occupied: bool = key_guard
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM snapshots UNION ALL SELECT 1 FROM publish_requests)",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|_| "publish_index_io")?;
+        let replay_key = Self::load_replay_key(&dir, occupied)?;
+        key_guard.commit().map_err(|_| "publish_index_io")?;
         Ok(Self {
             conn: Mutex::new(conn),
             replay_key,
         })
     }
-    fn load_replay_key(dir: &Path) -> Result<ring::hmac::Key, String> {
+    fn load_replay_key(dir: &Path, occupied: bool) -> Result<ring::hmac::Key, String> {
+        use ring::rand::SecureRandom;
         use std::io::{Read, Write};
         let path = dir.join("publish-replay.key");
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-        }
-        match options.open(&path) {
-            Ok(mut file) => {
-                use ring::rand::SecureRandom;
-                let mut key = [0u8; 32];
+        if let Ok(meta) = std::fs::symlink_metadata(&path) {
+            if !meta.is_file() {
+                return Err("publish_index_io".into());
+            }
+            if meta.len() != 32 {
+                if occupied {
+                    return Err("publish_replay_key_corrupt".into());
+                }
+                let mut suffix = [0u8; 16];
                 ring::rand::SystemRandom::new()
-                    .fill(&mut key)
+                    .fill(&mut suffix)
                     .map_err(|_| "publish_index_io")?;
+                let name = suffix
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>();
+                std::fs::rename(
+                    &path,
+                    dir.join(format!("publish-replay.key.corrupt-{name}")),
+                )
+                .map_err(|_| "publish_index_io")?;
+            }
+        }
+        if !path.exists() {
+            let mut key = [0u8; 32];
+            ring::rand::SystemRandom::new()
+                .fill(&mut key)
+                .map_err(|_| "publish_index_io")?;
+            let mut nonce = [0u8; 16];
+            ring::rand::SystemRandom::new()
+                .fill(&mut nonce)
+                .map_err(|_| "publish_index_io")?;
+            let suffix = nonce.iter().map(|b| format!("{b:02x}")).collect::<String>();
+            let temp = dir.join(format!("publish-replay.key.tmp-{suffix}"));
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+            }
+            let result = (|| -> Result<(), String> {
+                let mut file = opts.open(&temp).map_err(|_| "publish_index_io")?;
                 file.write_all(&key)
                     .and_then(|()| file.sync_all())
                     .map_err(|_| "publish_index_io")?;
-                key.fill(0);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(_) => return Err("publish_index_io".into()),
+                match std::fs::hard_link(&temp, &path) {
+                    Ok(()) => (),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+                    Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {
+                        match opts.open(&path) {
+                            Ok(mut final_file) => final_file
+                                .write_all(&key)
+                                .and_then(|()| final_file.sync_all())
+                                .map_err(|_| "publish_index_io")?,
+                            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+                            Err(_) => return Err("publish_index_io".into()),
+                        }
+                    }
+                    Err(_) => return Err("publish_index_io".into()),
+                }
+                #[cfg(unix)]
+                std::fs::File::open(dir)
+                    .and_then(|f| f.sync_all())
+                    .map_err(|_| "publish_index_io")?;
+                Ok(())
+            })();
+            key.fill(0);
+            let _ = std::fs::remove_file(&temp);
+            result?;
         }
         let mut options = std::fs::OpenOptions::new();
         options.read(true);
@@ -148,7 +209,7 @@ impl PublishIndex {
         let mut file = options.open(path).map_err(|_| "publish_index_io")?;
         let metadata = file.metadata().map_err(|_| "publish_index_io")?;
         if !metadata.is_file() || metadata.len() != 32 {
-            return Err("publish_index_io".into());
+            return Err("publish_replay_key_corrupt".into());
         }
         #[cfg(unix)]
         {
@@ -328,7 +389,7 @@ impl PublishIndex {
         passcode: bool,
     ) -> Result<(), String> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        if c.execute("INSERT INTO visibility_intents(snapshot_id,request_id,target_json,passcode_supplied) VALUES (?1,?2,?3,?4) ON CONFLICT(snapshot_id) DO UPDATE SET request_id=excluded.request_id,target_json=excluded.target_json,passcode_supplied=excluded.passcode_supplied,needs_passcode=0 WHERE visibility_intents.needs_passcode=1", params![snapshot,request,serde_json::to_string(&visibility).map_err(|_| "publish_index_io")?,passcode]).map_err(|_| "publish_index_io")? != 1 { return Err("request_in_flight".into()); }
+        if c.execute("INSERT INTO visibility_intents(snapshot_id,request_id,target_json,passcode_supplied) VALUES (?1,?2,?3,?4) ON CONFLICT(snapshot_id) DO UPDATE SET request_id=excluded.request_id,target_json=excluded.target_json,passcode_supplied=excluded.passcode_supplied,needs_passcode=0 WHERE visibility_intents.needs_passcode=1 OR visibility_intents.request_id=excluded.request_id", params![snapshot,request,serde_json::to_string(&visibility).map_err(|_| "publish_index_io")?,passcode]).map_err(|_| "publish_index_io")? != 1 { return Err("request_in_flight".into()); }
         Ok(())
     }
     pub fn visibility_intents(
@@ -437,6 +498,39 @@ impl PublishIndex {
             return Err("invalid_transition".into());
         }
         if tx.execute("UPDATE publish_requests SET state='done',reply_json=?2 WHERE client_request_id=?1 AND state='in_flight'",params![request,reply]).map_err(|_| "publish_index_io")? != 1 { return Err("invalid_request".into()); }
+        tx.execute(
+            "DELETE FROM visibility_intents WHERE request_id=?1",
+            [request],
+        )
+        .map_err(|_| "publish_index_io")?;
+        tx.commit().map_err(|_| "publish_index_io")?;
+        Ok(())
+    }
+    pub fn fail_visibility(
+        &self,
+        summary: &PublishedAppSummary,
+        request: &str,
+        error: &str,
+    ) -> Result<(), String> {
+        let mut c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = c
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "publish_index_io")?;
+        let json = serde_json::to_string(summary).map_err(|_| "publish_index_io")?;
+        let reply =
+            serde_json::to_string(&Result::<PublishedAppSummary, String>::Err(error.into()))
+                .map_err(|_| "publish_index_io")?;
+        if tx
+            .execute(
+                "UPDATE snapshots SET summary_json=?2 WHERE snapshot_id=?1 AND state='active'",
+                params![summary.snapshot_id.as_str(), json],
+            )
+            .map_err(|_| "publish_index_io")?
+            != 1
+        {
+            return Err("invalid_transition".into());
+        }
+        if tx.execute("UPDATE publish_requests SET state='done',reply_json=?2 WHERE client_request_id=?1 AND state='in_flight'", params![request, reply]).map_err(|_| "publish_index_io")? != 1 { return Err("invalid_request".into()); }
         tx.execute(
             "DELETE FROM visibility_intents WHERE request_id=?1",
             [request],
@@ -688,6 +782,49 @@ mod tests {
                 .unwrap()
                 .needs_cleanup(s.snapshot_id.as_str())
                 .unwrap()
+        );
+    }
+    #[test]
+    fn interrupted_replay_key_creation_recovers_without_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let artifacts = dir.path().join("artifacts");
+        std::fs::create_dir_all(&artifacts).unwrap();
+        std::fs::write(artifacts.join("publish-replay.key.partial"), b"partial").unwrap();
+        std::fs::write(artifacts.join("publish-replay.key"), b"partial").unwrap();
+        let index = PublishIndex::open(dir.path()).unwrap();
+        let fingerprint = index.passcode_fingerprint("secret");
+        drop(index);
+        assert_eq!(
+            PublishIndex::open(dir.path())
+                .unwrap()
+                .passcode_fingerprint("secret"),
+            fingerprint
+        );
+    }
+    #[test]
+    fn replay_key_preserved_and_corrupt_key_with_rows_fails_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = PublishIndex::open(dir.path()).unwrap();
+        let before = index.passcode_fingerprint("secret");
+        index
+            .reserve(
+                "a",
+                "https://example.invalid",
+                "approval",
+                "session",
+                &row(),
+            )
+            .unwrap();
+        drop(index);
+        assert_eq!(
+            PublishIndex::open(dir.path())
+                .unwrap()
+                .passcode_fingerprint("secret"),
+            before
+        );
+        std::fs::write(dir.path().join("artifacts/publish-replay.key"), b"partial").unwrap();
+        assert!(
+            matches!(PublishIndex::open(dir.path()), Err(error) if error == "publish_replay_key_corrupt")
         );
     }
     #[test]

@@ -62,6 +62,10 @@ pub mod fake {
         async fn check(&self, operation: &str) -> Result<(), String> {
             let fail = self.fail.lock().await;
             if fail.as_deref() == Some(operation)
+                || (fail.as_deref() == Some("visibility_and_snapshot")
+                    && matches!(operation, "visibility" | "snapshot"))
+                || (fail.as_deref() == Some("visibility_after_commit_and_snapshot")
+                    && operation == "snapshot")
                 || (fail.as_deref() == Some("put_and_fence")
                     && matches!(operation, "put" | "fence"))
             {
@@ -124,7 +128,12 @@ pub mod fake {
             let object = objects.get_mut(id).ok_or("not_found")?;
             object.manifest.visibility = visibility;
             let _ = passcode;
-            if self.fail.lock().await.as_deref() == Some("visibility_after_commit") {
+            if self.fail.lock().await.as_deref().is_some_and(|value| {
+                matches!(
+                    value,
+                    "visibility_after_commit" | "visibility_after_commit_and_snapshot"
+                )
+            }) {
                 return Err("transport_failure".into());
             }
             Ok(())
