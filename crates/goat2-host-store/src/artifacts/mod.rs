@@ -17,7 +17,10 @@
 mod blobs;
 
 mod helpers;
+#[cfg(test)]
+mod hold_tests;
 mod store_delete;
+mod store_holds;
 mod store_publish;
 mod store_read;
 mod store_write;
@@ -214,6 +217,8 @@ impl ArtifactStoreConfig {
 #[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FailPoint {
+    /// Between hold journal and count update.
+    HoldBeforeCount,
     /// After transaction A committed, before the tmp file.
     BeforeTmp,
     /// After the tmp file is written and synced, before publication.

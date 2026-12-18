@@ -9,6 +9,7 @@
 
 pub mod keys;
 pub mod offline;
+pub mod publish;
 pub mod published;
 pub mod revocation;
 #[cfg(test)]

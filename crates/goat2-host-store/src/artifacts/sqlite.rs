@@ -218,11 +218,39 @@ ALTER TABLE blobs ADD COLUMN unreferenced_at_ms INTEGER;
 /// Forward-only migrations, each in one transaction. Index `i` moves `user_version` from `i` to
 /// `i + 1`.
 const SCHEMA_V4: &str = "ALTER TABLE artifacts ADD COLUMN starred INTEGER NOT NULL DEFAULT 0;";
-const MIGRATIONS: [&str; 4] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4];
+const SCHEMA_V5: &str = "
+CREATE TABLE artifact_hold_journal (
+    journal_key TEXT PRIMARY KEY NOT NULL,
+    artifact_id TEXT NOT NULL,
+    version_id TEXT NOT NULL,
+    hold_key TEXT NOT NULL,
+    delta INTEGER NOT NULL CHECK (delta IN (-1, 0, 1)),
+    applied_at_ms INTEGER NOT NULL
+) STRICT;
+CREATE UNIQUE INDEX artifact_hold_release ON artifact_hold_journal(hold_key) WHERE delta IN (-1, 0);
+";
+const MIGRATIONS: [&str; 5] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5];
 
 #[cfg(test)]
 mod migration_v4_tests {
     use super::*;
+
+    #[test]
+    fn schema_four_upgrades_with_hold_journal() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for step in [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4] {
+            conn.execute_batch(step).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 4).unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 5);
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM artifact_hold_journal", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
 
     #[test]
     fn schema_three_rows_gain_an_unstarred_default() {

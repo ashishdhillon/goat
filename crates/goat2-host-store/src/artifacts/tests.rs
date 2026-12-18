@@ -1152,6 +1152,7 @@ fn pre_migration_sqlite_safety_backup_captures_v3_snapshot_and_sweeps_stale_temp
              INSERT INTO artifacts_v3 SELECT artifact_id, title, kind, status, project_id, thread_id, latest_version, latest_version_id, capabilities_json, created_at_ms, updated_at_ms, origin FROM artifacts;
              DROP TABLE artifacts;
              ALTER TABLE artifacts_v3 RENAME TO artifacts;
+             DROP TABLE artifact_hold_journal;
              PRAGMA user_version = 3;",
         )
         .unwrap();
@@ -1234,6 +1235,7 @@ fn pre_migration_sqlite_safety_backup_captures_v3_snapshot_and_sweeps_stale_temp
              INSERT INTO artifacts_v3_retry SELECT artifact_id, 'mutated-title', kind, status, project_id, thread_id, latest_version, latest_version_id, capabilities_json, created_at_ms, updated_at_ms, origin FROM artifacts;
              DROP TABLE artifacts;
              ALTER TABLE artifacts_v3_retry RENAME TO artifacts;
+             DROP TABLE artifact_hold_journal;
              PRAGMA user_version = 3;",
         )
         .unwrap();

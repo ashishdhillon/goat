@@ -260,7 +260,7 @@ impl PublishedSnapshotStore {
             version: req.version.version,
             version_id: req.version.version_id.clone(),
             kind: req.artifact.kind.clone(),
-            title: req.artifact.title.clone(),
+            title: self::scan(&req.artifact.title).published_text,
             source_content_sha256: scan.source_sha256.clone(),
             published_content_sha256: scan.published_sha256.clone(),
             review_sha256: scan.review_sha256.clone(),
