@@ -5,6 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::GOAT_SKILL_NAME_PREFIX;
 use crate::ids::{BotId, ThreadId};
 use crate::model::ModelSelection;
 
@@ -352,6 +353,42 @@ impl BotToolAllowlist {
             (Self::All(_), _) | (_, Self::All(_)) => unreachable!("handled by is_all"),
         }
     }
+
+    /// [Self::narrows] for skills (B-14): a GOAT global skill is one skill under `<name>` and
+    /// `goat:<name>`, so a list naming it either way is compared as that one skill. Whether
+    /// `self` takes away a skill `before` allowed: for each skill a list names, the workspace skill
+    /// of that name and the GOAT global of it; any other skill only by the lists' kinds.
+    fn narrows_skills(&self, before: Option<&Self>) -> bool {
+        if self.is_all() {
+            return false;
+        }
+        let Some(before) = before.filter(|b| !b.is_all()) else {
+            return true;
+        };
+        if matches!((before, self), (Self::Except(_), Self::Only(_))) {
+            return true;
+        }
+        let names = |list: &Self| match list {
+            Self::All(_) => Vec::new(),
+            Self::Only(names) => names.clone(),
+            Self::Except(deny) => deny.except.clone(),
+        };
+        let keeps = |list: &Self, spellings: &[String]| match list {
+            Self::All(_) => true,
+            Self::Only(names) => spellings.iter().any(|s| names.contains(s)),
+            Self::Except(deny) => !spellings.iter().any(|s| deny.except.contains(s)),
+        };
+        let mut mentioned = names(before);
+        mentioned.extend(names(self));
+        mentioned.iter().any(|name| {
+            let base = name.strip_prefix(GOAT_SKILL_NAME_PREFIX).unwrap_or(name);
+            let goat = [base.to_owned(), format!("{GOAT_SKILL_NAME_PREFIX}{base}")];
+            let workspace = [base.to_owned()];
+            [&goat[..], &workspace[..]]
+                .into_iter()
+                .any(|skill| keeps(before, skill) && !keeps(self, skill))
+        })
+    }
 }
 
 /// v1 `BotTools` (`botProfile.ts:35-38`): which MCP servers and skills a bot may use.
@@ -366,16 +403,8 @@ impl BotTools {
     /// v1 `botToolsNarrowed` (`apps/server/src/channels/channelBotTools.ts:8-14` @ 916b5ccc1b2):
     /// whether `next` takes away a tool `previous` allowed. Absent tools mean all.
     pub fn narrowed(previous: Option<&BotTools>, next: Option<&BotTools>) -> bool {
-        let kinds = [
-            (
-                previous.map(|t| &t.mcp_servers),
-                next.map(|t| &t.mcp_servers),
-            ),
-            (previous.map(|t| &t.skills), next.map(|t| &t.skills)),
-        ];
-        kinds
-            .into_iter()
-            .any(|(before, after)| after.is_some_and(|after| after.narrows(before)))
+        let servers = next.is_some_and(|n| n.mcp_servers.narrows(previous.map(|t| &t.mcp_servers)));
+        servers || next.is_some_and(|n| n.skills.narrows_skills(previous.map(|t| &t.skills)))
     }
 }
 
@@ -775,6 +804,55 @@ mod tests {
             !BotTools::narrowed(Some(&only_b), Some(&except_a)),
             "b still allowed"
         );
+    }
+
+    /// B-14 review round 4: a GOAT global skill is one skill under `report` and `goat:report`, so
+    /// a change that keeps it out under the other spelling still narrows (and a sender denied it
+    /// counts as narrower than a recipient allowed it). Unchanged lists and other names do not.
+    #[test]
+    fn bot_skills_narrow_across_both_spellings_of_a_goat_skill() {
+        let skills = |v: serde_json::Value| tools(serde_json::json!("all"), v);
+        let only = |n: &str| skills(serde_json::json!([n]));
+        let except = |n: &str| skills(serde_json::json!({ "except": [n] }));
+        for (a, b) in [("goat:report", "report"), ("report", "goat:report")] {
+            assert!(
+                BotTools::narrowed(Some(&only(a)), Some(&except(b))),
+                "{a} -> except {b}"
+            );
+            assert!(
+                !BotTools::narrowed(Some(&only(a)), Some(&only(a))),
+                "unchanged {a}"
+            );
+            assert!(
+                !BotTools::narrowed(Some(&except(a)), Some(&except(a))),
+                "unchanged {a}"
+            );
+        }
+        // `except report` keeps out the GOAT skill and a workspace `report`; `except goat:report`
+        // only the GOAT one.
+        assert!(BotTools::narrowed(
+            Some(&except("goat:report")),
+            Some(&except("report"))
+        ));
+        assert!(!BotTools::narrowed(
+            Some(&except("report")),
+            Some(&except("goat:report"))
+        ));
+        assert!(!BotTools::narrowed(
+            Some(&only("goat:report")),
+            Some(&only("report"))
+        ));
+        assert!(!BotTools::narrowed(
+            Some(&only("x")),
+            Some(&except("goat:report"))
+        ));
+        assert!(!BotTools::narrowed(Some(&except("x")), Some(&except("x"))));
+        // MCP servers keep exact names.
+        let servers = |v: serde_json::Value| tools(v, serde_json::json!("all"));
+        assert!(!BotTools::narrowed(
+            Some(&servers(serde_json::json!(["goat:a"]))),
+            Some(&servers(serde_json::json!(["goat:a", "a"])))
+        ));
     }
 
     #[test]

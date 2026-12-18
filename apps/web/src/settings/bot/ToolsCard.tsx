@@ -6,6 +6,7 @@
 // update_bot.tools and answer ok. Narrowing stops the bot's running work and, as in GOAT 1 (channelBotTools.ts:16-22), a
 // bot with limits does not start work, so the card says both before the save.
 import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
+import { GOAT_SKILL_NAME_PREFIX } from "@goat2/contracts";
 import type {
   BotConnectorBindings,
   BotConnectorGrant,
@@ -66,17 +67,29 @@ const liveKind = (d: KindDraft | undefined, live: BotToolAllowlist): KindDraft |
 export const sameTools = (a: BotTools, b: BotTools) => KINDS.every((k) => sameList(a[k], b[k]));
 export const limited = (t: BotTools) => KINDS.some((k) => !allowsAll(t[k]));
 
+/** The host's narrows_skills (B-14): a GOAT global skill is one skill under `name` and `goat:name`, so each name a list
+ * holds stands for the workspace skill of that name and the GOAT one; `after` narrows when it drops one `before` kept. */
+function skillsNarrow(before: BotToolAllowlist, after: BotToolAllowlist): boolean {
+  const keeps = (list: BotToolAllowlist, spellings: readonly string[]) =>
+    list === "all" ? true : isExcept(list) ? !spellings.some((s) => list.except.includes(s)) : spellings.some((s) => list.includes(s));
+  return [...namesOf(before), ...namesOf(after)].some((name) => {
+    const base = name.startsWith(GOAT_SKILL_NAME_PREFIX) ? name.slice(GOAT_SKILL_NAME_PREFIX.length) : name;
+    return [[base, GOAT_SKILL_NAME_PREFIX + base], [base]].some((s) => keeps(before, s) && !keeps(after, s));
+  });
+}
+
 /** Whether `next` allows less than `saved` (the host's BotTools::narrowed): a kind goes from all to a list, a list
- * loses a name, an open list keeps out a new one, or an open list becomes a closed one. That is the change that stops the
- * bot's running work. */
+ * loses a name, an open list keeps out a new one, or an open list becomes a closed one. Skills compare both spellings of
+ * a GOAT skill as one. That is the change that stops the bot's running work. */
 export function narrows(saved: BotTools, next: BotTools): boolean {
   return KINDS.some((k) => {
     const before = saved[k], after = next[k];
     if (allowsAll(after)) return false;
     if (before === "all" || allowsAll(before)) return true;
+    if (isExcept(before) && !isExcept(after)) return true;
+    if (k === "skills") return skillsNarrow(before, after);
     if (!isExcept(before)) return before.some((n: string) => !allows(after, n));
-    if (!isExcept(after)) return true;
-    return after.except.some((n) => !before.except.includes(n));
+    return isExcept(after) && after.except.some((n) => !before.except.includes(n));
   });
 }
 

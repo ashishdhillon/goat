@@ -758,4 +758,41 @@ fn build_session_skills_exposes_only_active_builtin_dirs_never_disabled_siblings
     );
 }
 
+/// B-14 review round 4: a bot's skill limits hold for live capability changes. A denied built-in
+/// is never announced or materialized mid-session, and browser or computer use no longer brings
+/// the shared `screen-code` section along when that one is denied.
+#[test]
+fn a_capability_update_keeps_to_the_sessions_skill_limits() {
+    use goat2_engine_api::SkillScope;
+    let tmp = tempfile::tempdir().unwrap();
+    let none = SessionCapabilityMask::default();
+    let screen = SessionCapabilityMask {
+        screen_capable: true,
+        ..none
+    };
+    let cua = SessionCapabilityMask {
+        computer_use_enabled: true,
+        ..screen
+    };
+    let only = |names: &[&str]| SkillScope::Only(names.iter().map(|n| (*n).to_owned()).collect());
+    let delta = |prev, next, scope: &SkillScope| {
+        materialize_capability_delta_in_scope(tmp.path(), prev, next, |_| false, scope)
+    };
+    assert_eq!(screen.keep_to_scope(&only(&[])), none);
+    assert!(
+        delta(none, screen, &only(&[])).is_none(),
+        "screen-code denied"
+    );
+    assert!(delta(none, cua, &only(&[])).is_none(), "both denied");
+    let cua_only = delta(none, cua, &only(&["computer-use"])).expect("computer-use allowed");
+    assert!(cua_only.contains("<computer_use>"), "{cua_only}");
+    assert!(!cua_only.contains("<screen_code>"), "{cua_only}");
+    // Positive controls: allowed, and the unscoped path as before.
+    let both = delta(none, cua, &only(&["computer-use", "screen-code"])).expect("both");
+    assert!(both.contains("<computer_use>") && both.contains("<screen_code>"));
+    let all = materialize_capability_delta(tmp.path(), none, cua, |_| false).expect("all");
+    assert!(all.contains("<screen_code>"));
+    assert_eq!(cua.keep_to_scope(&SkillScope::All), cua);
+}
+
 include!("os_and_parity_tests.rs");

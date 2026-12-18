@@ -6,7 +6,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BotProfile, ServerProviderEntry } from "@goat2/contracts-rs";
+import type { BotProfile, BotTools, ServerProviderEntry } from "@goat2/contracts-rs";
 import { HostProvider } from "../../host/HostProvider.tsx";
 import { HostClient } from "../../host/client.ts";
 import { demoProviderEntries } from "../../host/fakeProviders.ts";
@@ -16,6 +16,7 @@ import { BotSettingsMain } from "../../providers/BotSettings.tsx";
 import { ProvidersProvider } from "../../providers/context.tsx";
 import type { HostProviderPort } from "../../providers/hostProviderPort.ts";
 import { BotChatTestTransport, installTimelineDomShims } from "../../bot-home/botChatTestHarness.tsx";
+import { narrows } from "./ToolsCard.tsx";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -290,3 +291,22 @@ describe("Settings > Bots > Tools", () => {
   });
 });
 
+
+// B-14 review round 4: the card's narrowing check matches the host's (BotTools::narrowed), which treats both spellings
+// of a GOAT skill as one skill; MCP server names stay exact.
+describe("narrows: GOAT skill spellings", () => {
+  const skills = (s: BotTools["skills"]): BotTools => ({ mcpServers: "all", skills: s });
+  it("counts a change that keeps a GOAT skill out under its other spelling", () => {
+    for (const [a, b] of [["goat:report", "report"], ["report", "goat:report"]] as const) {
+      expect(narrows(skills([a]), skills({ except: [b] }))).toBe(true);
+      expect(narrows(skills([a]), skills([a]))).toBe(false);
+      expect(narrows(skills({ except: [a] }), skills({ except: [a] }))).toBe(false);
+    }
+    // `except report` keeps out the GOAT skill and a workspace `report`; `except goat:report` only the GOAT one.
+    expect(narrows(skills({ except: ["goat:report"] }), skills({ except: ["report"] }))).toBe(true);
+    expect(narrows(skills({ except: ["report"] }), skills({ except: ["goat:report"] }))).toBe(false);
+    expect(narrows(skills(["goat:report"]), skills(["report"]))).toBe(false);
+    expect(narrows(skills(["x"]), skills({ except: ["goat:report"] }))).toBe(false);
+    expect(narrows({ mcpServers: ["goat:a"], skills: "all" }, { mcpServers: ["goat:a", "a"], skills: "all" })).toBe(false);
+  });
+});
