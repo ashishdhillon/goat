@@ -22,6 +22,8 @@ import type { BotId } from "./BotId.ts";
 import type { BotMemoryResetResult } from "./BotMemoryResetResult.ts";
 import type { BotProfile } from "./BotProfile.ts";
 import type { BotProposal } from "./BotProposal.ts";
+import type { BotWaitCancelResult } from "./BotWaitCancelResult.ts";
+import type { BotWaitsSnapshot } from "./BotWaitsSnapshot.ts";
 import type { BotWorkRow } from "./BotWorkRow.ts";
 import type { BranchSwitchedResult } from "./BranchSwitchedResult.ts";
 import type { ChannelListBotNotesResult } from "./ChannelListBotNotesResult.ts";
@@ -146,6 +148,7 @@ import type { StorageCompaction } from "./StorageCompaction.ts";
 import type { StorageMeasurement } from "./StorageMeasurement.ts";
 import type { SubagentActivity } from "./SubagentActivity.ts";
 import type { TailnetPeerList } from "./TailnetPeerList.ts";
+import type { TeamRoutinesListResult } from "./TeamRoutinesListResult.ts";
 import type { TerminalSummary } from "./TerminalSummary.ts";
 import type { ThreadDeleteReceipt } from "./ThreadDeleteReceipt.ts";
 import type { ThreadForceStopResult } from "./ThreadForceStopResult.ts";
@@ -602,6 +605,18 @@ appEventAttempts?: Array<AppEventAttemptView>,
  * Result of `test_app_event_task`: the attempt the test event produced.
  */
 appEventAttempt?: AppEventAttemptView,
+/**
+ * Result of `list_bot_waits`.
+ */
+botWaits?: BotWaitsSnapshot,
+/**
+ * Result of `cancel_bot_wait`.
+ */
+botWaitCancelled?: BotWaitCancelResult,
+/**
+ * Result of `list_team_routines`.
+ */
+teamRoutines?: TeamRoutinesListResult,
 /**
  * Result of `list_secrets`: metadata-only secret entries (never raw values).
  */

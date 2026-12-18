@@ -25,7 +25,7 @@ use crate::scheduled_tasks::run_log::{active_run_matches, scheduled_ancestry};
 use crate::scheduled_tasks::store::ScheduleStore;
 use crate::scheduled_tasks::{
     CreateTaskRequest, DEFAULT_DELIVERIES_LIMIT, NewWebhookDelivery, ScheduleClock, ScheduleError,
-    StoredSchedule, StoredTiming, TaskRecord, TaskView, UpdateTaskRequest, WebhookDeliveryRecord,
+    StoredTiming, TaskRecord, TaskView, UpdateTaskRequest, WebhookDeliveryRecord,
     WebhookDeliveryView, WebhookEndpointSync, compute_next_run_for, system_clock,
 };
 use goat2_host_gateway::gateway::store::PendingWebhook;
@@ -48,6 +48,10 @@ pub struct ScheduledTaskService {
     app_event_wake: Arc<Notify>,
     /// The host's catalog of app event connections, installed by the host.
     app_event_catalog: std::sync::OnceLock<Arc<dyn super::app_events::AppEventCatalogSource>>,
+    /// Held from a routine write's commit through its gateway sync, so two overlapping writes
+    /// reach the gateway in commit order and an older secret or token never overwrites a newer
+    /// one. Never held while waiting on [Self::store].
+    webhook_writes: Mutex<()>,
     #[cfg(any(test, feature = "test-support"))]
     tick_claim_attempts: Arc<AtomicU64>,
 }
@@ -151,6 +155,7 @@ impl ScheduledTaskService {
             data_dir: Some(data_dir.to_path_buf()),
             app_event_wake: Arc::new(Notify::new()),
             app_event_catalog: std::sync::OnceLock::new(),
+            webhook_writes: Mutex::new(()),
             #[cfg(any(test, feature = "test-support"))]
             tick_claim_attempts: Arc::new(AtomicU64::new(0)),
         }))
@@ -172,6 +177,7 @@ impl ScheduledTaskService {
             data_dir: None,
             app_event_wake: Arc::new(Notify::new()),
             app_event_catalog: std::sync::OnceLock::new(),
+            webhook_writes: Mutex::new(()),
             #[cfg(any(test, feature = "test-support"))]
             tick_claim_attempts: Arc::new(AtomicU64::new(0)),
         }))
@@ -309,6 +315,13 @@ impl ScheduledTaskService {
         self.wake.notify_one();
     }
 
+    /// Serializes routine writes with their gateway sync ([Self::webhook_writes]).
+    fn webhook_write_guard(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.webhook_writes
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+    }
+
     /// Install the ingress gateway's sync (once; later calls are ignored).
     pub fn install_webhook_sync(&self, sync: Arc<dyn WebhookEndpointSync>) {
         let _ = self.webhook_sync.set(sync);
@@ -338,13 +351,16 @@ impl ScheduledTaskService {
     /// [Self::sync_webhook_endpoints] for bulk lifecycle writes (bot pause, restore, delete) that
     /// must not fail after commit: a failure is logged and the next boot reconciles it.
     fn sync_webhook_endpoints_logged(&self, ids: &[String]) {
-        if let Err(err) = self.sync_webhook_endpoints(ids, None) {
-            tracing::warn!(%err, "webhook endpoint sync after a bulk routine change failed");
+        for id in ids {
+            if let Err(err) = self.sync_webhook_endpoints(std::slice::from_ref(id), None) {
+                tracing::warn!(task_id = %id, %err, "webhook endpoint sync after a bulk routine change failed");
+            }
         }
     }
 
     /// Persist a new scheduled task immediately and wake the ticker without blocking on any turn.
     pub fn create_task(&self, req: CreateTaskRequest) -> Result<TaskView, ScheduleError> {
+        let _writes = self.webhook_write_guard();
         let new_secret = req.webhook_secret.clone();
         let record = new_task_record(req, || self.now_ms())?;
         {
@@ -381,6 +397,17 @@ impl ScheduledTaskService {
 
     /// Partially update an existing scheduled task, preserving omitted fields.
     pub fn update_task(&self, req: UpdateTaskRequest) -> Result<TaskView, ScheduleError> {
+        self.update_task_checked(req, |_, _| Ok(()))
+    }
+
+    /// Partially update an existing scheduled task under the store lock, running `check` against
+    /// the locked existing record before validating and storing the merged record.
+    pub fn update_task_checked(
+        &self,
+        mut req: UpdateTaskRequest,
+        check: impl FnOnce(&TaskRecord, &mut UpdateTaskRequest) -> Result<(), ScheduleError>,
+    ) -> Result<TaskView, ScheduleError> {
+        let _writes = self.webhook_write_guard();
         let now_ms = self.now_ms();
         let new_secret = match &req.webhook_secret {
             Some(Some(raw)) => Some(raw.clone()),
@@ -392,6 +419,8 @@ impl ScheduledTaskService {
                 ScheduleError::NotFound(format!("scheduled task '{}' not found", req.id))
             })?;
             let was_webhook = existing.schedule.is_webhook();
+
+            check(&existing, &mut req)?;
             let updated = updated_task_record(existing, req, now_ms)?;
             store.update_task(&updated)?;
             (updated, was_webhook)
@@ -410,6 +439,7 @@ impl ScheduledTaskService {
         id: &str,
         caller_project_id: Option<&str>,
     ) -> Result<TaskView, ScheduleError> {
+        let _writes = self.webhook_write_guard();
         let task = self.owned_webhook_task(id, caller_project_id)?;
         let token = goat2_host_kit::util::new_token();
         let now_ms = self.now_ms();
@@ -492,7 +522,11 @@ impl ScheduledTaskService {
                 let mut headers = request.headers;
                 headers.insert("x-goat-replay-of".to_owned(), original.to_owned());
                 PendingWebhook {
-                    delivery_id: format!("whreplay-{}", uuid::Uuid::new_v4().simple()),
+                    delivery_id: format!(
+                        "{}{}",
+                        super::OWNER_REPLAY_PREFIX,
+                        uuid::Uuid::new_v4().simple()
+                    ),
                     webhook_id: task.id.clone(),
                     body: request.body.into_bytes(),
                     headers,
@@ -505,22 +539,6 @@ impl ScheduledTaskService {
         };
         sync.enqueue(&pending).map_err(ScheduleError::Internal)?;
         Ok(pending.delivery_id)
-    }
-
-    /// Turn capture mode off after it kept its one sample.
-    pub fn disarm_webhook_capture(&self, id: &str) -> Result<(), ScheduleError> {
-        let mut store = self.store.lock().unwrap_or_else(|p| p.into_inner());
-        let Some(mut task) = store.get_task(id)? else {
-            return Ok(());
-        };
-        if let StoredSchedule::Webhook { capture_mode, .. } = &mut task.schedule
-            && *capture_mode == Some(true)
-        {
-            *capture_mode = None;
-            task.updated_at_ms = (self.clock)();
-            store.update_task(&task)?;
-        }
-        Ok(())
     }
 
     /// One recorded delivery of a task with its stored request.
@@ -583,6 +601,7 @@ impl ScheduledTaskService {
         id: &str,
         caller_project_id: Option<&str>,
     ) -> Result<bool, ScheduleError> {
+        let _writes = self.webhook_write_guard();
         let deleted = {
             let mut store = self.store.lock().unwrap_or_else(|p| p.into_inner());
             let Some(existing) = store.get_task(id)? else {
@@ -640,6 +659,7 @@ impl ScheduledTaskService {
     /// Returns the IDs of tasks transitioned from enabled to disabled so a later restore
     /// re-enables only those tasks (leaving manually disabled tasks off).
     pub fn pause_tasks_for_thread(&self, thread_id: &str) -> Result<Vec<String>, ScheduleError> {
+        let _writes = self.webhook_write_guard();
         let now_ms = self.now_ms();
         let paused = {
             let mut store = self.store.lock().unwrap_or_else(|p| p.into_inner());
@@ -671,6 +691,7 @@ impl ScheduledTaskService {
         task_ids: &[String],
         expected_thread_id: &str,
     ) -> Result<Vec<String>, ScheduleError> {
+        let _writes = self.webhook_write_guard();
         let now_ms = self.now_ms();
         let resumed = {
             let mut store = self.store.lock().unwrap_or_else(|p| p.into_inner());
@@ -706,6 +727,7 @@ impl ScheduledTaskService {
 
     /// Permanently delete all scheduled tasks bound to `thread_id`.
     pub fn delete_tasks_for_thread(&self, thread_id: &str) -> Result<usize, ScheduleError> {
+        let _writes = self.webhook_write_guard();
         let (deleted, webhook_ids) = {
             let mut store = self.store.lock().unwrap_or_else(|p| p.into_inner());
             let webhook_ids: Vec<String> = store

@@ -3,7 +3,7 @@ import { useId, useRef, useState, type CSSProperties, type FormEvent, type Keybo
 import type { AppEventCatalogItem } from "@goat2/contracts-rs";
 import { useOptionalHostClient } from "../../host/HostProvider.tsx";
 import type { HostClient } from "../../host/client.ts";
-import type { WebLocale } from "../../i18n/index.ts";
+import { t, type WebLocale } from "../../i18n/index.ts";
 import { FAINT, INK, MUTED, text } from "../../providers/ui.tsx";
 import {
   CARD_STYLE,
@@ -19,6 +19,7 @@ import {
 import type { RoutinesCopy } from "./copy.ts";
 import { AppEventTriggerForm, buildAppEventSchedule, emptyAppEventTriggerValue, type AppEventTriggerValue } from "./AppEventTriggerForm.tsx";
 import { listAppEventCatalog } from "./appEventHost.ts";
+import { GateScriptSection, parseGateTimeoutSecondsToMs } from "./GateScriptSection.tsx";
 import { CREATABLE_SCHEDULE_TYPES, loadRoutinesGlobalSettings } from "./globalSettings.ts";
 import type { RoutineStarterTemplate } from "./starterTemplates.ts";
 import {
@@ -110,6 +111,9 @@ export function RoutineCreatePanel({ locale, copy, bots = [], initialBotThreadId
   const [appEventCatalog, setAppEventCatalog] = useState<readonly AppEventCatalogItem[]>([]);
   const [catalogState, setCatalogState] = useState<"loading" | "ready" | "disconnected" | "unavailable" | "error">("loading");
   const catalogRequestRef = useRef(0);
+  const [gateScript, setGateScript] = useState("");
+  const [gateTimeoutSeconds, setGateTimeoutSeconds] = useState("15");
+  const [gateError, setGateError] = useState<string | null>(null);
   const [notificationPolicy, setNotificationPolicy] = useState<RoutineNotificationPolicy>(
     () => policyFor(initialTemplate?.notificationPolicy ?? initialDefaults.defaultNotificationPolicy, initialBotThreadId),
   );
@@ -201,12 +205,25 @@ export function RoutineCreatePanel({ locale, copy, bots = [], initialBotThreadId
       };
     }
 
+    const trimmedGateScript = gateScript.trim();
+    let gateTimeoutMs: number | null = null;
+    let nextGateError: string | null = null;
+    if (trimmedGateScript.length > 0) {
+      const parsedTimeout = parseGateTimeoutSecondsToMs(gateTimeoutSeconds);
+      if (!parsedTimeout.ok) {
+        nextGateError = t("settings.routines.gate.timeoutInvalidError", undefined, locale);
+      } else {
+        gateTimeoutMs = parsedTimeout.ms;
+      }
+    }
+
     setTitleError(nextTitleError);
     setPromptError(nextPromptError);
     setScheduleError(nextScheduleError);
+    setGateError(nextGateError);
     setFormError(null);
 
-    if (nextTitleError || nextPromptError || nextScheduleError || !schedule) {
+    if (nextTitleError || nextPromptError || nextScheduleError || nextGateError || !schedule) {
       return;
     }
 
@@ -221,6 +238,8 @@ export function RoutineCreatePanel({ locale, copy, bots = [], initialBotThreadId
           schedule,
           notificationPolicy: policyFor(notificationPolicy, botThreadId),
           boundThreadId: botThreadId,
+          ...(trimmedGateScript.length > 0 ? { gateScript: trimmedGateScript } : {}),
+          ...(trimmedGateScript.length > 0 && gateTimeoutMs !== null ? { gateTimeoutMs } : {}),
         });
         if (result.ok) {
           const nextDefaults = loadRoutinesGlobalSettings();
@@ -233,6 +252,9 @@ export function RoutineCreatePanel({ locale, copy, bots = [], initialBotThreadId
           setWeekdays([]);
           setWebhookHeader("");
           setAppEventValue(emptyAppEventTriggerValue());
+          setGateScript("");
+          setGateTimeoutSeconds("15");
+          setGateError(null);
           setFormError(null);
         } else {
           setFormError(result.message || copy.genericCreateError);
@@ -544,6 +566,22 @@ export function RoutineCreatePanel({ locale, copy, bots = [], initialBotThreadId
             <div style={text(12, FAINT)}>{copy.webhookHint}</div>
           </div>
         )}
+
+        <GateScriptSection
+          mode="draft"
+          gateScript={gateScript}
+          gateTimeoutSeconds={gateTimeoutSeconds}
+          onChangeScript={(next) => {
+            setGateScript(next);
+            if (gateError) setGateError(null);
+          }}
+          onChangeTimeoutSeconds={(next) => {
+            setGateTimeoutSeconds(next);
+            if (gateError) setGateError(null);
+          }}
+          error={gateError}
+          disabled={submitting}
+        />
 
         {formError ? (
           <div

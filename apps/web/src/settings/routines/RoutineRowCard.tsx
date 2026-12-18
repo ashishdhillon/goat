@@ -1,6 +1,6 @@
 import { CardPreview } from "../../CardPreview.tsx";
 import { HostErrorText } from "../../i18n/HostErrorText";
-import { useRef, useState, type CSSProperties } from "react";
+import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { AppEventAttemptView } from "@goat2/contracts-rs";
 import { useOptionalHostClient } from "../../host/HostProvider.tsx";
 import type { WebLocale } from "../../i18n/index.ts";
@@ -76,6 +76,8 @@ export interface RoutineRowCardProps {
   readonly bots?: readonly RoutineBotOption[];
   /** Moves the routine to another bot's chat, or to no bot (a new thread per run). */
   readonly onChangeBot?: (id: string, input: UpdateRoutineInput) => Promise<RoutinesMutationResult<RoutineEntry>>;
+  /** Optional single mount slot for routine pre-check configuration (`GateScriptSection`). */
+  readonly preCheckSlot?: ReactNode;
 }
 
 export function RoutineRowCard({
@@ -88,6 +90,7 @@ export function RoutineRowCard({
   onOpenThread,
   bots = [],
   onChangeBot,
+  preCheckSlot,
 }: RoutineRowCardProps) {
   const hostClient = useOptionalHostClient();
   const [togglePending, setTogglePending] = useState(false);
@@ -392,6 +395,8 @@ export function RoutineRowCard({
           )}
         </div>
       </div>
+
+      {preCheckSlot ?? null}
 
       {routine.schedule.type === "webhook" ? (
         <div style={{ ...SUBTLE_BOX_STYLE, gap: 4 }}>

@@ -82,7 +82,9 @@ impl Runner {
             content_type: None,
             body_bytes: delivery.body.len() as u64,
             outcome: "pending".into(),
-            signature_verified: true,
+            signature_verified: !goat2_host_ports::scheduled_tasks::is_owner_webhook(
+                &delivery.delivery_id,
+            ),
             pending_window: Some(true),
             firing_accepted: Some(false),
             missing_fields: Vec::new(),
@@ -108,6 +110,17 @@ impl Runner {
                 )?;
             return Ok(());
         }
+        if goat2_host_ports::scheduled_tasks::edit::is_team_routine_prompt(&task.prompt) {
+            self.store()
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .finish_webhook(
+                    &delivery.delivery_id,
+                    false,
+                    Some("team routines cannot be triggered by webhooks yet"),
+                )?;
+            return Ok(());
+        }
         let filters = match &task.schedule {
             StoredSchedule::Webhook { filters, .. } => filters.as_deref().unwrap_or(&[]),
             _ => unreachable!(),
@@ -116,9 +129,19 @@ impl Runner {
             goat2_host_ports::scheduled_tasks::webhook_template::failed_filter(filters, delivery)
                 .is_some();
         let nonce = uuid::Uuid::new_v4().simple().to_string();
-        if task.schedule.capture_armed() {
-            // Capture mode: keep this request as a sample for inspection, never run it (0 LLM),
-            // then switch capture off so the next request runs.
+        // Capture mode keeps the first fresh request received after it was armed (the durable
+        // arming time; `updated_at_ms` only for a capture armed by an older host) as a sample, never runs it (0 LLM) and switches itself off. A request
+        // queued before arming, or one already admitted before a restart, takes the normal path.
+        let armed_at = if task.schedule.capture_armed() {
+            self.store()
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .capture_armed_at(&task.id)?
+                .or(Some(task.updated_at_ms))
+        } else {
+            None
+        };
+        if armed_at.is_some_and(|at| target.is_none() && received_at_ms >= at) {
             let (rendered, missing) = goat2_host_ports::scheduled_tasks::webhook_template::render(
                 &task.prompt,
                 delivery,
@@ -128,19 +151,17 @@ impl Runner {
                 delivery,
                 Some(&rendered),
             );
-            {
-                let mut store = self.store().lock().unwrap_or_else(|p| p.into_inner());
-                store.record_webhook_request(&delivery.delivery_id, &log)?;
-                store.prepare_webhook(
-                    &delivery.delivery_id,
-                    &missing,
-                    false,
-                    delivery.headers.get("content-type").map(String::as_str),
-                )?;
-                store.finish_webhook_captured(&delivery.delivery_id)?;
-                store.prune_deliveries(&task.id)?;
-            }
-            self.disarm_webhook_capture(&task.id)?;
+            let now = self.now_ms();
+            let mut store = self.store().lock().unwrap_or_else(|p| p.into_inner());
+            store.capture_webhook(
+                &delivery.delivery_id,
+                &task.id,
+                &log,
+                &missing,
+                delivery.headers.get("content-type").map(String::as_str),
+                now,
+            )?;
+            store.prune_deliveries(&task.id)?;
             return Ok(());
         }
         let (prompt, missing) = if crate::email_trigger::is_email_webhook_delivery(delivery) {

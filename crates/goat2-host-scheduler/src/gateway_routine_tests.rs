@@ -525,6 +525,8 @@ mod tests {
                 enabled: Some(true),
                 bound_thread_id: None,
                 fresh_session: None,
+                gate_script: None,
+                gate_timeout_ms: None,
             })
             .await
             .unwrap()
@@ -593,6 +595,136 @@ mod tests {
                 .and_then(|h| h.get("x-goat-test"))
                 .map(String::as_str),
             Some("1")
+        );
+    }
+
+    /// Review fix: a WebSocket schedule update that omits `filters` keeps the stored ones, and
+    /// `[]` clears them (the contract's "Omitted: keep stored. [] clears.").
+    #[tokio::test]
+    async fn websocket_update_keeps_omitted_filters_and_clears_them_with_an_empty_list() {
+        use crate::api::WsHost as _;
+        use crate::scheduled_tasks::{StoredWebhookFilter, StoredWebhookFilterOp};
+        use goat2_contracts::{ClientFrame, ScheduledTaskSchedule};
+        let rig = rig().await;
+        let svc = rig.host.scheduled_tasks();
+        let mut schedule = webhook(None, false);
+        if let StoredSchedule::Webhook { filters, .. } = &mut schedule {
+            *filters = Some(vec![StoredWebhookFilter {
+                path: "body.action".into(),
+                op: StoredWebhookFilterOp::Equals,
+                value: Some(serde_json::json!("opened")),
+            }]);
+        }
+        let id = create(&rig.host, schedule, None);
+        let update =
+            |req: &str, filters: Option<Vec<goat2_contracts::ScheduledTaskWebhookFilter>>| {
+                ClientFrame::UpdateScheduledTask {
+                    req_id: req.into(),
+                    client_request_id: req.into(),
+                    scheduled_task_id: id.clone(),
+                    title: None,
+                    prompt: None,
+                    schedule: Some(ScheduledTaskSchedule::Webhook {
+                        signature: None,
+                        max_delivery_age_minutes: None,
+                        dedupe: None,
+                        filters,
+                        allow_checks_without_pull_request: None,
+                        capture_mode: Some(true),
+                    }),
+                    notification_policy: None,
+                    enabled: None,
+                    bound_thread_id: None,
+                    fresh_session: None,
+                    gate_script: None,
+                    gate_timeout_ms: None,
+                }
+            };
+        rig.host.command(update("ws-keep", None)).await.unwrap();
+        let task = svc.get_task(&id).unwrap().unwrap();
+        assert!(task.schedule.capture_armed());
+        assert!(
+            matches!(&task.schedule, StoredSchedule::Webhook { filters: Some(f), .. } if f.len() == 1),
+            "omitted filters are kept"
+        );
+        rig.host
+            .command(update("ws-clear", Some(Vec::new())))
+            .await
+            .unwrap();
+        let task = svc.get_task(&id).unwrap().unwrap();
+        assert!(
+            matches!(
+                &task.schedule,
+                StoredSchedule::Webhook { filters: None, .. }
+            ),
+            "[] clears the filters"
+        );
+    }
+
+    /// Review fix (rounds 1 and 2): request A is queued before capture is armed and B after; both
+    /// wait in the intake and are drained in order. A runs normally (its dispatch moves the task's
+    /// `updated_at_ms`), and B, the first request after arming, is still the captured sample.
+    #[tokio::test]
+    async fn the_sample_is_the_first_request_after_arming_even_when_both_were_queued() {
+        let rig = rig().await;
+        let svc = rig.host.scheduled_tasks();
+        let id = create(&rig.host, webhook(None, false), None);
+        let a = crate::scheduled_tasks::owner_test_webhook(
+            &id,
+            Some(r#"{"action":"before"}"#.into()),
+            svc.now_ms() - 60_000,
+        );
+        svc.update_task(UpdateTaskRequest {
+            id: id.clone(),
+            schedule: Some(webhook(None, true)),
+            ..Default::default()
+        })
+        .unwrap();
+        let b = crate::scheduled_tasks::owner_test_webhook(
+            &id,
+            Some(r#"{"action":"after"}"#.into()),
+            svc.now_ms() + 1,
+        );
+        svc.accept_webhook(&rig.host, &a).await.unwrap();
+        let rows = svc.list_deliveries(&id, None).unwrap();
+        let row_a = rows.iter().find(|r| r.id == a.delivery_id).unwrap();
+        assert_ne!(
+            row_a.outcome, "captured",
+            "a pre-arm request is not the sample"
+        );
+        assert!(
+            !row_a.signature_verified,
+            "an owner test request never claims a verified sender"
+        );
+        assert!(svc.get_task(&id).unwrap().unwrap().schedule.capture_armed());
+
+        svc.accept_webhook(&rig.host, &b).await.unwrap();
+        let rows = svc.list_deliveries(&id, None).unwrap();
+        assert_eq!(
+            rows.iter().find(|r| r.id == b.delivery_id).unwrap().outcome,
+            "captured",
+            "the first request after arming is the sample even after A's dispatch"
+        );
+        assert!(!svc.get_task(&id).unwrap().unwrap().schedule.capture_armed());
+    }
+
+    /// Review fix (round 2): a team routine definition cannot take a webhook trigger (the webhook
+    /// template would rewrite its step tokens before the team runner parses it).
+    #[tokio::test]
+    async fn a_team_routine_cannot_take_a_webhook_trigger() {
+        let rig = rig().await;
+        let refused = rig.host.scheduled_tasks().create_task(CreateTaskRequest {
+            project_id: "default".into(),
+            title: "Team hook".into(),
+            prompt: "team-routine:ops".into(),
+            enabled: true,
+            schedule: webhook(None, false),
+            notification_policy: StoredNotificationPolicy::AllRuns,
+            ..Default::default()
+        });
+        assert!(
+            matches!(refused, Err(crate::scheduled_tasks::ScheduleError::InvalidRequest(ref m)) if m.contains("team routines")),
+            "{refused:?}"
         );
     }
 }
