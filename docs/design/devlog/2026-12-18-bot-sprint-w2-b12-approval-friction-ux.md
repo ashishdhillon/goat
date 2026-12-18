@@ -100,3 +100,55 @@ Round 1 at `5145541d78`: FAIL, 0 P0 / 4 P1 / 3 P2. All addressed:
 - Web: all new UI text goes through `webT` with keys in all 9 catalogs; no file over 1,000 lines; no native `title`
   tooltip; no React Compiler bailouts.
 
+
+## C-Gate round 2 and fixes
+
+Round 2 at `420e4e618b`: FAIL, 0 P0 / 3 P1. Addressed in `df3e186968`:
+
+- P1 web type error (`confirm` returned the pinned target): returns a boolean; `apps/web` typecheck passes.
+- P1 per-item approval identity: a card receipt carries the thread whose held call it approved (from the card's
+  origin); the gateway spends only receipts of the calling token's thread. `x-goat-approval-request` takes a
+  comma-separated list so each card of a held batch can be named.
+- P1 per-bot read-only allow unreachable: precedence is explicit Blocked, then the bot's read-only allow, then the
+  tool's tier, then the default write tier; cards offer only scopes the effective policy would honour.
+- P2 fixed: request fully built before receipts are consumed; older remote snapshots without `connectorTools`.
+- P2/P3 fix-forward (AGENTS.md review rules): bot allow and its receipt are two files with compensating rollback; the
+  streaming redactor's 64-byte tail on a quiet SSE stream (existing behaviour of every gateway stream); a GOAT 1-style
+  draft/navigation recheck after the async binding (the host's authoritative match still refuses a changed card).
+
+## Red-first proof
+
+Each mutation was applied, its test run, and the file restored (`git checkout`), at `df3e186968`:
+
+| Mutation | Test that turns red |
+|---|---|
+| legacy receipt paths may spend card receipts | `policy::peek_tests::request_bound_receipts_are_invisible_to_legacy_receipt_paths` |
+| escalation ignores a person's receipt | `approval_scope_tests::a_person_receipt_beats_an_auto_review_escalation_but_not_a_block` |
+| no thread filter on card receipts | `oauth::tests::tiers::a_card_receipt_is_spent_only_by_the_thread_whose_call_it_held` |
+| find by id instead of exactly one open request | `core::chat_approval::tests::matches_only_the_single_unchanged_card` |
+| gateway tier check skipped | `oauth::tests::tiers::needs_approval_holds_then_one_approval_sends_exactly_once` |
+| another machine's write counted as person-typed | `chat_approval_host_tests::an_agent_or_remote_write_on_a_ui_task_is_not_person_typed` |
+
+## Web suite note
+
+Full `pnpm --filter @goat2/web test` at `420e4e618b`: 9,340 passed, 16 failed in 8 files. Four of those files pass when
+run alone (timeouts under load). The other four (`developerSettings`, `recessedPrecisionGate`, `ProofTimelineCard`,
+`liveVoiceV2`) also fail on an exported copy of base `origin/goat2` on this VM, so they are environmental and unrelated.
+
+
+## C-Gate round-2 verification and the last P1
+
+The round-2 fix verification at `df3e186968` kept one P1 open: thread plus action correlation did not give each of
+two identical held calls on one thread its own approval identity. Fixed:
+
+- One live card per identical held action. A hold while an identical card is still open (same thread, account,
+  connector, tool, canonical arguments, policy version, bot and offered scopes) returns that card under the same lock
+  that would register a new one (`HumanConnectorApprovalStore::reuse_open_or_register`), and a batch never gets the
+  same card twice (`taken`). An identical call made while a receipt is unspent spends that receipt, so per thread and
+  action there is at most one open card or unspent receipt at a time, and each dispatch spends the receipt of exactly
+  the card that held it. A declined card leaves nothing to spend; the next identical call gets a fresh card.
+- Tests: `identical_calls_on_one_thread_are_each_sent_only_by_their_own_approval` (two separately approved identical
+  calls each send once and each spend only their own request id; a declined card in between sends nothing) and
+  `a_batch_of_two_identical_calls_needs_two_separate_approvals`. Red-first: with reuse disabled both fail
+  (`tiers.rs:568`, `tiers.rs:638`); restored afterwards.
+

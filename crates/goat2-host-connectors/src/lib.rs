@@ -288,6 +288,8 @@ impl ConnectorService {
         policy_version: u64,
         reason: &str,
         origin: Option<ApprovalOrigin>,
+        // Approval ids this request already holds (one card per held item of a batch).
+        taken: &std::collections::HashSet<String>,
         now_ms: i64,
     ) -> ConnectorApprovalPreview {
         let (url, preset) = self.connector_context(connector_id);
@@ -346,8 +348,15 @@ impl ConnectorService {
             origin,
             expires_at_ms: now_ms.saturating_add(provenance::APPROVAL_TTL_MS),
         };
-        self.approvals.register_pending(preview.clone());
-        preview
+        // One live card per identical held action: a hold while an identical card is still open
+        // (same thread, account, connector, tool, canonical arguments, policy version, bot and
+        // offered scopes) returns that card, so each approval maps to exactly one held action.
+        self.approvals.reuse_open_or_register(
+            preview.clone(),
+            taken,
+            |open| same_held_action(open, &preview),
+            now_ms,
+        )
     }
 
     /// Checks a decision's scope against the pending card before anything is consumed.
@@ -1598,6 +1607,41 @@ impl ConnectorService {
 
 /// Decodes RFC 4648 standard (`+/`) or URL-safe (`-_`) base64 (with or without `=` padding)
 /// into raw attachment bytes so SHA-256 hashes bind the true decoded attachment content.
+/// Lane W2-B12: whether an open external-action card holds exactly the action `fresh` would.
+fn same_held_action(open: &ConnectorApprovalPreview, fresh: &ConnectorApprovalPreview) -> bool {
+    let (
+        ConnectorApprovalPreview::ExternalAction {
+            connector_id: c1,
+            account_id: a1,
+            tool_name: t1,
+            recipient_or_target: r1,
+            effective_payload_hash: h1,
+            policy_version: v1,
+            bot_id: b1,
+            allowed_scopes: s1,
+            origin: o1,
+            ..
+        },
+        ConnectorApprovalPreview::ExternalAction {
+            connector_id: c2,
+            account_id: a2,
+            tool_name: t2,
+            recipient_or_target: r2,
+            effective_payload_hash: h2,
+            policy_version: v2,
+            bot_id: b2,
+            allowed_scopes: s2,
+            origin: o2,
+            ..
+        },
+    ) = (open, fresh)
+    else {
+        return false;
+    };
+    (c1, a1, t1, r1, h1, v1, b1, s1) == (c2, a2, t2, r2, h2, v2, b2, s2)
+        && o1.as_ref().map(|o| &o.thread_id) == o2.as_ref().map(|o| &o.thread_id)
+}
+
 fn decode_base64_attachment_bytes(input: &str) -> Option<Vec<u8>> {
     let cleaned: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if cleaned.is_empty() {

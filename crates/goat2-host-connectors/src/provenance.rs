@@ -375,51 +375,31 @@ impl HumanConnectorApprovalStore {
         preview: ConnectorApprovalPreview,
         frozen_install_manifest: Option<ConnectorManifestRecord>,
     ) -> String {
-        let (id, connector_id, approval_hash, expires_at_ms) = match &preview {
-            ConnectorApprovalPreview::InstallPreview {
-                approval_id,
-                connector_id,
-                approval_hash,
-                expires_at_ms,
-                ..
-            } => (
-                approval_id.clone(),
-                connector_id.clone(),
-                approval_hash.clone(),
-                *expires_at_ms,
-            ),
-            ConnectorApprovalPreview::DraftToSend {
-                approval_id,
-                connector_id,
-                approval_hash,
-                expires_at_ms,
-                ..
-            }
-            | ConnectorApprovalPreview::ExternalAction {
-                approval_id,
-                connector_id,
-                approval_hash,
-                expires_at_ms,
-                ..
-            } => (
-                approval_id.clone(),
-                connector_id.clone(),
-                approval_hash.clone(),
-                *expires_at_ms,
-            ),
-        };
+        let (id, entry) = pending_entry(preview, frozen_install_manifest);
         let mut guard = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        guard.insert(
-            id.clone(),
-            PendingEntry {
-                preview,
-                connector_id,
-                approval_hash,
-                expires_at_ms,
-                frozen_install_manifest,
-            },
-        );
+        guard.insert(id.clone(), entry);
         id
+    }
+
+    /// Lane W2-B12: one live card per identical held action. Returns the open, unexpired pending
+    /// card `same` accepts (never one whose approval id is in `taken`), else registers `preview`.
+    /// Both happen under one lock, so two concurrent identical holds share a card.
+    pub fn reuse_open_or_register(
+        &self,
+        preview: ConnectorApprovalPreview,
+        taken: &std::collections::HashSet<String>,
+        same: impl Fn(&ConnectorApprovalPreview) -> bool,
+        now_ms: i64,
+    ) -> ConnectorApprovalPreview {
+        let mut guard = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, open)) = guard.iter().find(|(id, e)| {
+            e.expires_at_ms >= now_ms && !taken.contains(id.as_str()) && same(&e.preview)
+        }) {
+            return open.preview.clone();
+        }
+        let (id, entry) = pending_entry(preview.clone(), None);
+        guard.insert(id, entry);
+        preview
     }
 
     /// Lists non-expired pending approvals for UI / owner-phone display.
@@ -545,4 +525,49 @@ impl HumanConnectorApprovalStore {
         }
         ok
     }
+}
+
+/// The pending-map entry for `preview`, keyed by its approval id.
+fn pending_entry(
+    preview: ConnectorApprovalPreview,
+    frozen_install_manifest: Option<ConnectorManifestRecord>,
+) -> (String, PendingEntry) {
+    let (id, connector_id, approval_hash, expires_at_ms) = match &preview {
+        ConnectorApprovalPreview::InstallPreview {
+            approval_id,
+            connector_id,
+            approval_hash,
+            expires_at_ms,
+            ..
+        }
+        | ConnectorApprovalPreview::DraftToSend {
+            approval_id,
+            connector_id,
+            approval_hash,
+            expires_at_ms,
+            ..
+        }
+        | ConnectorApprovalPreview::ExternalAction {
+            approval_id,
+            connector_id,
+            approval_hash,
+            expires_at_ms,
+            ..
+        } => (
+            approval_id.clone(),
+            connector_id.clone(),
+            approval_hash.clone(),
+            *expires_at_ms,
+        ),
+    };
+    (
+        id,
+        PendingEntry {
+            preview,
+            connector_id,
+            approval_hash,
+            expires_at_ms,
+            frozen_install_manifest,
+        },
+    )
 }

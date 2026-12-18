@@ -246,7 +246,10 @@ pub(super) async fn check(
         return Ok(out);
     }
     // Fail-whole: one held item holds the request; every held item gets its own card.
+    // An identical action whose card is still open gets that card back (never twice per request),
+    // so every approval stays tied to exactly one held action through dispatch.
     let mut cards = Vec::new();
+    let mut taken: HashSet<String> = HashSet::new();
     let mut first_reason = held[0].1;
     for (n, (idx, reason)) in held.iter().enumerate() {
         let item = items[*idx];
@@ -270,6 +273,7 @@ pub(super) async fn check(
             policy_version,
             reason,
             Some(origin.clone()),
+            &taken,
             now_ms,
         );
         if let goat2_contracts::ConnectorApprovalPreview::ExternalAction {
@@ -279,6 +283,7 @@ pub(super) async fn check(
             ..
         } = &preview
         {
+            taken.insert(approval_id.clone());
             cards.push(json!({
                 "approvalId": approval_id,
                 "approvalHash": approval_hash,

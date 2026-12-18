@@ -501,3 +501,150 @@ async fn always_for_this_bot_is_reachable_and_sticks_for_that_bot_only() {
         .unwrap();
     assert_eq!(resp.status().as_u16(), 403);
 }
+
+/// The pending card a held answer names: (account, policy version) for receipt lookups.
+fn held_card(r: &Rig, held: &Value) -> (String, u64) {
+    let id = held["approvalId"].as_str().expect("approvalId");
+    r.svc
+        .approvals
+        .list_pending(ConnectorService::now_ms())
+        .into_iter()
+        .find_map(|p| match p {
+            ConnectorApprovalPreview::ExternalAction {
+                approval_id,
+                account_id,
+                policy_version,
+                ..
+            } if approval_id == id => Some((account_id, policy_version)),
+            _ => None,
+        })
+        .expect("the held answer names an open card")
+}
+
+/// Request ids of the unspent card receipts thread thr-1 holds for exactly this action.
+fn live_receipts(r: &Rig, held: &Value, (account, version): &(String, u64)) -> Vec<String> {
+    r.svc
+        .standing_grants
+        .find_request_bound_receipts(
+            "thr-1",
+            account,
+            "fake",
+            "create_page",
+            held["approvalHash"].as_str().unwrap(),
+            *version,
+            ConnectorService::now_ms(),
+        )
+        .into_iter()
+        .filter_map(|rc| rc.request_id.map(|id| id.as_str().to_owned()))
+        .collect()
+}
+
+fn decline(r: &Rig, answer: &Value) {
+    r.svc
+        .decide_approval_with_scope(
+            ApprovalActor::AuthenticatedHuman,
+            answer["approvalId"].as_str().unwrap(),
+            answer["approvalHash"].as_str().unwrap(),
+            false,
+            ConnectorService::now_ms(),
+            ApprovalDecisionScope::Once,
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn identical_calls_on_one_thread_are_each_sent_only_by_their_own_approval() {
+    let r = rig(None).await;
+    r.svc
+        .set_tool_tier("fake", "create_page", Some(ToolApprovalTier::NeedsApproval))
+        .unwrap();
+    let page = call(60, "create_page", json!({"title": "Same"}));
+    let start = upstream_calls(&r);
+    // Two identical held calls (a retry with a fresh RPC id too) share one open card, so the
+    // person's answer can only ever belong to one held action.
+    let (_, first) = post(&r, &page).await;
+    let (_, second) = post(&r, &call(61, "create_page", json!({"title": "Same"}))).await;
+    assert_eq!(first["error"], "tool_approval_required", "{first}");
+    assert_eq!(second["approvalId"], first["approvalId"], "{second}");
+    assert_eq!(second["requestId"], first["requestId"]);
+    let card = held_card(&r, &first);
+    let open_cards = r
+        .svc
+        .approvals
+        .list_pending(ConnectorService::now_ms())
+        .into_iter()
+        .filter(|p| matches!(p, ConnectorApprovalPreview::ExternalAction { tool_name, .. } if tool_name == "create_page"))
+        .count();
+    assert_eq!(open_cards, 1);
+    // Approval 1: exactly one receipt, carrying card 1's request id, spent by one send.
+    approve(&r, &first, ApprovalDecisionScope::Once);
+    assert_eq!(
+        live_receipts(&r, &first, &card),
+        vec![first["requestId"].as_str().unwrap().to_owned()]
+    );
+    let (status, body) = post(&r, &page).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(upstream_calls(&r), start + 1);
+    assert!(live_receipts(&r, &first, &card).is_empty());
+    // The next identical call is a new held action with its own card.
+    let (status, third) = post(&r, &page).await;
+    assert_eq!(status, 403, "{third}");
+    assert_ne!(third["requestId"], first["requestId"]);
+    // Declining that card authorizes nothing: the call stays held, on a fresh card.
+    decline(&r, &third);
+    assert!(live_receipts(&r, &first, &card).is_empty());
+    let (status, fourth) = post(&r, &page).await;
+    assert_eq!(status, 403, "{fourth}");
+    assert_ne!(fourth["requestId"], third["requestId"]);
+    assert_eq!(upstream_calls(&r), start + 1);
+    // Approval 2, given separately, sends exactly one more and binds its own request id.
+    approve(&r, &fourth, ApprovalDecisionScope::Once);
+    assert_eq!(
+        live_receipts(&r, &first, &card),
+        vec![fourth["requestId"].as_str().unwrap().to_owned()]
+    );
+    let (status, body) = post(&r, &page).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(upstream_calls(&r), start + 2);
+    let (status, _) = post(&r, &page).await;
+    assert_eq!(status, 403);
+    assert_eq!(upstream_calls(&r), start + 2);
+}
+
+#[tokio::test]
+async fn a_batch_of_two_identical_calls_needs_two_separate_approvals() {
+    let r = rig(None).await;
+    r.svc
+        .set_tool_tier("fake", "create_page", Some(ToolApprovalTier::NeedsApproval))
+        .unwrap();
+    let batch = json!([
+        call(70, "create_page", json!({"title": "Twin"})),
+        call(71, "create_page", json!({"title": "Twin"})),
+    ]);
+    let start = upstream_calls(&r);
+    let (status, held) = post(&r, &batch).await;
+    assert_eq!(status, 403, "{held}");
+    let cards = held["approvals"].as_array().unwrap().clone();
+    assert_eq!(cards.len(), 2, "one card per held item");
+    assert_ne!(cards[0]["requestId"], cards[1]["requestId"]);
+    let card = held_card(&r, &cards[0]);
+    // One approval covers one item: the batch stays held on the other, still-open card and
+    // spends nothing.
+    approve(&r, &cards[0], ApprovalDecisionScope::Once);
+    let (status, again) = post(&r, &batch).await;
+    assert_eq!(status, 403, "{again}");
+    let still = again["approvals"].as_array().unwrap();
+    assert_eq!(still.len(), 1);
+    assert_eq!(still[0]["requestId"], cards[1]["requestId"]);
+    assert_eq!(upstream_calls(&r), start);
+    assert_eq!(live_receipts(&r, &cards[0], &card).len(), 1);
+    // The second, separate approval lets the batch go once, spending both receipts.
+    approve(&r, &cards[1], ApprovalDecisionScope::Once);
+    let (status, body) = post(&r, &batch).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(upstream_calls(&r), start + 1);
+    assert!(live_receipts(&r, &cards[0], &card).is_empty());
+    let (status, _) = post(&r, &batch).await;
+    assert_eq!(status, 403);
+    assert_eq!(upstream_calls(&r), start + 1);
+}
