@@ -307,13 +307,16 @@ jobs:
   # goat2-engine-sdk (29 lib tests use Unix programs such as /bin/cat), goat2-host-core (7), goat2-host-engines (8),
   # goat2-host-speech (4), goat2-host-device (3), goat2-host-worktree (1), goat2-host-assets (8), goat2-host-cli (1),
   # goat2-host-ws (two tests hang), goat2-host-forge (its deadline test waits 600 s on Windows).
-  # Windows unit tests and Windows Pen tests run on the self-hosted `goat-win` runner (goat-win-7ita50e, a person's
-  # Windows desktop running as that user, unelevated) for pushes, manual runs and same-repository pull requests while
-  # the repository variable WIN_RUNNERS is on; a fork or Dependabot pull request, or WIN_RUNNERS off, runs on
-  # windows-2025. On that runner the Defender exclusion step (needs admin and pwsh) and the toolchain cleanup (it
-  # would uninstall the owner's other rustup toolchains) are hosted-only, and rust-cache keeps a separate "goat-win"
-  # key. The runner's .env puts Git for Windows bin and usr/bin first on PATH, as windows-2025 does, so `shell: bash`
-  # is Git Bash. goat2-windows-release.yml stays on GitHub-hosted runners for SignPath provenance.
+  # Windows unit tests and Windows Pen tests (manual lane=full, rust or windows only) run on the self-hosted `goat-win`
+  # runner (goat-win-7ita50e, a person's Windows desktop running as that user, unelevated, sharing their ~/.cargo,
+  # ~/.rustup and Go caches) while the repository variable WIN_RUNNERS is on, else on windows-2025; the fork and
+  # Dependabot pull request guard matches LIDGE_RUNNERS in case these jobs ever run on pull requests. On that runner
+  # these steps are hosted-only: the Defender exclusions (need admin and pwsh), dtolnay/rust-toolchain (it runs
+  # rustup toolchain install and rustup default; a self-hosted step pins the preinstalled 1.95 with RUSTUP_TOOLCHAIN
+  # instead), the toolchain cleanup (it would uninstall the owner's other toolchains), rust-cache (its save deletes
+  # every binary already in ~/.cargo/bin, kache and cargo included, and ~/.cargo/credentials.toml) and the setup-go
+  # cache. The runner's .env puts Git for Windows bin and usr/bin first on PATH, as windows-2025 does, so
+  # `shell: bash` is Git Bash. goat2-windows-release.yml stays on GitHub-hosted runners for SignPath provenance.
   windows-tests:
     name: Windows unit tests
     if: ${{ github.event_name == 'workflow_dispatch' && (inputs.lane == 'full' || inputs.lane == 'rust' || inputs.lane == 'windows') }}
@@ -351,16 +354,30 @@ jobs:
           persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, resolved 2026-12-07
+        if: ${{ runner.environment == 'github-hosted' }}
         with:
           toolchain: "1.95"
+
+      # Self-hosted goat-win: never install or switch toolchains in the owner's rustup; use its preinstalled 1.95.
+      - name: Use the runner's preinstalled 1.95 toolchain
+        if: ${{ runner.environment == 'self-hosted' }}
+        run: |
+          set -euo pipefail
+          if ! rustup toolchain list | grep -q '^1\.95'; then
+            echo "::error::the 1.95 toolchain is not installed on this runner; the machine owner installs it (CI never runs rustup install here)"
+            exit 1
+          fi
+          echo "RUSTUP_TOOLCHAIN=1.95" >> "$GITHUB_ENV"
+          RUSTUP_TOOLCHAIN=1.95 rustc --version
 
       - name: Remove toolchains other than the pinned 1.95
         if: ${{ runner.environment == 'github-hosted' }}
         run: rustup toolchain list | awk '{print $1}' | grep -v '^1\.95' | xargs -r -n1 rustup toolchain uninstall
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: ${{ runner.environment == 'github-hosted' }}
         with:
-          key: windows-tests${{ runner.environment == 'self-hosted' && '-goat-win' || '' }}
+          key: windows-tests
           cache-on-failure: true
 
       - name: Run Windows unit tests
@@ -423,16 +440,30 @@ jobs:
           persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, resolved 2026-12-07
+        if: ${{ runner.environment == 'github-hosted' }}
         with:
           toolchain: "1.95"
+
+      # Self-hosted goat-win: never install or switch toolchains in the owner's rustup; use its preinstalled 1.95.
+      - name: Use the runner's preinstalled 1.95 toolchain
+        if: ${{ runner.environment == 'self-hosted' }}
+        run: |
+          set -euo pipefail
+          if ! rustup toolchain list | grep -q '^1\.95'; then
+            echo "::error::the 1.95 toolchain is not installed on this runner; the machine owner installs it (CI never runs rustup install here)"
+            exit 1
+          fi
+          echo "RUSTUP_TOOLCHAIN=1.95" >> "$GITHUB_ENV"
+          RUSTUP_TOOLCHAIN=1.95 rustc --version
 
       - name: Remove toolchains other than the pinned 1.95
         if: ${{ runner.environment == 'github-hosted' }}
         run: rustup toolchain list | awk '{print $1}' | grep -v '^1\.95' | xargs -r -n1 rustup toolchain uninstall
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: ${{ runner.environment == 'github-hosted' }}
         with:
-          key: windows-pen-tests${{ runner.environment == 'self-hosted' && '-goat-win' || '' }}
+          key: windows-pen-tests
           cache-on-failure: true
 
       # The image's own Go may differ from pen/go.mod; the oracle and interop tests must build what the release ships.
@@ -440,6 +471,7 @@ jobs:
         with:
           go-version-file: pen/go.mod
           cache-dependency-path: pen/go.sum
+          cache: ${{ runner.environment == 'github-hosted' }}
 
       - name: Check the Go and Git for Windows tools the tests start
         run: |
