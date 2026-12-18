@@ -16,6 +16,15 @@ import {
 import { redactAxTreePasswords } from "./axPasswordMask.ts";
 import { ISOLATED_WORLD_NAME, type HumanYieldManager } from "./humanYield.ts";
 import { SYSTEM_CLOCK, type ClockAdapter } from "./nativePort.ts";
+import {
+  buildSensitiveSurfaceProbeExpression,
+  classifySensitivePageUrl,
+  isSensitiveSurfaceMutation,
+  isUnscopedSensitiveMutation,
+  parseSensitiveSurfaceProbe,
+  type SensitivePageKind,
+  type SensitiveTargetKind,
+} from "./sensitiveSurface.ts";
 import type { UrlGuard } from "./urlGuard.ts";
 
 export const CDP_PROTOCOL_VERSION = "1.3";
@@ -477,6 +486,27 @@ export class DebuggerManager {
 
       const target: ChromeDebuggee =
         sessionId !== undefined && sessionId.length > 0 ? { tabId, sessionId } : { tabId };
+
+      if (isSensitiveSurfaceMutation(method, params)) {
+        const pageKind = classifySensitivePageUrl(tab.url);
+        if (pageKind !== null) throw sensitiveSurfaceRefusal(pageKind);
+        let probeRaw: Record<string, unknown> | undefined;
+        try {
+          probeRaw = await this.api.sendCommand(target, "Runtime.evaluate", {
+            expression: buildSensitiveSurfaceProbeExpression(method, params),
+            returnByValue: true,
+          });
+        } catch {
+          throw sensitiveSurfaceRefusal();
+        }
+        const probe = parseSensitiveSurfaceProbe(probeRaw);
+        if (probe === null) throw sensitiveSurfaceRefusal();
+        if (probe.pageKind !== null) throw sensitiveSurfaceRefusal(probe.pageKind);
+        if (probe.targetKind !== null) throw sensitiveSurfaceRefusal(probe.targetKind);
+        if (probe.hasSecretInputs && isUnscopedSensitiveMutation(method)) {
+          throw sensitiveSurfaceRefusal("secret_input");
+        }
+      }
 
       const isInputMethod = method.startsWith("Input.");
       if (isInputMethod) {
@@ -1241,6 +1271,29 @@ export class DebuggerManager {
       this.clock.setTimeout(resolve, ms);
     });
   }
+}
+
+function sensitiveSurfaceRefusal(
+  kind?: SensitivePageKind | SensitiveTargetKind,
+): BridgeOperationError {
+  const message =
+    kind === "payment" || kind === "payment_input"
+      ? "Payment and checkout actions require the person."
+      : kind === "oauth_consent"
+        ? "Authorization approval requires the person."
+        : kind === "one_time_code"
+          ? "One-time codes require the person."
+          : kind === "unverifiable_frame"
+            ? "The target is in a frame GOAT cannot inspect from this page, so the action was refused."
+            : kind === "secret_input"
+              ? "Typing or filling secret fields requires the person."
+              : "The sensitive-surface check was unavailable, so the action was refused.";
+  return new BridgeOperationError({
+    code: "sensitive_surface",
+    message,
+    nothingSent: true,
+    nextStep: "Ask the person to complete the sensitive step, then observe the page again.",
+  });
 }
 
 function mapCdpCommandError(method: string, err: unknown): BridgeOperationError {

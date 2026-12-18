@@ -25,6 +25,7 @@ export type * from "./AgentCursorPhase.ts";
 export type * from "./AgentCursorPoint.ts";
 export type * from "./AgentCursorSnapshot.ts";
 export type * from "./AgentCursorTrail.ts";
+export type * from "./AgentNotificationScope.ts";
 export type * from "./AgentSurfaceErrorCode.ts";
 export type * from "./AgentToolListing.ts";
 export type * from "./AppearanceLayoutSlots.ts";
