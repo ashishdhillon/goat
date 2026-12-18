@@ -67,7 +67,8 @@ impl PublishIndex {
                 | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )
         .map_err(|_| "publish_index_open")?;
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+        // auto_vacuum takes effect only before the first table exists; journal_size_limit bounds the WAL file.
+        conn.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA journal_size_limit=8388608;
           CREATE TABLE IF NOT EXISTS snapshots (snapshot_id TEXT PRIMARY KEY, approval_id TEXT UNIQUE NOT NULL, account_id TEXT NOT NULL, owner_session_id TEXT NOT NULL, state TEXT NOT NULL, bytes INTEGER NOT NULL, summary_json TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS publish_requests (client_request_id TEXT PRIMARY KEY, frame_kind TEXT NOT NULL, args_sha256 TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('in_flight','done')), reply_json TEXT);
           CREATE TABLE IF NOT EXISTS visibility_intents (snapshot_id TEXT PRIMARY KEY, request_id TEXT NOT NULL, target_json TEXT NOT NULL, passcode_supplied INTEGER NOT NULL, needs_passcode INTEGER NOT NULL DEFAULT 0);").map_err(|_| "publish_index_schema")?;
