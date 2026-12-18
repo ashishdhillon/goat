@@ -116,6 +116,9 @@ untouched: `Unshipped::WebhookSchedule` (W1-A), `CheckpointFork`, `CheckpointMer
   `584dfa308f`: FAIL, 1 P1. A link inside the GOAT root itself (`skills/alias -> report`) was checked as `alias`,
   because the written path decided before the resolved one, and `$goat:<folder>` checked the typed folder. Fixed:
   the resolved file decides first (the written path is the fallback), and the `$goat:` branch uses the same helper.
+- Round 7 on `bc1815e469` (same fresh conversation): PASS, 0 P0/P1. Later commits only fix Clippy on the new
+  helpers, shorten the `reportDelivery` description so `thread.launch` stays under the 7,500 B describe budget,
+  format, and merge `origin/goat2` `05915dcbb3` cleanly as `cb53894c85`.
 
 ## Scope note
 All four unlocks are general-thread features: `freshSession` on any scheduled task, `reportDelivery: "inbox"` on
@@ -166,7 +169,16 @@ Red on the baseline, green on the branch (`RUST_TEST_THREADS=4`):
   itself measures 91506 against its 91495 ceiling. `pnpm check:ratchets` stops at `check-perf-guards` on three
   sites this branch does not touch (`goat2-client-cache` `sibling_store.rs`, `apps/mobile` `projectChipIconStore.ts`,
   a stale `client-runtime` `shellProjection.ts` entry); catalog codegen, feature index and unwired seams pass.
-- Crate and integration suite results: see the PR body.
+- Final code head `9d69c6f49f` (merged with `origin/goat2` `05915dcbb3`): `cargo clippy --locked --all-targets -- -D
+  warnings` on the 18 touched crates clean; `RUST_TEST_THREADS=4 cargo test --locked --no-fail-fast` on the same 18
+  crates 7120 passed, 6 failed, 23 ignored. None of the six is in B-14 code: `bot_runtime`
+  `a_silent_session_gets_the_55s_fixed_line` and `wait_lines_follow_the_language_the_person_wrote_in` fail the same
+  way on plain `origin/goat2` `89c3720fac`; `get_turn_item` (2) and `bot_runtime` `child_report_*` pass when run alone
+  (fixed waits under load); `part2_mcp_events_policy_sandbox` `h28_…` cannot run `python3` through the `xcrun`
+  shim inside the OS sandbox on this Mac; `goat2-host-scheduler` `ticker_loop_backs_off…` is the known flake below.
+  `pnpm check:ratchets` exit 0 (`host-core-src-lines` 91129, 23 below the merge base's 91152; placeholders 16/16;
+  `rust-file-lines-over-1000` 133/134), `pnpm -r typecheck` exit 0, `apps/web` `src/settings/bot/` 59/59, discipline 0
+  findings, `check-layers --manifests` 74 crates / 0 violations, `cargo fmt --all --check` clean.
 - NOT RUN: `cargo test --workspace` (release-cut gate), Windows, opt-in CI (labels attached by Fleet Hub).
 
 ## Open Gaps
