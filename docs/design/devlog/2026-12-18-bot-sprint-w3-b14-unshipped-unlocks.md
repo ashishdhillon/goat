@@ -87,6 +87,19 @@ untouched: `Unshipped::WebhookSchedule` (W1-A), `CheckpointFork`, `CheckpointMer
   partition; only a woken report settles a run (an inbox terminal report never hides a later failure); an
   inbox report with files wakes with them; a remote inbox report is checked against the wake log first.
   Left as fix forward (P2): the staged-send key namespace.
+- Round 2 on `511be50d45`: FAIL, 2 P1. The owning-bot walk stopped after 8 ancestors, so the ninth launch down
+  a narrowed bot's chain got every skill and passed the remote refusal. Turn skill injection checked the
+  mention's spelling, so a folder whose `SKILL.md` names a denied skill loaded it under another name. Fixed in
+  `52668a39ea`: the walk follows parents, local launches and side chats with a visited set, and the scope is
+  checked against each skill's own resolved name. P2s left as fix forward: a remote settle should use the
+  actual acknowledgement, local retry order after a fallback wake, and the staged-send key namespace.
+- Round 3 on `52668a39ea`: FAIL, 1 P1 + 1 P2. A GOAT global skill is listed as `goat:<folder>` but was checked
+  as `<folder>` for `$goat:<folder>` and as `goat:<folder>` for `$<folder>`, so a denied skill loaded by
+  changing spelling. Fixed in `9e1f272c06`: both spellings are one skill (`SkillScope::allows_any`) in turn
+  injection, and Codex checks a skill it lists from GOAT's skills folder by that GOAT name too
+  (`SessionSkills.goat_skills_dir`, `allows_listed`), whatever its frontmatter name says. The P2 (the walk
+  still stopped at 1024 hops and then allowed every skill) is fixed in the same commit: the visited set alone
+  bounds the walk.
 
 ## Scope note
 All four unlocks are general-thread features: `freshSession` on any scheduled task, `reportDelivery: "inbox"` on
@@ -115,6 +128,14 @@ Red on the baseline, green on the branch (`RUST_TEST_THREADS=4`):
 - `python3 scripts/check-layers.py --manifests`: 74 crates, 0 violations.
 - Round-1 fixes: `inbox_tests::an_inbox_terminal_report_does_not_hide_a_later_failure_of_the_same_run` red with
   the old settle rule, green with the fix; `mcp_schedule` escalation loop now includes `freshSession: true`.
+- Round-2 fix: `goat2-host-skills` `a_skill_scope_is_checked_against_the_resolved_skill_name_not_the_mention` red
+  without the resolved-name check.
+- Round-3 fixes: `goat2-host-skills` `a_skill_scope_treats_both_spellings_of_a_goat_skill_as_one_skill` red with
+  the split rule, green (crate 92/92); `goat2-engine-codex`
+  `a_goat_global_skill_is_limited_by_its_goat_name_not_the_name_codex_lists` red with the name-only rule
+  (`Except([report])` left the GOAT skill on), green; `goat2-host-core`
+  `a_thread_more_than_1024_hops_below_a_bot_still_belongs_to_it` red with the 1024-hop bound (owner `None`),
+  green (23 s: it creates 1030 threads).
 - Crate and integration suite results: see the PR body.
 - NOT RUN: `cargo test --workspace` (release-cut gate), Windows, opt-in CI (labels attached by Fleet Hub).
 
