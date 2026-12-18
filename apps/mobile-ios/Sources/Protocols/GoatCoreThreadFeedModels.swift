@@ -301,6 +301,8 @@ public struct ThreadFeedMessage: Identifiable, Sendable, Equatable, Hashable {
     public let createdAt: Date
     public let updatedAt: Date
     public let checkpoint: ThreadFeedCheckpoint?
+    /// Artifacts the turn saved, shown as chips under its last reply (RN `TurnArtifactCards`).
+    public let artifacts: [ThreadFeedArtifactRef]
 
     public var id: String { item.id }
 
@@ -311,7 +313,8 @@ public struct ThreadFeedMessage: Identifiable, Sendable, Equatable, Hashable {
         phase: ThreadFeedAnswerPhase? = nil,
         createdAt: Date,
         updatedAt: Date? = nil,
-        checkpoint: ThreadFeedCheckpoint? = nil
+        checkpoint: ThreadFeedCheckpoint? = nil,
+        artifacts: [ThreadFeedArtifactRef] = []
     ) {
         self.item = item
         self.runID = runID
@@ -320,6 +323,24 @@ public struct ThreadFeedMessage: Identifiable, Sendable, Equatable, Hashable {
         self.createdAt = createdAt
         self.updatedAt = updatedAt ?? createdAt
         self.checkpoint = checkpoint
+        self.artifacts = artifacts
+    }
+}
+
+/// A saved artifact a turn produced; `artifactID` is nil until the kept tool output names it.
+public struct ThreadFeedArtifactRef: Identifiable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let artifactID: String?
+    public let title: String
+    public let version: Int?
+    public let pendingSourceItemID: String?
+
+    public init(id: String, artifactID: String?, title: String, version: Int? = nil, pendingSourceItemID: String? = nil) {
+        self.id = id
+        self.artifactID = artifactID
+        self.title = title
+        self.version = version
+        self.pendingSourceItemID = pendingSourceItemID
     }
 }
 

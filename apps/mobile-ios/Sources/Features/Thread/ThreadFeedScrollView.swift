@@ -11,6 +11,7 @@ public struct ThreadFeedScrollView: View {
     @Binding public var scrolledRowID: String?
     public let onOpenThread: (String) -> Void
     public let onOpenTurnDiff: (ThreadFeedCheckpoint) -> Void
+    public let onOpenArtifact: (GoatTurnArtifactItem) -> Void
     @State private var disclosureSettling = false
     @State private var settleTask: Task<Void, Never>?
 
@@ -19,13 +20,15 @@ public struct ThreadFeedScrollView: View {
         detail: ThreadDetailSnapshot,
         scrolledRowID: Binding<String?>,
         onOpenThread: @escaping (String) -> Void = { _ in },
-        onOpenTurnDiff: @escaping (ThreadFeedCheckpoint) -> Void = { _ in }
+        onOpenTurnDiff: @escaping (ThreadFeedCheckpoint) -> Void = { _ in },
+        onOpenArtifact: @escaping (GoatTurnArtifactItem) -> Void = { _ in }
     ) {
         self.viewModel = viewModel
         self.detail = detail
         self._scrolledRowID = scrolledRowID
         self.onOpenThread = onOpenThread
         self.onOpenTurnDiff = onOpenTurnDiff
+        self.onOpenArtifact = onOpenArtifact
     }
 
     private var feedState: ThreadFeedState { viewModel.feedState }
@@ -45,7 +48,8 @@ public struct ThreadFeedScrollView: View {
                         viewModel: viewModel,
                         disclose: disclose,
                         onOpenThread: onOpenThread,
-                        onOpenTurnDiff: onOpenTurnDiff
+                        onOpenTurnDiff: onOpenTurnDiff,
+                        onOpenArtifact: onOpenArtifact
                     )
                     .id(row.id)
                 }
@@ -99,19 +103,22 @@ public struct ThreadFeedRowView: View {
     public let disclose: (() -> Void) -> Void
     public let onOpenThread: (String) -> Void
     public let onOpenTurnDiff: (ThreadFeedCheckpoint) -> Void
+    public let onOpenArtifact: (GoatTurnArtifactItem) -> Void
 
     public init(
         row: ThreadFeedRow,
         viewModel: ThreadDetailViewModel,
         disclose: @escaping (() -> Void) -> Void,
         onOpenThread: @escaping (String) -> Void,
-        onOpenTurnDiff: @escaping (ThreadFeedCheckpoint) -> Void
+        onOpenTurnDiff: @escaping (ThreadFeedCheckpoint) -> Void,
+        onOpenArtifact: @escaping (GoatTurnArtifactItem) -> Void = { _ in }
     ) {
         self.row = row
         self.viewModel = viewModel
         self.disclose = disclose
         self.onOpenThread = onOpenThread
         self.onOpenTurnDiff = onOpenTurnDiff
+        self.onOpenArtifact = onOpenArtifact
     }
 
     private var feedState: ThreadFeedState { viewModel.feedState }
@@ -200,6 +207,23 @@ public struct ThreadFeedRowView: View {
             )
             if model.showsAssistantMeta, let checkpoint = model.checkpoint {
                 ThreadTurnDiffStatView(checkpoint: checkpoint, onOpen: onOpenTurnDiff)
+            }
+            if model.showsAssistantMeta, !model.message.artifacts.isEmpty {
+                // RN mounts the turn's artifact chips under its last reply (`renderMessageEntry.tsx:691`).
+                TurnArtifactCardsStackView(
+                    items: model.message.artifacts.map { ref in
+                        GoatTurnArtifactItem(
+                            id: ref.id,
+                            artifactId: ref.artifactID,
+                            title: ref.title,
+                            version: ref.version,
+                            threadId: viewModel.threadID,
+                            pendingSourceItemId: ref.pendingSourceItemID
+                        )
+                    },
+                    threadId: viewModel.threadID,
+                    onOpen: onOpenArtifact
+                )
             }
         }
         .padding(.top, message.role == .user ? 8 : 0)

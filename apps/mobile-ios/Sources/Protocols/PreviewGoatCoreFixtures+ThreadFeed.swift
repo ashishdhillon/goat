@@ -47,7 +47,8 @@ public extension PreviewGoatCoreFixtures {
             )),
             .message(ThreadFeedMessage(
                 item: summary, runID: "run-1", createdAt: at(58), updatedAt: at(64),
-                checkpoint: ThreadFeedCheckpoint(runID: "run-1", fileCount: 2, additions: 9, deletions: 3)
+                checkpoint: ThreadFeedCheckpoint(runID: "run-1", fileCount: 2, additions: 9, deletions: 3),
+                artifacts: [ThreadFeedArtifactRef(id: "turn-artifact-1", artifactID: "art_suspension_plan", title: "Suspension cutover plan")]
             )),
             .message(ThreadFeedMessage(item: followUp, runID: "run-2", createdAt: at(90))),
             .activity(ThreadFeedActivity(
