@@ -109,7 +109,8 @@ The lane made these without explicit guidance.
 
 Commits: 9e5b2fbaa0 (contracts and channel sink seam), 274942dc43 (host), 87d12fd9b5 (channel
 emits), 81c6a45170 (TS and web), 67bfea37c2 and f0c3bb897e (C-gate fixes), 1cce2587f0 (devlog),
-10ebc3cfd4 (Fleet Hub decisions), then the round 4 fix and this devlog update. Subagents: Kimi 3.1 (Slack, Discord,
+10ebc3cfd4 (Fleet Hub decisions), 8f72abcaf9 (round 4 fix), a3e175b76f (base merge), c99a10eb47
+(round 5 fix), then this devlog update. Subagents: Kimi 3.1 (Slack, Discord,
 Telegram emits; web form after two Terra runs stopped early), Terra 6.1 (TS contracts and
 client-runtime; plan audit). Grok 4.7 was unavailable (HTTP 402).
 
@@ -149,7 +150,11 @@ messages store the app event before the ACK). Both landed in 10ebc3cfd4 with the
 `a_message_with_attachments_stores_its_app_event_before_the_ack` (failed at `unwrap_err` on the
 previous head, passes after). Round 4 on 10ebc3cfd4: FAIL, 1 P1 (a stale
 `repositoriesRequired` member left a web type error) plus P2 wording and a web filter for push-only
-catalog items; fixed in the next commit. Round 5: see the PR.
+catalog items; fixed in 8f72abcaf9. The base moved (W1-A, 34 commits including a goat2 merge) and
+was merged in as a3e175b76f. Round 5 on a3e175b76f: FAIL, 2 P1 merge fallouts (a duplicated
+fake-host webhook union line, team routine converters reading webhook fields of an app event
+schedule); fixed in c99a10eb47 together with a host-side refusal of app event triggers on team
+routines. Round 6 on c99a10eb47: PASS, 0 P0 / 0 P1.
 
 ## Verification Proofs
 
@@ -158,32 +163,32 @@ Red first (observed): with the new branch in `runner/webhook.rs` removed,
 failed with `left: [], right: [(Started, None)]` (the delivery was dropped as an orphan); with
 the branch restored it passed.
 
-Fresh on 10ebc3cfd4 (the round 4 fix after it changes only web TypeScript and a test comment),
-`cargo test --no-fail-fast -p <crate>`, one crate at a time:
+Fresh on c99a10eb47 (the merged final head), `cargo test --no-fail-fast -p <crate>`, one crate at a
+time:
 
 | Crate | Result |
 |---|---|
-| goat2-contracts | 913 passed, 0 failed |
+| goat2-contracts | 916 passed, 0 failed |
 | goat2-host-channels | 336 passed, 0 failed |
 | goat2-host-connectors | 8 passed, 0 failed |
-| goat2-host-ports | 404 passed, 0 failed |
-| goat2-host-scheduler | 83 passed, 0 failed |
+| goat2-host-ports | 406 passed, 0 failed |
+| goat2-host-scheduler | 89 passed, 0 failed |
 | goat2-host-slack | 44 passed, 0 failed |
 | goat2-host-gateway | 76 passed, 0 failed |
-| goat2-host-ws | 540 passed, 0 failed |
-| goat2-host-bot | 343 passed, 0 failed |
-| goat2-host-core | 650 passed, 0 failed |
+| goat2-host-ws | 543 passed, 0 failed |
+| goat2-host-bot | 345 passed, 0 failed |
+| goat2-host-core | 651 passed, 0 failed |
 
 Also: `cargo clippy --all-targets -- -D warnings` clean for every crate above (and
 goat2-host-slack with `test-support`); `cargo check --workspace --all-targets` clean;
 `GOAT2_CONTRACTS_BLESS=1 cargo test -p goat2-contracts --test generated` then the plain run
 pass. `python3 scripts/check-layers.py --manifests`: 73 crates, 0 violations.
-`node scripts/check-ratchets.ts`: pass (`host-core-src-lines` 91493 of 91495,
-`rust-file-lines-over-1000` 134 of 134). `pnpm check:i18n`: 9 languages, 11717 keys, 0
+`node scripts/check-ratchets.ts`: pass (`host-core-src-lines` 91465 of 91495,
+`rust-file-lines-over-1000` 134 of 134). `pnpm check:i18n`: 9 languages, 11830 keys, 0
 missing. `pnpm lint:oxlint`: clean. `node scripts/check-discipline.ts`: 0 findings.
 `pnpm -r typecheck` (web and mobile included): clean. `@goat2/contracts` 1104 tests and
-`@goat2/client-runtime` 5084 tests pass. Web routines (`vitest --project unit --project
-unit-compiled src/settings/routines`): 9 files, 58 tests pass.
+`@goat2/client-runtime` 5093 tests pass. Web routines (`vitest --project unit --project
+unit-compiled src/settings/routines`): routines and fake host: 13 files, 79 tests pass.
 
 NOT RUN: the web `browser` vitest project on the lane machine (Playwright expects
 chromium_headless_shell-1255 and the machine has 1259); the web subagent's own run of the
@@ -208,3 +213,5 @@ NOT RUN: CI, which runs on the PR with `ci:rust-test`, `ci:rust-full` and `ci:we
    test of a retryable SQLite error is not present.
 6. Fix forward (P2 from the C-gate): Slack reactions inside a DM report `isDirectMessage` false in
    the event payload.
+7. Fix forward (P2 from the C-gate): add prompt-only and schedule-only update tests for the team
+   routine app event refusal (create is covered).
