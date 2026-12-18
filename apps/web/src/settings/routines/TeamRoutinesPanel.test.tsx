@@ -620,6 +620,31 @@ describe("TeamRoutinesPanel", () => {
     expect(onCreate.mock.calls[1]?.[0].prompt).not.toContain("Discarded instructions");
   });
 
+  it("sends nothing for other content while an earlier request is unconfirmed, until the person forgets it", async () => {
+    const onCreate = vi.fn(async (_input: CreateRoutineInput): Promise<RoutinesMutationResult<RoutineEntry>> => ({ ok: true }));
+    onCreate.mockResolvedValueOnce({ ok: false, message: "The schedule may have been created.", code: "error" });
+    renderPanel({ onCreateScheduledRoutine: onCreate });
+    await settle();
+    await click(button("New team routine"));
+    change(field("Routine name"), "Daily");
+    change(field<HTMLTextAreaElement>("Step instructions"), "Old instructions");
+    await submitBuilder();
+    await click(button("Close"));
+    await click(button("New team routine"));
+    change(field("Routine name"), "Daily");
+    change(field<HTMLTextAreaElement>("Step instructions"), "New instructions");
+    await submitBuilder();
+    await settle();
+    expect(onCreate).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain("nothing was sent");
+    await click(button("Forget earlier request"));
+    await submitBuilder();
+    await settle();
+    expect(onCreate).toHaveBeenCalledTimes(2);
+    expect(onCreate.mock.calls[1]?.[0].prompt).toContain("New instructions");
+    expect(onCreate.mock.calls[1]?.[0].clientRequestId).not.toBe(onCreate.mock.calls[0]?.[0].clientRequestId);
+  });
+
   it("retries a bot-only routine's failed schedule with the same request without claiming a saved definition", async () => {
     const catalog = catalogWith();
     const onCreate = vi.fn(async (_input: CreateRoutineInput): Promise<RoutinesMutationResult<RoutineEntry>> => ({ ok: true }));

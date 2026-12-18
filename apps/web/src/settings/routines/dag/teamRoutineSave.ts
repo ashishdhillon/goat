@@ -60,6 +60,8 @@ export type SaveTeamRoutineFlowResult = RoutinesMutationResult<RoutineEntry> & {
   readonly retryScheduling?: () => Promise<RoutinesMutationResult<RoutineEntry>>;
   /** Whether a separate v2 definition was saved before the schedule create failed. */
   readonly definitionSaved?: boolean;
+  /** An earlier, unconfirmed request with other content blocked this one: forget it after checking the schedules. */
+  readonly forgetEarlier?: () => void;
 };
 
 async function createWithRetry(
@@ -68,11 +70,12 @@ async function createWithRetry(
   { activations = createScheduleActivations(), onCreateScheduledRoutine }: SaveTeamRoutineFlowInput,
   definitionSaved: boolean,
 ): Promise<SaveTeamRoutineFlowResult> {
-  const { retry, ...scheduled } = await activations.activate(routineKey, () => input, onCreateScheduledRoutine);
+  const { retry, forgetEarlier, ...scheduled } = await activations.activate(routineKey, () => input, onCreateScheduledRoutine);
   if (scheduled.ok) return scheduled;
   // Only a sent request with an unknown outcome is retried, always as that exact request. A definite
   // refusal or a request no host received leaves the draft editable, and the next save is a new request.
-  return retry ? { ...scheduled, retryScheduling: retry, definitionSaved } : { ...scheduled, definitionSaved };
+  const blocked = forgetEarlier ? { forgetEarlier } : {};
+  return retry ? { ...scheduled, retryScheduling: retry, definitionSaved } : { ...scheduled, definitionSaved, ...blocked };
 }
 
 /** Bot-only routines retain the inline v1 scheduler format. Approval routines are durable v2 definitions. */

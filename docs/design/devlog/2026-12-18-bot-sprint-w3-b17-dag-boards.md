@@ -208,6 +208,13 @@ Astra 6.3 (high, default tier), one conversation continued across rounds:
   out with a new key. Each Retry schedule button is bound to its own request. The requests are kept per host
   connection (`scheduleActivationsFor(hostClient)`), so they survive switching tabs. A full page reload
   still drops them; the reloaded schedule list then shows a schedule that was created.
+- Round 7: FAIL with 2 P1. A request was recorded only after its answer, so a second Activate while the
+  first was in flight sent a second key, and resending an earlier request to settle it could apply the
+  earlier content when that request had never reached the host. Fixed: a request is recorded before it
+  is sent; the same content joins it while in flight; other content waits for it, and while an earlier
+  request with other content stays unconfirmed nothing is sent at all. The builder and the card then
+  offer Forget earlier request, for the person to use after checking the routine's schedules. The
+  locale catalogs were put back in canonical order (`check-web-i18n.ts --fix-layout`).
 - The lane ran plan, build, check and review by hand. The cxc loop could not bind to this worktree
   because the session started outside it.
 

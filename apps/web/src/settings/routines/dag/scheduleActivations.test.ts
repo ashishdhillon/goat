@@ -38,33 +38,42 @@ describe("createScheduleActivations", () => {
     expect(create.mock.calls[3]?.[0].clientRequestId).not.toBe(sent[0]?.clientRequestId);
   });
 
-  it("settles an earlier request before other content and never sends the earlier content in its place", async () => {
+  it("sends nothing while an earlier request with other content is unconfirmed, until it is forgotten", async () => {
     setWebLocaleForTest("en");
-    // The earlier request had applied: nothing new is sent.
-    let activations = createScheduleActivations();
-    let create = host(LOST, { ok: true });
+    const activations = createScheduleActivations();
+    const create = host(LOST);
     await activations.activate("inline:daily", build("old"), create);
-    const created = await activations.activate("inline:daily", build("new"), create);
-    expect(created).toMatchObject({ ok: false, message: expect.stringContaining("earlier version") });
-    expect(create.mock.calls.map(([input]) => input.prompt)).toEqual(["old", "old"]);
-    expect(create.mock.calls[1]?.[0].clientRequestId).toBe(create.mock.calls[0]?.[0].clientRequestId);
-
-    // Still unknown: nothing new is sent and the earlier request stays kept.
-    activations = createScheduleActivations();
-    create = host(LOST, LOST);
-    await activations.activate("inline:daily", build("old"), create);
-    const unknown = await activations.activate("inline:daily", build("new"), create);
-    expect(unknown).toMatchObject({ ok: false, message: expect.stringContaining("not confirmed yet") });
-    expect(create.mock.calls.map(([input]) => input.prompt)).toEqual(["old", "old"]);
+    const blocked = await activations.activate("inline:daily", build("new"), create);
+    expect(blocked).toMatchObject({ ok: false, message: expect.stringContaining("nothing was sent") });
+    // Neither payload went out again: the earlier content is never sent in place of the new one.
+    expect(create.mock.calls.map(([input]) => input.prompt)).toEqual(["old"]);
     expect(activations.unresolved("inline:daily")).toBe(true);
-
-    // Refused definitively: the new content goes out as a new request.
-    activations = createScheduleActivations();
-    create = host(LOST, REFUSED);
-    await activations.activate("inline:daily", build("old"), create);
+    if (!blocked.forgetEarlier) throw new Error("missing forgetEarlier");
+    blocked.forgetEarlier();
     expect(await activations.activate("inline:daily", build("new"), create)).toEqual({ ok: true });
-    expect(create.mock.calls.map(([input]) => input.prompt)).toEqual(["old", "old", "new"]);
-    expect(create.mock.calls[2]?.[0].clientRequestId).not.toBe(create.mock.calls[0]?.[0].clientRequestId);
+    expect(create.mock.calls.map(([input]) => input.prompt)).toEqual(["old", "new"]);
+    expect(create.mock.calls[1]?.[0].clientRequestId).not.toBe(create.mock.calls[0]?.[0].clientRequestId);
+    setWebLocaleForTest(null);
+  });
+
+  it("joins a request in flight and makes other content wait for its answer", async () => {
+    setWebLocaleForTest("en");
+    const activations = createScheduleActivations();
+    let answer: (result: Result) => void = () => {};
+    const create = vi.fn((_input: CreateRoutineInput) => new Promise<Result>((resolve) => {
+      answer = resolve;
+    }));
+    const first = activations.activate("v2:release", build(), create);
+    expect(activations.unresolved("v2:release")).toBe(true);
+    const second = activations.activate("v2:release", build(), create);
+    const other = activations.activate("v2:release", build("team-routine:v2/other"), create);
+    await Promise.resolve();
+    expect(create).toHaveBeenCalledTimes(1);
+    answer(LOST);
+    expect((await first).ok).toBe(false);
+    expect((await second).ok).toBe(false);
+    expect(await other).toMatchObject({ ok: false, message: expect.stringContaining("nothing was sent") });
+    expect(create).toHaveBeenCalledTimes(1);
     setWebLocaleForTest(null);
   });
 
