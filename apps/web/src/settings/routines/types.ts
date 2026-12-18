@@ -1,3 +1,4 @@
+import type { ScheduledTaskSchedule } from "@goat2/contracts-rs";
 import { t, type WebLocale } from "../../i18n/index.ts";
 
 export const MIN_ROUTINE_INTERVAL_MS = 60_000;
@@ -23,10 +24,13 @@ export interface RoutineWebhookSchedule {
   readonly webhookUrlUnavailableReason?: string | null;
 }
 
+export type RoutineAppEventSchedule = Extract<ScheduledTaskSchedule, { type: "app_event" }>;
+
 export type RoutineSchedule =
   | RoutineIntervalSchedule
   | RoutineFixedTimeSchedule
-  | RoutineWebhookSchedule;
+  | RoutineWebhookSchedule
+  | RoutineAppEventSchedule;
 
 export type RoutineScheduleType = RoutineSchedule["type"];
 export type RoutineLastRunStatus = "never" | "running" | "succeeded" | "failed";
@@ -206,6 +210,10 @@ export function formatRoutineSchedule(schedule: RoutineSchedule, locale: WebLoca
     return t("settings.routines.schedule.daysAt", { days: dayText, time }, locale);
   }
 
+  if (schedule.type === "app_event") {
+    const provider = t(`settings.routines.appEvent.providers.${schedule.provider}`, undefined, locale);
+    return t("settings.routines.schedule.appEvent", { provider, eventType: schedule.eventType }, locale);
+  }
   return t("settings.routines.schedule.webhook", undefined, locale);
 }
 

@@ -31,6 +31,7 @@ export type StartCommandType =
   | "memory_external_sources" | "memory_external_source_add" | "memory_external_source_refresh" | "memory_external_source_remove"
   | "create_scheduled_task" | "update_scheduled_task" | "delete_scheduled_task" | "run_scheduled_task"
   | "list_webhook_deliveries" | "test_webhook_task" | "replay_webhook_delivery" | "rotate_webhook_token"
+  | "list_app_event_catalog" | "test_app_event_task" | "list_app_event_attempts"
   | "list_secrets" | "create_secret" | "rotate_secret" | "revoke_secret" | "slack_channel" | "bot_channel" | "proactive_action" | "import_from_dev"
   | "dismiss_dev_import_offer" | "import_goat1_threads";
 
@@ -738,6 +739,7 @@ export abstract class FakeHostStartCommands extends FakeHostFeeds {
       case "update_scheduled_task":
       case "delete_scheduled_task":
       case "run_scheduled_task":
+      case "list_app_event_catalog": case "test_app_event_task": case "list_app_event_attempts":
       case "list_webhook_deliveries":
       case "test_webhook_task":
       case "replay_webhook_delivery":

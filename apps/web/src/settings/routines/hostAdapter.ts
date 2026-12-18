@@ -71,6 +71,10 @@ function parseSchedule(raw: unknown, taskRaw: Record<string, unknown>): RoutineS
       ...(weekdays ? { weekdays } : {}),
     };
   }
+  if (raw.type === "app_event") {
+    if (!asString(raw.provider) || !asString(raw.connectionId) || !asString(raw.eventType) || !isRecord(raw.config) || typeof raw.sameConversation !== "boolean") return null;
+    return raw as unknown as Extract<ScheduledTaskSchedule, { type: "app_event" }>;
+  }
   if (raw.type === "webhook") {
     const sigObj = isRecord(raw.signature) ? raw.signature : null;
     const signatureSet =
@@ -107,6 +111,7 @@ function toWireSchedule(schedule: RoutineSchedule): ScheduledTaskSchedule {
       ...(weekdays ? { weekdays } : {}),
     };
   }
+  if (schedule.type === "app_event") return schedule;
   const signatureHeader = asString(schedule.signatureHeader);
   return {
     type: "webhook",
