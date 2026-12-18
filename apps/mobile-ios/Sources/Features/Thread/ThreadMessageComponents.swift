@@ -55,6 +55,7 @@ public struct UserBubbleShrinkWrapLayout: Layout {
 /// `12pt` medium `tabular-nums` timestamp in secondary ink, trailing for user and leading for assistant.
 private struct ThreadMessageFooterView: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(\.goatHaptics) private var haptics
     let alignment: HorizontalAlignment
     let copyText: String
     let timestampLabel: String
@@ -86,6 +87,8 @@ private struct ThreadMessageFooterView: View {
                 if hasCopyableText {
                     Button {
                         copyToClipboard(copyText)
+                        // RN copies with a selection haptic (`CopyTextButton.tsx:6`, U3-38).
+                        haptics?.selectionTick()
                         didCopy = true
                     } label: {
                         Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
