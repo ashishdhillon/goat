@@ -21250,6 +21250,13 @@
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
           "type": "string"
         },
+        "omittedCount": {
+          "description": "Cards omitted from held remote projections in scope when a peer exceeded\n`REMOTE_CARDS_CAP`; non-zero signals partial fleet coverage (deeper history lives on the\nowning machine). Omitted when zero.",
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
         "parentThreadId": {
           "description": "The launcher whose quiet launched threads this page counts ([LAUNCH_PAGES_CAPABILITY]).\nOmitted on project and search pages.",
           "maxLength": 256,
@@ -39357,6 +39364,10 @@
         },
         "executionMachineDefaults": {
           "description": "This host stores `settings.defaultExecutionMachine` and `BotProfile.defaultWorkMachineId`\n(#6216): `update_settings` and `update_bot` apply those fields. Clients show those\ncontrols only for a host that says so; an older host ignores the fields.",
+          "type": "boolean"
+        },
+        "fleetThreadPages": {
+          "description": "This host serves cursor-paged all-threads / per-machine listing across the fleet\n(capability [crate::FLEET_THREAD_PAGES_CAPABILITY]: `projectPage.list`). Omitted when false.",
           "type": "boolean"
         },
         "fleetUsage": {

@@ -68,6 +68,18 @@ data class GoatColorTokens(
     val prClosedSurface: Color,
     val prMerged: Color,
     val prMergedSurface: Color,
+    val prDraft: Color,
+    val prDraftSurface: Color,
+    // Diff & Terminal semantic tokens (1:1 mirror of iOS SSOT GoatTokens.swift)
+    val diffAddForeground: Color,
+    val diffAddSurface: Color,
+    val diffRemoveForeground: Color,
+    val diffRemoveSurface: Color,
+    val diffHunkForeground: Color,
+    val diffHunkSurface: Color,
+    val terminalCanvas: Color,
+    val terminalForeground: Color,
+    val terminalMuted: Color,
 ) {
     fun toMaterialColorScheme(): ColorScheme =
         if (isDark) {
@@ -143,8 +155,8 @@ object GoatTokens {
     val DarkGroupedCard = Color(0xFF2C2C2C)
     val DarkBorder = Color(0xFF2F2F2F)
 
-    val LightScreen = Color(0xFFF7F7F8)
-    val LightCard = Color(0xFFFFFFFF)
+    val LightScreen = Color(0xFFFFFFFF)
+    val LightCard = Color(0xFFF7F7F7)
     val LightGroupedCard = Color(0xFFF1F2F4)
     val LightBorder = Color(0xFFE4E4E7)
 
@@ -156,6 +168,11 @@ object GoatTokens {
 
     val LightStatusOnline = Color(0xFF059669)
     val DarkStatusOnline = Color(0xFF34D399)
+
+    val LightDanger = Color(0xFFC10007)
+    val LightPrMerged = Color(0xFF7C3AED)
+    val LightPrDraft = Color(0xFF6B7280)
+    val DarkPrDraft = Color(0xFFA8A8A8)
 
     val LightColors = GoatColorTokens(
         isDark = false,
@@ -186,15 +203,26 @@ object GoatTokens {
         warning = LightAttention,
         warningSurface = Color(0xFFFEF3E2),
         warningBorder = Color(0x52B45309),
-        danger = Color(0xFFB91C1C),
+        danger = LightDanger,
         dangerSurface = Color(0xFFFDECEC),
-        dangerBorder = Color(0x52B91C1C),
+        dangerBorder = Color(0x52C10007),
         prOpen = LightStatusOnline,
         prOpenSurface = Color(0x1A059669),
-        prClosed = Color(0xFFB91C1C),
-        prClosedSurface = Color(0x1AB91C1C),
-        prMerged = Color(0xFF6D28D9),
-        prMergedSurface = Color(0x1A6D28D9),
+        prClosed = LightDanger,
+        prClosedSurface = Color(0x1AC10007),
+        prMerged = LightPrMerged,
+        prMergedSurface = Color(0x1A7C3AED),
+        prDraft = LightPrDraft,
+        prDraftSurface = Color(0x1A6B7280),
+        diffAddForeground = Color(0xFF047857),
+        diffAddSurface = Color(0xFFECFDF5),
+        diffRemoveForeground = Color(0xFFB91C1C),
+        diffRemoveSurface = Color(0xFFFEF2F2),
+        diffHunkForeground = Color(0xFF0169CC),
+        diffHunkSurface = Color(0xFFEFF6FF),
+        terminalCanvas = Color(0xFF181818),
+        terminalForeground = Color(0xFFECECEC),
+        terminalMuted = Color(0xFFA3A3A3),
     )
 
     val DarkColors = GoatColorTokens(
@@ -235,6 +263,17 @@ object GoatTokens {
         prClosedSurface = Color(0x24F87171),
         prMerged = Color(0xFFA78BFA),
         prMergedSurface = Color(0x24A78BFA),
+        prDraft = DarkPrDraft,
+        prDraftSurface = Color(0x24A8A8A8),
+        diffAddForeground = Color(0xFF34D399),
+        diffAddSurface = Color(0xFF132A22),
+        diffRemoveForeground = Color(0xFFF87171),
+        diffRemoveSurface = Color(0xFF30181A),
+        diffHunkForeground = Color(0xFF60A5FA),
+        diffHunkSurface = Color(0xFF192433),
+        terminalCanvas = Color(0xFF141414),
+        terminalForeground = Color(0xFFECECEC),
+        terminalMuted = Color(0xFFA3A3A3),
     )
 
     /**
@@ -356,6 +395,14 @@ object GoatTokens {
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp,
+        fontFeatureSettings = TabularFontFeature,
+    )
+
+    val MonoStyle = TextStyle(
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Normal,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
         fontFeatureSettings = TabularFontFeature,
     )
 }

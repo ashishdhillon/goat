@@ -35,6 +35,7 @@ mod fleet_ffi;
 mod indexes;
 mod listener;
 pub mod markdown_ffi;
+pub mod native_client_ffi;
 pub mod notifications_ffi;
 pub mod pen_http_media_ffi;
 mod pen_outbox_ffi;
@@ -46,6 +47,8 @@ mod records;
 mod row_batch_ffi;
 pub mod rpc_ffi;
 pub mod secret_store_ffi;
+mod shell_store_ffi;
+mod shell_store_methods;
 pub mod supervisor_ffi;
 pub mod thread_session_ffi;
 mod types;
@@ -101,6 +104,10 @@ pub use row_batch_ffi::{
     RowProjectorError, RowProjectorHandle, feed_is_http_url, row_batch_limits,
 };
 pub use secret_store_ffi::{FfiSecretStoreError, SecretStoreBridge, SecretStoreBridgeAdapter};
+pub use shell_store_ffi::{
+    FfiCacheKvEntry, FfiCacheShellCardKey, FfiCardQueryCursor, FfiCardQueryFilter,
+    FfiMachineCardSummary, FfiShellCardRecord, FfiShellCardsPage, FfiShellSummary,
+};
 
 /// The default limits (see [EngineConfig]).
 #[uniffi::export]

@@ -1,29 +1,35 @@
 import SwiftUI
 
-/// Root SwiftUI container connecting `GoatAppIdentity`, `ProtectedDataGate`, `GoatCoreClientProtocol`,
-/// and `WorkspaceShellView`.
+/// Root SwiftUI container connecting `GoatAppIdentity`, `ProtectedDataGate`, shared `BootstrapCutoverGate`,
+/// `GoatCoreClientProtocol`, and `WorkspaceShellView`.
 public struct GoatAppRootView: View {
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorScheme) private var systemColorScheme
     @State private var workspaceViewModel: WorkspaceViewModel
 
     public init(
         client: any GoatCoreClientProtocol = UnconfiguredGoatCoreClient(),
         identity: GoatAppIdentity = .current(),
-        protectedDataGate: ProtectedDataGate? = nil
+        protectedDataGate: ProtectedDataGate? = nil,
+        cutoverGate: BootstrapCutoverGate? = nil,
+        migrator: LegacyExpoSecureStoreMigrator? = nil
     ) {
+        let resolvedGate = cutoverGate ?? migrator.map { BootstrapCutoverGate(migrator: $0) }
         _workspaceViewModel = State(
             initialValue: WorkspaceViewModel(
                 client: client,
                 identity: identity,
-                protectedDataGate: protectedDataGate
+                protectedDataGate: protectedDataGate,
+                cutoverGate: resolvedGate
             )
         )
     }
 
     public var body: some View {
-        let palette = GoatColorPalette.resolved(for: colorScheme)
+        let resolvedScheme = workspaceViewModel.appearancePreference.colorScheme ?? systemColorScheme
+        let palette = GoatColorPalette.resolved(for: resolvedScheme)
         WorkspaceShellView(viewModel: workspaceViewModel)
             .environment(\.goatPalette, palette)
+            .preferredColorScheme(workspaceViewModel.appearancePreference.colorScheme)
             .tint(palette.focus.color)
     }
 }

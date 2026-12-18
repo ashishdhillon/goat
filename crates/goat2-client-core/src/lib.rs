@@ -36,6 +36,7 @@ pub mod indexes;
 pub mod links;
 pub mod notifications;
 pub mod outbox_delivery;
+pub mod pipeline;
 pub mod preferences;
 pub mod projection;
 pub mod rpc;
@@ -54,9 +55,10 @@ pub use contracts::{
 pub use cursor::{ThreadCursor, Utf16Text, utf16_len};
 pub use fleet_projector::{FleetChange, FleetCounts, FleetDeltaProjector, FleetMachineEntry};
 pub use indexes::{
-    CardIndexes, CardKey, ChildCard, ChildCardsPage, ChildCardsSummary, FollowedThread,
-    FollowedThreadKey, HeldCard, IndexNotifications, IndexSizes, LaunchedBy, MAX_CHILD_CARDS_PAGE,
-    NodeCardCount, select_child_cards,
+    CardIndexes, CardKey, CardQueryCursor, CardQueryFilter, ChildCard, ChildCardsPage,
+    ChildCardsSummary, FollowedThread, FollowedThreadKey, HeldCard, IndexNotifications, IndexSizes,
+    LaunchedBy, MAX_CHILD_CARDS_PAGE, MAX_SHELL_CARDS_PAGE, MachineCardSummary, NodeCardCount,
+    ShellCardKey, ShellCardRecord, ShellCardsPage, ShellSummary, select_child_cards,
 };
 pub use projection::{
     DrainBoundsError, DrainLimits, EntryRow, FeedAppliedBatch, FeedApplyOutcome, FeedEntry,

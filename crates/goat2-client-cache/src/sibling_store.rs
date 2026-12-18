@@ -19,15 +19,15 @@ use crate::error::CacheError;
 /// Sibling SQLite database filename for `M1-C` shell/KV/FTS/outbox tables.
 pub const SHELL_STORE_FILENAME: &str = "shell-store.sqlite";
 
-/// Schema version of `conversations.sqlite` preserved for v1 RN rollback compatibility.
-pub const CONVERSATION_SCHEMA_VERSION: i64 = 1;
+/// Schema version of `conversations.sqlite` (v2 with OPT-20 unified shell store tables).
+pub const CONVERSATION_SCHEMA_VERSION: i64 = 2;
 
 /// Maximum `PRAGMA user_version` accepted by SQLite's signed 32-bit header slot (`i32::MAX`).
 pub const MAX_SIBLING_SCHEMA_VERSION: i64 = i32::MAX as i64;
 
 const _: () = assert!(
     CONVERSATION_SCHEMA_VERSION == crate::store::SCHEMA_VERSION,
-    "conversations.sqlite schema version must remain pinned to v1 until post-soak"
+    "CONVERSATION_SCHEMA_VERSION must match store::SCHEMA_VERSION"
 );
 
 /// Canonical paths for the conversation cache (`conversations.sqlite`) and its sibling shell store
@@ -120,6 +120,16 @@ pub fn configure_sibling_wal_connection(
         return Err(CacheError::NotNormalLocking(locking));
     }
     conn.pragma_update(None, "mmap_size", 0)?;
+    // Bounded page cache (2 MiB) and WAL size limit on EVERY sibling connection (writer & readers),
+    // matching `conversations.sqlite` (`connection.rs`) so mobile page cache never grows unboundedly.
+    conn.pragma_update(None, "cache_size", -crate::connection::PAGE_CACHE_KIB)?;
+    conn.pragma_update(None, "journal_size_limit", config.journal_size_limit_bytes)?;
+    if !read_only {
+        let pages: i64 = conn.query_row("PRAGMA page_count", [], |row| row.get(0))?;
+        if pages == 0 {
+            conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
+        }
+    }
     let mode: String = if read_only {
         conn.query_row("PRAGMA journal_mode", [], |row| row.get(0))?
     } else {
@@ -132,7 +142,6 @@ pub fn configure_sibling_wal_connection(
         conn.pragma_update(None, "query_only", true)?;
     } else {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.pragma_update(None, "journal_size_limit", config.journal_size_limit_bytes)?;
         conn.pragma_update(None, "wal_autocheckpoint", 0)?;
     }
     Ok(())

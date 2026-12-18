@@ -14,6 +14,8 @@ final class FakeProtectedDataProvider: ProtectedDataAvailabilityProvider, @unche
         deinit { onCancel() }
     }
 
+    private var observerRegisteredWaiters: [CheckedContinuation<Void, Never>] = []
+
     init(available: Bool) {
         self.available = available
     }
@@ -24,9 +26,36 @@ final class FakeProtectedDataProvider: ProtectedDataAvailabilityProvider, @unche
 
     func observeAvailability(_ handler: @escaping @Sendable () -> Void) -> AnyObject {
         let id = UUID()
-        lock.withLock { handlers[id] = handler }
+        let waiters = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            handlers[id] = handler
+            let list = observerRegisteredWaiters
+            observerRegisteredWaiters.removeAll()
+            return list
+        }
+        for waiter in waiters {
+            waiter.resume()
+        }
         return Token { [weak self] in
             self?.lock.withLock { _ = self?.handlers.removeValue(forKey: id) }
+        }
+    }
+
+    func waitForObserverRegistration() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let alreadyRegistered = lock.withLock { () -> Bool in
+                if !handlers.isEmpty { return true }
+                observerRegisteredWaiters.append(continuation)
+                return false
+            }
+            if alreadyRegistered {
+                continuation.resume()
+            }
+        }
+    }
+
+    func relock() {
+        lock.withLock {
+            available = false
         }
     }
 
@@ -43,7 +72,7 @@ final class FakeProtectedDataProvider: ProtectedDataAvailabilityProvider, @unche
     }
 }
 
-private final class InMemoryKeychainBackend: KeychainStorageBackend, @unchecked Sendable {
+final class InMemoryKeychainBackend: KeychainStorageBackend, @unchecked Sendable {
     struct EntryKey: Hashable {
         let service: String
         let accountData: Data
@@ -62,6 +91,7 @@ private final class InMemoryKeychainBackend: KeychainStorageBackend, @unchecked 
     private(set) var recordedWrites: [NativeKeychainWriteItem] = []
     var simulateInteractionNotAllowed: Bool = false
     var corruptNextReadBackForService: String?
+    var onBeforeAddIfAbsent: ((NativeKeychainWriteItem) -> Void)?
 
     func seedLegacy(
         service: String,
@@ -130,6 +160,40 @@ private final class InMemoryKeychainBackend: KeychainStorageBackend, @unchecked 
             )
             store[key] = StoredRecord(data: item.valueData, accessibility: item.accessibility)
             return errSecSuccess
+        }
+    }
+
+    func addIfAbsent(_ item: NativeKeychainWriteItem) -> OSStatus {
+        let hook = lock.withLock { onBeforeAddIfAbsent }
+        hook?(item)
+        return lock.withLock {
+            if simulateInteractionNotAllowed {
+                return errSecInteractionNotAllowed
+            }
+            let key = EntryKey(
+                service: item.service,
+                accountData: item.accountData,
+                genericData: item.genericData,
+                accessGroup: item.accessGroup
+            )
+            if store[key] != nil {
+                return errSecDuplicateItem
+            }
+            recordedWrites.append(item)
+            store[key] = StoredRecord(data: item.valueData, accessibility: item.accessibility)
+            return errSecSuccess
+        }
+    }
+
+    func delete(_ query: LegacyKeychainLookupQuery) -> OSStatus {
+        lock.withLock {
+            let key = EntryKey(
+                service: query.service,
+                accountData: query.accountData,
+                genericData: query.genericData,
+                accessGroup: query.accessGroup
+            )
+            return store.removeValue(forKey: key) != nil ? errSecSuccess : errSecItemNotFound
         }
     }
 }

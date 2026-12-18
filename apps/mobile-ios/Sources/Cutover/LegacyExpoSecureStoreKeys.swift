@@ -85,6 +85,54 @@ public enum LegacyExpoSecureStoreKeys {
     public static func offlineOutboxDekKey(encodedEnvironmentID: String) -> String {
         "\(offlineOutboxDekPrefix)\(encodedEnvironmentID)"
     }
+
+    /// Exact chunked cloud account metadata part key matching `apps/mobile/src/features/cloud/mobileCloudSession.ts:124`.
+    public static func cloudMetaPartKey(slot: Int, index: Int) -> String {
+        "\(cloudMetaV1).s\(slot).part\(index)"
+    }
+
+    /// Exact port of `encodeSecureKeySegment` (`apps/mobile/src/connection/catalog-store.ts:56-61`):
+    /// replaces every character outside `[A-Za-z0-9._-]` with `_\(codePointHex)_`.
+    public static func encodeSecureKeySegment(_ raw: String) -> String {
+        var result = ""
+        result.reserveCapacity(raw.count)
+        for scalar in raw.unicodeScalars {
+            let v = scalar.value
+            let isAlpha = (v >= 0x41 && v <= 0x5A) || (v >= 0x61 && v <= 0x7A)
+            let isDigit = v >= 0x30 && v <= 0x39
+            let isSafePunct = v == 0x2E || v == 0x5F || v == 0x2D // . _ -
+            if isAlpha || isDigit || isSafePunct {
+                result.unicodeScalars.append(scalar)
+            } else {
+                result += "_\(String(v, radix: 16))_"
+            }
+        }
+        return result
+    }
+
+    public static func shardedCredentialKey(connectionID: String) -> String {
+        "\(credentialPrefix)\(encodeSecureKeySegment(connectionID))"
+    }
+
+    public static func shardedDpopKey(environmentID: String) -> String {
+        "\(dpopPrefix)\(encodeSecureKeySegment(environmentID))"
+    }
+
+    /// Exact Pen node ID validator matching `apps/mobile/src/connection/penSecureItems.ts:13`
+    /// (`^[a-z2-7]{25}[aeimquy4]$`).
+    public static func isValidPenNodeID(_ nodeID: String) -> Bool {
+        guard nodeID.count == 26 else { return false }
+        let chars = Array(nodeID)
+        for index in 0..<25 {
+            let c = chars[index]
+            let isLower = c >= "a" && c <= "z"
+            let isBase32Digit = c >= "2" && c <= "7"
+            if !isLower && !isBase32Digit {
+                return false
+            }
+        }
+        return "aeimquy4".contains(chars[25])
+    }
 }
 
 /// Distinguishes `apps/mobile`'s `secureStore` (`migratingStorage`) from `nativeSecretStore`.
@@ -188,6 +236,7 @@ public enum LegacySecureStoreError: Error, Sendable, Equatable {
 
 public enum LegacyMigrationOutcome: Sendable, Equatable {
     case migrated(matchedService: String, matchedKey: String, accessibility: KeychainAccessibility)
+    case alreadyPresentInNative
     case notPresent
     case postponedInteractionNotAllowed
 }
@@ -196,6 +245,35 @@ public enum LegacyMigrationOutcome: Sendable, Equatable {
 public protocol KeychainStorageBackend: Sendable {
     func copyMatching(_ query: LegacyKeychainLookupQuery) -> KeychainLookupOutcome
     func upsert(_ item: NativeKeychainWriteItem) -> OSStatus
+    /// Insert-only atomic write (`SecItemAdd`). Returns `errSecDuplicateItem` if an entry already exists,
+    /// preventing TOCTOU overwrites of concurrently rotated native credentials.
+    func addIfAbsent(_ item: NativeKeychainWriteItem) -> OSStatus
+    /// Explicit Keychain item deletion (`SecItemDelete`) for opt-in post-cutover cleanup or rollback.
+    func delete(_ query: LegacyKeychainLookupQuery) -> OSStatus
+}
+
+public extension KeychainStorageBackend {
+    func addIfAbsent(_ item: NativeKeychainWriteItem) -> OSStatus {
+        let lookup = LegacyKeychainLookupQuery(
+            service: item.service,
+            logicalKey: String(decoding: item.accountData, as: UTF8.self),
+            accessGroup: item.accessGroup
+        )
+        switch copyMatching(lookup) {
+        case .found:
+            return errSecDuplicateItem
+        case .interactionNotAllowed:
+            return errSecInteractionNotAllowed
+        case .osError(let status):
+            return status
+        case .notFound:
+            return upsert(item)
+        }
+    }
+
+    func delete(_ query: LegacyKeychainLookupQuery) -> OSStatus {
+        errSecUnimplemented
+    }
 }
 
 /// Production `Security.framework` implementation matching `expo-secure-store@58.0.2`.
@@ -260,5 +338,33 @@ public struct SecurityFrameworkKeychainBackend: KeychainStorageBackend {
         addQuery[kSecValueData as String] = item.valueData
         addQuery[kSecAttrAccessible as String] = item.accessibility.secAttrValue
         return SecItemAdd(addQuery as CFDictionary, nil)
+    }
+
+    public func addIfAbsent(_ item: NativeKeychainWriteItem) -> OSStatus {
+        var addQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: item.service,
+            kSecAttrAccount as String: item.accountData,
+            kSecAttrGeneric as String: item.genericData,
+            kSecValueData as String: item.valueData,
+            kSecAttrAccessible as String: item.accessibility.secAttrValue,
+        ]
+        if let accessGroup = item.accessGroup, !accessGroup.isEmpty {
+            addQuery[kSecAttrAccessGroup as String] = accessGroup
+        }
+        return SecItemAdd(addQuery as CFDictionary, nil)
+    }
+
+    public func delete(_ query: LegacyKeychainLookupQuery) -> OSStatus {
+        var deleteQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: query.service,
+            kSecAttrAccount as String: query.accountData,
+            kSecAttrGeneric as String: query.genericData,
+        ]
+        if let accessGroup = query.accessGroup, !accessGroup.isEmpty {
+            deleteQuery[kSecAttrAccessGroup as String] = accessGroup
+        }
+        return SecItemDelete(deleteQuery as CFDictionary)
     }
 }
