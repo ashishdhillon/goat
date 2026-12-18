@@ -44,6 +44,8 @@ public struct ThreadPendingRequestsView: View {
                                 Task { await viewModel.answerInlineAsk(decisionID: question.decisionID, answer: answer) }
                             }
                         )
+                        // A new request starts with nothing selected.
+                        .id(question.decisionID)
                     }
                 }
             }

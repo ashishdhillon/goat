@@ -9,7 +9,8 @@ public struct ThreadFeedScrollView: View {
     @Bindable public var viewModel: ThreadDetailViewModel
     public let detail: ThreadDetailSnapshot
     @Binding public var scrolledRowID: String?
-    public let onOpenThread: @MainActor @Sendable (String) -> Void
+    /// Nil until the shell route table lands; links then keep their previous system handling.
+    public let onOpenThread: (@MainActor @Sendable (String) -> Void)?
     public let onOpenTurnDiff: (ThreadFeedCheckpoint) -> Void
     public let onOpenArtifact: (GoatTurnArtifactItem) -> Void
     @State private var disclosureSettling = false
@@ -19,7 +20,7 @@ public struct ThreadFeedScrollView: View {
         viewModel: ThreadDetailViewModel,
         detail: ThreadDetailSnapshot,
         scrolledRowID: Binding<String?>,
-        onOpenThread: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        onOpenThread: (@MainActor @Sendable (String) -> Void)? = nil,
         onOpenTurnDiff: @escaping (ThreadFeedCheckpoint) -> Void = { _ in },
         onOpenArtifact: @escaping (GoatTurnArtifactItem) -> Void = { _ in }
     ) {
@@ -47,7 +48,7 @@ public struct ThreadFeedScrollView: View {
                         row: row,
                         viewModel: viewModel,
                         disclose: disclose,
-                        onOpenThread: onOpenThread,
+                        onOpenThread: { threadID in onOpenThread?(threadID) },
                         onOpenTurnDiff: onOpenTurnDiff,
                         onOpenArtifact: onOpenArtifact
                     )
@@ -81,8 +82,8 @@ public struct ThreadFeedScrollView: View {
             feedState.observeLatestRun(latest)
         }
         // goat-thread links and thread chips open the thread in the app (RN `useThreadFeedMarkdown.tsx:181-194`, U3-19).
-        .environment(\.goatOpenThreadReference, { [onOpenThread] threadID in
-            Task { @MainActor in onOpenThread(threadID) }
+        .environment(\.goatOpenThreadReference, onOpenThread.map { open in
+            { @Sendable threadID in Task { @MainActor in open(threadID) } }
         })
     }
 
