@@ -112,4 +112,3 @@ export async function answerFromChat(input: {
   input.setError(result?.error?.message ?? CHAT_APPROVAL_CARD_CHANGED);
   return "refused";
 }
-

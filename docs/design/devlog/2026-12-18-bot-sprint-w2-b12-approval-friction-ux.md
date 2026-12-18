@@ -167,4 +167,3 @@ second card while the first card's receipt was still unspent. Fixed:
   (`approval_scope_tests.rs:779`); restored afterwards.
 - `cargo clippy --all-targets -- -D warnings` on the six touched crates found three lane lints (a test builder's
   argument count, the dispatch helper's axum error type, a constant assertion); fixed in the same commit.
-
