@@ -65,10 +65,35 @@ grant or a replaced key stops it at every check point.
 | feat/bot-sprint-w2-b08-external-bot-api | W2-B08 | B-08 | head named in the READY report (2026-12-18) |
 
 ## Verification Proofs
-The PR description lists every command and result with the head SHA it ran on. Red proofs observed
-on this branch: disabling the run-start check, the delivery re-check and the MCP token guard failed
-exactly the three matching host tests; reverting the blob read or the newest-input lookup failed the
-long-reply and newest-input tests.
+Observed on code tree `0d137f5d6c` (base `534cb24f3c`; the head after it adds this devlog only), on a
+4-core Linux VM, `CARGO_INCREMENTAL=0`, `-j 3`:
+- `cargo test -p goat2-contracts` 914 passed; `-p goat2-host-gateway` 82; `-p goat2-thread-store` 450
+  (2 ignored); `-p goat2-host-engines` 224; `-p goat2-host-ws` 555 (1 ignored); `-p
+  goat2-host-mcp-dispatch` 619 (1 ignored); `-p goat2-host-core` 650 (1 ignored);
+  `-p goat2-engine-codex -p goat2-engine-claude` 916 (7 ignored). 0 failed in each.
+- `cargo test -p goat2-host`: 1953 passed, 13 failed, all environmental on this VM: the OS sandbox
+  refuses the world-writable `/usr/local/cargo/bin` on PATH (`sandbox_launch`,
+  `project_script_sandbox`), the sandbox launcher binary was not prebuilt
+  (`part2_mcp_events_policy_sandbox`), and there is no systemd user manager (`service_cli`). The
+  facade's tests link only with a scratch `LIBRARY_PATH` pointing at `libstdc++.so.6` (no dev link on
+  this VM).
+- `cargo fmt --all -- --check` clean; `cargo clippy --all-targets` on contracts, gateway, engines,
+  ws, mcp-dispatch, host-core and the facade: 0 errors, 0 warnings in this change.
+- `python3 scripts/check-layers.py --manifests` ok (74 crates, 0 violations); `node
+  scripts/check-ratchets.ts` exit 0 (host-core-src-lines 91494/91495, host-core-inner-fields 50/50,
+  rust-production-unwrap-expect 1943/1943); `node scripts/check-discipline.ts origin/goat2 HEAD` 0
+  findings; `pnpm lint:oxlint` exit 0.
+- `pnpm -r typecheck` (web) exit 0; `@goat2/web` focused suites (card, adapter, bot settings, bots
+  and channels) 56/56; `@goat2/client` 2605/2605. Full `@goat2/web` run: 9339 passed, 17 failed; 6
+  fail the same way on `origin/goat2` on this VM (Node 22 here, Node 26 pinned), the rest are 5 s
+  timeouts under load, and the design-invariant gate passes alone with a longer timeout.
+- Red proofs: disabling the run-start check, the delivery re-check and the MCP token guard failed
+  exactly the three matching host tests; reverting the blob read or the newest-input lookup failed the
+  long-reply and newest-input tests.
+- UI: Settings > Bots & Channels rendered in Chrome on the demo host, light and dark (off, key
+  reveal, enabled with audit, owner warning).
+- NOT RUN: `@goat2/client-runtime` tests (runner requires Node 26); live provider sessions; Mac and
+  Windows builds.
 
 ## Open Gaps
 1. P2: the pending cap counts busy API threads per bot, not unsettled inputs (C-Gate finding 4).
