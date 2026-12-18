@@ -1,0 +1,93 @@
+# Bot Sprint W2-B09: mobile routine create/edit/delete, webhook rotation and React Native GenUI cards
+
+Lane W2-B09 of the GOAT 2 Bot Gap Closure Sprint (backlog B-09), on macbookpro2. Base `origin/goat2`
+`9c35331d72`, fast-forwarded to `113dd69ab9` (with #6354 gate scripts) before any edit.
+
+## Goal
+
+1. An owner phone can create, edit and delete routines on a GOAT 2 host, and rotate a webhook routine's URL token
+   and signing secret, with the new secret shown once and never stored or replayed.
+2. GOAT Bot chat (and thread replies) render declarative GenUI cards natively on mobile: no WebView, no
+   network, every node, binding and intent, intents only from a person's gesture.
+
+## Findings before the build (pinned at `113dd69ab9`)
+
+- Webhook schedules are still refused on every create/update path (`Unshipped::WebhookSchedule`,
+  `crates/goat2-host-core/src/core/commands/execute_11_13.rs` create/update, MCP
+  `crates/goat2-host-mcp/src/mcp/call_pipeline/validate.rs`). A routine's webhook secret is a SHA-256 digest
+  plus a URL token in its row (`crates/goat2-host-ports/src/scheduled_tasks/edit.rs`), not a secret-store
+  reference, and no gateway endpoint is registered for routines. Rotation therefore applies to webhook routines
+  already in the store, and the approved journal was adapted to that storage model (below).
+- Phone tampering with `gate_script`/`gate_timeout_ms` or a signature `secretRef`: the closed frames
+  reject unknown fields, gate fields stay local-UI only in the phone policy, and webhook schedules are refused, so
+  a phone can never name a host secret. Proven by tests instead of adding parallel guards.
+- Host `WorkspaceReadFile` (used by GenUI `open_file`) rejects absolute and traversal paths lexically and
+  canonicalizes, but by design follows a workspace-relative symlink to a non-secret external file
+  (`crates/goat2-host-assets/src/files/file_io.rs` "Read/write symlink asymmetry"). GenUI `open_file` goes
+  through that same viewer path with the same scope and sensitive-path blocks as any file link a phone already
+  opens. Strict canonical containment for every viewer read was left unchanged (it is a shipped policy for all
+  clients); recorded as a deviation for review.
+
+## What changed
+
+### Contracts (L0)
+- `ClientFrame::RotateScheduledTaskWebhookToken { reqId, clientRequestId, scheduledTaskId }` (closed frame),
+  `RotateWebhookTokenResult { task, webhookSecretOnce?, secretAlreadyRevealed }` with a redacting `Debug`,
+  `CommandValue.scheduledTaskWebhookRotation`, `HostStatus.mobileRoutineCrud`. Generated TS/schema re-blessed;
+  round-trip fixture added.
+- `packages/contracts`: `ScheduledTaskRotateWebhookTokenResult`; the rotate RPC returns it. Client guards:
+  upsert, delete and rotate need `settings:write` (the stricter of the two host scopes).
+
+### Host authorization (L5-L6)
+- `PhoneFramePolicy::OwnerScopes`: owner-lineage pairing (`PhoneTrustLevel::Owner`) holding every listed
+  scope; a temporary web session never passes. `phone_frame_allowed_for_grant` checks the live trust level.
+- Create, delete, rotate and any update beyond `enabled` need `OwnerScopes(["orchestration:operate",
+  "settings:write"])`. Enabled-only updates keep `orchestration:operate`. `gateScript`/`gateTimeoutMs` (set or
+  cleared) stay `LocalUiOnly`. Every field is destructured (no `..`) on create and update.
+
+### Once-only, crash-recoverable rotation
+`crates/goat2-host-ports/src/scheduled_tasks/pending_rotations.rs`:
+1. journal `PendingRotation { clientRequestId, taskId, newSecretDigest, oldSecretDigest, createdAtMs }` in
+   `<dataDir>/secrets/pending-rotations.json` (owner-only, written whole and renamed; digests only);
+2. store the new token and secret digest in one row update;
+3. the admission records the scrubbed receipt (`webhookSecretOnce` absent, `secretAlreadyRevealed: true`) in
+   the durable receipt store and the in-memory cache, and concurrent waiters get the scrubbed reply;
+4. only then the journal entry is cleared and the minting caller alone gets the live secret.
+Case A (crash before step 2): orphan entry dropped, the retry rotates once. Case B (crash after step 2): the retry
+finishes without a second secret. Case C (repeat after step 3): the durable receipt answers scrubbed, also after
+a restart. An unreadable journal fails closed without rotating.
+
+### Client runtime and mobile
+- `packages/client-runtime`: upsert maps to `create_scheduled_task`/`update_scheduled_task` (never gate
+  scripts or fresh sessions; a webhook trigger is sent bare and the host refuses it), delete and rotate map to their
+  frames; the secret is never put into the live list. Routine writes left the phone local-only RPC list.
+  `goat2.mobileRoutineCrud` waits (bounded) for the first host status instead of answering null for good.
+- Mobile Settings > Scheduled tasks and the bot's routines unlock create/edit/delete/rotate when the host reports
+  `mobileRoutineCrud` and the phone holds `settings:write`; older hosts keep the operational-only UI. New
+  routines on GOAT 2 hosts do not offer the webhook trigger. A rotated secret shows once in an ephemeral sheet
+  (`WebhookSecretOnceSheet`, component state only). The bot routines' Edit opens Settings > Scheduled tasks over
+  the chat through the home's existing `onOpenSettings`.
+- GenUI: `apps/mobile/src/features/genui` renders all 22 node kinds, 5 bindings and 8 intents with semantic
+  tokens only; grids clamp to 2 columns under 380pt; targets are at least 48pt. Intents fire only from presses;
+  command proposals fill the composer through its revisioned `draft()` and never run. A card disables an intent
+  its screen cannot carry out (no dead buttons in thread replies). Per message at most 8 cards and 256 KiB of card
+  source; beyond that a card is a plain code block. A final reply whose card no longer parses drops the streaming
+  preview at once. The parser caps card source by UTF-8 bytes, as Rust does.
+
+## Ratchets
+`host-core-src-lines` is at its cap on the base, so the journal, the scrub (`SecretOnce`), the rotate command
+and a shared task-id validator live in `goat2-host-ports`; host-core is net zero lines. Frontend layers: GenUI is
+imported through its barrel, the secret sheet lives in the settings feature, and no allowlist entry was added.
+
+## Delegation
+- GenUI renderer: Kimi 3.1 (k3.1-pro, high).
+- Mobile routines UI: assigned to Grok 4.7; its provider refused with HTTP 402 (usage balance exhausted), so the same
+  brief ran on Kimi 3.1. The lead fixed: a capability race (null read before the first host status), dead GenUI
+  intent buttons in threads, a React Compiler bailout, an import cycle, frontend layer violations and the
+  bot-routines navigation import.
+
+## Verification (fresh on this branch)
+See the PR description for the final head's numbers. Red-first: with the admission scrub disabled, the rotation
+integration test failed because a repeat replayed the plaintext secret; the UTF-8 card cap test failed on the
+UTF-16 check.
+
