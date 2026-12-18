@@ -71,7 +71,7 @@ MCP-ATT-TARGET (open by design):
 | Branch | Owner (lane/thread) | Scope | Tip or landed SHA (date) |
 |---|---|---|---|
 | `goat2_p5-mbfence-att-target` | P5 MB-FENCE/ATT-TARGET audit | test + docs | see push (2026-12-09) |
-| `goat/1d07131f` | W3-B14 | cross-thread attachment delivery | local commit pending (2026-12-18) |
+| `goat/1d07131f` | W3-B14 | cross-thread attachment delivery | `cbdeaa826b` plus this devlog pin (2026-12-18) |
 
 ## W3-B14 cross-thread delivery (2026-12-18)
 
