@@ -35,7 +35,7 @@ final class ThreadWorkLogRenderTests: XCTestCase {
             }
             .padding(16)
             .frame(width: 393, alignment: .topLeading)
-            .background(palette.screen.color)
+            .background(ThreadRNFeedStyle.threadCanvas(for: palette).color)
             .environment(\.goatPalette, palette)
             .environment(\.colorScheme, scheme)
             .environment(\.threadFeedStaticRendering, true)
