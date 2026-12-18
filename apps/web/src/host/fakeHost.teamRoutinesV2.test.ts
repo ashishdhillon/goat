@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { TeamRoutineDefinitionInput } from "@goat2/contracts-rs";
 import { createTeamRoutinesV2Client } from "../settings/routines/dag/teamRoutinesV2Client.ts";
 import { createHostTeamRoutinesCatalog } from "../settings/routines/teamRoutinesClient.ts";
@@ -7,13 +7,11 @@ import { demoWorld } from "./demoWorld.ts";
 import { FakeHost } from "./fakeHost.ts";
 import { memoryStorage } from "./outbox.ts";
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-
 it("serves team routine v2 definitions, approvals and seven-day restore receipts", async () => {
   const fake = new FakeHost(demoWorld(), { now: () => "2026-12-18T00:00:00.000Z" });
   fake.enableTeamRoutinesV2Scene();
   const host = new HostClient(fake, { outbox: memoryStorage(), cache: null, demo: "test" });
-  await tick();
+  await vi.waitFor(() => expect(host.getSnapshot().connection).toBe("open"));
   const client = createTeamRoutinesV2Client(host);
 
   const catalog = await createHostTeamRoutinesCatalog(host).listTeamRoutines();
