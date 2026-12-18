@@ -3,7 +3,9 @@ use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use goat2_contracts::{ArtifactPublishVisibility, PublishedAppOpenResult};
 use goat2_host_assets::artifact_snapshot::{
-    publish::transport::{PublishTransport, RemoteSnapshot, UploadReceipt, UploadRequest},
+    publish::transport::{
+        PublishTransport, RemoteSnapshot, UploadReceipt, UploadRequest, VisibilityBarrier,
+    },
     published::PublishGate,
 };
 use goat2_host_mcp::oauth::net_guard::{EndpointPolicy, NetGuard};
@@ -242,16 +244,18 @@ impl PublishTransport for NetGuardPublishTransport {
             .await
             .map(|_| ())
     }
-    async fn barrier(&self, id: &str, seq: i64) -> Result<(), String> {
-        self.send(
-            Method::POST,
-            id,
-            Some("visibility-barrier"),
-            Some(json!({"seq": seq})),
-            false,
-        )
-        .await
-        .map(|_| ())
+    async fn barrier(&self, id: &str, pending_seq: i64) -> Result<VisibilityBarrier, String> {
+        let seq = pending_seq.checked_add(1).ok_or("publish_unavailable")?;
+        let result = self
+            .send(
+                Method::POST,
+                id,
+                Some("visibility-barrier"),
+                Some(json!({"pendingSeq": pending_seq, "seq": seq})),
+                false,
+            )
+            .await?;
+        serde_json::from_value(result).map_err(|_| "publish_unavailable".into())
     }
     async fn owner_link(&self, id: &str) -> Result<PublishedAppOpenResult, String> {
         let result = self
@@ -302,7 +306,7 @@ mod tests {
                 if account {
                     json!({"accountId":"account"})
                 } else {
-                    json!({"url":"https://example.com/o/one", "expiresAtMs":60000})
+                    json!({"url":"https://example.com/o/one", "expiresAtMs":60000, "visibility":"private_owner_only", "seq":2, "applied":false})
                 },
             ))
         }
@@ -438,7 +442,7 @@ mod tests {
         t.set_visibility(&id, ArtifactPublishVisibility::AnyoneWithLink, None, 1)
             .await
             .unwrap();
-        t.barrier(&id, 2).await.unwrap();
+        t.barrier(&id, 1).await.unwrap();
         t.owner_link(&id).await.unwrap();
         t.delete(&id).await.unwrap();
         t.fence_revoked(&id).await.unwrap();
@@ -460,6 +464,7 @@ mod tests {
             format!("/v1/snapshots/{id}/visibility-barrier")
         );
         assert_eq!(calls[2].3.as_ref().unwrap()["seq"], 2);
+        assert_eq!(calls[2].3.as_ref().unwrap()["pendingSeq"], 1);
         assert_eq!(calls[3].1.path(), format!("/v1/snapshots/{id}/owner-link"));
         assert_eq!(calls[4].0, Method::DELETE);
         assert_eq!(

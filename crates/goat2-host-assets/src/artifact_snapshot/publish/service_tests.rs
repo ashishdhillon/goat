@@ -1632,7 +1632,12 @@ async fn pending_visibility_does_not_block_fresh_registry_or_revocation() {
 
 #[tokio::test]
 async fn unconfirmed_visibility_is_reconciled_by_read_in_both_directions() {
-    for (committed, retry) in [(false, false), (true, false), (false, true)] {
+    for (committed, retry, delayed) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
         let dir = tempfile::tempdir().unwrap();
         let index = Arc::new(PublishIndex::open(dir.path()).unwrap());
         let transport = Arc::new(FakeTransport::default());
@@ -1694,6 +1699,9 @@ async fn unconfirmed_visibility_is_reconciled_by_read_in_both_directions() {
             "visibility_unconfirmed"
         );
         *transport.fail.lock().await = None;
+        transport
+            .delayed_after_snapshot
+            .store(delayed, std::sync::atomic::Ordering::Release);
         if !retry {
             service.sweep_expired(1).await.unwrap();
         }
@@ -1706,7 +1714,7 @@ async fn unconfirmed_visibility_is_reconciled_by_read_in_both_directions() {
                 None,
             )
             .await;
-        if committed || retry {
+        if committed || retry || delayed {
             assert_eq!(
                 replay.unwrap().visibility,
                 ArtifactPublishVisibility::AnyoneWithLink
@@ -1714,7 +1722,7 @@ async fn unconfirmed_visibility_is_reconciled_by_read_in_both_directions() {
         } else {
             assert_eq!(replay.unwrap_err(), "visibility_failed");
         }
-        if !committed && !retry {
+        if !committed && !retry && !delayed {
             // A request delayed until after reconciliation must be fenced.
             assert!(
                 transport
@@ -1723,9 +1731,15 @@ async fn unconfirmed_visibility_is_reconciled_by_read_in_both_directions() {
                     .is_err()
             );
         }
+        if delayed {
+            assert_eq!(
+                index.list("account").unwrap()[0].visibility,
+                ArtifactPublishVisibility::AnyoneWithLink
+            );
+        }
         assert_eq!(
             transport.snapshot(id).await.unwrap().visibility,
-            if committed || retry {
+            if committed || retry || delayed {
                 ArtifactPublishVisibility::AnyoneWithLink
             } else {
                 ArtifactPublishVisibility::PrivateOwnerOnly

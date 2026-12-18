@@ -28,6 +28,14 @@ pub struct RemoteSnapshot {
     pub state: PublishedSnapshotState,
     pub seq: i64,
 }
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct VisibilityBarrier {
+    pub visibility: ArtifactPublishVisibility,
+    pub seq: i64,
+    pub applied: bool,
+    #[serde(default)]
+    pub superseded: bool,
+}
 #[async_trait]
 pub trait PublishTransport: Send + Sync {
     async fn account_id(&self) -> Result<String, String>;
@@ -42,7 +50,11 @@ pub trait PublishTransport: Send + Sync {
         passcode: Option<String>,
         seq: i64,
     ) -> Result<(), String>;
-    async fn barrier(&self, snapshot_id: &str, seq: i64) -> Result<(), String>;
+    async fn barrier(
+        &self,
+        snapshot_id: &str,
+        pending_seq: i64,
+    ) -> Result<VisibilityBarrier, String>;
     async fn owner_link(&self, snapshot_id: &str) -> Result<PublishedAppOpenResult, String>;
 }
 
@@ -58,6 +70,7 @@ pub mod fake {
         pub seqs: Mutex<HashMap<String, i64>>,
         pub passcodes: Mutex<HashMap<String, String>>,
         pub pause_visibility: std::sync::atomic::AtomicBool,
+        pub delayed_after_snapshot: std::sync::atomic::AtomicBool,
         pub visibility_started: Notify,
         pub resume_visibility: Notify,
         pub tombstones: Mutex<HashSet<String>>,
@@ -92,11 +105,20 @@ pub mod fake {
             self.check("snapshot").await?;
             let objects = self.objects.lock().await;
             let object = objects.get(id).ok_or("not_found")?;
-            Ok(RemoteSnapshot {
+            let remote = RemoteSnapshot {
                 visibility: object.manifest.visibility,
                 state: PublishedSnapshotState::Active,
                 seq: *self.seqs.lock().await.get(id).unwrap_or(&0),
-            })
+            };
+            drop(objects);
+            if self
+                .delayed_after_snapshot
+                .swap(false, std::sync::atomic::Ordering::AcqRel)
+            {
+                self.set_visibility(id, ArtifactPublishVisibility::AnyoneWithLink, None, 1)
+                    .await?;
+            }
+            Ok(remote)
         }
         async fn put(&self, mut request: UploadRequest) -> Result<UploadReceipt, String> {
             self.check("put").await?;
@@ -169,19 +191,23 @@ pub mod fake {
             }
             Ok(())
         }
-        async fn barrier(&self, id: &str, seq: i64) -> Result<(), String> {
+        async fn barrier(&self, id: &str, pending_seq: i64) -> Result<VisibilityBarrier, String> {
             self.check("barrier").await?;
             let objects = self.objects.lock().await;
-            if !objects.contains_key(id) {
-                return Err("not_found".into());
-            }
+            let object = objects.get(id).ok_or("not_found")?;
             let mut seqs = self.seqs.lock().await;
             let stored = seqs.entry(id.to_owned()).or_default();
-            if seq <= *stored {
-                return Err("stale_visibility_change".into());
+            let applied = *stored == pending_seq;
+            let superseded = *stored > pending_seq;
+            if *stored < pending_seq {
+                *stored = pending_seq.checked_add(1).ok_or("invalid_request")?;
             }
-            *stored = seq;
-            Ok(())
+            Ok(VisibilityBarrier {
+                visibility: object.manifest.visibility,
+                seq: *stored,
+                applied,
+                superseded,
+            })
         }
         async fn owner_link(&self, id: &str) -> Result<PublishedAppOpenResult, String> {
             self.check("owner_link").await?;

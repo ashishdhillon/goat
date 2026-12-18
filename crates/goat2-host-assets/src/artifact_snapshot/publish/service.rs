@@ -787,7 +787,7 @@ impl PublishService {
                 };
             }
             self.apply_visibility(&mut s, visibility);
-            self.index.complete_visibility(&s, request_id)?;
+            self.index.complete_visibility(&s, request_id, None)?;
             Ok(s)
         }
         .await;
@@ -844,20 +844,24 @@ impl PublishService {
         if remote.state != PublishedSnapshotState::Active || remote.seq < 0 {
             return Err("visibility_unconfirmed".into());
         }
-        self.index.observe_visibility_seq(snapshot, remote.seq)?;
-        if remote.seq < seq {
-            let barrier = self.index.visibility_barrier_seq(snapshot, seq)?;
-            self.transport
-                .barrier(snapshot, barrier)
-                .await
-                .map_err(|_| "visibility_unconfirmed")?;
+        let barrier = self
+            .transport
+            .barrier(snapshot, seq)
+            .await
+            .map_err(|_| "visibility_unconfirmed")?;
+        if barrier.seq < 0
+            || (barrier.applied && (barrier.seq != seq || barrier.superseded))
+            || (!barrier.applied && barrier.seq <= seq)
+        {
+            return Err("visibility_unconfirmed".into());
         }
-        self.apply_visibility(&mut s, remote.visibility);
-        if remote.seq == seq {
-            self.index.complete_visibility(&s, request)?;
+        self.apply_visibility(&mut s, barrier.visibility);
+        if barrier.applied {
+            self.index
+                .complete_visibility(&s, request, Some(barrier.seq))?;
         } else {
             self.index
-                .fail_visibility(&s, request, "visibility_failed")?;
+                .fail_visibility(&s, request, "visibility_failed", barrier.seq)?;
         }
         Ok(())
     }

@@ -456,17 +456,6 @@ impl PublishIndex {
         tx.commit().map_err(|_| "publish_index_io")?;
         Ok(seq)
     }
-    pub fn visibility_barrier_seq(&self, snapshot: &str, seq: i64) -> Result<i64, String> {
-        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        c.query_row("UPDATE snapshots SET visibility_seq=MAX(visibility_seq,?2)+1 WHERE snapshot_id=?1 AND state='active' RETURNING visibility_seq", params![snapshot,seq], |r| r.get(0)).map_err(|_| "publish_index_io".into())
-    }
-    pub fn observe_visibility_seq(&self, snapshot: &str, seq: i64) -> Result<(), String> {
-        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        if c.execute("UPDATE snapshots SET visibility_seq=MAX(visibility_seq,?2) WHERE snapshot_id=?1 AND state='active'", params![snapshot,seq]).map_err(|_| "publish_index_io")? != 1 {
-            return Err("invalid_transition".into());
-        }
-        Ok(())
-    }
     pub fn visibility_intents(&self) -> Result<Vec<VisibilityIntent>, String> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = c.prepare("SELECT snapshot_id,request_id,target_json,passcode_supplied,seq FROM visibility_intents WHERE needs_passcode=0").map_err(|_| "publish_index_io")?;
@@ -546,6 +535,7 @@ impl PublishIndex {
         &self,
         summary: &PublishedAppSummary,
         request: &str,
+        seq: Option<i64>,
     ) -> Result<(), String> {
         let mut c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = c
@@ -556,8 +546,8 @@ impl PublishIndex {
             .map_err(|_| "publish_index_io")?;
         if tx
             .execute(
-                "UPDATE snapshots SET summary_json=?2 WHERE snapshot_id=?1 AND state='active'",
-                params![summary.snapshot_id.as_str(), json],
+                "UPDATE snapshots SET summary_json=?2, visibility_seq=MAX(visibility_seq,COALESCE(?3,visibility_seq)) WHERE snapshot_id=?1 AND state='active'",
+                params![summary.snapshot_id.as_str(), json, seq],
             )
             .map_err(|_| "publish_index_io")?
             != 1
@@ -578,6 +568,7 @@ impl PublishIndex {
         summary: &PublishedAppSummary,
         request: &str,
         error: &str,
+        seq: i64,
     ) -> Result<(), String> {
         let mut c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = c
@@ -589,8 +580,8 @@ impl PublishIndex {
                 .map_err(|_| "publish_index_io")?;
         if tx
             .execute(
-                "UPDATE snapshots SET summary_json=?2 WHERE snapshot_id=?1 AND state='active'",
-                params![summary.snapshot_id.as_str(), json],
+                "UPDATE snapshots SET summary_json=?2, visibility_seq=MAX(visibility_seq,COALESCE(?3,visibility_seq)) WHERE snapshot_id=?1 AND state='active'",
+                params![summary.snapshot_id.as_str(), json, seq],
             )
             .map_err(|_| "publish_index_io")?
             != 1
@@ -832,9 +823,8 @@ mod tests {
         drop(index);
         let index = PublishIndex::open(dir.path()).unwrap();
         assert_eq!(index.visibility_intents().unwrap()[0].4, 1);
-        assert_eq!(index.visibility_barrier_seq(id, 1).unwrap(), 2);
         index
-            .fail_visibility(&summary, "one", "visibility_failed")
+            .fail_visibility(&summary, "one", "visibility_failed", 2)
             .unwrap();
         index.begin_request("two", "visibility", "hash").unwrap();
         assert_eq!(

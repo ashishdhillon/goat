@@ -363,6 +363,19 @@ describe("account API", () => {
     });
   });
 
+  it("reports an applied pending change and a superseding change at the barrier", async () => {
+    const h = await readyHarness();
+    const id = await createSnapshot(h, { visibility: "private_owner_only" });
+    expect(await responseJson(await h.api(`/v1/snapshots/${id}`, TOKEN_A))).toMatchObject({ seq: 0, visibility: "private_owner_only" });
+    const post = (action: string, body: object) => h.api(`/v1/snapshots/${id}/${action}`, TOKEN_A, { method: "POST", body: JSON.stringify(body) });
+    expect((await post("visibility", { visibility: "anyone_with_link", seq: 1 })).status).toBe(200);
+    const applied = await post("visibility-barrier", { pendingSeq: 1, seq: 2 });
+    expect(await responseJson(applied)).toMatchObject({ visibility: "anyone_with_link", seq: 1, applied: true });
+    expect((await post("visibility", { visibility: "private_owner_only", seq: 3 })).status).toBe(200);
+    const superseded = await post("visibility-barrier", { pendingSeq: 1, seq: 2 });
+    expect(await responseJson(superseded)).toMatchObject({ visibility: "private_owner_only", seq: 3, applied: false, superseded: true });
+  });
+
   it("fences a delayed visibility change without changing visibility", async () => {
     const h = await readyHarness();
     const id = await createSnapshot(h, { visibility: "passcode_protected", passcode: "first-passcode" });
@@ -370,9 +383,10 @@ describe("account API", () => {
       visibility: "passcode_protected", state: "active", seq: 0,
     });
     const barrier = await h.api(`/v1/snapshots/${id}/visibility-barrier`, TOKEN_A, {
-      method: "POST", body: JSON.stringify({ seq: 2 }),
+      method: "POST", body: JSON.stringify({ pendingSeq: 1, seq: 2 }),
     });
     expect(barrier.status).toBe(200);
+    expect(await responseJson(barrier)).toMatchObject({ visibility: "passcode_protected", seq: 2, applied: false });
     const late = await h.api(`/v1/snapshots/${id}/visibility`, TOKEN_A, {
       method: "POST", body: JSON.stringify({ visibility: "anyone_with_link", seq: 1 }),
     });
@@ -390,10 +404,10 @@ describe("account API", () => {
     h.restartCoordinators();
     expect(await responseJson(await h.api(`/v1/snapshots/${id}`, TOKEN_A))).toMatchObject({ seq: 2, visibility: "passcode_protected" });
     expect((await h.api(`/v1/snapshots/${id}/visibility-barrier`, TOKEN_A, {
-      method: "POST", body: JSON.stringify({ seq: 2 }),
-    })).status).toBe(409);
+      method: "POST", body: JSON.stringify({ pendingSeq: 1, seq: 2 }),
+    })).status).toBe(200);
     expect((await h.api(`/v1/snapshots/${id}/visibility-barrier`, TOKEN_B, {
-      method: "POST", body: JSON.stringify({ seq: 3 }),
+      method: "POST", body: JSON.stringify({ pendingSeq: 2, seq: 3 }),
     })).status).toBe(404);
   });
 
@@ -407,6 +421,9 @@ describe("account API", () => {
         });
         expect(response.status).toBe(400);
       }
+    }
+    for (const body of [{ seq: 2 }, { pendingSeq: 1, seq: 3 }, { pendingSeq: -1, seq: 0 }, { pendingSeq: Number.MAX_SAFE_INTEGER, seq: Number.MAX_SAFE_INTEGER + 1 }]) {
+      expect((await h.api(`/v1/snapshots/${id}/visibility-barrier`, TOKEN_A, { method: "POST", body: JSON.stringify(body) })).status).toBe(400);
     }
     expect(await responseJson(await h.api(`/v1/snapshots/${id}`, TOKEN_A))).toMatchObject({ seq: 0, visibility: "anyone_with_link" });
   });

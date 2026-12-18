@@ -260,12 +260,12 @@ export async function visibilityBarrier(request: Request, env: Env, accountId: s
   const owned = await ownedLookup(env, accountId, snapshotId);
   if (owned.crossAccount || owned.record === null) return apiError(404, "not_found");
   const body = await requestJson(request);
-  if (body === null || !validSeq(body.seq)) return apiError(400, "invalid_request");
-  if (body.seq <= (owned.record.seq ?? 0)) {
-    return jsonResponse(409, { code: "stale_visibility_change", visibility: owned.record.visibility, seq: owned.record.seq ?? 0 });
-  }
+  if (body === null || !validSeq(body.pendingSeq) || !validSeq(body.seq) || body.seq !== body.pendingSeq + 1) return apiError(400, "invalid_request");
+  const current = owned.record.seq ?? 0;
+  if (current === body.pendingSeq) return jsonResponse(200, { visibility: owned.record.visibility, seq: current, applied: true });
+  if (current > body.pendingSeq) return jsonResponse(200, { visibility: owned.record.visibility, seq: current, applied: false, superseded: true });
   await env.META.put(keys.metadata(accountId, snapshotId), JSON.stringify({ ...owned.record, seq: body.seq }));
-  return jsonResponse(200, { snapshotId, visibility: owned.record.visibility, seq: body.seq });
+  return jsonResponse(200, { visibility: owned.record.visibility, seq: body.seq, applied: false });
 }
 
 export async function createOwnerLink(
