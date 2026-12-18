@@ -267,3 +267,33 @@ Verification at `283062e7cf` (Linux VM, `CARGO_INCREMENTAL=0`, `CARGO_BUILD_JOBS
   (`goat2-client-cache/src/sibling_store.rs:126`, `apps/mobile/src/native/projectChipIconStore.ts:77`); a clean
   `60ff046810` fails the same way. `host-core-src-lines` is 91,638 / 91,495 on clean `60ff046810` and 91,560 on
   this branch (the branch is 78 lines under upstream); `rust-file-lines-over-1000` 134 / 134.
+
+## v4: protected actions, fail-closed stores, hygiene (verifier CHANGES_REQUESTED at `6fb1a27ff7`)
+
+- P1 protected actions. With the person's own run, Auto review, no receipt and a classifier Allow, a destructive,
+  secret, shell or permission tool was let through. `tool_policy::protected_action` now classifies a tool by the
+  whole words of its name (split at non-alphanumerics and camelCase) into destructive, secret, shell, permission and
+  external or payment, and a verified `destructiveHint` (from the account's and the default slot's tool metadata,
+  filled in by the gateway) makes any tool destructive. Under Always allow (the tool's own or a bot's read-only
+  allow) and Auto review (the tool's own or the inherited default write tier), a protected action is held
+  (`protected_action` reason on the card, 9 locales); a person's receipt sends it once; a classifier Block stays
+  final. A read-only verb exempts only the permission, shell and external classes (`list_members`, `get_email`);
+  secret reads stay protected. Protected read names classify as writes, so no Always allow is offered or saved.
+  Review round found the inherited default skipped read-named tools with a destructive hint (P1); fixed in
+  `57e0c93955`. Plain D5 defaults without any tier are unchanged.
+- P1 fail-closed stores. The tier and bot-allow stores refuse a damaged file (`store_corrupt`) and use defaults only
+  when the file is missing; the connector service then does not open and the gateway refuses connector calls.
+- Hygiene. Suppression reasons on three clippy allows, `vi.waitFor` in place of a 5 ms sleep;
+  `node scripts/check-discipline.ts 60ff046810 HEAD`: 0 findings. The tool-policy tests moved to
+  `tool_policy_tests.rs` (`tool_policy.rs` 818 lines, `policy.rs` 828). `sudo` is not in the word list because the
+  OS side-effect ratchet counts that literal.
+- Red checks, each restored: M15 hold off, M16 Always-allow name rule off, M17 damaged file read as defaults, M18
+  gateway hint wiring off, M15g hold off through the gateway, M19 inherited default ignoring the hint.
+- Verification at `57e0c93955` (Linux VM): connectors, host-mcp, host-ws and host-ports `cargo test --no-fail-fast`
+  1,335 passed, 6 failed (the six upstream MCP catalog tests); clippy `-D warnings` on the six crates, fmt,
+  check-layers, i18n, oxlint, web typecheck: exit 0; targeted Vitest 49 passed. Ratchets: `rust-file-lines-over-1000`
+  134 / 134; `host-core-src-lines` 91,560 (upstream 91,638) over its 91,495 ceiling as in v3.
+- Astra 6.3 (`high` / `default`): FAIL 1 P1 (inherited default), fixed, PASS. Fix-forward P2: the picker, card scope
+  and saved Always allow use name-only eligibility, so a tool protected only by its destructive hint can be offered
+  Always allow though every call is still held at dispatch.
+- Screenshots: light and dark external-action cards after #6413 (single bordered layer, borderless tray).

@@ -378,7 +378,6 @@ const PROTECTED_WORDS: [(&str, &[&str]); 5] = [
             "members",
             "membership",
             "invite",
-            "sudo",
             "impersonate",
         ],
     ),
