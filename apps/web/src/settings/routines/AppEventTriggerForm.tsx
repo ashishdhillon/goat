@@ -18,7 +18,7 @@ export type AppEventListKey =
   | "allowedSenders" | "channelIds" | "keywords" | "emoji" | "repositories" | "branches";
 
 export type AppEventScheduleError =
-  | "connectionRequired" | "sendersRequired" | "repositoriesRequired" | "eventTypeRequired" | "coalesceInvalid";
+  | "connectionRequired" | "sendersRequired" | "eventTypeRequired" | "coalesceInvalid";
 
 export interface AppEventTriggerValue {
   readonly provider: AppEventProvider;

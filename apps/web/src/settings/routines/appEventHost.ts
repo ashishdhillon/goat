@@ -26,8 +26,10 @@ async function command<T>(client: HostClient | null, body: CommandBody, field: s
   }
 }
 
-export function listAppEventCatalog(client: HostClient | null): Promise<AppEventResult<AppEventCatalogItem[]>> {
-  return command(client, { type: "list_app_event_catalog" }, "appEventCatalog", Array.isArray);
+/** Only instant (push) connections are offered: polled sources are not available yet. */
+export async function listAppEventCatalog(client: HostClient | null): Promise<AppEventResult<AppEventCatalogItem[]>> {
+  const result = await command<AppEventCatalogItem[]>(client, { type: "list_app_event_catalog" }, "appEventCatalog", Array.isArray);
+  return result.ok ? { ok: true, value: result.value.filter((item) => item.transport === "push") } : result;
 }
 
 export function listAppEventAttempts(client: HostClient | null, scheduledTaskId: string): Promise<AppEventResult<AppEventAttemptView[]>> {

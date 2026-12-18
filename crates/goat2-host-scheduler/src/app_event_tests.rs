@@ -1,5 +1,5 @@
 //! B-05: app event routines through the host: gateway email and GitHub deliveries, the drain
-//! loop, the pre-run permission check, crash reconciliation and GitHub polling cursors.
+//! loop, the pre-run permission check and crash reconciliation.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

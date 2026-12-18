@@ -16,6 +16,11 @@ describe("app event host commands", () => {
     expect(host.command).toHaveBeenNthCalledWith(2, { type: "list_app_event_attempts", scheduledTaskId: "task" });
     expect(host.command).toHaveBeenNthCalledWith(3, { type: "test_app_event_task", scheduledTaskId: "task", text: "hello" });
   });
+  it("offers only instant connections from the catalog", async () => {
+    const push = { provider: "github", connectionId: "gh-1", label: "GitHub webhook", eventTypes: ["push"], transport: "push", available: true };
+    const poll = { ...push, connectionId: "github:github.com", transport: "poll" };
+    expect(await listAppEventCatalog(client({ ok: true, value: { appEventCatalog: [push, poll] } }))).toEqual({ ok: true, value: [push] });
+  });
   it("reports disconnected, unsupported, malformed and host failures", async () => {
     expect(await listAppEventCatalog(null)).toEqual({ ok: false, kind: "disconnected" });
     expect(await listAppEventCatalog(client({}, "closed"))).toEqual({ ok: false, kind: "disconnected" });

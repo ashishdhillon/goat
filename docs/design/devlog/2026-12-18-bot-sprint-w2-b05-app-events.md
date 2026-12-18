@@ -4,7 +4,7 @@
 
 A routine can run when something happens in a connected app: an email reaches a relay
 endpoint, a Slack, Discord or Telegram message arrives (or a Slack reaction), a GitHub
-repository changes (instant through a gateway webhook, or polled every 5 minutes), or a
+repository changes (instant through a signed gateway webhook), or a
 sidecar or connector reports an event. The owner sets it up in Settings > Routines under
 "When an app event happens", sends a test event and reads the recent attempts.
 
@@ -76,26 +76,25 @@ The lane made these without explicit guidance.
    event is still in its provider, connection, account and type, its bound chat exists, and the
    catalog still offers the connection. Otherwise the attempt is `rejected`
    (`permission_revoked_before_run` or `routine_changed_before_run`) and nothing runs. Email and
-   GitHub push batches wait until the gateway is open; polled GitHub waits for its first harvest
-   and is refused while the forge is signed out or disabled.
+   GitHub push batches wait until the gateway is open.
 8. The event reaches the prompt only inside `[UNTRUSTED_APP_EVENT nonce=...]` ...
    `[/UNTRUSTED_APP_EVENT nonce=...]`; event text that imitates a marker is rewritten, secrets
    are redacted, and the run records `TurnProvenanceSource::AppEvent`.
-9. GitHub polling uses `ForgeHost::harvest_repo_activity` with a new
-   `include_pull_requests_in_issues` input: issues and pull requests come oldest first from the
-   issues endpoint, so a truncated page resumes where it stopped. Each routine and repository
-   has its own (updated_at, number) cursor, seeded at the routine's activation and dropped while
-   it is off. Only a full page inside the cursor's own second moves it one second on, recorded
-   as `skipped` (`github_page_overflow`). Branch filters are refused for polled routines.
+9. Polled GitHub is not part of Stage 1 (Fleet Hub decision 1a after C-gate round 3): instant
+   GitHub through the signed gateway webhook path ships, a polled GitHub trigger is refused on
+   save, the catalog lists only instant connections, and the web form neither offers nor labels
+   polling. Polling waits for forge cursor paging (Open Gaps).
 10. Sidecar and connector routines can be saved and tested, but this host has no live sidecar
     or connector event source yet, so the catalog lists none and their runs are rejected by
     the pre-run check. The form shows those providers disabled with a reason.
 11. Slack: chat messages trigger routines only after the host's manager admission
-    (`admit_event` Accepted) and delivery, before the chat deduplication keys are recorded, so
-    a retryable app event failure makes Slack redeliver. Untracked channel messages and
-    reactions go through the same handoff and a read-only `authorize_app_event`. A message
-    refused by the conversation's runtime ceiling triggers nothing; a message with attachments
-    triggers after its post-ACK delivery (best effort, logged on failure).
+    (`admit_event` Accepted), before the chat deduplication keys are recorded and before the Socket
+    Mode ACK, so a retryable app event failure makes Slack redeliver and the redelivery is
+    deduplicated by the Slack event identity. Untracked channel messages and reactions go
+    through the same handoff and a read-only `authorize_app_event`. A message refused by the
+    conversation's runtime ceiling triggers nothing. A message with attachments stores its app
+    event before the ACK, independent of the attachment delivery that follows (Fleet Hub
+    decision 2a).
 12. Test events are scoped to one routine, go through the same admission (filters, dedup,
     framing), and need the routine to be on.
 13. The three WS frames are local-UI-only for phones, like the webhook delivery frames.
@@ -106,10 +105,11 @@ The lane made these without explicit guidance.
 
 | Branch | Owner (lane/thread) | Scope | Tip or landed SHA (date) |
 |---|---|---|---|
-| `feat/bot-sprint-w2-b05-app-events` | Lane W2-B05 | B-05 app event triggers | pushed, no PR: C-gate round 3 FAIL (2026-12-19) |
+| `feat/bot-sprint-w2-b05-app-events` | Lane W2-B05 | B-05 app event triggers | stacked PR on `bot-sprint/w1-a-webhooks` (2026-12-19) |
 
 Commits: 9e5b2fbaa0 (contracts and channel sink seam), 274942dc43 (host), 87d12fd9b5 (channel
-emits), 81c6a45170 (TS and web), 67bfea37c2 and f0c3bb897e (C-gate fixes), then this devlog. Subagents: Kimi 3.1 (Slack, Discord,
+emits), 81c6a45170 (TS and web), 67bfea37c2 and f0c3bb897e (C-gate fixes), 1cce2587f0 (devlog),
+10ebc3cfd4 (Fleet Hub decisions), then the round 4 fix and this devlog update. Subagents: Kimi 3.1 (Slack, Discord,
 Telegram emits; web form after two Terra runs stopped early), Terra 6.1 (TS contracts and
 client-runtime; plan audit). Grok 4.7 was unavailable (HTTP 402).
 
@@ -144,6 +144,13 @@ transport (instant GitHub stays) and land polling in a follow-up with forge pagi
 items 2 to 4 as documented residuals; (c) for item 5, choose "app event before the ACK,
 independent of the attachment delivery" (durable) or "after the delivery, best effort" (current).
 
+Fleet Hub decided 1a (ship without polled GitHub; Stage 2 gap) and 2a (Slack attachment
+messages store the app event before the ACK). Both landed in 10ebc3cfd4 with the red-first test
+`a_message_with_attachments_stores_its_app_event_before_the_ack` (failed at `unwrap_err` on the
+previous head, passes after). Round 4 on 10ebc3cfd4: FAIL, 1 P1 (a stale
+`repositoriesRequired` member left a web type error) plus P2 wording and a web filter for push-only
+catalog items; fixed in the next commit. Round 5: see the PR.
+
 ## Verification Proofs
 
 Red first (observed): with the new branch in `runner/webhook.rs` removed,
@@ -151,8 +158,8 @@ Red first (observed): with the new branch in `runner/webhook.rs` removed,
 failed with `left: [], right: [(Started, None)]` (the delivery was dropped as an orphan); with
 the branch restored it passed.
 
-Fresh on f0c3bb897e (channels, slack, gateway, forge, ports, scheduler, bot) and on the round 1 head
-for the crates the later fixes did not touch, `cargo test --no-fail-fast -p <crate>`, one crate at a time:
+Fresh on 10ebc3cfd4 (the round 4 fix after it changes only web TypeScript and a test comment),
+`cargo test --no-fail-fast -p <crate>`, one crate at a time:
 
 | Crate | Result |
 |---|---|
@@ -160,10 +167,9 @@ for the crates the later fixes did not touch, `cargo test --no-fail-fast -p <cra
 | goat2-host-channels | 336 passed, 0 failed |
 | goat2-host-connectors | 8 passed, 0 failed |
 | goat2-host-ports | 404 passed, 0 failed |
-| goat2-host-scheduler | 84 passed, 0 failed |
-| goat2-host-slack | 43 passed, 0 failed |
+| goat2-host-scheduler | 83 passed, 0 failed |
+| goat2-host-slack | 44 passed, 0 failed |
 | goat2-host-gateway | 76 passed, 0 failed |
-| goat2-host-forge | 914 passed, 0 failed |
 | goat2-host-ws | 540 passed, 0 failed |
 | goat2-host-bot | 343 passed, 0 failed |
 | goat2-host-core | 650 passed, 0 failed |
@@ -173,11 +179,11 @@ goat2-host-slack with `test-support`); `cargo check --workspace --all-targets` c
 `GOAT2_CONTRACTS_BLESS=1 cargo test -p goat2-contracts --test generated` then the plain run
 pass. `python3 scripts/check-layers.py --manifests`: 73 crates, 0 violations.
 `node scripts/check-ratchets.ts`: pass (`host-core-src-lines` 91493 of 91495,
-`rust-file-lines-over-1000` 134 of 134, the GitHub poller lives in its own file to stay under it). `pnpm check:i18n`: 9 languages, 11717 keys, 0
+`rust-file-lines-over-1000` 134 of 134). `pnpm check:i18n`: 9 languages, 11717 keys, 0
 missing. `pnpm lint:oxlint`: clean. `node scripts/check-discipline.ts`: 0 findings.
 `pnpm -r typecheck` (web and mobile included): clean. `@goat2/contracts` 1104 tests and
 `@goat2/client-runtime` 5084 tests pass. Web routines (`vitest --project unit --project
-unit-compiled src/settings/routines`): 9 files, 57 tests pass.
+unit-compiled src/settings/routines`): 9 files, 58 tests pass.
 
 NOT RUN: the web `browser` vitest project on the lane machine (Playwright expects
 chromium_headless_shell-1255 and the machine has 1259); the web subagent's own run of the
@@ -195,7 +201,10 @@ NOT RUN: CI, which runs on the PR with `ci:rust-test`, `ci:rust-full` and `ci:we
    contract-, admission- and UI-ready but have nothing to listen to.
 3. Email and GitHub instant connections need an admin gateway endpoint; there is no UI to
    create one yet.
-4. GitHub polling covers pull requests and issues (what the harvest returns), not pushes,
-   releases or workflow runs.
+4. Stage 2: polled GitHub (every 5 minutes) for repositories without a webhook. It needs forge
+   cursor paging past three pages (pull requests come newest first) so ties and bursts are never
+   skipped, durable per-routine activation seeds, and per-repository credential health.
 5. The Telegram retry path is exercised at the channel level; a host-level fault injection
    test of a retryable SQLite error is not present.
+6. Fix forward (P2 from the C-gate): Slack reactions inside a DM report `isDirectMessage` false in
+   the event payload.
