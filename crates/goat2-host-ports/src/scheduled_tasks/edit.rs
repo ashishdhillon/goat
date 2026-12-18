@@ -9,6 +9,58 @@ use super::{
     TaskRecord, UpdateTaskRequest, compute_next_run_for, digest_webhook_secret,
 };
 
+/// The team routine a schedule runs (B-17): `v2:<id>`, `v1:<id>` (a file reference) or
+/// `inline:<id>` (the id an inline definition declares). `None` for any other prompt.
+pub fn team_routine_identity(prompt: &str, v2_ref: Option<&str>) -> Option<String> {
+    if let Some(id) = v2_ref {
+        return Some(format!("v2:{id}"));
+    }
+    let trimmed = prompt.trim();
+    if let Some(id) = trimmed.strip_prefix("team-routine:v2/") {
+        return Some(format!("v2:{}", id.trim()));
+    }
+    if let Some(id) = trimmed.strip_prefix("team-routine:") {
+        return Some(format!("v1:{}", id.trim()));
+    }
+    let body = trimmed.strip_prefix("goat-team-routine/v1")?.trim();
+    let id = if body.starts_with('{') {
+        let value = serde_json::from_str::<serde_json::Value>(body).ok()?;
+        value.get("id")?.as_str()?.to_owned()
+    } else {
+        let top = body
+            .lines()
+            .map(str::trim)
+            .take_while(|l| !l.starts_with('['));
+        top.into_iter().find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            (key.trim() == "id").then(|| value.trim().trim_matches(['"', '\'']).to_owned())
+        })?
+    };
+    Some(format!("inline:{id}"))
+}
+
+/// A team routine has one schedule (B-17): a second one for the routine `prompt` runs is refused
+/// (definitively, so a client never retries it), whatever a lost answer or a stale view did.
+pub fn refuse_second_team_schedule(
+    existing: &[TaskRecord],
+    (prompt, v2_ref): (&str, Option<&str>),
+) -> Result<(), ScheduleError> {
+    let Some(identity) = team_routine_identity(prompt, v2_ref) else {
+        return Ok(());
+    };
+    let same = |t: &&TaskRecord| {
+        team_routine_identity(&t.prompt, t.team_routine_v2_ref.as_deref()).as_ref()
+            == Some(&identity)
+    };
+    match existing.iter().find(same) {
+        Some(task) => Err(ScheduleError::InvalidRequest(format!(
+            "this team routine already has a schedule ({}); remove it before scheduling the routine again",
+            task.id
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// A team routine approval (`wfapr_*`) is answered only with `decide_team_routine_approval` (B-17).
 #[allow(clippy::result_large_err)] // reason: the shared CommandError every command refusal returns
 pub fn deny_workflow_answer(request_id: &str) -> Result<(), crate::api::CommandError> {
@@ -846,6 +898,27 @@ mod team_routine_v2_ref_tests {
         assert!(normalize_team_routine_v2_ref(None, "goat-team-routine/v2\n{}").is_err());
         assert!(normalize_team_routine_v2_ref(None, "goat-team-routine/v1 {}").is_err());
         assert!(normalize_team_routine_v2_ref(None, "goat-team-routine/v1\n{}").is_ok());
+    }
+    #[test]
+    fn a_team_routine_is_known_by_its_reference_or_declared_id() {
+        let id = |prompt: &str, v2: Option<&str>| team_routine_identity(prompt, v2);
+        assert_eq!(
+            id("team-routine:v2/release", Some("release")).as_deref(),
+            Some("v2:release")
+        );
+        assert_eq!(
+            id("team-routine:v2/release", None).as_deref(),
+            Some("v2:release")
+        );
+        assert_eq!(
+            id(" team-routine:release ", None).as_deref(),
+            Some("v1:release")
+        );
+        let json = "goat-team-routine/v1\n{\"id\":\"daily\",\"name\":\"Daily\"}";
+        assert_eq!(id(json, None).as_deref(), Some("inline:daily"));
+        let toml = "goat-team-routine/v1\nname = \"Daily\"\nid = \"daily\"\n[[steps]]\nid = \"a\"";
+        assert_eq!(id(toml, None).as_deref(), Some("inline:daily"));
+        assert_eq!(id("Summarize the inbox", None), None);
     }
     /// B-17: an approval's question is author text that may name local files, so neither the run
     /// list nor a decided run sent to a phone or temporary web client carries it.

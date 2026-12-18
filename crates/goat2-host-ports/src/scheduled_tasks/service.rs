@@ -15,7 +15,9 @@ use goat2_contracts::{InputId, RunId, ThreadId};
 use tokio::sync::Notify;
 
 use crate::api::WsHost;
-use crate::scheduled_tasks::edit::{new_task_record, updated_task_record};
+use crate::scheduled_tasks::edit::{
+    new_task_record, refuse_second_team_schedule, updated_task_record,
+};
 #[cfg(any(test, feature = "test-support"))]
 use crate::scheduled_tasks::guards::DispatchGuard;
 #[cfg(test)]
@@ -270,9 +272,34 @@ impl ScheduledTaskService {
 
     /// Persist a new scheduled task immediately and wake the ticker without blocking on any turn.
     pub fn create_task(&self, req: CreateTaskRequest) -> Result<TaskView, ScheduleError> {
+        self.create_task_with(req, false)
+    }
+
+    /// [Self::create_task] for a person's client (B-17): a team routine gets one schedule this way,
+    /// so a lost answer, a stale view or a second device never schedules it twice. Agent and
+    /// internal creates keep the general rule (several schedules may run one routine).
+    pub fn create_task_once_per_routine(
+        &self,
+        req: CreateTaskRequest,
+    ) -> Result<TaskView, ScheduleError> {
+        self.create_task_with(req, true)
+    }
+
+    fn create_task_with(
+        &self,
+        req: CreateTaskRequest,
+        once_per_routine: bool,
+    ) -> Result<TaskView, ScheduleError> {
         let record = new_task_record(req, || self.now_ms())?;
         {
             let mut store = self.store.lock().unwrap_or_else(|p| p.into_inner());
+            if once_per_routine {
+                let runs = (
+                    record.prompt.as_str(),
+                    record.team_routine_v2_ref.as_deref(),
+                );
+                refuse_second_team_schedule(&store.list_tasks(None)?, runs)?;
+            }
             store.insert_task(&record)?;
         }
         self.poke();

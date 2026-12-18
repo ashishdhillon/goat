@@ -125,7 +125,7 @@ pub(super) async fn execute_12(host: &Host, frame: Command) -> Executed {
                 ..Default::default()
             };
             let view = svc
-                .create_task(req)
+                .create_task_once_per_routine(req)
                 .map_err(|e| Refused::from(schedule_command_error(e)))?;
             Ok(CommandValue {
                 scheduled_task: Some(Box::new(view.into())),

@@ -88,7 +88,6 @@ export function TeamRoutineBuilder({
   const [error, setError] = useState<string | null>(null);
   const [retryScheduling, setRetryScheduling] = useState<(() => Promise<RoutinesMutationResult<RoutineEntry>>) | null>(null);
   const [definitionSaved, setDefinitionSaved] = useState(false);
-  const [forgetEarlier, setForgetEarlier] = useState<(() => void) | null>(null);
   const definitionDisabled = saving || retryScheduling !== null;
   const selected = steps.find((step) => step.key === selectedKey) ?? steps[0] ?? null;
   const items: readonly DagCanvasItem[] = steps.map((step) => ({ key: String(step.key), step: builderStepToView(step) }));
@@ -172,14 +171,11 @@ export function TeamRoutineBuilder({
               onSaved();
             }
             const retry = result.retryScheduling;
-            const forget = result.forgetEarlier;
-            setForgetEarlier(forget ? () => forget : null);
             // Only an unconfirmed create locks the draft; a definite refusal leaves it editable.
             if (retry) setRetryScheduling(() => retry);
             else if (isDefinitiveScheduleFailure(result)) setRetryScheduling(null);
           } else {
             setRetryScheduling(null);
-            setForgetEarlier(null);
             onSaved();
             onClose();
           }
@@ -314,19 +310,6 @@ export function TeamRoutineBuilder({
           <div role="alert" style={ERROR_STYLE}>
             {retryScheduling && definitionSaved ? <div>{t("settings.routines.team.scheduleCreateFailedDefinitionSaved")}</div> : null}
             {error ? <HostErrorText message={error} /> : null}
-            {forgetEarlier ? (
-              <button
-                type="button"
-                onClick={() => {
-                  forgetEarlier();
-                  setForgetEarlier(null);
-                  setError(null);
-                }}
-                style={SECONDARY_BUTTON}
-              >
-                {t("settings.routines.team.forgetEarlierRequest")}
-              </button>
-            ) : null}
           </div>
         ) : null}
         <div className="dag-inspector-header">

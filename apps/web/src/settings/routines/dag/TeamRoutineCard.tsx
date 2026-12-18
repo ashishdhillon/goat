@@ -68,7 +68,6 @@ export function TeamRoutineCard({
   const [confirmingDefinition, setConfirmingDefinition] = useState(false);
   const [forceDefinitionDelete, setForceDefinitionDelete] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [forgetEarlier, setForgetEarlier] = useState<(() => void) | null>(null);
   const [runsStore, setRunsStore] = useState<TeamRoutineRunsStore | null>(null);
   const pendingRef = useRef(false);
   const busy = pending !== null;
@@ -93,7 +92,7 @@ export function TeamRoutineCard({
         } else if (kind === "schedule") {
           const v2Reference = spec.formatVersion === 2;
           // The same request as the builder's unconfirmed one for this routine, so a retry never creates twice.
-          const activation = await activations.activate(`${v2Reference ? "v2" : "v1"}:${spec.id}`, () => ({
+          result = await activations.activate(`${v2Reference ? "v2" : "v1"}:${spec.id}`, () => ({
             title: spec.name,
             prompt: v2Reference ? `team-routine:v2/${spec.id}` : `team-routine:${spec.id}`,
             ...(v2Reference ? { teamRoutineV2Ref: spec.id } : {}),
@@ -102,9 +101,6 @@ export function TeamRoutineCard({
             notificationPolicy: "all_runs",
             boundThreadId: null,
           }), onCreateScheduledRoutine);
-          const forget = activation.forgetEarlier;
-          setForgetEarlier(forget ? () => forget : null);
-          result = activation;
         } else if (scheduledRoutine) {
           if (kind === "run") result = await onRunNow(scheduledRoutine.id);
           else if (kind === "toggle") result = await onToggleEnabled(scheduledRoutine.id, !scheduledRoutine.enabled);
@@ -223,24 +219,7 @@ export function TeamRoutineCard({
           }} style={SECONDARY_BUTTON}>{t("settings.routines.cancelButton")}</button>
         </div>
       ) : null}
-      {actionError ? (
-        <div role="alert" style={ERROR_STYLE}>
-          <HostErrorText message={actionError} />
-          {forgetEarlier ? (
-            <button
-              type="button"
-              onClick={() => {
-                forgetEarlier();
-                setForgetEarlier(null);
-                setActionError(null);
-              }}
-              style={SECONDARY_BUTTON}
-            >
-              {t("settings.routines.team.forgetEarlierRequest")}
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      {actionError ? <div role="alert" style={ERROR_STYLE}><HostErrorText message={actionError} /></div> : null}
       {approvalVisible ? (
         <DagCanvas items={spec.steps.map((step) => ({ key: step.id, step }))} bots={bots} />
       ) : (

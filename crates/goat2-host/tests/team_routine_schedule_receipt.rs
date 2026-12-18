@@ -128,6 +128,24 @@ async fn a_team_routine_schedule_retry_after_restart_replays_the_first_create() 
         .unwrap_err();
     assert_eq!(plain.reason, "idempotency_conflict", "{plain:?}");
     assert_eq!(count(&host, "Run the check").await, 0);
+    // A new key for the same routine (a stale view, another device) is refused: one schedule each.
+    let second = host
+        .command(create("r5", "team-create-2", "Release", prompt))
+        .await
+        .unwrap_err();
+    assert_eq!(second.reason, "invalid_request", "{second:?}");
+    assert!(
+        second.message.contains("already has a schedule"),
+        "{second:?}"
+    );
+    assert_eq!(count(&host, prompt).await, 1);
+    // Ordinary prompts may still be scheduled more than once.
+    for key in ["plain-1", "plain-2"] {
+        host.command(create(key, key, "Check", "Run the check"))
+            .await
+            .unwrap();
+    }
+    assert_eq!(count(&host, "Run the check").await, 2);
     close(host).await;
     // Reserved before it runs, so a Host stopping mid-create answers an unknown outcome to the
     // retry. An ordinary prompt schedule keeps its existing receipt behaviour.

@@ -215,6 +215,17 @@ Astra 6.3 (high, default tier), one conversation continued across rounds:
   request with other content stays unconfirmed nothing is sent at all. The builder and the card then
   offer Forget earlier request, for the person to use after checking the routine's schedules. The
   locale catalogs were put back in canonical order (`check-web-i18n.ts --fix-layout`).
+- Round 8: FAIL with 1 P1. Forget earlier request asked the person to check a schedule list that can be
+  stale, so two schedules could still be made. Rounds 4 to 8 kept patching the client around one gap: it
+  cannot know the host's state. Closed on the host instead: a create from a person's client
+  (`ScheduledTaskService::create_task_once_per_routine`, used by the WebSocket `create_scheduled_task`)
+  refuses a second schedule for the same team routine under the store lock (`invalid_request`, the
+  routine known by `edit::team_routine_identity`: `v2:<id>`, `v1:<id>` or the `inline:<id>` an inline
+  definition declares). Agent and internal creates keep the general rule, since several schedules may run
+  one routine (an existing scheduler test relies on it). The web Forget flow is gone: other content is a
+  new request that the host refuses if the routine already has a schedule; the same content waits for a
+  request in flight and resends it with the same key through the caller's own create, so every open view
+  learns the outcome; a create that throws keeps its request and leaves the in-flight state.
 - The lane ran plan, build, check and review by hand. The cxc loop could not bind to this worktree
   because the session started outside it.
 

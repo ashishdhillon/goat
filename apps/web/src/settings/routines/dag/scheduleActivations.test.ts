@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from "vitest";
-import { setWebLocaleForTest } from "../../../i18n/index.ts";
 import type { CreateRoutineInput, RoutineEntry, RoutinesMutationResult } from "../types.ts";
 import { createScheduleActivations, scheduleActivationsFor } from "./scheduleActivations.ts";
 
@@ -38,43 +37,53 @@ describe("createScheduleActivations", () => {
     expect(create.mock.calls[3]?.[0].clientRequestId).not.toBe(sent[0]?.clientRequestId);
   });
 
-  it("sends nothing while an earlier request with other content is unconfirmed, until it is forgotten", async () => {
-    setWebLocaleForTest("en");
+  it("sends other content as a new request and never the earlier content in its place", async () => {
     const activations = createScheduleActivations();
     const create = host(LOST);
     await activations.activate("inline:daily", build("old"), create);
-    const blocked = await activations.activate("inline:daily", build("new"), create);
-    expect(blocked).toMatchObject({ ok: false, message: expect.stringContaining("nothing was sent") });
-    // Neither payload went out again: the earlier content is never sent in place of the new one.
-    expect(create.mock.calls.map(([input]) => input.prompt)).toEqual(["old"]);
-    expect(activations.unresolved("inline:daily")).toBe(true);
-    if (!blocked.forgetEarlier) throw new Error("missing forgetEarlier");
-    blocked.forgetEarlier();
     expect(await activations.activate("inline:daily", build("new"), create)).toEqual({ ok: true });
+    // The host keeps one schedule per routine, so the new request is refused if the earlier one applied.
     expect(create.mock.calls.map(([input]) => input.prompt)).toEqual(["old", "new"]);
     expect(create.mock.calls[1]?.[0].clientRequestId).not.toBe(create.mock.calls[0]?.[0].clientRequestId);
-    setWebLocaleForTest(null);
+    expect(activations.unresolved("inline:daily")).toBe(false);
   });
 
-  it("joins a request in flight and makes other content wait for its answer", async () => {
-    setWebLocaleForTest("en");
+  it("records a request before sending it, so a concurrent click resends that same request", async () => {
     const activations = createScheduleActivations();
-    let answer: (result: Result) => void = () => {};
+    const answers: ((result: Result) => void)[] = [];
     const create = vi.fn((_input: CreateRoutineInput) => new Promise<Result>((resolve) => {
-      answer = resolve;
+      answers.push(resolve);
     }));
     const first = activations.activate("v2:release", build(), create);
     expect(activations.unresolved("v2:release")).toBe(true);
     const second = activations.activate("v2:release", build(), create);
     const other = activations.activate("v2:release", build("team-routine:v2/other"), create);
     await Promise.resolve();
+    // Both later clicks wait for the request in flight.
     expect(create).toHaveBeenCalledTimes(1);
-    answer(LOST);
-    expect((await first).ok).toBe(false);
-    expect((await second).ok).toBe(false);
-    expect(await other).toMatchObject({ ok: false, message: expect.stringContaining("nothing was sent") });
-    expect(create).toHaveBeenCalledTimes(1);
-    setWebLocaleForTest(null);
+    answers[0]?.({ ok: true });
+    expect(await first).toEqual({ ok: true });
+    await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(3));
+    answers.slice(1).forEach((resolve) => resolve({ ok: true }));
+    expect(await second).toEqual({ ok: true });
+    await other;
+    const sent = create.mock.calls.map(([input]) => input);
+    // The joined caller resends the settled request through its own create (the host replays it);
+    // the other content is a new request.
+    const same = sent.filter((input) => input.prompt === "team-routine:v2/release");
+    expect(same.map((input) => input.clientRequestId)).toEqual([sent[0]?.clientRequestId, sent[0]?.clientRequestId]);
+    const changed = sent.find((input) => input.prompt === "team-routine:v2/other");
+    expect(changed?.clientRequestId).not.toBe(sent[0]?.clientRequestId);
+  });
+
+  it("keeps a request whose create threw, without leaving it in flight", async () => {
+    const activations = createScheduleActivations();
+    const create = vi.fn(async (_input: CreateRoutineInput): Promise<Result> => ({ ok: true }));
+    create.mockRejectedValueOnce(new Error("socket closed"));
+    await expect(activations.activate("v2:release", build(), create)).rejects.toThrow("socket closed");
+    expect(activations.unresolved("v2:release")).toBe(true);
+    expect(await activations.activate("v2:release", build(), create)).toEqual({ ok: true });
+    expect(create.mock.calls[1]?.[0].clientRequestId).toBe(create.mock.calls[0]?.[0].clientRequestId);
   });
 
   it("keeps no request that never reached a host", async () => {

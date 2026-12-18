@@ -1,5 +1,4 @@
 import { newId } from "../../../host/client.ts";
-import { webT } from "../../../i18n/index.ts";
 import type { CreateRoutineInput, RoutineEntry, RoutinesMutationResult } from "../types.ts";
 
 type CreateSchedule = (input: CreateRoutineInput) => Promise<RoutinesMutationResult<RoutineEntry>>;
@@ -23,11 +22,6 @@ function payloadOf(request: ScheduleRequest | CreateRoutineInput): string {
 export type ActivationResult = RoutinesMutationResult<RoutineEntry> & {
   /** Sends this exact request again (same key and payload), so the host's receipt answers it. */
   readonly retry?: () => Promise<RoutinesMutationResult<RoutineEntry>>;
-  /**
-   * Set when an earlier request for this routine, with other content, is still unconfirmed: nothing was sent.
-   * Forgetting it (after the person checked the schedules) lets the next save send the new content.
-   */
-  readonly forgetEarlier?: () => void;
 };
 
 interface Entry {
@@ -38,9 +32,10 @@ interface Entry {
 /**
  * The schedule requests of a routine (`v1:<id>`, `v2:<id>` or `inline:<id>`) that are in flight, or reached a host
  * whose answer never arrived, shared by the builder and every card. A request is recorded before it is sent. The
- * same content joins the request in flight or resends it (same clientRequestId), so the host's receipt answers it.
- * Other content waits for a request in flight, and is not sent while an earlier one stays unconfirmed: the earlier
- * content is never sent in its place. A request no host received is not kept.
+ * same content waits for a request in flight and then sends that exact request again (same clientRequestId), through
+ * the caller's own create, so the host's receipt answers it and every view learns the outcome. Other content is a
+ * new request: the host keeps one schedule per team routine, so it refuses the new one if the earlier one applied.
+ * A request no host received is not kept.
  */
 export interface ScheduleActivations {
   activate(routineKey: string, build: () => ScheduleRequest, create: CreateSchedule): Promise<ActivationResult>;
@@ -52,12 +47,18 @@ export function createScheduleActivations(): ScheduleActivations {
   const send = (routineKey: string, input: CreateRoutineInput, create: CreateSchedule): Promise<ActivationResult> => {
     const slot = kept.get(routineKey);
     const owned = slot === undefined || slot.input.clientRequestId === input.clientRequestId;
-    if (owned && slot?.pending) return slot.pending;
     const entry: Entry = owned && slot ? slot : { input, pending: null };
     const keptBefore = owned && slot !== undefined;
     if (owned) kept.set(routineKey, entry);
     const pending = (async (): Promise<ActivationResult> => {
-      const result = await create(input);
+      let result: RoutinesMutationResult<RoutineEntry>;
+      try {
+        result = await create(input);
+      } catch (error) {
+        // Outcome unknown: keep the request (same key next time), but it is no longer in flight.
+        if (kept.get(routineKey) === entry) entry.pending = null;
+        throw error;
+      }
       // Only the still-current record changes itself when answers race.
       const current = kept.get(routineKey) === entry;
       if (current) entry.pending = null;
@@ -73,23 +74,13 @@ export function createScheduleActivations(): ScheduleActivations {
   return {
     async activate(routineKey, build, create) {
       const request = build();
-      for (;;) {
-        const slot = kept.get(routineKey);
-        if (!slot) return send(routineKey, { ...request, clientRequestId: newId() }, create);
-        if (payloadOf(slot.input) === payloadOf(request)) return send(routineKey, slot.input, create);
-        if (slot.pending) {
-          await slot.pending;
-          continue;
-        }
-        return {
-          ok: false,
-          code: "error",
-          message: webT("settings.routines.team.earlierScheduleUnconfirmed"),
-          forgetEarlier: () => {
-            if (kept.get(routineKey) === slot) kept.delete(routineKey);
-          },
-        };
-      }
+      const slot = kept.get(routineKey);
+      if (slot?.pending) await slot.pending.catch(() => undefined);
+      // A request that was in flight answers this caller too, even once it settled and was dropped.
+      const earlier = kept.get(routineKey) ?? slot;
+      if (earlier && payloadOf(earlier.input) === payloadOf(request)) return send(routineKey, earlier.input, create);
+      if (earlier && kept.get(routineKey) === earlier && !earlier.pending) kept.delete(routineKey);
+      return send(routineKey, { ...request, clientRequestId: newId() }, create);
     },
     unresolved: (routineKey) => kept.has(routineKey),
   };
