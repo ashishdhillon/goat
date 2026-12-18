@@ -182,7 +182,7 @@ public final class GoatAppBootstrap: @unchecked Sendable {
 /// Memoized, cutover-safe wrapper that defers opening `NativeClientHandle` (and its dual SQLite
 /// databases) off the main thread until the first post-cutover client call arrives.
 private final class DeferredLiveGoatCoreClient: GoatCoreClientProtocol, FfiMetricsProvider, @unchecked Sendable {
-    private unowned let bootstrap: GoatAppBootstrap
+    private weak var bootstrap: GoatAppBootstrap?
     private let lock = NSLock()
     private var resolvedClient: (any GoatCoreClientProtocol)?
 
@@ -195,7 +195,7 @@ private final class DeferredLiveGoatCoreClient: GoatCoreClientProtocol, FfiMetri
             if let existing = resolvedClient {
                 return existing
             }
-            let opened = bootstrap.openLiveClientPostCutover()
+            let opened = bootstrap?.openLiveClientPostCutover() ?? UnconfiguredGoatCoreClient()
             resolvedClient = opened
             return opened
         }

@@ -70,7 +70,6 @@ class AndroidBiometricApprovalAuthorizer(
                     }
                 }
             }
-            val prompt = BiometricPrompt(activity, executor, callback)
             val promptInfo = BiometricPrompt.PromptInfo.Builder()
                 .setTitle("Confirm GOAT 2 Approval")
                 .setSubtitle(reason.ifBlank { "Verify your identity to approve this request." })
@@ -78,8 +77,18 @@ class AndroidBiometricApprovalAuthorizer(
                 .setNegativeButtonText("Cancel")
                 .build()
 
+            var activePrompt: BiometricPrompt? = null
+            continuation.invokeOnCancellation {
+                executor.execute {
+                    runCatching { activePrompt?.cancelAuthentication() }
+                }
+            }
+
             executor.execute {
+                if (!continuation.isActive) return@execute
                 try {
+                    val prompt = BiometricPrompt(activity, executor, callback)
+                    activePrompt = prompt
                     prompt.authenticate(promptInfo)
                 } catch (error: Throwable) {
                     if (continuation.isActive) {

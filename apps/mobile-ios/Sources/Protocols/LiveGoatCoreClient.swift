@@ -298,7 +298,18 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, FfiMetricsProvide
     }
 
     private func completePendingRPC(requestID: String, with result: Result<String?, GoatCoreError>) {
-        let cont = lock.withLock { pendingRPCs.removeValue(forKey: requestID)?.continuation }
+        let cont: CheckedContinuation<Result<String?, GoatCoreError>, Never>? = lock.withLock {
+            if let entry = pendingRPCs.removeValue(forKey: requestID) {
+                return entry.continuation
+            }
+            // Buffer pre-registration cancellation/timeout so withCheckedContinuation resumes
+            // immediately instead of inserting a doomed waiter into pendingRPCs.
+            if earlyRPCResponses.count >= 128 {
+                earlyRPCResponses.removeAll(keepingCapacity: true)
+            }
+            earlyRPCResponses[requestID] = result
+            return nil
+        }
         cont?.resume(returning: result)
     }
 
@@ -367,15 +378,18 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, FfiMetricsProvide
 
         let outcome: Result<String?, GoatCoreError> = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                let early: Result<String?, GoatCoreError>? = lock.withLock {
+                let immediate: Result<String?, GoatCoreError>? = lock.withLock {
                     if let existing = earlyRPCResponses.removeValue(forKey: requestID) {
                         return existing
+                    }
+                    if Task.isCancelled {
+                        return .failure(.rpcFailure(message: "RPC \(canonical) was cancelled."))
                     }
                     pendingRPCs[requestID] = (environmentID: socket.environmentID, continuation: continuation)
                     return nil
                 }
-                if let early {
-                    continuation.resume(returning: early)
+                if let immediate {
+                    continuation.resume(returning: immediate)
                 }
             }
         } onCancel: { [weak self] in

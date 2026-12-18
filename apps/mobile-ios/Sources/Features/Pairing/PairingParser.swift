@@ -129,7 +129,7 @@ public enum PairingParser {
             return parsePairingURL(nested, remainingUnwrapDepth: remainingUnwrapDepth - 1)
         }
 
-        let hashToken = extractParam(named: "token", fromQueryString: components.fragment)
+        let hashToken = extractParam(named: "token", fromQueryString: components.percentEncodedFragment)
         let queryToken = components.queryItems?.first(where: { $0.name == "token" })?.value
         let code = (hashToken?.isEmpty == false ? hashToken : nil)
             ?? (queryToken?.isEmpty == false ? queryToken : nil)

@@ -253,7 +253,10 @@ class UniFFINativeClientBridge private constructor(
         val c = report.javaClass
         val safeToSuspend = (readKotlinProperty(report, c, "safeToSuspend") as? Boolean) ?: false
         val totalOpen = toLong(readKotlinProperty(report, c, "totalOpenConnectionsAfter")).toInt()
-        val generation = toLong(readKotlinProperty(report, c, "generation"))
+        val generation = toLong(
+            readKotlinProperty(report, c, "lifecycleGeneration")
+                ?: readKotlinProperty(report, c, "generation"),
+        )
         return NativeClientQuiesceReport(
             lifecycleGeneration = generation,
             safeToSuspend = safeToSuspend,
@@ -264,8 +267,12 @@ class UniFFINativeClientBridge private constructor(
     private fun parseLifecycleReport(report: Any?): NativeClientLifecycleReport {
         if (report == null) return NativeClientLifecycleReport(0L, resumed = false)
         val c = report.javaClass
+        val generation = toLong(
+            readKotlinProperty(report, c, "lifecycleGeneration")
+                ?: readKotlinProperty(report, c, "generation"),
+        )
         return NativeClientLifecycleReport(
-            lifecycleGeneration = toLong(readKotlinProperty(report, c, "generation")),
+            lifecycleGeneration = generation,
             resumed = true,
         )
     }

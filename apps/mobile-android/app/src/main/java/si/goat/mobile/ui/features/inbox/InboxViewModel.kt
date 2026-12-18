@@ -69,12 +69,16 @@ class InboxViewModel(
     fun respondApproval(itemId: String, approve: Boolean) {
         scope.launch {
             val initialItem = coreClient.workspace.value.inboxItems.firstOrNull { it.id == itemId }
-            if (initialItem != null && initialItem.resolvedLabel != null) {
+            if (initialItem == null) {
+                local.update { it.copy(feedbackMessage = "Approval request is no longer available.") }
+                return@launch
+            }
+            if (initialItem.resolvedLabel != null) {
                 local.update { it.copy(feedbackMessage = "Approval was already resolved (${initialItem.resolvedLabel}).") }
                 return@launch
             }
             if (approve) {
-                val reason = initialItem?.let { "Approve ${it.title}" } ?: "Approve request"
+                val reason = "Approve ${initialItem.title}"
                 when (val outcome = biometricAuthorizer.authorize(reason)) {
                     BiometricApprovalOutcome.Authorized -> Unit
                     is BiometricApprovalOutcome.Denied -> {
@@ -82,15 +86,20 @@ class InboxViewModel(
                         return@launch
                     }
                 }
-                // Re-validate against the live workspace snapshot after biometric prompt finishes
-                // so a concurrent denial or resolution on another device is never overwritten.
+                // Re-validate full value equality against the live workspace snapshot after biometric
+                // verification so neither a concurrent resolution nor a mutated payload under the
+                // same ID can ever be approved.
                 val latestItem = coreClient.workspace.value.inboxItems.firstOrNull { it.id == itemId }
-                if (latestItem == null || !latestItem.requiresAction || latestItem.resolvedLabel != null) {
+                if (latestItem == null ||
+                    !latestItem.requiresAction ||
+                    latestItem.resolvedLabel != null ||
+                    latestItem != initialItem
+                ) {
                     local.update {
                         it.copy(
                             feedbackMessage = latestItem?.resolvedLabel?.let { label ->
                                 "Approval state changed during verification ($label)."
-                            } ?: "Approval request is no longer pending.",
+                            } ?: "Approval request changed during verification. Decision aborted.",
                         )
                     }
                     return@launch

@@ -191,15 +191,18 @@ class ThreadViewModel(
                 ?.items
                 ?.firstOrNull { it.approval?.approvalId == approvalId }
                 ?.approval
-            if (currentApproval != null && currentApproval.decisionState != InlineDecisionState.PENDING) {
+            if (currentApproval == null) {
+                chrome.update { it.copy(feedbackMessage = "Approval request is no longer available.") }
+                return@launchGuarded
+            }
+            if (currentApproval.decisionState != InlineDecisionState.PENDING) {
                 chrome.update {
                     it.copy(feedbackMessage = "Approval already resolved (${currentApproval.decisionState.name.lowercase()}).")
                 }
                 return@launchGuarded
             }
             if (approve) {
-                val reason = currentApproval?.let { "Approve ${it.title}: ${it.command}" }
-                    ?: "Approve inline command"
+                val reason = "Approve ${currentApproval.title}: ${currentApproval.command}"
                 when (val outcome = biometricAuthorizer.authorize(reason)) {
                     BiometricApprovalOutcome.Authorized -> Unit
                     is BiometricApprovalOutcome.Denied -> {
@@ -207,14 +210,18 @@ class ThreadViewModel(
                         return@launchGuarded
                     }
                 }
-                // Re-validate live thread snapshot post-auth so concurrent denial is never overwritten.
+                // Re-validate full value equality against live thread snapshot post-auth so neither
+                // concurrent denial nor a mutated command under the same approvalId can be approved.
                 val latestApproval = coreClient.observeThread(threadId).value
                     ?.items
                     ?.firstOrNull { it.approval?.approvalId == approvalId }
                     ?.approval
-                if (latestApproval == null || latestApproval.decisionState != InlineDecisionState.PENDING) {
+                if (latestApproval == null ||
+                    latestApproval.decisionState != InlineDecisionState.PENDING ||
+                    latestApproval != currentApproval
+                ) {
                     chrome.update {
-                        it.copy(feedbackMessage = "Approval state changed while verifying. Decision aborted.")
+                        it.copy(feedbackMessage = "Approval payload changed while verifying. Decision aborted.")
                     }
                     return@launchGuarded
                 }
