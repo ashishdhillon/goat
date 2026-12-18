@@ -352,6 +352,18 @@ impl PersistedState {
     /// Records `entry` in the dispatch ledger. A dispatch its launcher unwatched stays unwatched
     /// when it is recorded again (a launch replayed under the same correlation).
     pub(super) fn record_dispatch(&mut self, mut entry: DispatchedThread) {
+        if let Some(existing) = self.dispatched.get(&entry.correlation_id) {
+            entry.caller_runtime_ceiling = match (
+                existing.caller_runtime_ceiling.clone(),
+                entry.caller_runtime_ceiling,
+            ) {
+                (Some(existing), Some(current)) => Some(super::peer_auth::strictest_runtime_mode(
+                    existing,
+                    Some(current),
+                )),
+                _ => None,
+            };
+        }
         if self.unwatched_dispatches.contains(&entry.correlation_id) {
             entry.notify_on_completion = false;
         }

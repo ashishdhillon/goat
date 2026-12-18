@@ -468,6 +468,23 @@ pub fn launch_origin<'a>(
         .map(|d| d.origin_thread_id.clone())
 }
 
+/// The dispatch record that authorizes `thread` on `node` for `owner`'s board.
+pub fn board_dispatch<'a>(
+    dispatched: impl IntoIterator<Item = &'a DispatchedThread>,
+    node: &str,
+    owner: &ThreadId,
+    thread: &ThreadId,
+) -> Option<&'a DispatchedThread> {
+    dispatched
+        .into_iter()
+        .filter(|record| {
+            record.remote_peer_node_id == node
+                && record.origin_thread_id == *owner
+                && record.remote_thread_id.as_ref() == Some(thread)
+        })
+        .max_by_key(|record| &record.created_at)
+}
+
 /// The peer machine name for a thread this host dispatched from `owner`.
 pub fn board_peer_name<'a>(
     dispatched: impl IntoIterator<Item = &'a DispatchedThread>,

@@ -209,6 +209,7 @@ pub(super) async fn launch_on_remote_peer(
             true,
         );
     }
+    let caller_runtime_ceiling;
     {
         let mut guard = dispatch.state.lock().unwrap_or_else(|p| p.into_inner());
         guard.persisted.record_dispatch(DispatchedThread {
@@ -222,7 +223,13 @@ pub(super) async fn launch_on_remote_peer(
             notify_on_completion,
             report_delivery,
             created_at: now_rfc3339(),
+            caller_runtime_ceiling: Some(caller_runtime_mode.clone()),
         });
+        caller_runtime_ceiling = guard
+            .persisted
+            .dispatched
+            .get(&correlation_id)
+            .and_then(|record| record.caller_runtime_ceiling.clone());
         dispatch.persist_locked(&guard.persisted);
     }
     if notify_on_completion && report_delivery == ReportDeliveryMode::Wake {
@@ -412,6 +419,7 @@ pub(super) async fn launch_on_remote_peer(
             notify_on_completion,
             report_delivery,
             created_at: now_rfc3339(),
+            caller_runtime_ceiling,
         });
         // A retry the peer answered with an unwatched dispatch's correlation brings no wait back:
         // the one it takes over is settled in this same write.

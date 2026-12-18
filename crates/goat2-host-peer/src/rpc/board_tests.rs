@@ -214,3 +214,51 @@ fn v2_calls_keep_their_parameters_and_gate_on_peer_support() {
         }
     }
 }
+
+fn dispatched(origin: &str, ceiling: Option<goat2_contracts::RuntimeMode>) -> DispatchedThread {
+    DispatchedThread {
+        correlation_id: "corr".into(),
+        origin_thread_id: ThreadId::new(origin),
+        remote_peer_node_id: "peer".into(),
+        remote_peer_name: "peer".into(),
+        remote_thread_id: Some(ThreadId::new("thr_child")),
+        remote_device_id: None,
+        work_kind: crate::rpc::RemoteWorkKind::Launch,
+        notify_on_completion: false,
+        report_delivery: goat2_host_api::ReportDeliveryMode::Wake,
+        created_at: "2026-12-18T00:00:00Z".into(),
+        caller_runtime_ceiling: ceiling,
+    }
+}
+
+#[test]
+fn dispatch_ceiling_is_serde_compatible_and_board_lookup_binds_the_owner() {
+    let legacy = dispatched("thr_owner", None);
+    let mut value = serde_json::to_value(&legacy).unwrap();
+    assert!(value.get("callerRuntimeCeiling").is_none());
+    value["callerRuntimeCeiling"] = json!("full-access");
+    let decoded: DispatchedThread = serde_json::from_value(value).unwrap();
+    assert_eq!(
+        decoded.caller_runtime_ceiling,
+        Some(goat2_contracts::RuntimeMode::FullAccess)
+    );
+    let records = [decoded, dispatched("thr_other", None)];
+    assert!(
+        board_dispatch(
+            records.iter(),
+            "peer",
+            &ThreadId::new("thr_owner"),
+            &ThreadId::new("thr_child"),
+        )
+        .is_some()
+    );
+    assert!(
+        board_dispatch(
+            records.iter(),
+            "peer",
+            &ThreadId::new("thr_missing"),
+            &ThreadId::new("thr_child"),
+        )
+        .is_none()
+    );
+}

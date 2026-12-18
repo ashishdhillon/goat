@@ -7,6 +7,7 @@ use goat2_contracts::{
 };
 use goat2_host_ports::board::{
     BoardCaller, BoardEffectiveWakePolicy, BoardServiceError, BoardServiceResult, HostBoardRuntime,
+    MembershipGuard, lock_membership,
 };
 
 use super::BoardHub;
@@ -72,12 +73,23 @@ pub(super) async fn act(
                 result: Box::new(service.ack(&person, input).await?),
             }
         }
-        BoardWsAction::Join { input } => BoardWsActionResult::Join {
-            result: Box::new(service.join(&person, input).await?),
-        },
+        BoardWsAction::Join { input } => {
+            let membership = lock_membership().await;
+            BoardWsActionResult::Join {
+                result: Box::new(
+                    hub.runtime()
+                        .join_member(&membership, &person, input, None)
+                        .await?,
+                ),
+            }
+        }
         BoardWsAction::Leave { input } => {
             let board_id = input.board_id.clone();
-            let result = service.leave(&person, input).await?;
+            let membership = lock_membership().await;
+            let result = hub
+                .runtime()
+                .leave_member(&membership, &person, input)
+                .await?;
             hub.nudge(&board_id);
             BoardWsActionResult::Leave {
                 result: Box::new(result),
@@ -128,7 +140,16 @@ pub(super) async fn act(
                     format!("This board's Hub takes no writes now ({reason}); retry"),
                 )
             })?;
-            let result = join_thread(hub.runtime(), host, &board_id, thread_id, alias).await?;
+            let membership = lock_membership().await;
+            let result = join_thread(
+                hub.runtime(),
+                host,
+                &membership,
+                &board_id,
+                thread_id,
+                alias,
+            )
+            .await?;
             hub.nudge(&board_id);
             BoardWsActionResult::JoinThread {
                 result: Box::new(result),
@@ -186,6 +207,7 @@ pub(super) async fn plan_update_compat(
 async fn join_thread(
     runtime: &HostBoardRuntime,
     host: &dyn WsHost,
+    membership: &MembershipGuard,
     board_id: &BoardId,
     thread_id: ThreadId,
     alias: Option<String>,
@@ -231,24 +253,26 @@ async fn join_thread(
     // An existing board may have been created before joins checked lineage. Verify
     // the owner's stored partition too, even if both threads now agree.
     let owner_caller = BoardCaller::thread(owner.clone(), owner_partition);
-    if service.summary(&owner_caller, board_id).await?.is_none() {
-        runtime
-            .create_board(
-                owner,
-                owner_partition,
-                BoardEffectiveWakePolicy::for_new_board(None),
-            )
-            .await?;
-    }
+    let create = if service.summary(&owner_caller, board_id).await?.is_none() {
+        Some((
+            owner,
+            owner_partition,
+            BoardEffectiveWakePolicy::for_new_board(None),
+        ))
+    } else {
+        None
+    };
     let caller = BoardCaller::thread(thread_id, partition);
-    service
-        .join(
+    runtime
+        .join_member(
+            membership,
             &caller,
             BoardJoinInput {
                 alias,
                 channels: Vec::new(),
                 board_id: board_id.clone(),
             },
+            create,
         )
         .await
 }

@@ -216,6 +216,7 @@ async fn promoted_remote_close_case(covered: bool, answer_on_close: bool) {
             notify_on_completion: true,
             report_delivery: ReportDeliveryMode::Wake,
             created_at: crate::util::now_rfc3339(),
+            caller_runtime_ceiling: None,
         };
         pair.sender
             .mesh_state()

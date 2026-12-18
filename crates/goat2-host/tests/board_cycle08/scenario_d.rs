@@ -414,6 +414,7 @@ async fn c08_d_full() {
                 notify_on_completion: false,
                 report_delivery: ReportDeliveryMode::Wake,
                 created_at: "2026-12-15T00:00:00Z".into(),
+                caller_runtime_ceiling: Some(goat2_contracts::RuntimeMode::FullAccess),
             },
         );
     a.host

@@ -59,23 +59,7 @@ pub(super) fn authorize_peer_thread(
         .map(|(card, _)| card)
 }
 
-/// Returns the stricter (less permissive) of `binding` and `caller`. Unknown runtime modes fail
-/// closed to `ApprovalRequired`.
-pub(super) fn strictest_runtime_mode(
-    binding: RuntimeMode,
-    caller: Option<RuntimeMode>,
-) -> RuntimeMode {
-    let Some(caller) = caller else {
-        return binding;
-    };
-    let binding_exceeds_caller = crate::bot::routing::exceeds(&caller, &binding);
-    let caller_exceeds_binding = crate::bot::routing::exceeds(&binding, &caller);
-    match (binding_exceeds_caller, caller_exceeds_binding) {
-        (true, true) => RuntimeMode::ApprovalRequired,
-        (true, false) => caller,
-        (false, _) => binding,
-    }
-}
+pub(super) use goat2_host_ports::core::cross_thread::strictest_runtime_mode;
 
 #[allow(clippy::result_large_err)] // reason: SurfaceResult is the MCP and peer handlers' answer type (moved unchanged)
 pub(super) fn authorize_bound_peer(

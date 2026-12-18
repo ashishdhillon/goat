@@ -21,13 +21,15 @@ mod errors;
 mod remote;
 
 use goat2_contracts::{BoardId, BoardPostResult, BoardWaitResult};
-use goat2_host_ports::board::{BoardError, BoardServiceError, BoardTool, dispatch_tool};
+use goat2_host_ports::board::{
+    BoardError, BoardJoinDecision, BoardServiceError, BoardTool, dispatch_tool, lock_membership,
+};
 use serde_json::Value;
 
 use crate::api::{Caller, ErrorCode, SurfaceError, SurfaceResult, WsHost};
 use crate::core::Host;
 
-use access::{Access, MEMBERSHIP};
+use access::Access;
 
 /// Whether `path` is a `board.*` tool.
 pub(crate) fn handles(path: &str) -> bool {
@@ -183,22 +185,38 @@ async fn run(
         // Membership changes from MCP run one at a time, so an enrolment check and its write never
         // interleave with another join or leave.
         BoardTool::Join => {
-            let _membership = MEMBERSHIP.lock().await;
+            let membership = lock_membership().await;
             let input = serde_json::from_value(args)
                 .map_err(|e| BoardError::InvalidInput(format!("board.join: {e}")))?;
-            access.prepare_join(host, caller).await?;
-            let mut result = service.join(&access.principal, input).await?;
-            access.decorate(host, &mut result.membership).await?;
+            let decision = access.prepare_join(host, caller, &membership).await?;
+            let create = if decision == BoardJoinDecision::CreateAndJoin {
+                Some(access.board_creation(host)?)
+            } else {
+                None
+            };
+            let mut result = host
+                .board()
+                .join_member(&membership, &access.principal, input, create)
+                .await?;
+            access
+                .decorate(host, &membership, &mut result.membership)
+                .await?;
             serde_json::to_value(result).map_err(|e| BoardError::Io(e.to_string()))?
         }
         BoardTool::Leave => {
-            let _membership = MEMBERSHIP.lock().await;
-            dispatch_tool(service.as_ref(), &access.principal, tool, args).await?
+            let membership = lock_membership().await;
+            let input = serde_json::from_value(args)
+                .map_err(|e| BoardError::InvalidInput(format!("board.leave: {e}")))?;
+            let result = host
+                .board()
+                .leave_member(&membership, &access.principal, input)
+                .await?;
+            serde_json::to_value(result).map_err(|e| BoardError::Io(e.to_string()))?
         }
         _ => {
             {
-                let _membership = MEMBERSHIP.lock().await;
-                access.ensure_tree_membership(host).await?;
+                let membership = lock_membership().await;
+                access.ensure_tree_membership(host, &membership).await?;
             }
             if tool == BoardTool::Members {
                 return goat2_host_ports::board::live_members(
