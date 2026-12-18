@@ -182,6 +182,35 @@ pub(super) fn init_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
         CREATE TABLE IF NOT EXISTS webhook_outbox (
             delivery_id TEXT PRIMARY KEY NOT NULL, webhook_id TEXT NOT NULL,
             body BLOB NOT NULL, received_at_ms INTEGER NOT NULL
+        );
+
+        -- Auto-Hub quarantined webhook import (B-02): rows a transfer staged but has not activated.
+        -- The runner's outbox consumer reads only webhook_outbox, never these tables.
+        CREATE TABLE IF NOT EXISTS webhook_transfer_staging (
+            transfer_id TEXT NOT NULL,
+            webhook_id TEXT NOT NULL,
+            endpoint_json TEXT NOT NULL,
+            sealed_secret_json TEXT NOT NULL,
+            staged_at_ms INTEGER NOT NULL,
+            PRIMARY KEY (transfer_id, webhook_id)
+        );
+        CREATE TABLE IF NOT EXISTS webhook_replay_nonces_staging (
+            transfer_id TEXT NOT NULL,
+            webhook_id TEXT NOT NULL,
+            replay_key TEXT NOT NULL,
+            expires_at_ms INTEGER NOT NULL,
+            PRIMARY KEY (transfer_id, webhook_id, replay_key)
+        );
+        CREATE TABLE IF NOT EXISTS webhook_outbox_staging (
+            transfer_id TEXT NOT NULL,
+            delivery_id TEXT NOT NULL,
+            webhook_id TEXT NOT NULL,
+            body BLOB NOT NULL,
+            received_at_ms INTEGER NOT NULL,
+            headers_json TEXT NOT NULL,
+            request_path TEXT NOT NULL,
+            request_query TEXT NOT NULL,
+            PRIMARY KEY (transfer_id, delivery_id)
         );",
     )
 }

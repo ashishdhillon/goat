@@ -134,9 +134,7 @@ impl GatewayStore {
         if count >= MAX_PENDING_WEBHOOKS
             || bytes.saturating_add(incoming) > MAX_PENDING_WEBHOOK_BYTES
         {
-            return Err(GatewayStoreError::CorruptData(
-                "webhook outbox capacity reached",
-            ));
+            return Err(GatewayStoreError::OutboxFull);
         }
         let inserted = tx.execute("INSERT OR IGNORE INTO webhook_outbox (delivery_id, webhook_id, body, received_at_ms, headers_json, request_path, request_query) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![delivery.delivery_id, delivery.webhook_id, delivery.body, received, headers_json, delivery.path, delivery.query]).map_err(|_| GatewayStoreError::Sqlite)?;
         if inserted == 0 {

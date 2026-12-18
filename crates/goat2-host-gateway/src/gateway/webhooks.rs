@@ -660,6 +660,57 @@ impl WebhookIngressGateway {
             .unwrap_or_else(|p| p.into_inner())
     }
 
+    /// Re-read one endpoint (config, scheme, secret and live replay keys) from the shared store and make this
+    /// gateway's in-memory view match it: `Ok(false)` and the endpoint dropped when the store no longer has it.
+    /// The rate window and replay cache already held for the endpoint are kept, as [`Self::register_endpoint`]
+    /// keeps them. Lets a second gateway over the same `gateway.sqlite` (the isolated webhook listener) and an
+    /// endpoint written by an Auto-Hub transfer activation be served without a restart. Without a store this
+    /// only reports whether the endpoint is registered.
+    pub fn sync_endpoint_from_store(&self, webhook_id: &str) -> Result<bool, WebhookGatewayError> {
+        let _endpoint_guard = self.endpoint_guard(webhook_id);
+        self.sync_endpoint_from_store_locked(webhook_id)
+    }
+
+    pub(super) fn sync_endpoint_from_store_locked(
+        &self,
+        webhook_id: &str,
+    ) -> Result<bool, WebhookGatewayError> {
+        let Some(store) = &self.store else {
+            let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            return Ok(state.endpoints.contains_key(webhook_id));
+        };
+        let now_ms = (self.clock)();
+        let loaded = store
+            .load_webhook_endpoint(webhook_id)
+            .map_err(|err| WebhookGatewayError::Storage(err.kind()))?;
+        let Some(endpoint) = loaded else {
+            let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            state.endpoints.remove(webhook_id);
+            return Ok(false);
+        };
+        validate_endpoint(&endpoint)?;
+        let nonces = store
+            .load_live_replay_nonces_for(webhook_id, now_ms)
+            .map_err(|err| WebhookGatewayError::Storage(err.kind()))?;
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let entry = match state.endpoints.entry(webhook_id.to_owned()) {
+            std::collections::hash_map::Entry::Occupied(slot) => {
+                let entry = slot.into_mut();
+                entry.endpoint = endpoint;
+                entry
+            }
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(EndpointState::new(endpoint))
+            }
+        };
+        for (key, expires_at_ms) in nonces {
+            if expires_at_ms > now_ms {
+                entry.record_replay_key(key, expires_at_ms);
+            }
+        }
+        Ok(true)
+    }
+
     /// Fetch wire-safe metadata for a registered webhook endpoint (never exposes secrets).
     pub fn get_config(&self, webhook_id: &str) -> Option<WebhookIngressConfig> {
         let state = self

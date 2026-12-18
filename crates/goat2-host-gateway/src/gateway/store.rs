@@ -39,6 +39,9 @@ pub enum GatewayStoreError {
     Sqlite,
     #[error("corrupt gateway database row: {0}")]
     CorruptData(&'static str),
+    /// The bounded webhook outbox (count or bytes) is full: a retryable `503`, never a `504`.
+    #[error("gateway webhook outbox is full")]
+    OutboxFull,
 }
 
 impl GatewayStoreError {
@@ -49,6 +52,7 @@ impl GatewayStoreError {
             Self::Io => "io_error",
             Self::Sqlite => "sqlite_error",
             Self::CorruptData(_) => "corrupt_data",
+            Self::OutboxFull => "outbox_full",
         }
     }
 }
@@ -64,7 +68,7 @@ const AUTO_VACUUM_MIGRATION_MAX_BYTES: i64 = 256 * 1024 * 1024;
 pub struct GatewayStore {
     pub(super) conn: Mutex<Connection>,
     pub(super) path: PathBuf,
-    secrets: FileSecretStore,
+    pub(super) secrets: FileSecretStore,
     writes_since_maintenance: AtomicU64,
 }
 
@@ -684,7 +688,7 @@ fn decode_share_status(raw: &str) -> Result<GuestShareStatus, GatewayStoreError>
     }
 }
 
-fn encode_webhook_scheme(scheme: WebhookAuthScheme) -> &'static str {
+pub(super) fn encode_webhook_scheme(scheme: WebhookAuthScheme) -> &'static str {
     match scheme {
         WebhookAuthScheme::Standard => "standard",
         WebhookAuthScheme::GitHub => "github",
@@ -692,7 +696,7 @@ fn encode_webhook_scheme(scheme: WebhookAuthScheme) -> &'static str {
     }
 }
 
-fn decode_webhook_scheme(raw: &str) -> Result<WebhookAuthScheme, GatewayStoreError> {
+pub(super) fn decode_webhook_scheme(raw: &str) -> Result<WebhookAuthScheme, GatewayStoreError> {
     match raw {
         "standard" => Ok(WebhookAuthScheme::Standard),
         "github" => Ok(WebhookAuthScheme::GitHub),
@@ -701,14 +705,16 @@ fn decode_webhook_scheme(raw: &str) -> Result<WebhookAuthScheme, GatewayStoreErr
     }
 }
 
-fn encode_signature_encoding(encoding: WebhookSignatureEncoding) -> &'static str {
+pub(super) fn encode_signature_encoding(encoding: WebhookSignatureEncoding) -> &'static str {
     match encoding {
         WebhookSignatureEncoding::Hex => "hex",
         WebhookSignatureEncoding::Base64 => "base64",
     }
 }
 
-fn decode_signature_encoding(raw: &str) -> Result<WebhookSignatureEncoding, GatewayStoreError> {
+pub(super) fn decode_signature_encoding(
+    raw: &str,
+) -> Result<WebhookSignatureEncoding, GatewayStoreError> {
     match raw {
         "hex" => Ok(WebhookSignatureEncoding::Hex),
         "base64" => Ok(WebhookSignatureEncoding::Base64),
