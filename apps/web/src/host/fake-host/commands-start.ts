@@ -30,7 +30,8 @@ export type StartCommandType =
   | "memory_semantic_action" | "memory_effective_prompt" | "memory_remove_file" | "list_scheduled_tasks"
   | "memory_external_sources" | "memory_external_source_add" | "memory_external_source_refresh" | "memory_external_source_remove"
   | "create_scheduled_task" | "update_scheduled_task" | "delete_scheduled_task" | "run_scheduled_task"
-  | "list_bot_waits" | "cancel_bot_wait" | "list_team_routines"
+  | "list_bot_waits" | "cancel_bot_wait" | "list_team_routines" | "save_team_routine" | "list_team_routine_runs"
+  | "decide_team_routine_approval" | "delete_team_routine" | "restore_team_routine"
   | "list_secrets" | "create_secret" | "rotate_secret" | "revoke_secret" | "slack_channel" | "bot_channel" | "proactive_action" | "import_from_dev"
   | "dismiss_dev_import_offer" | "import_goat1_threads";
 
@@ -733,17 +734,11 @@ export abstract class FakeHostStartCommands extends FakeHostFeeds {
       case "memory_external_source_remove":
         if (this.memory) return this.memory.handleCommand(frame);
         return this.unavailable("not_available", "unavailable", "Memory is not available on this host yet.");
-      case "list_scheduled_tasks":
-      case "create_scheduled_task":
-      case "update_scheduled_task":
-      case "delete_scheduled_task":
-      case "run_scheduled_task":
-        return this.unavailable("not_available", "unavailable", "Scheduled tasks are not available on the demo host.");
-      case "list_bot_waits":
-      case "cancel_bot_wait":
-        return this.unavailable("not_available", "unavailable", "Bot waits are not available on the demo host.");
-      case "list_team_routines":
-        return this.unavailable("not_available", "unavailable", "Team routines are not available on the demo host.");
+      case "list_scheduled_tasks": case "create_scheduled_task": case "update_scheduled_task":
+      case "delete_scheduled_task": case "run_scheduled_task": case "list_bot_waits": case "cancel_bot_wait":
+      case "list_team_routines": case "save_team_routine": case "list_team_routine_runs":
+      case "decide_team_routine_approval": case "delete_team_routine": case "restore_team_routine":
+        return this.routineCommands.handle(frame);
       case "list_secrets":
         if (this.managedSecrets === null) {
           return this.unavailable("not_available", "unavailable", "Secrets vault is not available on this host yet.");

@@ -1,0 +1,440 @@
+.dag-layout {
+  min-width: 0;
+}
+
+.dag-browser-frame {
+  width: 1040px;
+  max-width: calc(100vw - 40px);
+  min-height: 740px;
+  margin: 20px;
+  padding: 20px;
+  background: var(--surface-well);
+  color: var(--fg-primary);
+}
+
+.dag-builder,
+.dag-builder-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.dag-builder-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.dag-routine-card,
+.dag-routine-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.dag-routine-card {
+  padding: 16px 0;
+  border-top: var(--hairline-width, 1px) solid var(--border-subtle);
+}
+
+.dag-team-routines {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.dag-panel-title {
+  margin: 0;
+  color: var(--fg-primary);
+  font-size: max(15px, var(--text-md, 15px));
+  font-weight: 600;
+}
+
+.dag-panel-subtitle {
+  max-width: 65ch;
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: max(12px, var(--text-xs, 12px));
+}
+
+.dag-issue-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-primary);
+  font-size: max(12px, var(--text-xs, 12px));
+  font-weight: 600;
+}
+
+.dag-warning-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--signal-warning);
+}
+
+.dag-issue {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dag-routine-header,
+.dag-routine-actions,
+.dag-routine-badges {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dag-routine-header {
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dag-routine-summary {
+  flex: 1 1 320px;
+  gap: 8px;
+}
+
+.dag-canvas {
+  --dag-card-width: 190px;
+  position: relative;
+  min-width: 560px;
+  min-height: calc(150px + var(--dag-stage-count) * 142px);
+  overflow: hidden;
+  border: var(--hairline-width, 1px) solid var(--border-bevel-inner);
+  border-radius: var(--well-radius, 14px);
+  background: var(--surface-bevel-inner);
+  box-shadow: inset 0 1px 0 var(--bevel-highlight), var(--composer-float);
+}
+
+.dag-edges {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.dag-edges line {
+  stroke: var(--border-strong);
+  stroke-width: var(--hairline-width, 1px);
+}
+
+.dag-step-card {
+  position: absolute;
+  left: calc(var(--dag-x) * 1%);
+  top: calc(var(--dag-y) * 1%);
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: var(--dag-card-width);
+  min-height: 104px;
+  padding: 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--surface-code-well);
+  color: var(--fg-primary);
+  text-align: left;
+}
+
+.dag-step-card:disabled {
+  opacity: 1;
+}
+
+.dag-step-card:not(:disabled):hover,
+.dag-stage-step:not(:disabled):hover {
+  background: var(--surface-row-hover);
+}
+
+.dag-step-card[data-selected="true"],
+.dag-stage-step[data-selected="true"] {
+  background: var(--surface-row-selected);
+}
+
+.dag-step-card:focus-visible,
+.dag-stage-step:focus-visible {
+  outline: 2px solid var(--signal-needs);
+  outline-offset: 2px;
+}
+
+.dag-step-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dag-step-id {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-primary);
+  font-family: var(--font-mono);
+  font-size: max(12px, var(--text-xs, 12px));
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dag-step-owner,
+.dag-step-dependencies {
+  color: var(--fg-muted);
+  font-size: max(12px, var(--text-xs, 12px));
+  font-weight: 400;
+}
+
+.dag-step-owner {
+  flex-shrink: 0;
+}
+
+.dag-step-prompt {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--fg-muted);
+  font-size: max(12px, var(--text-xs, 12px));
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.dag-stage-list {
+  display: none;
+}
+
+.dag-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.dag-stage h4 {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: max(12px, var(--text-xs, 12px));
+  font-weight: 600;
+}
+
+.dag-stage-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dag-stage-step {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 100%;
+  padding: 10px 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg-primary);
+  text-align: left;
+}
+
+.dag-stage-step:disabled {
+  opacity: 1;
+}
+
+.dag-editor-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 300px);
+  gap: 16px;
+  align-items: start;
+}
+
+.dag-canvas-tray {
+  min-width: 0;
+  padding: 8px;
+  overflow-x: auto;
+  border-radius: 10px;
+  background: var(--surface-bevel-outer);
+}
+
+.dag-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding-left: 16px;
+  border-left: var(--hairline-width, 1px) solid var(--border-subtle);
+}
+
+.dag-inspector-header,
+.dag-delete-confirm,
+.dag-drawer-header,
+.dag-run-header,
+.dag-approval-actions,
+.dag-undo-toast {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dag-inspector-header,
+.dag-drawer-header,
+.dag-run-header {
+  justify-content: space-between;
+}
+
+.dag-inspector-title,
+.dag-drawer-title {
+  margin: 0;
+  color: var(--fg-primary);
+  font-size: max(13px, var(--text-sm, 13px));
+  font-weight: 600;
+}
+
+.dag-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  color: var(--fg-primary);
+  font-size: max(12px, var(--text-xs, 12px));
+  font-weight: 500;
+}
+
+.dag-dependencies {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.dag-dependency-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: max(12px, var(--text-xs, 12px));
+}
+
+.dag-delete-confirm {
+  flex-wrap: wrap;
+  padding: 10px 0;
+  color: var(--fg-muted);
+  font-size: max(12px, var(--text-xs, 12px));
+}
+
+.dag-runs-drawer {
+  position: fixed;
+  z-index: 60;
+  top: 40px;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: min(460px, 100vw);
+  padding: 20px;
+  overflow-y: auto;
+  border-left: var(--hairline-width, 1px) solid var(--border-subtle);
+  background: var(--surface-popover);
+  color: var(--fg-primary);
+}
+
+.dag-run-list,
+.dag-run {
+  display: flex;
+  flex-direction: column;
+}
+
+.dag-run-list {
+  gap: 20px;
+}
+
+.dag-run {
+  gap: 10px;
+}
+
+.dag-run-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dag-run-step {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--fg-muted);
+  font-size: max(12px, var(--text-xs, 12px));
+}
+
+.dag-run-step[data-status="waiting_approval"] {
+  color: var(--signal-needs);
+}
+
+.dag-run-step[data-status="failed"] {
+  color: var(--signal-danger);
+}
+
+.dag-approval {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 0;
+}
+
+.dag-approval-question,
+.dag-approval-expiry,
+.dag-drawer-message,
+.dag-undo-toast {
+  color: var(--fg-muted);
+  font-size: max(12px, var(--text-xs, 12px));
+}
+
+.dag-undo-toast {
+  position: fixed;
+  z-index: 70;
+  right: 20px;
+  bottom: 20px;
+  max-width: min(440px, calc(100vw - 40px));
+  padding: 12px;
+  border: var(--hairline-width, 1px) solid var(--border-bevel-inner);
+  border-radius: 12px;
+  background: var(--surface-popover);
+  box-shadow: var(--composer-float);
+}
+
+@media (max-width: 639px) {
+  .dag-canvas {
+    display: none;
+  }
+
+  .dag-stage-list {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .dag-editor-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dag-canvas-tray {
+    padding: 0;
+    background: transparent;
+  }
+
+  .dag-inspector {
+    padding-top: 16px;
+    padding-left: 0;
+    border-top: var(--hairline-width, 1px) solid var(--border-subtle);
+    border-left: 0;
+  }
+}

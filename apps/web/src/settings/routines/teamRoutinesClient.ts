@@ -116,9 +116,13 @@ function parseStep(raw: unknown): TeamRoutineStepView | null {
   const gateScript = optionalGateScript(raw.gateScript);
   const gateTimeoutMs = optionalTimeout(raw.gateTimeoutMs, 100, 120_000);
   const timeoutMs = optionalTimeout(raw.timeoutMs, 1_000, 600_000);
-  if (gateScript === undefined || gateTimeoutMs === undefined || timeoutMs === undefined) return null;
+  const approvalTimeoutMs = optionalTimeout(raw.approvalTimeoutMs, 60_000, 604_800_000);
+  if (gateScript === undefined || gateTimeoutMs === undefined || timeoutMs === undefined || approvalTimeoutMs === undefined) return null;
+  if (raw.kind !== undefined && raw.kind !== "bot" && raw.kind !== "approval") return null;
+  if (raw.kind === "approval" && (raw.botId || gateScript || gateTimeoutMs !== null || timeoutMs !== null)) return null;
   return {
     id: raw.id,
+    ...(raw.kind === "approval" ? { kind: "approval" } : {}),
     ...(typeof raw.botId === "string" && raw.botId.length > 0 ? { botId: raw.botId } : {}),
     prompt: raw.prompt,
     ...((rawDependencies as string[]).length > 0 ? { dependsOn: [...(rawDependencies as string[])] } : {}),
@@ -126,6 +130,7 @@ function parseStep(raw: unknown): TeamRoutineStepView | null {
     ...(gateTimeoutMs !== null ? { gateTimeoutMs } : {}),
     onFailure,
     ...(timeoutMs !== null ? { timeoutMs } : {}),
+    ...(approvalTimeoutMs !== null ? { approvalTimeoutMs } : {}),
   };
 }
 
@@ -201,6 +206,7 @@ function parseTeamRoutineValue(raw: unknown): TeamRoutineView | null {
   }
   if (computeTeamRoutineStages(steps).hasCycle) return null;
   if (raw.sourceFile !== undefined && raw.sourceFile !== null && typeof raw.sourceFile !== "string") return null;
+  if (raw.formatVersion !== undefined && raw.formatVersion !== 1 && raw.formatVersion !== 2) return null;
   return {
     id: raw.id,
     name: raw.name,
@@ -211,6 +217,7 @@ function parseTeamRoutineValue(raw: unknown): TeamRoutineView | null {
     maxParallelSteps,
     steps,
     ...(typeof raw.sourceFile === "string" && raw.sourceFile.length > 0 ? { sourceFile: raw.sourceFile } : {}),
+    ...(raw.formatVersion === 1 || raw.formatVersion === 2 ? { formatVersion: raw.formatVersion } : {}),
   };
 }
 
@@ -231,6 +238,12 @@ export function parseTeamRoutineRefPrompt(prompt: string): string | null {
   if (!trimmed.startsWith(TEAM_ROUTINE_REF_PREFIX)) return null;
   const id = trimmed.slice(TEAM_ROUTINE_REF_PREFIX.length).trim();
   return SAFE_ID.test(id) ? id : null;
+}
+
+/** Return the durable v2 routine id from team-routine:v2/<id>. */
+export function parseTeamRoutineV2RefPrompt(prompt: string): string | null {
+  const match = /^\s*team-routine:v2\/([A-Za-z0-9_-]{1,64})\s*$/.exec(prompt);
+  return match?.[1] ?? null;
 }
 
 function toWireSchedule(schedule: RoutineSchedule): ScheduledTaskSchedule {
