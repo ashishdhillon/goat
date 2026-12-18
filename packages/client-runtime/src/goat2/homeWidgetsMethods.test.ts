@@ -15,7 +15,7 @@ import {
   GOAT2_HOME_WIDGETS_LIST_METHOD,
   listGoat2HomeWidgets,
   registerGoat2HomeWidgetMethods,
-} from "./homeWidgetsMethods.ts";
+} from "./deviceMethods.ts";
 import { goat2Methods } from "./session.ts";
 import { makeHostDouble } from "./testing/hostDouble.ts";
 import { makeGoat2Wire } from "./wire.ts";

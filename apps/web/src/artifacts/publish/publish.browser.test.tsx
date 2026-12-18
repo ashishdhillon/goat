@@ -12,7 +12,7 @@ import { memoryStorage } from "../../host/outbox.ts";
 import { PublishButton } from "./PublishButton.tsx";
 import { PublishedAppsTab } from "./PublishedAppsTab.tsx";
 
-vi.mock("gt-react", () => ({ useGT: () => (value: string) => value }));
+vi.mock("gt-react", () => ({ msg: (value: string) => value, useGT: () => (value: string) => value }));
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 let cleanup: (() => void) | null = null;
 afterEach(() => { cleanup?.(); cleanup = null; document.body.innerHTML = ""; document.documentElement.classList.remove("dark"); });

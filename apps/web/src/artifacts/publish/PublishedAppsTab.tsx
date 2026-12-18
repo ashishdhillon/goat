@@ -1,21 +1,20 @@
 // Library > Apps: immutable published snapshots on this machine, refreshed by the host's published_apps_changed hint.
-import { useCallback, useEffect, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { formatBytes } from "../../lib/formatBytes.ts";
-import type { ArtifactPublishVisibility, PublishedAppSummary, PublishedAppsResult } from "@goat2/contracts-rs";
+import type { ArtifactPublishVisibility, PublishedAppSummary } from "@goat2/contracts-rs";
 import type { HostClient } from "../../host/client.ts";
 import { useWebLocale, useWebT } from "../../i18n/index.ts";
-import { readLocalApi } from "../../localApi.ts";
+import { openExternalUrl } from "../../surfaces.shell.ts";
 import { Button } from "../../components/ui/button.tsx";
 import { Input } from "../../components/ui/input.tsx";
 import {
-  listPublishedApps, openPublishedApp, unpublishArtifactSnapshot, updatePublishedAppVisibility, watchPublishedApps,
+  openPublishedApp, unpublishArtifactSnapshot, updatePublishedAppVisibility, watchPublishedApps,
   type PublishAnswer,
 } from "./publishApi.ts";
+import { publishedAppsStore } from "./publishStores.ts";
 
 function external(url: string): void {
-  const api = readLocalApi();
-  if (api) void api.shell.openExternal(url);
-  else window.open(url, "_blank", "noopener,noreferrer");
+  void openExternalUrl(url).catch(console.error);
 }
 
 function VisibilityControl(props: {
@@ -49,33 +48,29 @@ export function PublishedAppsTab(props: {
 }) {
   const t = useWebT();
   const locale = useWebLocale();
-  const [result, setResult] = useState<PublishedAppsResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const store = publishedAppsStore(props.client, props.transport, props.artifactId);
+  const { result, error } = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const [busy, setBusy] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
-  const load = useCallback(async () => {
-    const answer = await listPublishedApps(props.client, props.artifactId);
-    if (answer.ok) { setResult(answer.value); setError(null); } else setError(answer.message);
-  }, [props.client, props.artifactId]);
-  // oxlint-disable-next-line goat/react-effect-budget -- The Apps list follows its host while this tab is mounted.
-  useEffect(() => {
-    void load();
-    return watchPublishedApps(props.client, props.transport, () => { void load(); });
-  }, [load, props.client, props.transport]);
+  const showError = (message: string | null) => store.update((current) => ({ ...current, error: message }));
 
   const apply = (app: PublishedAppSummary, answer: PublishAnswer<PublishedAppSummary>) => {
-    if (answer.ok) setResult((old) => old ? { ...old, apps: old.apps.map((item) => item.snapshotId === app.snapshotId ? answer.value : item) } : old);
-    else setError(answer.message);
+    store.update((current) => answer.ok
+      ? {
+          result: current.result ? { ...current.result, apps: current.result.apps.map((item) => item.snapshotId === app.snapshotId ? answer.value : item) } : current.result,
+          error: null,
+        }
+      : { ...current, error: answer.message });
   };
   const changeVisibility = async (app: PublishedAppSummary, visibility: ArtifactPublishVisibility, passcode?: string) => {
     if (busy) return;
-    setBusy(app.snapshotId); setError(null);
+    setBusy(app.snapshotId); showError(null);
     apply(app, await updatePublishedAppVisibility(props.client, { snapshotId: app.snapshotId, visibility, ...(passcode !== undefined ? { passcode } : {}) }));
     setBusy(null);
   };
   const revoke = async (app: PublishedAppSummary) => {
     if (busy) return;
-    setBusy(app.snapshotId); setError(null);
+    setBusy(app.snapshotId); showError(null);
     apply(app, await unpublishArtifactSnapshot(props.client, app.snapshotId));
     setBusy(null);
   };
@@ -84,11 +79,11 @@ export function PublishedAppsTab(props: {
     setBusy(app.snapshotId);
     const answer = await openPublishedApp(props.client, app.snapshotId);
     setBusy(null);
-    if (answer.ok) external(answer.value.url); else setError(answer.message);
+    if (answer.ok) external(answer.value.url); else showError(answer.message);
   };
   const copy = async (app: PublishedAppSummary) => {
     if (!app.url) return;
-    try { await navigator.clipboard.writeText(app.url); setCopied(app.snapshotId); } catch { setError(t("artifacts.publish.copyFailed")); }
+    try { await navigator.clipboard.writeText(app.url); setCopied(app.snapshotId); } catch { showError(t("artifacts.publish.copyFailed")); }
   };
 
   if (result === null && error === null) return <div className="published-apps-state" role="status">{t("artifacts.publish.apps.loading")}</div>;

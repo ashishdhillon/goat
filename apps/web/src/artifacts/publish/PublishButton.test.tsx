@@ -18,5 +18,6 @@ it("explains and disables Publish when this machine is not configured", async ()
   await act(async () => root!.render(createElement(PublishButton, { client, artifactId: "art_1", version: 1 })));
   const button = host.querySelector<HTMLButtonElement>("[data-publish-artifact]")!;
   expect(button.disabled).toBe(true);
-  expect(button.title).toBe("Publishing is not set up on this machine");
+  expect(button.dataset.tooltip).toBe("Publishing is not set up on this machine");
+  expect(button.title).toBe("");
 });

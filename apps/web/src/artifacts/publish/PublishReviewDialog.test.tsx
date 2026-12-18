@@ -7,7 +7,7 @@ import type { HostClient } from "../../host/client.ts";
 import { PublishReviewDialog } from "./PublishReviewDialog.tsx";
 import * as api from "./publishApi.ts";
 
-vi.mock("gt-react", () => ({ useGT: () => (value: string) => value }));
+vi.mock("gt-react", () => ({ msg: (value: string) => value, useGT: () => (value: string) => value }));
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
 function setInput(input: HTMLInputElement, value: string) {

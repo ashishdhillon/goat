@@ -1,22 +1,22 @@
 // Owner review for one immutable artifact version. Scan findings stay field/line references, passcodes are write-only,
 // and a publish retry keeps the request identity of its first attempt.
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { formatBytes } from "../../lib/formatBytes.ts";
-import type { ArtifactPublishReviewChallenge, ArtifactPublishVisibility, PublishedAppSummary } from "@goat2/contracts-rs";
+import type { ArtifactPublishVisibility, PublishedAppSummary } from "@goat2/contracts-rs";
 import type { HostClient } from "../../host/client.ts";
 import { useWebT, type WebTranslationKey } from "../../i18n/index.ts";
-import { readLocalApi } from "../../localApi.ts";
+import { openExternalUrl } from "../../surfaces.shell.ts";
 import { Button } from "../../components/ui/button.tsx";
 import { Input } from "../../components/ui/input.tsx";
 import {
   Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle,
 } from "../../components/ui/dialog.tsx";
 import {
-  openPublishedApp, publishArtifactSnapshot, publishRequestId, scanArtifactForPublish, unpublishArtifactSnapshot,
+  openPublishedApp, publishArtifactSnapshot, publishRequestId, unpublishArtifactSnapshot,
   type PublishAnswer,
 } from "./publishApi.ts";
+import { INACTIVE_PUBLISH_SCAN, publishScanStore } from "./publishStores.ts";
 
-const DAY_MS = 86_400_000;
 const EXPIRY_DAYS = [1, 7, 30, 90] as const;
 
 function errorKey(answer: Extract<PublishAnswer<unknown>, { ok: false }>): WebTranslationKey {
@@ -32,10 +32,11 @@ function errorKey(answer: Extract<PublishAnswer<unknown>, { ok: false }>): WebTr
 }
 
 function openExternal(url: string): void {
-  const api = readLocalApi();
-  if (api) void api.shell.openExternal(url);
-  else window.open(url, "_blank", "noopener,noreferrer");
+  void openExternalUrl(url).catch(console.error);
 }
+
+const noopSubscribe = () => () => undefined;
+const inactiveScan = () => INACTIVE_PUBLISH_SCAN;
 
 export interface PublishReviewDialogProps {
   readonly client: HostClient;
@@ -50,8 +51,6 @@ export function PublishReviewDialog(props: PublishReviewDialogProps) {
   const t = useWebT();
   const [visibility, setVisibility] = useState<ArtifactPublishVisibility>("anyone_with_link");
   const [days, setDays] = useState<(typeof EXPIRY_DAYS)[number]>(7);
-  const [challenge, setChallenge] = useState<ArtifactPublishReviewChallenge | null>(null);
-  const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Extract<PublishAnswer<unknown>, { ok: false }> | null>(null);
   const [approveLocalPaths, setApproveLocalPaths] = useState(false);
@@ -61,23 +60,23 @@ export function PublishReviewDialog(props: PublishReviewDialogProps) {
   const [openedUrl, setOpenedUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const requestId = useRef<string | null>(null);
-  const scanSequence = useRef(0);
+  const scanStore = publishScanStore(props.client, props.artifactId, props.version, visibility, days);
+  const scanning = props.open && published === null;
+  const scan = useSyncExternalStore(
+    scanning ? scanStore.subscribe : noopSubscribe,
+    scanning ? scanStore.getSnapshot : inactiveScan,
+    inactiveScan,
+  );
+  const challenge = scanning ? scan.challenge : null;
+  const loading = scanning && scan.loading;
+  const displayError = error ?? (scanning ? scan.error : null);
 
-  // oxlint-disable-next-line goat/react-effect-budget -- Every visibility/expiry choice needs its own bound owner challenge.
-  useEffect(() => {
-    if (!props.open || published) return;
-    const sequence = ++scanSequence.current;
-    setLoading(true); setChallenge(null); setError(null); setApproveLocalPaths(false); setRedactedConfirm(false);
+  const resetReview = () => {
+    setError(null);
+    setApproveLocalPaths(false);
+    setRedactedConfirm(false);
     requestId.current = null;
-    void scanArtifactForPublish(props.client, {
-      artifactId: props.artifactId, version: props.version, visibility, ttlMs: days * DAY_MS,
-    }).then((answer) => {
-      if (sequence !== scanSequence.current) return;
-      setLoading(false);
-      if (answer.ok) setChallenge(answer.value); else setError(answer);
-    });
-    return () => { scanSequence.current += 1; };
-  }, [props.client, props.artifactId, props.version, props.open, visibility, days, published]);
+  };
 
   const passcodeValid = visibility !== "passcode_protected" || (passcode.length >= 8 && passcode.length <= 128);
   const needsPathApproval = (challenge?.localPathPreview.length ?? 0) > 0;
@@ -104,16 +103,10 @@ export function PublishReviewDialog(props: PublishReviewDialogProps) {
     }
     setError(answer);
     if (answer.reason === "challenge_expired") {
-      setChallenge(null);
       // A fresh scan needs fresh approvals and must not carry the old request key forward.
-      setPublished(null); setApproveLocalPaths(false); setRedactedConfirm(false);
-      requestId.current = null;
-      const sequence = ++scanSequence.current;
-      setLoading(true);
-      void scanArtifactForPublish(props.client, { artifactId: props.artifactId, version: props.version, visibility, ttlMs: days * DAY_MS }).then((next) => {
-        if (sequence !== scanSequence.current) return;
-        setLoading(false); if (next.ok) { setChallenge(next.value); setError(null); } else setError(next);
-      });
+      setPublished(null);
+      resetReview();
+      scanStore.refresh();
     }
   };
 
@@ -161,13 +154,13 @@ export function PublishReviewDialog(props: PublishReviewDialogProps) {
           ) : (
             <>
               <div className="publish-review-fields">
-                <label><span>{t("artifacts.publish.visibility.label")}</span><select data-publish-visibility="" value={visibility} disabled={loading || busy} onChange={(e) => setVisibility(e.target.value as ArtifactPublishVisibility)}>
+                <label><span>{t("artifacts.publish.visibility.label")}</span><select data-publish-visibility="" value={visibility} disabled={loading || busy} onChange={(e) => { setVisibility(e.target.value as ArtifactPublishVisibility); resetReview(); }}>
                   <option value="private_owner_only">{t("artifacts.publish.visibility.private")}</option>
                   <option value="anyone_with_link">{t("artifacts.publish.visibility.link")}</option>
                   <option value="passcode_protected">{t("artifacts.publish.visibility.passcode")}</option>
                 </select><small>{visibilityDescription}</small></label>
                 {visibility === "passcode_protected" ? <label><span>{t("artifacts.publish.passcodeLabel")}</span><Input nativeInput data-publish-passcode="" type="password" autoComplete="new-password" value={passcode} onChange={(e) => setPasscode(e.target.value)} aria-invalid={!passcodeValid} aria-describedby="publish-passcode-help" /><small id="publish-passcode-help">{t("artifacts.publish.passcodeHelp")}</small></label> : null}
-                <label><span>{t("artifacts.publish.expiryLabel")}</span><select data-publish-expiry="" value={days} disabled={loading || busy} onChange={(e) => setDays(Number(e.target.value) as (typeof EXPIRY_DAYS)[number])}>{EXPIRY_DAYS.map((value) => <option key={value} value={value}>{t("artifacts.publish.expiryDays", { count: value })}</option>)}</select></label>
+                <label><span>{t("artifacts.publish.expiryLabel")}</span><select data-publish-expiry="" value={days} disabled={loading || busy} onChange={(e) => { setDays(Number(e.target.value) as (typeof EXPIRY_DAYS)[number]); resetReview(); }}>{EXPIRY_DAYS.map((value) => <option key={value} value={value}>{t("artifacts.publish.expiryDays", { count: value })}</option>)}</select></label>
               </div>
               {loading ? <p role="status">{t("artifacts.publish.scanning")}</p> : null}
               {challenge ? <div className="publish-review-summary">
@@ -179,7 +172,7 @@ export function PublishReviewDialog(props: PublishReviewDialogProps) {
               </div> : null}
             </>
           )}
-          {error ? <p className="publish-error" role="alert">{t(errorKey(error))}{error.reason === null || errorKey(error) === "artifacts.publish.error.failed" ? " " + error.message : ""}</p> : null}
+          {displayError ? <p className="publish-error" role="alert">{t(errorKey(displayError))}{displayError.reason === null || errorKey(displayError) === "artifacts.publish.error.failed" ? " " + displayError.message : ""}</p> : null}
         </DialogPanel>
         <DialogFooter>
           <Button type="button" variant="outline" disabled={busy} onClick={props.onClose}>{t("artifacts.actions.cancel")}</Button>

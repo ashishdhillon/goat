@@ -784,8 +784,8 @@
       "default": "./src/goat2/memoryMethods.ts"
     },
     "./goat2/home-widgets": {
-      "types": "./src/goat2/homeWidgetsMethods.ts",
-      "default": "./src/goat2/homeWidgetsMethods.ts"
+      "types": "./src/goat2/deviceMethods.ts",
+      "default": "./src/goat2/deviceMethods.ts"
     },
     "./goat2/history-search": {
       "types": "./src/goat2/historySearchMethods.ts",

@@ -1,13 +1,14 @@
 // Settings > Devices > Home screen widgets. Technical template/source details stay behind one-line summary rows;
 // the live preview subscribes only while this card is mounted.
-import { useCallback, useEffect, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import type { HomeWidgetDataSource, HomeWidgetSnapshot, HomeWidgetSpec, HomeWidgetTemplate } from "@goat2/contracts-rs";
 import type { HostClient } from "../host/client.ts";
 import { useWebT } from "../i18n/index.ts";
 import { CARD_STYLE, CardHeader, INPUT_STYLE, PRIMARY_BUTTON, SECONDARY_BUTTON, SELECT_STYLE, disabledStyle } from "./projects/styles.tsx";
 import {
-  deleteHomeWidgetSpec, listHomeWidgets, publishRequestId, runHomeWidgetNow, subscribeHomeWidgets, upsertHomeWidgetSpec,
+  deleteHomeWidgetSpec, publishRequestId, runHomeWidgetNow, subscribeHomeWidgets, upsertHomeWidgetSpec,
 } from "../artifacts/publish/publishApi.ts";
+import { homeWidgetsStore } from "../artifacts/publish/publishStores.ts";
 import "../artifacts/artifacts.css";
 
 const INTERVALS = [900, 3600, 21_600, 86_400] as const;
@@ -32,11 +33,8 @@ export function HomeWidgetsCard(props: {
   readonly transport?: Parameters<typeof subscribeHomeWidgets>[1];
 }) {
   const t = useWebT();
-  const [specs, setSpecs] = useState<readonly HomeWidgetSpec[]>([]);
-  const [snapshots, setSnapshots] = useState<ReadonlyMap<string, HomeWidgetSnapshot>>(new Map());
-  const [loaded, setLoaded] = useState(false);
-  const [unavailable, setUnavailable] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const store = homeWidgetsStore(props.client, props.transport);
+  const { specs, snapshots, loaded, unavailable, error } = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -47,54 +45,40 @@ export function HomeWidgetsCard(props: {
   const [localScript, setLocalScript] = useState(false);
   const [scriptPath, setScriptPath] = useState("");
 
-  const applySnapshot = useCallback((snapshot: HomeWidgetSnapshot) => {
-    setSnapshots((old) => new Map(old).set(snapshot.specId, snapshot));
-  }, []);
-  const load = useCallback(async () => {
-    const answer = await listHomeWidgets(props.client);
-    if (answer.ok && !answer.value.available) { setUnavailable(true); setSpecs([]); setSnapshots(new Map()); }
-    else if (answer.ok) {
-      setSpecs(answer.value.specs); setSnapshots(new Map(answer.value.snapshots.map((s) => [s.specId, s])));
-      setUnavailable(false); setError(null);
-    } else if (answer.reason === "widgets_unavailable") { setUnavailable(true); setSpecs([]); setSnapshots(new Map()); }
-    else setError(answer.message);
-    setLoaded(true);
-  }, [props.client]);
-
-  // oxlint-disable-next-line goat/react-effect-budget -- The settings card owns one widget list and one live snapshot subscription.
-  useEffect(() => {
-    void load();
-    const stop = subscribeHomeWidgets(props.client, props.transport, {
-      onSnapshot: applySnapshot,
-      onError: (code) => { if (code === "widgets_unavailable") { setUnavailable(true); setSpecs([]); setSnapshots(new Map()); } },
-    });
-    return () => { stop?.(); };
-  }, [load, props.client, props.transport, applySnapshot]);
+  const showError = (message: string | null) => store.update((current) => ({ ...current, error: message }));
+  const applySnapshot = (snapshot: HomeWidgetSnapshot) => store.update((current) => ({
+    ...current,
+    snapshots: new Map(current.snapshots).set(snapshot.specId, snapshot),
+  }));
 
   const toggleDetails = (id: string) => setExpanded((old) => {
     const next = new Set(old); if (next.has(id)) next.delete(id); else next.add(id); return next;
   });
   const saveExisting = async (spec: HomeWidgetSpec) => {
     if (busy) return;
-    setBusy(spec.id); setError(null);
+    setBusy(spec.id); showError(null);
     const answer = await upsertHomeWidgetSpec(props.client, spec);
-    if (answer.ok) setSpecs((old) => old.map((item) => item.id === spec.id ? answer.value : item));
-    else setError(answer.message);
+    if (answer.ok) store.update((current) => ({ ...current, specs: current.specs.map((item) => item.id === spec.id ? answer.value : item) }));
+    else showError(answer.message);
     setBusy(null);
   };
   const remove = async (spec: HomeWidgetSpec) => {
     if (spec.builtIn || busy) return;
     setBusy(spec.id);
     const answer = await deleteHomeWidgetSpec(props.client, spec.id);
-    if (answer.ok) { setSpecs((old) => old.filter((item) => item.id !== spec.id)); setSnapshots((old) => { const next = new Map(old); next.delete(spec.id); return next; }); }
-    else setError(answer.message);
+    if (answer.ok) store.update((current) => {
+      const snapshots = new Map(current.snapshots);
+      snapshots.delete(spec.id);
+      return { ...current, specs: current.specs.filter((item) => item.id !== spec.id), snapshots };
+    });
+    else showError(answer.message);
     setBusy(null);
   };
   const run = async (spec: HomeWidgetSpec) => {
     if (busy) return;
     setBusy(spec.id);
     const answer = await runHomeWidgetNow(props.client, spec.id);
-    if (answer.ok) applySnapshot(answer.value); else setError(answer.message);
+    if (answer.ok) applySnapshot(answer.value); else showError(answer.message);
     setBusy(null);
   };
   const add = async () => {
@@ -108,12 +92,12 @@ export function HomeWidgetsCard(props: {
       deepLinkRoute: "home", hostCollectIntervalSecs: interval, updatedAtMs: Date.now(),
       staleAfterMs: interval * 2000, builtIn: false, enabled,
     };
-    setBusy(id); setError(null);
+    setBusy(id); showError(null);
     const answer = await upsertHomeWidgetSpec(props.client, spec);
     if (answer.ok) {
-      setSpecs((old) => [...old, answer.value]);
+      store.update((current) => ({ ...current, specs: [...current.specs, answer.value] }));
       setAdding(false); setTitle(t("settings.devices.homeWidgets.defaultTitle")); setLocalScript(false); setScriptPath("");
-    } else setError(answer.message);
+    } else showError(answer.message);
     setBusy(null);
   };
 
