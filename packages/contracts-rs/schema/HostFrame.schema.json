@@ -7381,6 +7381,26 @@
           "$ref": "#/$defs/TailnetPeerList",
           "description": "Result of `tailnet_peers_list`."
         },
+        "teamRoutineDeleted": {
+          "$ref": "#/$defs/TeamRoutineDeleteReceipt",
+          "description": "Result of `delete_team_routine`."
+        },
+        "teamRoutineRestored": {
+          "$ref": "#/$defs/TeamRoutineRestoreResult",
+          "description": "Result of `restore_team_routine`."
+        },
+        "teamRoutineRun": {
+          "$ref": "#/$defs/TeamRoutineRunSummaryView",
+          "description": "Result of `decide_team_routine_approval`: the run after the committed answer."
+        },
+        "teamRoutineRuns": {
+          "$ref": "#/$defs/TeamRoutineRunsListResult",
+          "description": "Result of `list_team_routine_runs`."
+        },
+        "teamRoutineSaved": {
+          "$ref": "#/$defs/TeamRoutineSaveResult",
+          "description": "Result of `save_team_routine`."
+        },
         "teamRoutines": {
           "$ref": "#/$defs/TeamRoutinesListResult",
           "description": "Result of `list_team_routines`."
@@ -32689,6 +32709,95 @@
       ],
       "type": "object"
     },
+    "TeamRoutineApprovalDecision": {
+      "description": "A person's answer to an approval step.",
+      "enum": [
+        "approved",
+        "rejected"
+      ],
+      "type": "string"
+    },
+    "TeamRoutineApprovalView": {
+      "description": "The pending approval of a step a person can answer. Carries no step prompt beyond its\nredacted question.",
+      "properties": {
+        "approvalRequestId": {
+          "type": "string"
+        },
+        "decidedAtMs": {
+          "format": "int64",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "decision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TeamRoutineApprovalDecision"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expiresAtMs": {
+          "format": "int64",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "question": {
+          "description": "What the routine asks the person, redacted and at most 2000 characters.",
+          "type": "string"
+        },
+        "requestedAtMs": {
+          "format": "int64",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "approvalRequestId",
+        "question",
+        "requestedAtMs",
+        "expiresAtMs"
+      ],
+      "type": "object"
+    },
+    "TeamRoutineDeleteReceipt": {
+      "description": "Result of `delete_team_routine`: the definition moved to the trash for 7 days.",
+      "properties": {
+        "cancelledRuns": {
+          "description": "Waiting runs of this routine that the delete cancelled (their approvals fail closed).",
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "expiresAtMs": {
+          "format": "int64",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "receiptId": {
+          "type": "string"
+        },
+        "routineId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "receiptId",
+        "routineId",
+        "expiresAtMs",
+        "cancelledRuns"
+      ],
+      "type": "object"
+    },
     "TeamRoutineParseIssue": {
       "description": "Non-fatal parse or validation issue for a file in `<dataDir>/team-routines/`.",
       "properties": {
@@ -32705,6 +32814,191 @@
       ],
       "type": "object"
     },
+    "TeamRoutineRestoreResult": {
+      "description": "Result of `restore_team_routine`.",
+      "properties": {
+        "formatVersion": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "routineId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "routineId",
+        "formatVersion"
+      ],
+      "type": "object"
+    },
+    "TeamRoutineRunStatus": {
+      "description": "Where a whole run is.",
+      "enum": [
+        "running",
+        "waiting_approval",
+        "succeeded",
+        "gate_skipped",
+        "failed",
+        "cancelled"
+      ],
+      "type": "string"
+    },
+    "TeamRoutineRunStepStatus": {
+      "description": "Where one step of a run is. `waiting_approval` and `failed` are the only states a client\nmarks with an accent; everything else stays quiet.",
+      "enum": [
+        "pending",
+        "gate_running",
+        "running",
+        "waiting_approval",
+        "succeeded",
+        "gate_skipped",
+        "dependency_skipped",
+        "approval_rejected",
+        "approval_expired",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "TeamRoutineRunStepSummaryView": {
+      "description": "One step of a run as any client sees it: no gate script, prompt body, local path or raw\noutput crosses the wire.",
+      "properties": {
+        "approval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TeamRoutineApprovalView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "botId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dependsOn": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/TeamRoutineStepKind"
+        },
+        "reason": {
+          "description": "A short, redacted reason for a failed or skipped step.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/TeamRoutineRunStepStatus"
+        },
+        "stepId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "stepId",
+        "status"
+      ],
+      "type": "object"
+    },
+    "TeamRoutineRunSummaryView": {
+      "description": "One run of a v2 routine, redacted for every client (desktop, phone and web alike).",
+      "properties": {
+        "finishedAtMs": {
+          "format": "int64",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "revision": {
+          "description": "Increases by one on every committed change; `decide_team_routine_approval` names the\nrevision it saw.",
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "routineId": {
+          "type": "string"
+        },
+        "routineName": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "startedAtMs": {
+          "format": "int64",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/TeamRoutineRunStatus"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/TeamRoutineRunStepSummaryView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "runId",
+        "routineId",
+        "routineName",
+        "status",
+        "revision",
+        "startedAtMs",
+        "steps"
+      ],
+      "type": "object"
+    },
+    "TeamRoutineRunsListResult": {
+      "description": "Result of `list_team_routine_runs`: newest first, at most 50.",
+      "properties": {
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/TeamRoutineRunSummaryView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "runs"
+      ],
+      "type": "object"
+    },
+    "TeamRoutineSaveResult": {
+      "description": "Result of `save_team_routine`.",
+      "properties": {
+        "formatVersion": {
+          "description": "1 or 2: the format the host wrote.",
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "routineId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "routineId",
+        "formatVersion"
+      ],
+      "type": "object"
+    },
     "TeamRoutineStepFailurePolicy": {
       "description": "How a team routine reacts when an individual step fails.",
       "enum": [
@@ -32714,9 +33008,27 @@
       ],
       "type": "string"
     },
+    "TeamRoutineStepKind": {
+      "description": "The kind of one step. Omitted on the wire for a bot step (every v1 step).",
+      "enum": [
+        "bot",
+        "approval"
+      ],
+      "type": "string"
+    },
     "TeamRoutineStepView": {
       "description": "Public wire representation of one step inside a declarative team routine.",
       "properties": {
+        "approvalTimeoutMs": {
+          "description": "How long an approval step waits for a person (60 s to 7 days, default 24 h).",
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "botId": {
           "type": [
             "string",
@@ -32747,6 +33059,17 @@
         "id": {
           "type": "string"
         },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TeamRoutineStepKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`approval` for a v2 human approval step (its `prompt` is the question); omitted for a bot step."
+        },
         "onFailure": {
           "$ref": "#/$defs/TeamRoutineStepFailurePolicy"
         },
@@ -32775,6 +33098,16 @@
       "properties": {
         "enabled": {
           "type": "boolean"
+        },
+        "formatVersion": {
+          "description": "2 for a `goat-team-routine/v2` routine (`<dataDir>/team-routines-v2/`); omitted for v1.",
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "gateScript": {
           "type": [
@@ -39607,6 +39940,10 @@
         },
         "tailnetPeers": {
           "description": "True when this host answers `tailnet_peers_list` (this tailnet's machines not in this fleet yet). Omitted\nwhen false, as a host before this field sends.",
+          "type": "boolean"
+        },
+        "teamRoutinesV2": {
+          "description": "This host reads, runs and decides `goat-team-routine/v2` routines with approval steps\n([crate::TEAM_ROUTINES_V2_CAPABILITY]): `save_team_routine`, `list_team_routine_runs`,\n`decide_team_routine_approval`, `delete_team_routine`, `restore_team_routine` and\n`create_scheduled_task.teamRoutineV2Ref`. Omitted when false.",
           "type": "boolean"
         },
         "threadFind": {

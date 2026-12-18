@@ -188,6 +188,10 @@ pub struct ScheduledTaskView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub gate_timeout_ms: Option<u32>,
+    /// The `goat-team-routine/v2` routine this schedule runs; omitted for every other schedule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub team_routine_v2_ref: Option<String>,
 }
 
 /// Immediate outcome returned by `run_scheduled_task`.
@@ -233,6 +237,14 @@ pub struct TeamRoutineStepView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub timeout_ms: Option<u32>,
+    /// `approval` for a v2 human approval step (its `prompt` is the question); omitted for a bot step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<crate::TeamRoutineStepKind>,
+    /// How long an approval step waits for a person (60 s to 7 days, default 24 h).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub approval_timeout_ms: Option<u32>,
 }
 
 /// Public wire representation of a declarative multi-bot team routine spec from `<dataDir>/team-routines/`.
@@ -254,6 +266,10 @@ pub struct TeamRoutineView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub source_file: Option<String>,
+    /// 2 for a `goat-team-routine/v2` routine (`<dataDir>/team-routines-v2/`); omitted for v1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub format_version: Option<u32>,
 }
 
 /// Non-fatal parse or validation issue for a file in `<dataDir>/team-routines/`.

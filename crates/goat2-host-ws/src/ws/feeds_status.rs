@@ -533,6 +533,8 @@ pub(super) async fn host_status(
                             Vec::new()
                         },
                         bot_model_policy: host.bot_model_policy(),
+                        // goat-team-routine/v2 (B-17): served by the scheduler port on every host.
+                        team_routines_v2: true,
                         bot_chat_tabs: true,
                         remote_bot_revision: value.pool_main.as_ref().map(|_| revision),
                     },

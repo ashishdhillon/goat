@@ -1,0 +1,10 @@
+{
+  "type": "decide_team_routine_approval",
+  "reqId": "r1",
+  "clientRequestId": "c1",
+  "runId": "trr_0123456789abcdef0123456789abcdef",
+  "stepId": "approve",
+  "approvalRequestId": "wfapr_trr_0123456789abcdef0123456789abcdef_approve",
+  "decision": "approved",
+  "expectedRevision": 3
+}

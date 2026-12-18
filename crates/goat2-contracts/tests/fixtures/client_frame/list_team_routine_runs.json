@@ -1,0 +1,6 @@
+{
+  "type": "list_team_routine_runs",
+  "reqId": "r1",
+  "clientRequestId": "c1",
+  "routineId": "release-gate"
+}

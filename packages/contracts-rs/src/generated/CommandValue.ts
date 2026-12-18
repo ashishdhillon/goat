@@ -145,6 +145,11 @@ import type { StorageCompaction } from "./StorageCompaction.ts";
 import type { StorageMeasurement } from "./StorageMeasurement.ts";
 import type { SubagentActivity } from "./SubagentActivity.ts";
 import type { TailnetPeerList } from "./TailnetPeerList.ts";
+import type { TeamRoutineDeleteReceipt } from "./TeamRoutineDeleteReceipt.ts";
+import type { TeamRoutineRestoreResult } from "./TeamRoutineRestoreResult.ts";
+import type { TeamRoutineRunSummaryView } from "./TeamRoutineRunSummaryView.ts";
+import type { TeamRoutineRunsListResult } from "./TeamRoutineRunsListResult.ts";
+import type { TeamRoutineSaveResult } from "./TeamRoutineSaveResult.ts";
 import type { TeamRoutinesListResult } from "./TeamRoutinesListResult.ts";
 import type { TerminalSummary } from "./TerminalSummary.ts";
 import type { ThreadDeleteReceipt } from "./ThreadDeleteReceipt.ts";
@@ -594,6 +599,26 @@ botWaitCancelled?: BotWaitCancelResult,
  * Result of `list_team_routines`.
  */
 teamRoutines?: TeamRoutinesListResult,
+/**
+ * Result of `list_team_routine_runs`.
+ */
+teamRoutineRuns?: TeamRoutineRunsListResult,
+/**
+ * Result of `decide_team_routine_approval`: the run after the committed answer.
+ */
+teamRoutineRun?: TeamRoutineRunSummaryView,
+/**
+ * Result of `save_team_routine`.
+ */
+teamRoutineSaved?: TeamRoutineSaveResult,
+/**
+ * Result of `delete_team_routine`.
+ */
+teamRoutineDeleted?: TeamRoutineDeleteReceipt,
+/**
+ * Result of `restore_team_routine`.
+ */
+teamRoutineRestored?: TeamRoutineRestoreResult,
 /**
  * Result of `list_secrets`: metadata-only secret entries (never raw values).
  */

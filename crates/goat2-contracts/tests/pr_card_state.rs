@@ -401,6 +401,7 @@ fn watch_thread_pr_and_pr_refreshes_frames_are_closed_and_schema_valid() {
         dev_import: None,
         pull_request_methods: Vec::new(),
         bot_model_policy: false,
+        team_routines_v2: false,
         bot_chat_tabs: false,
         remote_bot_revision: None,
     };

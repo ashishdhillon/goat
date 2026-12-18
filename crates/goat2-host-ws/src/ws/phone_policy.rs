@@ -265,6 +265,9 @@ pub fn phone_frame_policy(frame: &ClientFrame) -> PhoneFramePolicy {
         | ClientFrame::ListWorktrees { .. }
         | ClientFrame::GetThreadWorkspaceStatus { .. }
         | ClientFrame::ListScheduledTasks { .. }
+        // B-17: the redacted run list (no gate script, prompt, path or output); answering an
+        // approval stays at the desktop (`decide_team_routine_approval` below).
+        | ClientFrame::ListTeamRoutineRuns { .. }
         | ClientFrame::ListBotProposals { .. }
         | ClientFrame::ListBotWork { .. }
         | ClientFrame::ListQueued { .. }
@@ -802,6 +805,12 @@ pub fn phone_frame_policy(frame: &ClientFrame) -> PhoneFramePolicy {
         | ClientFrame::ListBotWaits { .. }
         | ClientFrame::CancelBotWait { .. }
         | ClientFrame::ListTeamRoutines { .. }
+        // B-17: saving, deleting and restoring a routine, and a person's approval answer, happen at
+        // this computer only until a phone approval surface exists.
+        | ClientFrame::SaveTeamRoutine { .. }
+        | ClientFrame::DecideTeamRoutineApproval { .. }
+        | ClientFrame::DeleteTeamRoutine { .. }
+        | ClientFrame::RestoreTeamRoutine { .. }
         // - Permanent bot deletion stays local-UI-only (reversible archive_bot / restore_bot allowed)
         | ClientFrame::DeleteBot { .. }
         // - SSH host bootstrap, fleet updates, project clones, OpenCodex sync, manual PR links

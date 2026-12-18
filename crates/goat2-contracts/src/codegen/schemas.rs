@@ -497,5 +497,10 @@ pub fn render_json_schemas() -> Files {
     schema_file::<BotWaitsSnapshot>(&mut files, "BotWaitsSnapshot");
     schema_file::<BotWaitCancelResult>(&mut files, "BotWaitCancelResult");
     schema_file::<TeamRoutinesListResult>(&mut files, "TeamRoutinesListResult");
+    schema_file::<TeamRoutineRunsListResult>(&mut files, "TeamRoutineRunsListResult");
+    schema_file::<TeamRoutineDefinitionInput>(&mut files, "TeamRoutineDefinitionInput");
+    schema_file::<TeamRoutineSaveResult>(&mut files, "TeamRoutineSaveResult");
+    schema_file::<TeamRoutineDeleteReceipt>(&mut files, "TeamRoutineDeleteReceipt");
+    schema_file::<TeamRoutineRestoreResult>(&mut files, "TeamRoutineRestoreResult");
     files
 }

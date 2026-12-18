@@ -25,6 +25,8 @@ use crate::runner::Runner;
 
 /// Directive prefix recognized in a scheduled task prompt for inline declarative team routines.
 pub const TEAM_ROUTINE_INLINE_PREFIX: &str = "goat-team-routine/v1\n";
+/// Every team routine format header starts with this; one this host does not know fails closed.
+pub const TEAM_ROUTINE_FORMAT_FAMILY: &str = "goat-team-routine/";
 /// Directive prefix recognized in a scheduled task prompt to run `<dataDir>/team-routines/<id>.{toml,json}`.
 pub const TEAM_ROUTINE_REF_PREFIX: &str = "team-routine:";
 
@@ -65,9 +67,10 @@ pub enum StepFailurePolicy {
     Continue,
 }
 
-/// One declarative step inside a [`TeamRoutineSpec`].
+/// One declarative step inside a [`TeamRoutineSpec`]. Unknown fields are refused, so a v1 reader
+/// never runs a v2 step (`kind: "approval"`) as a bot prompt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TeamRoutineStep {
     pub id: String,
     /// Target bot id; `None` routes to the host's main bot.
@@ -86,9 +89,9 @@ pub struct TeamRoutineStep {
     pub timeout_ms: Option<u64>,
 }
 
-/// Declarative multi-bot team routine specification (TOML or JSON).
+/// Declarative multi-bot team routine specification (TOML or JSON). Unknown fields are refused.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TeamRoutineSpec {
     pub id: String,
     pub name: String,
@@ -476,32 +479,33 @@ pub fn list_team_routines_for_ui(
     Ok(goat2_contracts::TeamRoutinesListResult { routines, issues })
 }
 
+/// The catalog view of one v1 step.
+pub(crate) fn step_to_wire_view(step: TeamRoutineStep) -> goat2_contracts::TeamRoutineStepView {
+    goat2_contracts::TeamRoutineStepView {
+        id: step.id,
+        bot_id: step.bot_id,
+        prompt: step.prompt,
+        depends_on: step.depends_on,
+        gate_script: step.gate_script,
+        gate_timeout_ms: step.gate_timeout_ms.and_then(|ms| u32::try_from(ms).ok()),
+        on_failure: match step.on_failure {
+            StepFailurePolicy::Abort => goat2_contracts::TeamRoutineStepFailurePolicy::Abort,
+            StepFailurePolicy::SkipDependents => {
+                goat2_contracts::TeamRoutineStepFailurePolicy::SkipDependents
+            }
+            StepFailurePolicy::Continue => goat2_contracts::TeamRoutineStepFailurePolicy::Continue,
+        },
+        timeout_ms: step.timeout_ms.and_then(|ms| u32::try_from(ms).ok()),
+        kind: None,
+        approval_timeout_ms: None,
+    }
+}
+
 fn spec_to_wire_view(
     spec: TeamRoutineSpec,
     source_file: Option<String>,
 ) -> goat2_contracts::TeamRoutineView {
-    let steps = spec
-        .steps
-        .into_iter()
-        .map(|step| goat2_contracts::TeamRoutineStepView {
-            id: step.id,
-            bot_id: step.bot_id,
-            prompt: step.prompt,
-            depends_on: step.depends_on,
-            gate_script: step.gate_script,
-            gate_timeout_ms: step.gate_timeout_ms.and_then(|ms| u32::try_from(ms).ok()),
-            on_failure: match step.on_failure {
-                StepFailurePolicy::Abort => goat2_contracts::TeamRoutineStepFailurePolicy::Abort,
-                StepFailurePolicy::SkipDependents => {
-                    goat2_contracts::TeamRoutineStepFailurePolicy::SkipDependents
-                }
-                StepFailurePolicy::Continue => {
-                    goat2_contracts::TeamRoutineStepFailurePolicy::Continue
-                }
-            },
-            timeout_ms: step.timeout_ms.and_then(|ms| u32::try_from(ms).ok()),
-        })
-        .collect();
+    let steps = spec.steps.into_iter().map(step_to_wire_view).collect();
     goat2_contracts::TeamRoutineView {
         id: spec.id,
         name: spec.name,
@@ -512,6 +516,7 @@ fn spec_to_wire_view(
         max_parallel_steps: u32::try_from(spec.max_parallel_steps).unwrap_or(u32::MAX),
         steps,
         source_file,
+        format_version: None,
     }
 }
 
@@ -524,6 +529,19 @@ pub fn resolve_team_routine_from_prompt(
     let trimmed = prompt.trim();
     if let Some(body) = trimmed.strip_prefix(TEAM_ROUTINE_INLINE_PREFIX) {
         return parse_team_routine_str(body).map(Some);
+    }
+    // Any other routine format (a later version, or a malformed v1 header) is refused instead of
+    // being sent to a bot as a plain prompt.
+    if trimmed.starts_with(TEAM_ROUTINE_FORMAT_FAMILY) {
+        return Err(ScheduleError::InvalidRequest(
+            "unsupported team routine format: this host does not run it".to_owned(),
+        ));
+    }
+    if trimmed.starts_with(crate::team_routines_v2::spec::TEAM_ROUTINE_V2_PROMPT_PREFIX) {
+        return Err(ScheduleError::InvalidRequest(
+            "a goat-team-routine/v2 schedule must name its routine with teamRoutineV2Ref"
+                .to_owned(),
+        ));
     }
     if let Some(raw_id) = trimmed.strip_prefix(TEAM_ROUTINE_REF_PREFIX) {
         let id = raw_id.trim();
@@ -848,7 +866,7 @@ impl TeamRoutineExecutor {
 }
 
 #[allow(clippy::too_many_arguments)] // reason: one step run needs the routine, firing and step context
-async fn execute_single_step(
+pub(crate) async fn execute_single_step(
     runner: &Runner,
     host: &Host,
     routine_id: &str,
@@ -1248,6 +1266,11 @@ fn runtime_mode_rank(mode: &RuntimeMode) -> u8 {
         RuntimeMode::Auto => 2,
         RuntimeMode::FullAccess => 3,
     }
+}
+
+/// Whether `raw` is a routine or step id: 1..=64 ASCII `[A-Za-z0-9_-]`.
+pub fn is_safe_routine_id(raw: &str) -> bool {
+    is_safe_id(raw)
 }
 
 fn is_safe_id(raw: &str) -> bool {

@@ -932,6 +932,8 @@ mod native_subagent_limit_tests;
 
 #[cfg(test)]
 mod fork_guard_tests;
+#[cfg(test)]
+mod team_step_dedup_tests;
 
 #[cfg(test)]
 mod external_mcp_session_tests;

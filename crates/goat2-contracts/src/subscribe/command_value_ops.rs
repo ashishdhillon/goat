@@ -228,6 +228,51 @@ macro_rules! command_value_ops {
             #[ts(optional)]
             #[schemars(with = "crate::TeamRoutinesListResult")]
             pub team_routines: Option<Box<crate::TeamRoutinesListResult>>,
+            /// Result of `list_team_routine_runs`.
+            #[serde(
+                default,
+                skip_serializing_if = "Option::is_none",
+                deserialize_with = "crate::serde_util::present_nonnull"
+            )]
+            #[ts(optional)]
+            #[schemars(with = "crate::TeamRoutineRunsListResult")]
+            pub team_routine_runs: Option<Box<crate::TeamRoutineRunsListResult>>,
+            /// Result of `decide_team_routine_approval`: the run after the committed answer.
+            #[serde(
+                default,
+                skip_serializing_if = "Option::is_none",
+                deserialize_with = "crate::serde_util::present_nonnull"
+            )]
+            #[ts(optional)]
+            #[schemars(with = "crate::TeamRoutineRunSummaryView")]
+            pub team_routine_run: Option<Box<crate::TeamRoutineRunSummaryView>>,
+            /// Result of `save_team_routine`.
+            #[serde(
+                default,
+                skip_serializing_if = "Option::is_none",
+                deserialize_with = "crate::serde_util::present_nonnull"
+            )]
+            #[ts(optional)]
+            #[schemars(with = "crate::TeamRoutineSaveResult")]
+            pub team_routine_saved: Option<Box<crate::TeamRoutineSaveResult>>,
+            /// Result of `delete_team_routine`.
+            #[serde(
+                default,
+                skip_serializing_if = "Option::is_none",
+                deserialize_with = "crate::serde_util::present_nonnull"
+            )]
+            #[ts(optional)]
+            #[schemars(with = "crate::TeamRoutineDeleteReceipt")]
+            pub team_routine_deleted: Option<Box<crate::TeamRoutineDeleteReceipt>>,
+            /// Result of `restore_team_routine`.
+            #[serde(
+                default,
+                skip_serializing_if = "Option::is_none",
+                deserialize_with = "crate::serde_util::present_nonnull"
+            )]
+            #[ts(optional)]
+            #[schemars(with = "crate::TeamRoutineRestoreResult")]
+            pub team_routine_restored: Option<Box<crate::TeamRoutineRestoreResult>>,
             /// Result of `list_secrets`: metadata-only secret entries (never raw values).
             #[serde(
                 default,

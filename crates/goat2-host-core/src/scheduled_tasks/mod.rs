@@ -50,6 +50,14 @@ pub trait SchedulerPort: Send + Sync + 'static {
         &self,
         host: &Host,
     ) -> Result<goat2_contracts::TeamRoutinesListResult, ScheduleError>;
+
+    /// Serves the `goat-team-routine/v2` frames (B-17): save, runs, approval answers, trash.
+    async fn team_routine_command(
+        &self,
+        service: &Arc<ScheduledTaskService>,
+        host: &Host,
+        command: crate::api::Command,
+    ) -> Result<goat2_contracts::CommandValue, ScheduleError>;
 }
 
 impl Host {
@@ -114,6 +122,19 @@ impl Host {
             return Err(ScheduleError::Internal(NO_SCHEDULER_RUNNER.to_owned()));
         };
         runner.list_team_routines(self)
+    }
+
+    /// One `goat-team-routine/v2` frame through the installed runner.
+    pub async fn team_routine_command(
+        &self,
+        command: crate::api::Command,
+    ) -> Result<goat2_contracts::CommandValue, ScheduleError> {
+        let Some(runner) = &self.inner.opts.scheduler_runner else {
+            return Err(ScheduleError::Internal(NO_SCHEDULER_RUNNER.to_owned()));
+        };
+        runner
+            .team_routine_command(self.scheduled_tasks(), self, command)
+            .await
     }
 }
 

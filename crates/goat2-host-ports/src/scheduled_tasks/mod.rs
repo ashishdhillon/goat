@@ -388,6 +388,9 @@ pub struct TaskRecord {
     pub gate_script: Option<String>,
     /// Optional timeout (ms) for `gate_script` (`100..=120_000`, default `15_000`).
     pub gate_timeout_ms: Option<u64>,
+    /// The `goat-team-routine/v2` routine this schedule runs (B-17), kept in its own column so a
+    /// host before v2 never reads it; `prompt` then holds `team-routine:v2/<id>`.
+    pub team_routine_v2_ref: Option<String>,
     /// Stagger opt-out and `activeHours` window for automatic firings.
     pub timing: StoredTiming,
     pub created_at_ms: i64,
@@ -473,6 +476,7 @@ impl TaskRecord {
             webhook_signature_secret_ref: secret_ref,
             gate_script: self.gate_script.clone(),
             gate_timeout_ms: self.gate_timeout_ms,
+            team_routine_v2_ref: self.team_routine_v2_ref.clone(),
             timing: (self.timing != StoredTiming::default()).then(|| self.timing.clone()),
         }
     }
@@ -510,6 +514,8 @@ pub struct TaskView {
     pub gate_script: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_timeout_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_routine_v2_ref: Option<String>,
     /// Stagger opt-out and `activeHours`, present only when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<StoredTiming>,
@@ -635,6 +641,7 @@ pub struct CreateTaskRequest {
     pub creator_cwd: Option<String>,
     pub gate_script: Option<String>,
     pub gate_timeout_ms: Option<u64>,
+    pub team_routine_v2_ref: Option<String>,
 }
 
 impl Default for CreateTaskRequest {
@@ -657,6 +664,7 @@ impl Default for CreateTaskRequest {
             creator_cwd: None,
             gate_script: None,
             gate_timeout_ms: None,
+            team_routine_v2_ref: None,
         }
     }
 }
@@ -968,6 +976,7 @@ impl From<TaskView> for goat2_contracts::ScheduledTaskView {
             webhook_signature_secret_ref: value.webhook_signature_secret_ref,
             gate_script: value.gate_script,
             gate_timeout_ms: value.gate_timeout_ms.and_then(|ms| u32::try_from(ms).ok()),
+            team_routine_v2_ref: value.team_routine_v2_ref,
         }
     }
 }

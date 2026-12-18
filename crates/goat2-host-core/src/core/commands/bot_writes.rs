@@ -185,6 +185,7 @@ mod tests {
             fresh_session: None,
             gate_script: None,
             gate_timeout_ms: None,
+            team_routine_v2_ref: None,
         };
         let task = host
             .command(create("bound", true))
@@ -238,6 +239,7 @@ mod tests {
                 fresh_session: None,
                 gate_script: Some("git status --porcelain".into()),
                 gate_timeout_ms: Some(12_000),
+                team_routine_v2_ref: None,
             })
             .await
             .expect("create with gateScript")
@@ -351,6 +353,7 @@ mod tests {
                 fresh_session: None,
                 gate_script: Some("echo nope".into()),
                 gate_timeout_ms: None,
+                team_routine_v2_ref: None,
             })
             .await
             .expect_err("non-FullAccess gateScript must be refused");
@@ -371,6 +374,7 @@ mod tests {
                 fresh_session: None,
                 gate_script: Some("exit 0".into()),
                 gate_timeout_ms: Some(5_000),
+                team_routine_v2_ref: None,
             })
             .await
             .unwrap()
@@ -411,6 +415,7 @@ mod tests {
                 fresh_session: None,
                 gate_script: None,
                 gate_timeout_ms: None,
+                team_routine_v2_ref: None,
             })
             .await
             .unwrap()

@@ -750,6 +750,21 @@ impl ClientFrame {
             | Self::ListTeamRoutines {
                 client_request_id, ..
             }
+            | Self::SaveTeamRoutine {
+                client_request_id, ..
+            }
+            | Self::ListTeamRoutineRuns {
+                client_request_id, ..
+            }
+            | Self::DecideTeamRoutineApproval {
+                client_request_id, ..
+            }
+            | Self::DeleteTeamRoutine {
+                client_request_id, ..
+            }
+            | Self::RestoreTeamRoutine {
+                client_request_id, ..
+            }
             | Self::SshHostPrepare {
                 client_request_id, ..
             }

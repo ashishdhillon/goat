@@ -40,6 +40,7 @@ pub(super) async fn execute_12(host: &Host, frame: Command) -> Executed {
             fresh_session,
             gate_script,
             gate_timeout_ms,
+            team_routine_v2_ref,
             ..
         } => {
             let (stored_schedule, explicit_project_id, resolved_bound) = validate_ws_create_fields(
@@ -120,6 +121,7 @@ pub(super) async fn execute_12(host: &Host, frame: Command) -> Executed {
                 creator_cwd,
                 gate_script,
                 gate_timeout_ms: gate_timeout_ms.map(u64::from),
+                team_routine_v2_ref,
                 ..Default::default()
             };
             let view = svc
@@ -271,6 +273,14 @@ pub(super) async fn execute_12(host: &Host, frame: Command) -> Executed {
                 ..CommandValue::default()
             })
         }
+        command @ (Command::SaveTeamRoutine { .. }
+        | Command::ListTeamRoutineRuns { .. }
+        | Command::DecideTeamRoutineApproval { .. }
+        | Command::DeleteTeamRoutine { .. }
+        | Command::RestoreTeamRoutine { .. }) => Ok(host
+            .team_routine_command(command)
+            .await
+            .map_err(|e| Refused::from(schedule_command_error(e)))?),
         Command::ListTeamRoutines { .. } => {
             let result = host
                 .list_team_routines()

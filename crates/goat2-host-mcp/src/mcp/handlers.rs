@@ -511,11 +511,17 @@ async fn run_handler(
             .await
         }
         "decision.answer" => {
-            host.decision_answer(
-                caller,
-                decode!(args, e, goat2_contracts::DecisionAnswerInput),
-            )
-            .await
+            let input = decode!(args, e, goat2_contracts::DecisionAnswerInput);
+            // Workflow approvals (B-17) are a person's answer at a desktop, never an agent's.
+            if goat2_contracts::is_workflow_approval_id(&input.id) {
+                return SurfaceResult::err(
+                    ErrorCode::PermissionDenied,
+                    "human_required",
+                    "a team routine approval is answered only by a person in GOAT",
+                    false,
+                );
+            }
+            host.decision_answer(caller, input).await
         }
         "decision.escalate" => {
             host.decision_escalate(

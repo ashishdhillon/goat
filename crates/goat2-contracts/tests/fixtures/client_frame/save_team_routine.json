@@ -1,0 +1,33 @@
+{
+  "type": "save_team_routine",
+  "reqId": "r1",
+  "clientRequestId": "c1",
+  "definition": {
+    "id": "release-gate",
+    "name": "Release gate",
+    "enabled": true,
+    "schedule": {
+      "type": "interval",
+      "everyMs": 3600000
+    },
+    "maxParallelSteps": 2,
+    "steps": [
+      {
+        "id": "approve",
+        "kind": "approval",
+        "prompt": "Ship?",
+        "onFailure": "abort"
+      },
+      {
+        "id": "publish",
+        "botId": "ops",
+        "prompt": "Publish",
+        "dependsOn": [
+          "approve"
+        ],
+        "onFailure": "abort"
+      }
+    ]
+  },
+  "replace": true
+}

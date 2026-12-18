@@ -422,6 +422,11 @@ pub fn load_fixtures() -> Result<Vec<Fixture>, String> {
         "bot_waits_snapshot",
         "bot_wait_cancel_result",
         "team_routines_list_result",
+        "team_routine_runs_list_result",
+        "team_routine_definition_input",
+        "team_routine_save_result",
+        "team_routine_delete_receipt",
+        "team_routine_restore_result",
     ] {
         read_tree(&base, &base.join(root), &mut files)?;
     }

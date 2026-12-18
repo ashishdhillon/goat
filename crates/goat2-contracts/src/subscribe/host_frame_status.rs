@@ -197,6 +197,13 @@ macro_rules! host_frame_status {
                 #[serde(default, skip_serializing_if = "std::ops::Not::not")]
                 #[ts(as = "Option<bool>", optional)]
                 bot_model_policy: bool,
+                /// This host reads, runs and decides `goat-team-routine/v2` routines with approval steps
+                /// ([crate::TEAM_ROUTINES_V2_CAPABILITY]): `save_team_routine`, `list_team_routine_runs`,
+                /// `decide_team_routine_approval`, `delete_team_routine`, `restore_team_routine` and
+                /// `create_scheduled_task.teamRoutineV2Ref`. Omitted when false.
+                #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+                #[ts(as = "Option<bool>", optional)]
+                team_routines_v2: bool,
                 /// This host runs bot chat tabs (#4246): `bot_chat_tab` and [crate::BotProfile::chat_tabs].
                 /// Clients show a bot's tab bar only when this is true. Omitted when false.
                 #[serde(default, skip_serializing_if = "std::ops::Not::not")]

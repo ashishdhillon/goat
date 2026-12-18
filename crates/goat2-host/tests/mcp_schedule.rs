@@ -1433,6 +1433,7 @@ async fn ws_scheduled_task_rpcs_list_create_update_delete_run_and_validation() {
             fresh_session: None,
             gate_script: None,
             gate_timeout_ms: None,
+            team_routine_v2_ref: None,
         })
         .await
         .unwrap_err();
@@ -1457,6 +1458,7 @@ async fn ws_scheduled_task_rpcs_list_create_update_delete_run_and_validation() {
             fresh_session: None,
             gate_script: None,
             gate_timeout_ms: None,
+            team_routine_v2_ref: None,
         })
         .await
         .unwrap();
@@ -1801,6 +1803,7 @@ async fn ws_scheduled_task_frames_are_closed_bounded_and_validate_bound_thread()
             fresh_session: None,
             gate_script: None,
             gate_timeout_ms: None,
+            team_routine_v2_ref: None,
         })
         .await
         .unwrap_err();
@@ -1825,6 +1828,7 @@ async fn ws_scheduled_task_frames_are_closed_bounded_and_validate_bound_thread()
             fresh_session: None,
             gate_script: None,
             gate_timeout_ms: None,
+            team_routine_v2_ref: None,
         })
         .await
         .unwrap_err();
@@ -1900,6 +1904,7 @@ async fn ws_scheduled_task_frames_are_closed_bounded_and_validate_bound_thread()
             fresh_session: None,
             gate_script: None,
             gate_timeout_ms: None,
+            team_routine_v2_ref: None,
         })
         .await
         .unwrap_err();
@@ -1924,6 +1929,7 @@ async fn ws_scheduled_task_frames_are_closed_bounded_and_validate_bound_thread()
             fresh_session: None,
             gate_script: None,
             gate_timeout_ms: None,
+            team_routine_v2_ref: None,
         })
         .await
         .unwrap();

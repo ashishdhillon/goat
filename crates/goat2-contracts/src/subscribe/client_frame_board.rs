@@ -1,11 +1,12 @@
-//! `ClientFrame` variants, part 12 of 12: the thread board (capability [crate::BOARD_WS_CAPABILITY]):
-//! watching a board live and the person's board actions. Calls `client_frame_enum!` in `subscribe.rs`.
+//! `ClientFrame` variants, part 12 of 13: the thread board (capability [crate::BOARD_WS_CAPABILITY]):
+//! watching a board live and the person's board actions. Passes its variants on to
+//! `client_frame_team_routines!`.
 //! With `machine` (host status `remoteBoard`) the host forwards the frame to the board's machine over
 //! Pen 2, and the `board_update` frames that follow carry the same `machine`.
 
 macro_rules! client_frame_board {
     ($($variants:tt)*) => {
-        client_frame_enum! {
+        client_frame_team_routines! {
             $($variants)*
             /// Watch a board: answered by a `command_result` whose `boardSubscription` carries the board's
             /// summary (absent when the owner has none yet; nothing is created), then `board_update` frames for

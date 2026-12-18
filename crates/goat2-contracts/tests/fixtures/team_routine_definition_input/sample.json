@@ -1,0 +1,37 @@
+{
+  "id": "release-gate",
+  "name": "Release gate",
+  "enabled": true,
+  "schedule": {
+    "type": "fixed_time",
+    "timeOfDay": "09:00"
+  },
+  "maxParallelSteps": 2,
+  "steps": [
+    {
+      "id": "build",
+      "botId": "ops",
+      "prompt": "Build the release candidate",
+      "onFailure": "abort"
+    },
+    {
+      "id": "approve",
+      "kind": "approval",
+      "prompt": "Ship the release build?",
+      "dependsOn": [
+        "build"
+      ],
+      "onFailure": "abort",
+      "approvalTimeoutMs": 86400000
+    },
+    {
+      "id": "publish",
+      "botId": "ops",
+      "prompt": "Publish {{steps.build.output}}",
+      "dependsOn": [
+        "approve"
+      ],
+      "onFailure": "abort"
+    }
+  ]
+}

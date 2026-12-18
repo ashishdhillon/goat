@@ -8340,6 +8340,164 @@
       ],
       "type": "object"
     },
+    "TeamRoutineApprovalDecision": {
+      "description": "A person's answer to an approval step.",
+      "enum": [
+        "approved",
+        "rejected"
+      ],
+      "type": "string"
+    },
+    "TeamRoutineDefinitionInput": {
+      "additionalProperties": false,
+      "description": "A routine definition the person saves from the visual editor. The host writes it as v1 when\nit has no approval step and as v2 otherwise.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "gateScript": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gateTimeoutMs": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "maxParallelSteps": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        "schedule": {
+          "$ref": "#/$defs/ScheduledTaskSchedule"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/TeamRoutineStepInput"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "enabled",
+        "schedule",
+        "maxParallelSteps",
+        "steps"
+      ],
+      "type": "object"
+    },
+    "TeamRoutineStepFailurePolicy": {
+      "description": "How a team routine reacts when an individual step fails.",
+      "enum": [
+        "abort",
+        "skip_dependents",
+        "continue"
+      ],
+      "type": "string"
+    },
+    "TeamRoutineStepInput": {
+      "additionalProperties": false,
+      "description": "One step of a routine being saved. A bot step carries `botId` (omitted: the main bot),\n`prompt` and the optional gate; an approval step carries `prompt` as the question shown to\nthe person, an optional `approvalTimeoutMs` and never a bot or gate.",
+      "properties": {
+        "approvalTimeoutMs": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "botId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dependsOn": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "gateScript": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gateTimeoutMs": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/TeamRoutineStepKind"
+        },
+        "onFailure": {
+          "$ref": "#/$defs/TeamRoutineStepFailurePolicy"
+        },
+        "prompt": {
+          "maxLength": 20000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "timeoutMs": {
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "prompt",
+        "onFailure"
+      ],
+      "type": "object"
+    },
+    "TeamRoutineStepKind": {
+      "description": "The kind of one step. Omitted on the wire for a bot step (every v1 step).",
+      "enum": [
+        "bot",
+        "approval"
+      ],
+      "type": "string"
+    },
     "TerminalCursor": {
       "description": "Where a reader is in a terminal's output. `position` counts bytes of the attach named by `epoch`;\na cursor from another attach makes the host replay from the start with `reset`.",
       "properties": {
@@ -20154,6 +20312,15 @@
         "schedule": {
           "$ref": "#/$defs/ScheduledTaskSchedule"
         },
+        "teamRoutineV2Ref": {
+          "description": "Schedules the `goat-team-routine/v2` routine with this id (host status\n`teamRoutinesV2`). The host stores it in its own column and keeps `prompt` as a\nreference no older host runs; send `prompt` as `team-routine:v2/<id>`.",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "title": {
           "maxLength": 200,
           "minLength": 1,
@@ -22958,6 +23125,195 @@
         "reqId",
         "clientRequestId",
         "action"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "description": "Save a routine from the visual editor: written as v1 (`<dataDir>/team-routines/<id>.json`)\nwhen it has no approval step, else as v2 (`<dataDir>/team-routines-v2/<id>.v2.json`).\nAnswered by `teamRoutineSaved`. `replace` overwrites a routine with the same id.",
+      "properties": {
+        "clientRequestId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "definition": {
+          "$ref": "#/$defs/TeamRoutineDefinitionInput"
+        },
+        "replace": {
+          "type": "boolean"
+        },
+        "reqId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "save_team_routine",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "reqId",
+        "clientRequestId",
+        "definition"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "description": "List the runs of v2 routines, newest first (at most 50), redacted for any client.\nAnswered by `teamRoutineRuns`.",
+      "properties": {
+        "clientRequestId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "reqId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "routineId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "const": "list_team_routine_runs",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "reqId",
+        "clientRequestId"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "description": "A person's answer to a waiting approval step (`wfapr_<runId>_<stepId>`). Local desktop\nonly. A repeat with the same `clientRequestId` and arguments answers the first result;\na different answer under that id is `idempotency_conflict`; a stale\n`expectedRevision` or an expired approval is a conflict. Answered by `teamRoutineRun`.",
+      "properties": {
+        "approvalRequestId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "clientRequestId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "decision": {
+          "$ref": "#/$defs/TeamRoutineApprovalDecision"
+        },
+        "expectedRevision": {
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reqId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "runId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "stepId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "decide_team_routine_approval",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "reqId",
+        "clientRequestId",
+        "runId",
+        "stepId",
+        "approvalRequestId",
+        "decision",
+        "expectedRevision"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "description": "Move a routine definition to the trash for 7 days (its waiting runs are cancelled and\ntheir approvals fail closed). Refused while a schedule still runs it unless `force`.\nAnswered by `teamRoutineDeleted`.",
+      "properties": {
+        "clientRequestId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "force": {
+          "type": "boolean"
+        },
+        "reqId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "routineId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "delete_team_routine",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "reqId",
+        "clientRequestId",
+        "routineId"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "description": "Restore a deleted routine from its receipt. A conflict when a routine with that id was\ncreated again meanwhile. Answered by `teamRoutineRestored`.",
+      "properties": {
+        "clientRequestId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "receiptId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "reqId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "restore_team_routine",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "reqId",
+        "clientRequestId",
+        "receiptId"
       ],
       "type": "object"
     }

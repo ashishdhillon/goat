@@ -62,6 +62,13 @@ macro_rules! client_frame_remote_access {
                 #[ts(optional)]
                 #[schemars(range(min = 100, max = 120_000))]
                 gate_timeout_ms: Option<u32>,
+                /// Schedules the `goat-team-routine/v2` routine with this id (host status
+                /// `teamRoutinesV2`). The host stores it in its own column and keeps `prompt` as a
+                /// reference no older host runs; send `prompt` as `team-routine:v2/<id>`.
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                #[ts(optional)]
+                #[schemars(length(min = 1, max = 64))]
+                team_routine_v2_ref: Option<String>,
             },
             /// Partially update an existing scheduled task on this host.
             #[serde(deserialize_with = "closed_update_scheduled_task")]

@@ -83,7 +83,8 @@ CREATE TABLE IF NOT EXISTS scheduled_tasks (
     updated_at_ms INTEGER NOT NULL,
     timing_json TEXT,
     gate_script TEXT,
-    gate_timeout_ms INTEGER
+    gate_timeout_ms INTEGER,
+    team_routine_v2_ref TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_scheduled_tasks_project
@@ -154,7 +155,8 @@ const SELECT_TASK_COLUMNS: &str = "
     updated_at_ms,
     timing_json,
     gate_script,
-    gate_timeout_ms
+    gate_timeout_ms,
+    team_routine_v2_ref
 ";
 
 /// Add columns introduced after a database was created (SQLite has no
@@ -172,6 +174,9 @@ fn migrate_columns(conn: &Connection) -> Result<(), rusqlite::Error> {
     }
     if !names.iter().any(|n| n == "gate_timeout_ms") {
         conn.execute_batch("ALTER TABLE scheduled_tasks ADD COLUMN gate_timeout_ms INTEGER;")?;
+    }
+    if !names.iter().any(|n| n == "team_routine_v2_ref") {
+        conn.execute_batch("ALTER TABLE scheduled_tasks ADD COLUMN team_routine_v2_ref TEXT;")?;
     }
     Ok(())
 }
@@ -339,14 +344,15 @@ impl ScheduleStore {
                     last_run_json, recent_runs_json, last_run_error, run_count, last_run_at_ms,
                     webhook_token, webhook_secret_digest, webhook_signature_secret_ref,
                     creator_model_selection_json, creator_runtime_mode, creator_cwd,
-                    created_at_ms, updated_at_ms, timing_json, gate_script, gate_timeout_ms
+                    created_at_ms, updated_at_ms, timing_json, gate_script, gate_timeout_ms,
+                    team_routine_v2_ref
                 ) VALUES (
                     ?1, ?2, ?3, ?4, ?5, ?6, ?7,
                     ?8, ?9, ?10, ?11,
                     ?12, ?13, ?14, ?15, ?16,
                     ?17, ?18, ?19,
                     ?20, ?21, ?22,
-                    ?23, ?24, ?25, ?26, ?27
+                    ?23, ?24, ?25, ?26, ?27, ?28
                 )",
                 params![
                     task.id,
@@ -376,6 +382,7 @@ impl ScheduleStore {
                     timing_json,
                     task.gate_script,
                     task.gate_timeout_ms.and_then(|v| i64::try_from(v).ok()),
+                    task.team_routine_v2_ref,
                 ],
             )
             .map_err(db_err)?;
@@ -1258,6 +1265,7 @@ fn row_to_task_raw(row: &Row<'_>) -> Result<TaskRecord, ScheduleError> {
     let gate_script: Option<String> = row.get(25).map_err(db_err)?;
     let gate_timeout_ms_raw: Option<i64> = row.get(26).map_err(db_err)?;
     let gate_timeout_ms = gate_timeout_ms_raw.and_then(|v| u64::try_from(v).ok());
+    let team_routine_v2_ref: Option<String> = row.get(27).map_err(db_err)?;
 
     let schedule: StoredSchedule = serde_json::from_str(&schedule_json).map_err(de_err)?;
     let notification_policy = StoredNotificationPolicy::parse(&notification_policy_raw)?;
@@ -1310,6 +1318,7 @@ fn row_to_task_raw(row: &Row<'_>) -> Result<TaskRecord, ScheduleError> {
         creator_cwd,
         gate_script,
         gate_timeout_ms,
+        team_routine_v2_ref,
         timing,
         created_at_ms,
         updated_at_ms,
@@ -1411,10 +1420,23 @@ mod tests {
             creator_cwd: None,
             gate_script: None,
             gate_timeout_ms: None,
+            team_routine_v2_ref: None,
             timing: StoredTiming::default(),
             created_at_ms: due_at_ms - 60_000,
             updated_at_ms: due_at_ms - 60_000,
         }
+    }
+
+    #[test]
+    fn a_v2_routine_reference_round_trips_in_its_own_column() {
+        let mut store = ScheduleStore::open_in_memory().unwrap();
+        let mut task = sample_due_task("v2", 1_796_153_400_000);
+        task.prompt = "team-routine:v2/release".to_owned();
+        task.team_routine_v2_ref = Some("release".to_owned());
+        store.insert_task(&task).unwrap();
+        let read = store.get_task("v2").unwrap().unwrap();
+        assert_eq!(read.team_routine_v2_ref.as_deref(), Some("release"));
+        assert_eq!(read, task);
     }
 
     #[test]

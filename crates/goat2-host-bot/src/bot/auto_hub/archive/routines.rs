@@ -32,9 +32,10 @@ pub(super) struct Routine {
     updated: i64,
 }
 
-/// A gate script runs local code and a webhook holds local credentials.
+/// A gate script runs local code and a webhook holds local credentials. A
+/// `goat-team-routine/v2` schedule runs a definition and keeps run records on this computer.
 fn local_only(task: &TaskRecord) -> bool {
-    task.gate_script.is_some() || task.schedule.is_webhook()
+    task.gate_script.is_some() || task.schedule.is_webhook() || task.team_routine_v2_ref.is_some()
 }
 
 pub(super) fn capture(host: &Host, threads: &BTreeSet<ThreadId>) -> ResultOf<Vec<Routine>> {
@@ -187,6 +188,7 @@ pub(super) fn install(host: &Host, tasks: &[Routine], map: &Mapping, op: &str) -
             timing: t.timing.clone(),
             created_at_ms: t.created,
             updated_at_ms: t.updated,
+            team_routine_v2_ref: None,
         };
         match store
             .get_task(&task.id)

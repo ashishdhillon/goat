@@ -1,0 +1,41 @@
+{
+  "runs": [
+    {
+      "runId": "trr_01",
+      "routineId": "release-gate",
+      "routineName": "Release gate",
+      "status": "waiting_approval",
+      "revision": 4,
+      "startedAtMs": 1766050000000,
+      "steps": [
+        {
+          "stepId": "build",
+          "botId": "ops",
+          "status": "succeeded"
+        },
+        {
+          "stepId": "approve",
+          "kind": "approval",
+          "dependsOn": [
+            "build"
+          ],
+          "status": "waiting_approval",
+          "approval": {
+            "approvalRequestId": "wfapr_trr_01_approve",
+            "question": "Ship the release build?",
+            "requestedAtMs": 1766050600000,
+            "expiresAtMs": 1766137000000
+          }
+        },
+        {
+          "stepId": "publish",
+          "botId": "ops",
+          "dependsOn": [
+            "approve"
+          ],
+          "status": "pending"
+        }
+      ]
+    }
+  ]
+}

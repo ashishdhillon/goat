@@ -153,6 +153,8 @@ import type { StopAgentTarget } from "./StopAgentTarget.ts";
 import type { StorageCleanupSettingsPatch } from "./StorageCleanupSettingsPatch.ts";
 import type { SurfaceFaviconDataUrl } from "./SurfaceFaviconDataUrl.ts";
 import type { TaskFolderMemberInput } from "./TaskFolderMemberInput.ts";
+import type { TeamRoutineApprovalDecision } from "./TeamRoutineApprovalDecision.ts";
+import type { TeamRoutineDefinitionInput } from "./TeamRoutineDefinitionInput.ts";
 import type { TerminalCursor } from "./TerminalCursor.ts";
 import type { ThreadCursor } from "./ThreadCursor.ts";
 import type { ThreadEnvModeKnown } from "./ThreadEnvModeKnown.ts";
@@ -1552,7 +1554,13 @@ machine?: MachineRef, } | { "type": "memory_effective_prompt", reqId: string, cl
  * Settings > Memory for another Pen-linked machine (only sent when
  * `host_status.remoteMemory`): that machine's memory store answers.
  */
-machine?: MachineRef, } | { "type": "list_scheduled_tasks", reqId: string, clientRequestId: string, projectId?: string, } | { "type": "create_scheduled_task", reqId: string, clientRequestId: string, projectId?: string, title?: string, prompt: string, schedule: ScheduledTaskSchedule, notificationPolicy?: ScheduledTaskNotificationPolicy, enabled?: boolean, boundThreadId?: string, freshSession?: boolean, gateScript?: string, gateTimeoutMs?: number, } | { "type": "update_scheduled_task", reqId: string, clientRequestId: string, scheduledTaskId: string, title?: string, prompt?: string, schedule?: ScheduledTaskSchedule, notificationPolicy?: ScheduledTaskNotificationPolicy, enabled?: boolean, boundThreadId?: string | null, freshSession?: boolean, gateScript?: string | null, gateTimeoutMs?: number | null, } | { "type": "delete_scheduled_task", reqId: string, clientRequestId: string, scheduledTaskId: string, } | { "type": "run_scheduled_task", reqId: string, clientRequestId: string, scheduledTaskId: string, } | { "type": "list_bot_waits", reqId: string, clientRequestId: string, botId?: BotId, } | { "type": "cancel_bot_wait", reqId: string, clientRequestId: string, waitId: string, } | { "type": "list_team_routines", reqId: string, clientRequestId: string, } | { "type": "ssh_host_prepare", reqId: string, clientRequestId: string, host: string, archive?: string, binary?: string, sha256?: string, baseUrl?: string, version?: string, dataDir?: string, joinCode?: string, port?: number, forceUpgrade?: boolean, } | { "type": "ssh_hosts_list", reqId: string, clientRequestId: string, } | { "type": "ssh_connect", reqId: string, clientRequestId: string, target: string, user?: string, port?: number,
+machine?: MachineRef, } | { "type": "list_scheduled_tasks", reqId: string, clientRequestId: string, projectId?: string, } | { "type": "create_scheduled_task", reqId: string, clientRequestId: string, projectId?: string, title?: string, prompt: string, schedule: ScheduledTaskSchedule, notificationPolicy?: ScheduledTaskNotificationPolicy, enabled?: boolean, boundThreadId?: string, freshSession?: boolean, gateScript?: string, gateTimeoutMs?: number,
+/**
+ * Schedules the `goat-team-routine/v2` routine with this id (host status
+ * `teamRoutinesV2`). The host stores it in its own column and keeps `prompt` as a
+ * reference no older host runs; send `prompt` as `team-routine:v2/<id>`.
+ */
+teamRoutineV2Ref?: string, } | { "type": "update_scheduled_task", reqId: string, clientRequestId: string, scheduledTaskId: string, title?: string, prompt?: string, schedule?: ScheduledTaskSchedule, notificationPolicy?: ScheduledTaskNotificationPolicy, enabled?: boolean, boundThreadId?: string | null, freshSession?: boolean, gateScript?: string | null, gateTimeoutMs?: number | null, } | { "type": "delete_scheduled_task", reqId: string, clientRequestId: string, scheduledTaskId: string, } | { "type": "run_scheduled_task", reqId: string, clientRequestId: string, scheduledTaskId: string, } | { "type": "list_bot_waits", reqId: string, clientRequestId: string, botId?: BotId, } | { "type": "cancel_bot_wait", reqId: string, clientRequestId: string, waitId: string, } | { "type": "list_team_routines", reqId: string, clientRequestId: string, } | { "type": "ssh_host_prepare", reqId: string, clientRequestId: string, host: string, archive?: string, binary?: string, sha256?: string, baseUrl?: string, version?: string, dataDir?: string, joinCode?: string, port?: number, forceUpgrade?: boolean, } | { "type": "ssh_hosts_list", reqId: string, clientRequestId: string, } | { "type": "ssh_connect", reqId: string, clientRequestId: string, target: string, user?: string, port?: number,
 /**
  * The `trustToken` of the `needs_trust` result whose key the person approved.
  */
@@ -1620,4 +1628,4 @@ machine?: MachineRef, } | { "type": "board_action", reqId: string, clientRequest
  * The board's machine when its owner thread runs on another one (host status `remoteBoard`):
  * this host forwards the action there. Omitted for this host's own boards.
  */
-machine?: MachineRef, };
+machine?: MachineRef, } | { "type": "save_team_routine", reqId: string, clientRequestId: string, definition: TeamRoutineDefinitionInput, replace?: boolean, } | { "type": "list_team_routine_runs", reqId: string, clientRequestId: string, routineId?: string, } | { "type": "decide_team_routine_approval", reqId: string, clientRequestId: string, runId: string, stepId: string, approvalRequestId: string, decision: TeamRoutineApprovalDecision, expectedRevision: number, } | { "type": "delete_team_routine", reqId: string, clientRequestId: string, routineId: string, force?: boolean, } | { "type": "restore_team_routine", reqId: string, clientRequestId: string, receiptId: string, };

@@ -129,6 +129,7 @@ pub fn new_task_record(
 
     let gate_script = normalize_gate_script(req.gate_script)?;
     let gate_timeout_ms = normalize_gate_timeout_ms(req.gate_timeout_ms)?;
+    let team_routine_v2_ref = normalize_team_routine_v2_ref(req.team_routine_v2_ref, prompt)?;
     let now_ms = now_ms();
     let id = goat2_host_kit::util::new_id("sched");
     let timing = StoredTiming::default();
@@ -168,6 +169,7 @@ pub fn new_task_record(
             .map(str::to_owned),
         gate_script,
         gate_timeout_ms,
+        team_routine_v2_ref,
         timing,
         created_at_ms: now_ms,
         updated_at_ms: now_ms,
@@ -217,6 +219,8 @@ pub fn updated_task_record(
         }
         None => existing.prompt.clone(),
     };
+    // A v2 schedule's prompt is pinned to its reference, and no other schedule may take one.
+    normalize_team_routine_v2_ref(existing.team_routine_v2_ref.clone(), &next_prompt)?;
 
     let next_enabled = req.enabled.unwrap_or(existing.enabled);
     let next_fresh_session = req.fresh_session.unwrap_or(existing.fresh_session);
@@ -422,6 +426,10 @@ pub fn updated_task_record(
 pub fn schedule_command_error(error: ScheduleError) -> crate::api::CommandError {
     use crate::api::{Reason, command_error};
     match error {
+        // A team routine answer reusing its clientRequestId for another answer (B-17).
+        ScheduleError::Conflict(msg) if msg.starts_with("idempotency_conflict") => {
+            command_error(Reason::IdempotencyConflict, msg)
+        }
         ScheduleError::NotFound(msg) => command_error(Reason::ScheduledTaskNotFound, msg),
         ScheduleError::InvalidRequest(msg) => command_error(Reason::InvalidRequest, msg),
         ScheduleError::PermissionDenied(msg) => command_error(Reason::NotAllowed, msg),
@@ -471,10 +479,50 @@ pub fn validate_ws_schedule(
     }
 }
 
-/// Returns `true` if `prompt` selects a declarative team routine (inline JSON/TOML or `team-routine:<id>`).
+/// Returns `true` if `prompt` selects a declarative team routine (any `goat-team-routine/` body,
+/// `team-routine:<id>` or a v2 schedule's `team-routine:v2/<id>`).
 pub fn is_team_routine_prompt(prompt: &str) -> bool {
     let trimmed = prompt.trim();
-    trimmed.starts_with("goat-team-routine/v1\n") || trimmed.starts_with("team-routine:")
+    trimmed.starts_with("goat-team-routine/") || trimmed.starts_with("team-routine:")
+}
+
+/// The prompt a v2 schedule keeps in the legacy column (B-17): a host before v2 reads it as a v1
+/// reference whose id it refuses, so it never runs it as a prompt.
+pub fn team_routine_v2_prompt(id: &str) -> String {
+    format!("team-routine:v2/{id}")
+}
+
+/// A v2 routine reference: a routine id (1..=64 of `[A-Za-z0-9_-]`) whose schedule prompt is
+/// exactly [team_routine_v2_prompt]. Nothing else may share the column.
+pub fn normalize_team_routine_v2_ref(
+    raw: Option<String>,
+    prompt: &str,
+) -> Result<Option<String>, ScheduleError> {
+    let Some(id) = raw else {
+        if prompt.trim().starts_with("team-routine:v2/") {
+            return Err(ScheduleError::InvalidRequest(
+                "a goat-team-routine/v2 schedule needs teamRoutineV2Ref".to_owned(),
+            ));
+        }
+        return Ok(None);
+    };
+    let safe = !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if !safe {
+        return Err(ScheduleError::InvalidRequest(
+            "teamRoutineV2Ref must be 1..=64 ASCII [A-Za-z0-9_-]".to_owned(),
+        ));
+    }
+    if prompt.trim() != team_routine_v2_prompt(&id) {
+        return Err(ScheduleError::InvalidRequest(format!(
+            "a goat-team-routine/v2 schedule's prompt must be {}",
+            team_routine_v2_prompt(&id)
+        )));
+    }
+    Ok(Some(id))
 }
 
 /// Strips desktop-only `gate_script`, `gate_timeout_ms`, and inline team-routine bodies (which
@@ -484,7 +532,7 @@ pub fn strip_nonlocal_scheduled_task_fields(value: &mut goat2_contracts::Command
     fn strip_task(task: &mut goat2_contracts::ScheduledTaskView) {
         task.gate_script = None;
         task.gate_timeout_ms = None;
-        if task.prompt.trim_start().starts_with("goat-team-routine/v1") {
+        if task.prompt.trim_start().starts_with("goat-team-routine/") {
             task.prompt = "[team routine definition available on desktop]".to_owned();
         }
     }
@@ -722,4 +770,28 @@ pub fn validate_ws_update_fields(
         ));
     }
     Ok(stored_schedule)
+}
+
+#[cfg(test)]
+mod team_routine_v2_ref_tests {
+    use super::*;
+
+    #[test]
+    fn a_v2_reference_pins_its_prompt_and_no_other_schedule_takes_the_prompt() {
+        assert_eq!(
+            normalize_team_routine_v2_ref(Some("release".into()), "team-routine:v2/release")
+                .unwrap(),
+            Some("release".to_owned())
+        );
+        assert!(normalize_team_routine_v2_ref(Some("release".into()), "do the release").is_err());
+        assert!(
+            normalize_team_routine_v2_ref(Some("../x".into()), "team-routine:v2/../x").is_err()
+        );
+        assert!(normalize_team_routine_v2_ref(None, "team-routine:v2/release").is_err());
+        assert_eq!(
+            normalize_team_routine_v2_ref(None, "summarize").unwrap(),
+            None
+        );
+        assert!(is_team_routine_prompt("goat-team-routine/v2\n{}"));
+    }
 }

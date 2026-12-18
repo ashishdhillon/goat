@@ -428,22 +428,45 @@ impl Runner {
         // Declarative team routine dispatch (`goat-team-routine/v1\n...` or `team-routine:<id>`).
         // Resolve from the unmodified `task.prompt` so outer `gate_script` stdout never corrupts
         // the team routine reference or inline JSON/TOML body; forward stdout into `{{gate.output}}`.
-        if let Some(team_spec) = crate::team_routines::resolve_team_routine_from_prompt(
-            &host.options().data_dir,
-            &task.prompt,
-        )? {
+        // A v2 schedule names its routine in its own column (B-17); its prompt is never read.
+        let team_record = if let Some(id) = task.team_routine_v2_ref.as_deref() {
+            let spec =
+                crate::team_routines_v2::spec::load_team_routine_v2(&host.options().data_dir, id)?;
             let (team_cwd, effective_mode) = resolve_gate_context(host, &task);
-            let record = crate::team_routines::TeamRoutineExecutor::execute_with_gate_output(
+            let run = crate::team_routines_v2::executor::start(
                 self,
                 host,
-                &team_spec,
+                spec,
                 &task.id,
                 &firing_id,
                 std::path::Path::new(&team_cwd),
                 &effective_mode,
-                outer_gate_output,
+                outer_gate_output.take(),
             )
             .await?;
+            Some(crate::team_routines_v2::v1_summary(&run))
+        } else if let Some(team_spec) = crate::team_routines::resolve_team_routine_from_prompt(
+            &host.options().data_dir,
+            &task.prompt,
+        )? {
+            let (team_cwd, effective_mode) = resolve_gate_context(host, &task);
+            Some(
+                crate::team_routines::TeamRoutineExecutor::execute_with_gate_output(
+                    self,
+                    host,
+                    &team_spec,
+                    &task.id,
+                    &firing_id,
+                    std::path::Path::new(&team_cwd),
+                    &effective_mode,
+                    outer_gate_output.take(),
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
+        if let Some(record) = team_record {
             let completed_at = Some(format_rfc3339_ms(self.now_ms()));
             return match record.status {
                 crate::team_routines::TeamRoutineRunStatus::GateSkipped => {

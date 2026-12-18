@@ -164,6 +164,7 @@ fn dev_import_status_and_report_are_absent_only_and_round_trip() {
             offer_prompt: true,
         }),
         bot_model_policy: false,
+        team_routines_v2: false,
         bot_chat_tabs: false,
         remote_bot_revision: None,
     };

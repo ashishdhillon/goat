@@ -74,6 +74,8 @@ mod client_frame_pull_request_writes;
 mod client_frame_queue_precompact;
 #[macro_use]
 mod client_frame_board;
+#[macro_use]
+mod client_frame_team_routines;
 mod client_frame_impl;
 
 macro_rules! client_frame_enum {
@@ -216,6 +218,7 @@ mod closed_forge;
 mod closed_frames;
 mod closed_git;
 mod closed_projects_threads;
+mod closed_team_routines;
 mod closed_workspace;
 pub use closed_forge::valid_pr_url;
 use closed_forge::*;
@@ -225,6 +228,7 @@ pub(crate) use closed_frames::{
 };
 use closed_git::*;
 use closed_projects_threads::*;
+use closed_team_routines::*;
 use closed_workspace::*;
 
 impl HostFrame {

@@ -1332,6 +1332,7 @@ async fn the_host_status_value_names_held_threads_and_serializes_as_lane_cs_fram
         dev_import: None,
         pull_request_methods: Vec::new(),
         bot_model_policy: false,
+        team_routines_v2: false,
         bot_chat_tabs: false,
         remote_bot_revision: None,
     })

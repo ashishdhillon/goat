@@ -1,0 +1,7 @@
+{
+  "type": "delete_team_routine",
+  "reqId": "r1",
+  "clientRequestId": "c1",
+  "routineId": "release-gate",
+  "force": true
+}

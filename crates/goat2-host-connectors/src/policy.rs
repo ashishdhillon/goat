@@ -329,6 +329,13 @@ impl StandingGrantStore {
         {
             return Err(PolicyStoreError::WildcardForbidden);
         }
+        // A workflow approval (B-17) is answered by a person each time; no grant stands for it.
+        if [acct, conn, act, target]
+            .iter()
+            .any(|v| goat2_contracts::is_workflow_approval_id(v))
+        {
+            return Err(PolicyStoreError::StandingGrantForbidden(act.to_owned()));
+        }
         match ExternalSendLabeler::classify(conn, act) {
             ExternalSendClassification::PermanentEmailDeletion
             | ExternalSendClassification::GmailDraftToSend
@@ -373,7 +380,12 @@ impl StandingGrantStore {
         recipient_or_target: &str,
     ) -> bool {
         let target = recipient_or_target.trim().to_ascii_lowercase();
-        if target.is_empty() || target.contains('*') {
+        if target.is_empty()
+            || target.contains('*')
+            || [account_id, connector_id, action, &target]
+                .iter()
+                .any(|v| goat2_contracts::is_workflow_approval_id(v))
+        {
             return false;
         }
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -668,5 +680,31 @@ fn canonicalize_json(v: &Value) -> Value {
         }
         Value::Array(arr) => Value::Array(arr.iter().map(canonicalize_json).collect()),
         other => other.clone(),
+    }
+}
+
+#[cfg(test)]
+mod workflow_approval_tests {
+    use super::*;
+
+    #[test]
+    fn no_standing_grant_stands_for_a_workflow_approval() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = StandingGrantStore::open(dir.path()).expect("store");
+        let added = store.add_grant("acct", "slack", "wfapr_trr_1_approve", "#ops", None, 0);
+        assert!(matches!(
+            added,
+            Err(PolicyStoreError::StandingGrantForbidden(_))
+        ));
+        let target = store.add_grant(
+            "acct",
+            "slack",
+            "chat.postMessage",
+            "WFAPR_trr_1_approve",
+            None,
+            0,
+        );
+        assert!(target.is_err());
+        assert!(!store.matches_standing_grant("acct", "slack", "wfapr_trr_1_approve", "#ops"));
     }
 }

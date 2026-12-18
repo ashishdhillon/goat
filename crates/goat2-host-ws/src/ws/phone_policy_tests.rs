@@ -347,6 +347,7 @@ fn nonlocal_scheduled_task_responses_strip_gate_script_and_timeout() {
         webhook_signature_secret_ref: None,
         gate_script: Some("TOP_LEVEL_GATE_CANARY_1122".into()),
         gate_timeout_ms: Some(15_000),
+        team_routine_v2_ref: None,
     };
     let task_json = base_task("sched_gate_1", inline_json_prompt);
     let task_toml = base_task("sched_gate_2", inline_toml_prompt);

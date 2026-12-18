@@ -329,6 +329,7 @@ pub(super) type CreateScheduledTaskFields = (
     Option<bool>,
     Option<String>,
     Option<u32>,
+    Option<String>,
 );
 closed_frame!(
     closed_create_scheduled_task,
@@ -346,6 +347,7 @@ closed_frame!(
         #[serde(default, deserialize_with = "crate::serde_util::present_nonnull")] fresh_session: Option<bool>,
         #[serde(default, deserialize_with = "crate::serde_util::present_nonnull")] gate_script: Option<String>,
         #[serde(default, deserialize_with = "crate::serde_util::present_nonnull")] gate_timeout_ms: Option<u32>,
+        #[serde(default, deserialize_with = "crate::serde_util::present_nonnull")] team_routine_v2_ref: Option<String>,
     },
     |r: Raw| (
         r.req_id,
@@ -360,6 +362,7 @@ closed_frame!(
         r.fresh_session,
         r.gate_script,
         r.gate_timeout_ms,
+        r.team_routine_v2_ref,
     )
 );
 pub(super) type UpdateScheduledTaskFields = (
