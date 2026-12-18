@@ -1,0 +1,110 @@
+# Bot Sprint W3-B14: unshipped unlocks (freshSession, inbox reports, cross-thread attachments, bot skill limits)
+
+## Goal
+Backlog B-14 (lane W3-B14): ship four options GOAT 2 accepted in its schemas but refused or did not
+enforce, removing their `Unshipped::*` refusals and shrinking `unwired-stub-placeholders`:
+`freshSession` on scheduled tasks, `reportDelivery: "inbox"` on `thread.launch`, `thread.send_attachments`
+to another thread, and a bot's `tools.skills` limits (refused on every engine before). Out of scope and
+untouched: `Unshipped::WebhookSchedule` (W1-A), `CheckpointFork`, `CheckpointMergeBack`, `Feed`,
+`apps/mobile/`, `goat2-host-gateway`, `goat2-host-channels`, `goat2-pen*`.
+
+## Baseline & Audit Evidence
+- Baseline: `origin/goat2` at `a8a8b7db1a`.
+- `freshSession`: refused on MCP `schedule.create`/`update` (`goat2-host-mcp` `call_pipeline/validate.rs`,
+  `goat2-host-ports` `core/mcp_ops.rs`), the WS create/update commands (`scheduled_tasks/edit.rs`) and the
+  remote precheck (`remote_symmetry.rs`). The store and the scheduler already kept `fresh_session` and made
+  the task's thread on its first run; the WS and MCP create paths dropped the flag (`..Default::default()`).
+  Contract (`packages/contracts/src/orchestratorMcpScheduledTask.ts:52-54`): "Runs share one thread but each
+  starts a fresh session without earlier runs' context. Unbound: the first run makes the thread."
+- `reportDelivery: "inbox"`: refused by the sender precheck (`goat2-host-ports` `mcp/remote_dispatch.rs`, also
+  run for local launches) and the receiver (`peer_launch.rs`). GOAT 1 has no `inbox` mode; its `next_turn`
+  defers every report to an inbox (`packages/contracts/src/remoteReports.ts:18`,
+  `apps/server/src/mcp/toolkits/ssh/tools.ts:258` @ `6a13cb8b998`).
+- Cross-thread attachments: refused in the MCP pipeline (`authorize.rs`) and `attachment_target`
+  (`goat2-host-mcp-dispatch` `core/mcp_ops.rs`).
+- Bot skills: `BotScopeEvaluator::needs_tool_refusal` (`goat2-host-connectors` `scope.rs`) refused any bot whose
+  `tools.skills` was not `all`, on every engine ("tool limits can't be applied"), as GOAT 1 did
+  (`channelSessionProfileFence.ts:37-48`). Engines discover skills themselves; the host only sets GOAT's
+  built-in paths and extra roots.
+- Codex 0.179 (scratch `CODEX_HOME`, synthetic skills): `[[skills.config]] path=…, enabled=false` and the same as
+  `-c skills.config=[{path=…,enabled=false}]` on `codex app-server` turn exactly that skill off in `skills/list`.
+  GOAT starts one `codex app-server` per thread (`engine/factory.rs`), so a launch flag is per session.
+
+## Decisions
+- **freshSession** (hub decision 1): the task keeps one thread; each later firing goes to it as the new actor
+  message `Msg::FreshSessionInput`. On an idle thread with nothing queued or held, the actor stops the
+  provider session and admits the input with a `session.cleared` (`clearedBy: system`, reason `user_clear` so
+  older builds still read the line) in the same append, so the run never resumes the earlier session. A busy
+  thread refuses it (`thread_running`): the firing is recorded and backs off, and a running turn is never
+  cut short. Bot conversations take the same Hub relay as `Input`. Refusals removed on MCP, WS and remote.
+- **inbox** (hub decision 2): the launcher's durable inbox is its board. An inbox launch enrols the launched
+  thread on the launcher's board (made `board_only` when it has none) with a per-thread `board_only` policy,
+  durable before the launch binding (a failure refuses the launch, retryable); no wake pin. Its completed
+  run ends (`completion_delivered`) and `origin.report`s are posted there as the thread's membership,
+  idempotent per correlation and sequence (or run), and never wake the launcher. Failed or interrupted run
+  ends, failed preparations and open questions still wake it (Defect C of #4182,
+  `2026-12-07-origin-wake-noise.md`). If the board refuses a post, the launcher is woken as with `wake`.
+  Remote launches: the peer accepts inbox; the origin enrols the remote thread and posts its routine reports.
+- **Cross-thread attachments** (Kimi K3.1 Pro subagent, audited): a send to another thread runs the
+  `thread.send` effect with the caller's staged uploads as path attachments, so the target authorization,
+  runtime-mode ceiling, approval refusal, bot tool narrowing, size, secret-file, symlink and containment
+  guards are `thread.send`'s; delivery is `Delivery::InputWithCeiling`; the caller's fence is dropped before
+  the target actor is awaited; the caller's upload records are marked sent only after the target accepted
+  the input (two upload locks are never held together). Prepare, list and discard stay caller-only.
+- **Bot skills** (hub decision 3): new `BotToolAllowlist::Except({"except": [...]})` (skills only; MCP servers
+  stay all or a list), `BotTools::narrowed` over all three shapes, `host_status.botSkillsDenylist`. Engine API:
+  `SkillScope` on `SessionSkills` and `EngineFactory::enforces_skill_scope` (default false). Codex enforces it:
+  a short-lived app-server of the same launch sets GOAT's extra roots and lists the skills it would load; the
+  session starts with every disallowed path off (Codex's bundled `.system` skills included) and never on a
+  warm process; before its thread opens (start and resume) `skills/list` is read again and any disallowed
+  skill still on refuses the start. The host passes the owning bot's scope, filters GOAT's built-ins and
+  `$skill` turn injection, keeps the refusal for every driver that does not enforce, and retires idle sessions
+  of the bot's work when its skills change. Web: "Only these / All but these" in Settings > Bots > Tools.
+- Subagents: Grok 4.7 high answered HTTP 402 (balance exhausted); gpt-6.1-terra high stopped twice after one red
+  test, so the inbox lane was finished here; Kimi K3.1 Pro high delivered cross-thread attachments.
+
+## Ratchets
+- `unwired-stub-placeholders`: 27 -> 16 (ceiling lowered to 16): 4 `FreshSession*`, `InboxReportDelivery` and
+  `CrossThreadAttachment` variants and every use removed.
+- `host-core-src-lines`: 91495 -> 91595 (+100, ceiling raised with this devlog): the actor's fresh-session
+  admission, inbox routing at launch, completion and `origin.report`, and the skill scope at permit and turn.
+  Pure helpers moved out first (`SkillScope::from_bot_skills`, `SessionSkills::keep_to_scope` to
+  `goat2-engine-api`; inbox report posting to `goat2-host-ports` board runtime), from +159.
+- `rust-production-unwrap-expect` 1943 / 1943; `host-core-inner-fields` 50 / 50; `goat2-host-src-lines` 14334.
+- `rust-file-lines-over-1000` 135 / 134 is the same on the baseline (measured on an export of `a8a8b7db1a`: the
+  same 135 files); this branch adds none.
+
+## Active Branches/SHAs
+| Branch | Owner (lane/thread) | Scope | Tip or landed SHA (date) |
+|---|---|---|---|
+| `goat2_w3_b14_unshipped_unlocks` | W3-B14 | all four unlocks | see PR (2026-12-18) |
+
+## Verification Proofs
+Red on the baseline, green on the branch (`RUST_TEST_THREADS=4`):
+- freshSession: `cargo test -p goat2-host --test mcp_schedule fresh_session` red 0/2 (`not_available`), green 14/14
+  for the file; `cargo test -p goat2-host-ports --lib remote_symmetry` red then green.
+- inbox: `goat2-host-ports` `remote_inbox_launch_passes_precheck` red; `goat2-host-mcp-dispatch` `inbox_tests`
+  red 0/2 (local launch refused `not_available`; remote run end `suppressed`), green with `unwatch_tests` 16/16.
+- cross-thread: `cargo test -p goat2-host --test mcp_attachments` red 4/7, green 7/7; `goat2-host-mcp`
+  `attachment_calls_check_keys_and_targets_before_the_host` red then green.
+- skills: `goat2-engine-codex` `skill_scope` 4/4 including the ignored live run against codex-cli 0.179
+  (`-- --include-ignored`); `goat2-host --test bot_runtime` `a_bots_skill_limits_run_on_a_driver…` (base:
+  refused, `narrowing_a_bots_tools…` pins that for non-enforcing drivers) and
+  `a_bots_idle_worker_session_is_replaced…` red without `retire_idle_sessions` (`[Only(alpha)]`), green with it;
+  `goat2-contracts` `bot_tools` 3/3.
+- Web: `apps/web` `vitest run src/settings/bot/ToolsCard.test.tsx` red 4 failed on the baseline card, green 58/58
+  for `src/settings/bot/`; `pnpm run typecheck` (web) and `tsc --noEmit` (`@goat2/client`) clean; Playwright
+  `e2e/bot-skills-except.spec.ts` light and dark pass, screenshots in the PR.
+- `cargo clippy --all-targets -- -D warnings` on the 18 touched crates: clean. `cargo fmt --all --check`: clean.
+- `python3 scripts/check-layers.py --manifests`: 74 crates, 0 violations.
+- Crate and integration suite results: see the PR body (run after this entry).
+- NOT RUN: `cargo test --workspace` (release-cut gate), Windows, opt-in CI (labels attached by Fleet Hub).
+
+## Open Gaps
+- freshSession: a durable `session_reset_before_run` queue barrier (R5 spec) would let a fresh-session firing
+  queue behind a busy turn instead of backing off. Follow-up.
+- inbox: a dedicated `SubscribeInboxReports` projection (`inbox-reports.sqlite`, overflow ceilings, separate
+  dedup keys; R5 spec) instead of the board. Follow-up.
+- Skills: only Codex enforces a scope; Claude, ACP, OpenCode, Pi and Muse still refuse narrowed skills.
+- A pre-existing scheduler flake on this Mac: `cadence_tests::ticker_loop_backs_off…` fails on the baseline too
+  (shutdown 2.9 s > 500 ms under load).

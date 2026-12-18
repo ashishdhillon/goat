@@ -254,7 +254,6 @@ impl Host {
             creator_cwd,
             gate_script: args.gate_script,
             gate_timeout_ms: args.gate_timeout_ms,
-            ..Default::default()
         };
         let thread = req.bound_thread_id.as_deref().map(ThreadId::new);
         let _ticket = self.schedule_ticket(

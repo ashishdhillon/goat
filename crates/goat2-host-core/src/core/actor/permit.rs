@@ -659,7 +659,7 @@ impl Actor {
                     let mut session_skills = session_skills;
                     if let Some(card) = host.inner.store.card(&spec.thread_id) {
                         session_skills.skill_scope = crate::bot::tools::skill_scope(&host, &card);
-                        crate::bot::tools::narrow_session_skills(&mut session_skills);
+                        session_skills.keep_to_scope();
                     }
                     // P0-01.8: the memory policy this session's memory is gathered under; checked
                     // again right before the engine starts.

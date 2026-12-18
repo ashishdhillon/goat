@@ -149,10 +149,7 @@ pub enum Msg {
         id: String,
     },
     Input(NewInput, Reply<InputAck>),
-    /// A scheduled task's run with `freshSession` (B-14): on an idle thread with nothing queued,
-    /// stop the provider session and admit the input with a `session.cleared` in the same append,
-    /// so its run starts without the earlier runs' context. A busy thread refuses it
-    /// (`thread_running`): a running turn is never cut short for it.
+    /// A `freshSession` scheduled run (B-14): admitted on an idle thread with a fresh session.
     FreshSessionInput(NewInput, Reply<InputAck>),
     /// Like [`Msg::Input`], enforcing `runtime_mode_ceiling` atomically against the target card's
     /// live `runtime_mode` under the card's write lock at admission time.

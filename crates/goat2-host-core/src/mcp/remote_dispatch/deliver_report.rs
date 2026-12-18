@@ -3,6 +3,7 @@
 //! Split out of `remote_dispatch.rs` (PART_HOT W3 slice 6); items keep their `remote_dispatch::` paths.
 
 use super::*;
+use goat2_host_peer::rpc::remote_partition;
 
 // discipline-allow: suppression-reason moved unchanged out of remote_dispatch.rs (PART_HOT W3 slice 6); the peer report carries this many fields.
 #[allow(clippy::too_many_arguments)]
@@ -175,21 +176,16 @@ pub async fn handle_deliver_origin_report(
                 "originThreadId": dispatched.origin_thread_id,
             }));
         }
-        // B-14: an inbox launch's routine report goes to the launcher's board (the remote thread
-        // is enrolled there first) and wakes nobody; if the board cannot take it, it wakes below.
-        let origin = &dispatched.origin_thread_id;
+        // B-14: an inbox launch's routine report goes to the launcher's board (enrolling the remote
+        // thread there) and wakes nobody; if the board cannot take it, it wakes below.
+        let (origin, full) = (&dispatched.origin_thread_id, remote_partition(full_peer));
         let parts = (
-            goat2_host_peer::rpc::remote_partition(full_peer),
+            full,
             crate::bot::capabilities::board_partition(host, origin),
         );
-        let enrol = host
-            .board()
-            .enrol_inbox_child(origin.clone(), remote_thread_id.clone(), parts);
         let pair = (origin, &remote_thread_id);
-        if enrol.await.is_ok()
-            && crate::core::actor::board_wake::post_report(host, pair, status, &summary, &req_key)
-                .await
-        {
+        let report = (summary.as_str(), req_key.as_str());
+        if host.board().inbox_report(pair, parts, status, report).await {
             if is_terminal_report(status) {
                 (host.inner.mesh.remote_dispatch()).settle_awaited(host, &correlation_id);
             }

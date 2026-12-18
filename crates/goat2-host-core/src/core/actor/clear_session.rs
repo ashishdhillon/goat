@@ -172,11 +172,9 @@ impl Actor {
         })
     }
 
-    /// [Msg::FreshSessionInput]: a fresh-session scheduled run (B-14). The same firing again
-    /// answers its first input; a thread that is running, starting, held or has queued input
-    /// refuses it so no turn is cut short. Otherwise the session stops and the input is admitted
-    /// with a `session.cleared` by the system in the same append, so its run never resumes the
-    /// earlier session (the person chose a fresh session for every run of the task).
+    /// [Msg::FreshSessionInput] (B-14): the same firing again answers its first input; a busy,
+    /// held or queued thread refuses it; else the session stops and the input is admitted with a
+    /// system `session.cleared` in the same append.
     #[inline(never)]
     pub(super) fn fresh_session_input(
         &mut self,

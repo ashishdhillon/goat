@@ -341,6 +341,37 @@ impl SkillScope {
             Self::Except(names) => names.is_empty(),
         }
     }
+
+    /// A bot's `tools.skills` as a scope (none: all).
+    pub fn from_bot_skills(list: Option<&goat2_contracts::BotToolAllowlist>) -> Self {
+        use goat2_contracts::BotToolAllowlist as List;
+        match list {
+            None | Some(List::All(_)) => Self::All,
+            Some(List::Only(names)) => Self::Only(names.iter().cloned().collect()),
+            Some(List::Except(deny)) => Self::Except(deny.except.iter().cloned().collect()),
+        }
+    }
+}
+
+impl SessionSkills {
+    /// Drops the built-in skills [Self::skill_scope] does not allow, so the host never hands the
+    /// engine one (B-14).
+    pub fn keep_to_scope(&mut self) {
+        let scope = self.skill_scope.clone();
+        self.built_in_skills.retain(|name| scope.allows(name));
+        for (name, path) in [
+            ("screen-code", &mut self.screen_code_skill_path),
+            ("browser", &mut self.browser_skill_path),
+            ("computer-use", &mut self.computer_use_skill_path),
+            ("phone-use", &mut self.phone_use_skill_path),
+            ("code-mode", &mut self.code_mode_skill_path),
+            ("artifacts", &mut self.artifacts_skill_path),
+        ] {
+            if !scope.allows(name) {
+                *path = None;
+            }
+        }
+    }
 }
 
 impl SessionSkills {

@@ -166,7 +166,9 @@ impl FakeEngine {
 
     /// Say the driver keeps a session to its skill scope (as Codex does, B-14).
     pub fn set_enforces_skill_scope(&self, on: bool) {
-        self.shared.lock().expect("fake").enforces_skill_scope = on;
+        if let Ok(mut shared) = self.shared.lock() {
+            shared.enforces_skill_scope = on;
+        }
     }
 
     /// Codex's flags with active steering off (an engine that cannot steer).

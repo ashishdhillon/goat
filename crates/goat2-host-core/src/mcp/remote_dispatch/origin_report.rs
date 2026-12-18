@@ -318,7 +318,8 @@ pub async fn origin_report(host: &Host, caller: &Caller, args: OriginReportArgs)
         let inboxed = inbox && {
             let key = format!("report:{}:{sequence}", binding.correlation_id);
             let pair = (&binding.launcher_thread_id, &caller.thread_id);
-            crate::core::actor::board_wake::post_report(host, pair, args.status, &summary, &key)
+            host.board()
+                .post_report(pair, args.status, &summary, &key)
                 .await
         };
         // A launcher that takes no wake gets no files either (nothing is uploaded).

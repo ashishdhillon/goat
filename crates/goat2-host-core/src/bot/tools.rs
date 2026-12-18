@@ -27,8 +27,7 @@ pub(crate) fn refusal(host: &Host, card: &ThreadCard) -> Option<String> {
     let b = owner(host, card)?;
     let mcp = &host.inner.mcp;
     let bad = mcp.connectors().map(|s| s.registry.has_corrupt_manifests());
-    // B-14: narrowed skills run on a driver that keeps the others off (it refuses itself when
-    // it cannot); every other driver still refuses them here.
+    // B-14: narrowed skills run on a driver that keeps to them; every other one refuses here.
     let id = card.engine.provider_instance_id.as_str();
     let skills_enforced = (host.inner.providers.factory_for_start(id))
         .is_ok_and(|(factory, ..)| factory.enforces_skill_scope());
@@ -53,38 +52,10 @@ pub(crate) fn refusal(host: &Host, card: &ThreadCard) -> Option<String> {
     ))
 }
 
-/// The skills a session of `card` may load: its bot's `tools.skills` (B-14); all when it has no
-/// bot or no limits.
+/// The skills a session of `card` may load: its bot's `tools.skills` (B-14).
 pub(crate) fn skill_scope(host: &Host, card: &ThreadCard) -> crate::engine::SkillScope {
-    use crate::engine::SkillScope;
-    use goat2_contracts::BotToolAllowlist;
     let tools = owner(host, card).and_then(|b| b.tools);
-    match tools.map(|t| t.skills) {
-        None | Some(BotToolAllowlist::All(_)) => SkillScope::All,
-        Some(BotToolAllowlist::Only(names)) => SkillScope::Only(names.into_iter().collect()),
-        Some(BotToolAllowlist::Except(deny)) => {
-            SkillScope::Except(deny.except.into_iter().collect())
-        }
-    }
-}
-
-/// Keeps out of `skills` the built-in skills its scope does not allow, so GOAT never hands the
-/// engine a skill its bot may not load.
-pub(crate) fn narrow_session_skills(skills: &mut crate::engine::SessionSkills) {
-    let scope = skills.skill_scope.clone();
-    skills.built_in_skills.retain(|name| scope.allows(name));
-    for (name, path) in [
-        ("screen-code", &mut skills.screen_code_skill_path),
-        ("browser", &mut skills.browser_skill_path),
-        ("computer-use", &mut skills.computer_use_skill_path),
-        ("phone-use", &mut skills.phone_use_skill_path),
-        ("code-mode", &mut skills.code_mode_skill_path),
-        ("artifacts", &mut skills.artifacts_skill_path),
-    ] {
-        if !scope.allows(name) {
-            *path = None;
-        }
-    }
+    crate::engine::SkillScope::from_bot_skills(tools.as_ref().map(|t| &t.skills))
 }
 
 /// The stop reason for work launched from `thread` when that thread's bot has narrowed tools
@@ -133,9 +104,7 @@ pub async fn stop_running(host: &Host, bot: &BotProfile) -> Vec<goat2_contracts:
     stopped
 }
 
-/// B-14: stops the idle engine sessions of `bot`'s threads (its own, its workers and launches) so
-/// their next run starts under the bot's current skill limits. A busy one is left to
-/// [stop_running] or keeps the limits it started with until its run ends.
+/// B-14: stops the idle sessions of `bot`'s work so the next run starts under its current skills.
 pub async fn retire_idle_sessions(host: &Host, bot: &BotProfile) {
     let owned: Vec<ThreadCard> = (host.inner.store.cards().into_iter())
         .filter(|c| owner(host, c).is_some_and(|b| b.bot_id == bot.bot_id))
