@@ -641,6 +641,38 @@ fn clients_see_fixed_reasons_and_no_paths() {
     }
 }
 
+/// Round 4: file URIs, an `=` inside a path, UNC paths and quoted paths with spaces are all
+/// replaced. A web address stays readable.
+#[test]
+fn a_question_hides_uris_unc_and_quoted_paths_with_spaces() {
+    let cases = [
+        ("open file:///home/guest/private.txt now", "open [path] now"),
+        ("read /home/guest/key=value.txt.", "read [path]."),
+        ("at:/home/guest/a.txt", "at:[path]"),
+        (r"see \\fileserver\private\plan.docx?", "see [path]?"),
+        (
+            "ship '/home/guest/My Files/plan.txt' today",
+            "ship '[path]' today",
+        ),
+        (
+            "ship \"C:\\Users\\me\\My Docs\\a.txt\" today",
+            "ship \"[path]\" today",
+        ),
+        ("Don't ship '/srv/a b/c' yet", "Don't ship '[path]' yet"),
+        (
+            "Deploy https://example.com/app/v2 now?",
+            "Deploy https://example.com/app/v2 now?",
+        ),
+        (
+            "Keep 'release notes' as written",
+            "Keep 'release notes' as written",
+        ),
+    ];
+    for (question, shown) in cases {
+        assert_eq!(public_question(question), shown, "{question}");
+    }
+}
+
 #[test]
 fn one_firing_has_one_run_id() {
     let a = super::run_store::run_id_for("task-1", "sched:1");

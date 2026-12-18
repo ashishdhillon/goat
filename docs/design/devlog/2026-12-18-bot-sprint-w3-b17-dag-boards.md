@@ -179,6 +179,8 @@ Astra 6.3 (high, default tier), one conversation continued across rounds:
     stricter ceiling (or no ceiling evidence) and the unwatch already recorded here.
   - Phone and temporary web clients get `[question available on desktop]` for every approval question
     in `team_routine_runs` and `team_routine_run`. The desktop keeps the scrubbed question.
+  - The desktop scrub now also replaces `file://` URIs, UNC paths, a path containing `=` and quoted
+    paths with spaces. A path may begin after the first `key=` or `key:`. Web addresses stay readable.
   - P2 also fixed: an explicit remote `board.join` checks the owner and child partitions before the
     board is created, so a refused join leaves no board behind.
 - Open after round 4 (P2, liveness): per-child degraded status and repair for a missed or superseded

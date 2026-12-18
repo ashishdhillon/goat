@@ -56,12 +56,15 @@ fn public_reason(reason: &str) -> String {
 }
 
 /// A question as clients see it: redacted, with every local path in it replaced, wherever it sits
-/// in a word (`path=/home/x/y`, quoted, bracketed, followed by punctuation).
+/// in a word (`path=/home/x/y`, `file://` URIs, UNC paths, quoted with spaces, bracketed, followed by
+/// punctuation).
 fn public_question(question: &str) -> String {
-    scrub_paths(&goat2_secret_redaction::redact_text(question))
-        .chars()
-        .take(spec::MAX_APPROVAL_QUESTION_CHARS)
-        .collect()
+    scrub_paths(&scrub_quoted_paths(&goat2_secret_redaction::redact_text(
+        question,
+    )))
+    .chars()
+    .take(spec::MAX_APPROVAL_QUESTION_CHARS)
+    .collect()
 }
 
 fn path_char(c: char) -> bool {
@@ -76,25 +79,55 @@ fn looks_like_path(run: &str) -> bool {
     let b = run.as_bytes();
     (run.starts_with('/') && run[1..].contains('/'))
         || run.starts_with("~/")
+        || run.starts_with("\\\\")
+        || run
+            .get(..5)
+            .is_some_and(|s| s.eq_ignore_ascii_case("file:"))
         || (b.len() > 3
             && b[0].is_ascii_alphabetic()
             && b[1] == b':'
             && matches!(b[2], b'\\' | b'/'))
 }
 
-/// One run of path characters: the path inside it (after a `key=` prefix, before trailing
-/// sentence punctuation) becomes `[path]`.
+/// A quoted span that starts with a path (`'/home/a/My Files/x.txt'`) becomes `'[path]'`, spaces
+/// and all.
+fn scrub_quoted_paths(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find(['\'', '"', '`']) {
+        let quote = rest[open..].chars().next().unwrap_or('"');
+        out.push_str(&rest[..=open]);
+        rest = &rest[open + 1..];
+        if let Some(close) = rest.find(quote)
+            && looks_like_path(rest[..close].trim_start())
+        {
+            out.push_str("[path]");
+            out.push(quote);
+            rest = &rest[close + 1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// One run of path characters: the path inside it (from its start, or after the first `key=` or
+/// `key:` prefix where a path begins, before trailing sentence punctuation) becomes `[path]`. A web
+/// address (`https://`) is kept.
 fn scrub_run(run: &str, out: &mut String) {
     let body = run.trim_end_matches(['.', ':', ',']);
     let tail = &run[body.len()..];
-    let start = body.rfind('=').map_or(0, |i| i + 1);
-    let (head, path) = body.split_at(start);
-    if looks_like_path(path) {
-        out.push_str(head);
-        out.push_str("[path]");
-        out.push_str(tail);
-    } else {
-        out.push_str(run);
+    let mut starts = std::iter::once(0).chain(
+        body.match_indices(['=', ':'])
+            .map(|(i, _)| i + 1)
+            .filter(|&i| i < body.len() && !body[i..].starts_with("//")),
+    );
+    match starts.find(|&i| looks_like_path(&body[i..])) {
+        Some(start) => {
+            out.push_str(&body[..start]);
+            out.push_str("[path]");
+            out.push_str(tail);
+        }
+        None => out.push_str(run),
     }
 }
 
