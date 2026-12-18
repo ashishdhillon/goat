@@ -17,6 +17,26 @@ use crate::api::{
     ThreadLaunchArgs, ThreadSendArgs,
 };
 
+#[cfg(test)]
+mod inbox_precheck_tests {
+    use super::*;
+    use goat2_contracts::{RunId, ThreadId};
+
+    #[test]
+    fn remote_inbox_launch_passes_precheck() {
+        let caller = Caller {
+            thread_id: ThreadId::new("launcher"),
+            run_id: RunId::new("run"),
+            process_generation: 1,
+            kind: ThreadKind::User,
+        };
+        let args: ThreadLaunchArgs = serde_json::from_value(serde_json::json!({
+            "title": "child", "host": "peer", "reportDelivery": "inbox"
+        })).unwrap();
+        assert!(precheck_thread_launch(&caller, &args).is_ok());
+    }
+}
+
 /// Maximum UTF-16 code units permitted for an `origin.report` summary (v1 `origin.ts`).
 pub const MAX_ORIGIN_REPORT_SUMMARY_UTF16: usize = 4_000;
 
