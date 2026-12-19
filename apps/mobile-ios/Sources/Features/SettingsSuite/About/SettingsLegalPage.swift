@@ -85,6 +85,8 @@ struct LegalDocumentWebView: UIViewRepresentable {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
+        // RN allowsBackForwardNavigationGestures (SettingsLegalDocumentRouteScreen.tsx:130).
+        webView.allowsBackForwardNavigationGestures = true
         webView.isOpaque = false
         webView.backgroundColor = .clear
         return webView
@@ -105,7 +107,7 @@ struct LegalDocumentWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
             let url = navigationAction.request.url ?? model.documentURL
-            if navigationAction.navigationType == .other || model.shouldStartLoad(url) {
+            if model.allowsNavigation(to: url) {
                 decisionHandler(.allow)
             } else {
                 decisionHandler(.cancel)
@@ -125,12 +127,10 @@ struct LegalDocumentWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void) {
-            if let http = navigationResponse.response as? HTTPURLResponse, let url = navigationResponse.response.url {
-                model.loadHTTPError(status: http.statusCode, url: url)
-                if http.statusCode >= 400 && LegalDocumentURL.isAllowed(url) {
-                    decisionHandler(.cancel)
-                    return
-                }
+            if let http = navigationResponse.response as? HTTPURLResponse, let url = navigationResponse.response.url,
+               !model.allowsResponse(status: http.statusCode, url: url) {
+                decisionHandler(.cancel)
+                return
             }
             decisionHandler(.allow)
         }
