@@ -172,6 +172,7 @@ fun MessageAttachmentList(
                 )
             },
             onDismiss = { activePdfAttachment = null },
+            resolvePreviewArgs = ::buildPdfPreviewArgs,
         )
     }
 }

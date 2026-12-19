@@ -69,7 +69,15 @@ internal fun PdfPreviewDialog(
     loadBytes: suspend () -> HostCallResult<HostMediaPayload>,
     onDismiss: () -> Unit,
     sourceUri: String? = null,
-    initialPage: Int = sourceUri?.let(::pdfInitialPage) ?: 1,
+    initialPage: Int? = null,
+    resolvePreviewArgs: (HostMediaPayload?) -> PdfPreviewArgs = { loaded ->
+        buildPdfPreviewArgs(
+            payload = loaded,
+            fallbackSourceUri = sourceUri,
+            explicitInitialPage = initialPage,
+        )
+    },
+    onOpenUrl: ((String) -> Boolean)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -185,16 +193,18 @@ internal fun PdfPreviewDialog(
 
             HorizontalDivider(color = colors.border, thickness = GoatTokens.BorderWidth)
 
+            val pdfArgs = resolvePreviewArgs(payload)
             PdfPagesBody(
-                bytes = payload?.bytes,
+                bytes = pdfArgs.bytes,
                 loading = loading,
                 errorMessage = loadError,
                 onRetry = { retryTick++ },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                sourceUri = sourceUri,
-                initialPage = initialPage,
+                sourceUri = pdfArgs.sourceUri,
+                initialPage = pdfArgs.initialPage,
+                onOpenUrl = onOpenUrl,
             )
         }
 
@@ -213,8 +223,9 @@ internal fun PdfPreviewDialog(
 
 /**
  * Renders PDF bytes page-by-page using [android.graphics.pdf.PdfRenderer], matching RN's
- * `PdfPreview.android.tsx` loading, error copy, double-tap zoom, external link handling (API 35+),
- * and initial page scroll position.
+ * `PdfPreview.android.tsx` loading, error copy, double-tap zoom, external link handling across all
+ * supported Android API levels (`PdfRenderer.Page.linkContents` on API 35+, pure-Kotlin PDF
+ * annotation reader below API 35), and initial page scroll position.
  */
 @Composable
 internal fun PdfPagesBody(
@@ -225,6 +236,7 @@ internal fun PdfPagesBody(
     modifier: Modifier = Modifier,
     sourceUri: String? = null,
     initialPage: Int = sourceUri?.let(::pdfInitialPage) ?: 1,
+    onOpenUrl: ((String) -> Boolean)? = null,
 ) {
     val context = LocalContext.current
     val colors = GoatTheme.colors
@@ -359,6 +371,7 @@ internal fun PdfPagesBody(
                     closeSignal?.complete(Unit)
                 },
                 modifier = modifier,
+                onOpenUrl = onOpenUrl,
             )
         }
     }

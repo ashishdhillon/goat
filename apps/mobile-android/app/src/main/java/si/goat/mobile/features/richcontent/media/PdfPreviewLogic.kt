@@ -13,6 +13,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import si.goat.mobile.core.HostMediaPayload
 import java.io.File
 import java.net.URI
 import java.net.URLDecoder
@@ -115,6 +116,34 @@ private fun decodeQueryComponent(value: String): String? =
 internal fun pdfInitialPageIndex(initialPage: Int, pageCount: Int): Int {
     if (pageCount <= 0) return 0
     return (initialPage - 1).coerceIn(0, pageCount - 1)
+}
+
+/** Resolved PDF preview arguments derived from a loaded [HostMediaPayload]. */
+internal data class PdfPreviewArgs(
+    val bytes: ByteArray?,
+    val sourceUri: String?,
+    val initialPage: Int,
+)
+
+/**
+ * Builds the `PdfPagesBody` arguments from a [HostMediaPayload] (`sourceUrl` -> `sourceUri`,
+ * `initialPage = pdfInitialPage(sourceUri)` matching RN `PdfPreview.android.tsx:55-60`).
+ */
+internal fun buildPdfPreviewArgs(
+    payload: HostMediaPayload?,
+    fallbackSourceUri: String? = null,
+    explicitInitialPage: Int? = null,
+): PdfPreviewArgs {
+    val resolvedSourceUri = payload?.sourceUrl?.trim()?.takeIf { it.isNotEmpty() }
+        ?: fallbackSourceUri?.trim()?.takeIf { it.isNotEmpty() }
+    val resolvedInitialPage = explicitInitialPage?.takeIf { it > 0 }
+        ?: resolvedSourceUri?.let(::pdfInitialPage)
+        ?: 1
+    return PdfPreviewArgs(
+        bytes = payload?.bytes,
+        sourceUri = resolvedSourceUri,
+        initialPage = resolvedInitialPage,
+    )
 }
 
 private fun hasControlChar(value: String): Boolean {
@@ -315,6 +344,8 @@ internal class PdfSession(
     private val descriptor: PdfDescriptor,
     private val engine: PdfEngine,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val fallbackLinksByPage: Map<Int, List<PdfPageLink>> = emptyMap(),
+    private val useFallbackLinks: Boolean = false,
 ) {
     val pageCount: Int = engine.pageCount
     private val mutex = Mutex()
@@ -326,8 +357,13 @@ internal class PdfSession(
         return withContext(ioDispatcher) {
             mutex.withLock {
                 if (closed) return@withLock null
-                engine.openPage(pageIndex).use { page ->
-                    block(page)
+                engine.openPage(pageIndex).use { rawPage ->
+                    val effectivePage = if (useFallbackLinks) {
+                        FallbackLinksPdfPageResource(rawPage, fallbackLinksByPage[pageIndex].orEmpty())
+                    } else {
+                        rawPage
+                    }
+                    block(effectivePage)
                 }
             }
         }
@@ -362,6 +398,7 @@ internal class PdfSessionHolder(
     private val openDescriptor: (PdfTempFile) -> PdfDescriptor,
     private val openEngine: (PdfDescriptor) -> PdfEngine,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val extractFallbackLinks: ((ByteArray) -> Map<Int, List<PdfPageLink>>)? = null,
 ) {
     suspend fun runWithSession(
         bytes: ByteArray,
@@ -385,11 +422,19 @@ internal class PdfSessionHolder(
                 engine = createdEngine
                 ensureActive()
                 if (createdEngine.pageCount > 0) {
+                    val fallbackLinks = if (extractFallbackLinks != null) {
+                        runCatching { extractFallbackLinks.invoke(bytes) }.getOrDefault(emptyMap())
+                    } else {
+                        emptyMap()
+                    }
+                    ensureActive()
                     session = PdfSession(
                         tempFile = createdFile,
                         descriptor = createdDescriptor,
                         engine = createdEngine,
                         ioDispatcher = ioDispatcher,
+                        fallbackLinksByPage = fallbackLinks,
+                        useFallbackLinks = extractFallbackLinks != null,
                     )
                 }
             }
@@ -463,6 +508,17 @@ private fun extractLinksApi35(page: PdfRenderer.Page): List<PdfPageLink> {
     }.getOrDefault(emptyList())
 }
 
+private class FallbackLinksPdfPageResource(
+    private val delegate: PdfPageResource,
+    private val fallbackLinks: List<PdfPageLink>,
+) : PdfPageResource {
+    override val width: Int get() = delegate.width
+    override val height: Int get() = delegate.height
+    override fun renderToBitmap(bitmap: Bitmap) = delegate.renderToBitmap(bitmap)
+    override fun extractLinks(): List<PdfPageLink> = fallbackLinks
+    override fun close() = delegate.close()
+}
+
 private class AndroidPdfEngine(private val renderer: PdfRenderer) : PdfEngine {
     override val pageCount: Int get() = renderer.pageCount
     override fun openPage(index: Int): PdfPageResource = AndroidPdfPageResource(renderer.openPage(index))
@@ -488,4 +544,9 @@ internal fun createAndroidPdfSessionHolder(
         AndroidPdfEngine(PdfRenderer(androidPfd))
     },
     ioDispatcher = ioDispatcher,
+    extractFallbackLinks = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        { bytes -> extractPdfPageLinks(bytes) }
+    } else {
+        null
+    },
 )

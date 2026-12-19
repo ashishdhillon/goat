@@ -44,19 +44,25 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
 import java.io.IOException
+import java.net.URI
 import kotlin.math.roundToInt
 
 private data class RenderedPdfPage(
@@ -74,6 +80,7 @@ internal fun PdfZoomablePageList(
     initialPage: Int,
     onRenderError: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenUrl: ((String) -> Boolean)? = null,
 ) {
     val colors = GoatTheme.colors
     var zoomScale by remember(session) { mutableFloatStateOf(PDF_MIN_ZOOM) }
@@ -219,6 +226,7 @@ internal fun PdfZoomablePageList(
                     sourceUri = sourceUri,
                     onToggleZoom = toggleZoom,
                     onRenderError = onRenderError,
+                    onOpenUrl = onOpenUrl,
                 )
             }
         }
@@ -233,11 +241,14 @@ private fun PdfPageCard(
     sourceUri: String?,
     onToggleZoom: () -> Unit,
     onRenderError: () -> Unit,
+    onOpenUrl: ((String) -> Boolean)? = null,
 ) {
     val context = LocalContext.current
     val colors = GoatTheme.colors
     var renderedPage by remember(session, pageIndex) { mutableStateOf<RenderedPdfPage?>(null) }
-    var imageSize by remember(session, pageIndex) { mutableStateOf(IntSize.Zero) }
+    val openUrl: (String) -> Boolean = remember(context, onOpenUrl) {
+        onOpenUrl ?: { url -> tryOpenExternalPdfUrl(context, url) }
+    }
 
     LaunchedEffect(session, pageIndex) {
         val screenWidthPx = context.resources.displayMetrics.widthPixels.coerceAtLeast(1)
@@ -299,38 +310,17 @@ private fun PdfPageCard(
     ) {
         val activePage = renderedPage
         if (activePage != null) {
-            Image(
-                bitmap = activePage.imageBitmap,
-                contentDescription = "Page ${pageIndex + 1} of $totalPages",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(activePage.displayAspectRatio)
-                    .onSizeChanged { imageSize = it }
-                    .pointerInput(activePage, sourceUri) {
-                        detectTapGestures(
-                            onDoubleTap = { onToggleZoom() },
-                            onTap = if (activePage.links.isNotEmpty()) {
-                                { tapOffset ->
-                                    val point = mapTapToPdfPagePoint(
-                                        tapX = tapOffset.x,
-                                        tapY = tapOffset.y,
-                                        containerWidthPx = imageSize.width.toFloat(),
-                                        containerHeightPx = imageSize.height.toFloat(),
-                                        pageWidthPt = activePage.pageWidthPt,
-                                        pageHeightPt = activePage.pageHeightPt,
-                                    )
-                                    val hit = point?.let { findPdfLinkAtPoint(it, activePage.links) }
-                                    val resolved = hit?.let { pdfLinkUrl(it.uri, sourceUri) }
-                                    if (resolved != null) {
-                                        tryOpenExternalPdfUrl(context, resolved)
-                                    }
-                                }
-                            } else {
-                                null
-                            },
-                        )
-                    },
+            PdfPageContent(
+                pageBitmap = activePage.imageBitmap,
+                pageNumber = pageIndex + 1,
+                totalPages = totalPages,
+                pageWidthPt = activePage.pageWidthPt,
+                pageHeightPt = activePage.pageHeightPt,
+                displayAspectRatio = activePage.displayAspectRatio,
+                links = activePage.links,
+                sourceUri = sourceUri,
+                onToggleZoom = onToggleZoom,
+                onOpenUrl = openUrl,
             )
         } else {
             Box(
@@ -344,6 +334,214 @@ private fun PdfPageCard(
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(22.dp),
                 )
+            }
+        }
+    }
+}
+
+private const val PDF_LINK_LABEL_MAX_CHARS = 72
+
+internal data class PdfAccessibleLink(
+    val rawUri: String,
+    val resolvedUrl: String,
+    val label: String,
+    val boundsPt: PdfPageRect,
+)
+
+internal fun pdfLinkAccessibilityLabel(resolvedUrl: String): String {
+    val target = runCatching {
+        val parsed = URI(resolvedUrl)
+        val host = parsed.host?.takeIf { it.isNotBlank() } ?: return@runCatching resolvedUrl
+        val path = parsed.path?.trimEnd('/').orEmpty()
+        val combined = if (path.isNotEmpty()) "$host$path" else host
+        if (combined.length > PDF_LINK_LABEL_MAX_CHARS) {
+            combined.take(PDF_LINK_LABEL_MAX_CHARS - 1) + "…"
+        } else {
+            combined
+        }
+    }.getOrDefault(resolvedUrl)
+    return "Open link $target"
+}
+
+internal fun resolveAccessiblePdfLinks(
+    links: List<PdfPageLink>,
+    sourceUri: String?,
+): List<PdfAccessibleLink> = links.mapNotNull { link ->
+    val resolved = pdfLinkUrl(link.uri, sourceUri) ?: return@mapNotNull null
+    val unionRect = unionPdfPageRects(link.bounds) ?: return@mapNotNull null
+    PdfAccessibleLink(
+        rawUri = link.uri,
+        resolvedUrl = resolved,
+        label = pdfLinkAccessibilityLabel(resolved),
+        boundsPt = unionRect,
+    )
+}
+
+internal fun mapPdfPageRectToContainerPx(
+    rect: PdfPageRect,
+    containerWidthPx: Float,
+    containerHeightPx: Float,
+    pageWidthPt: Int,
+    pageHeightPt: Int,
+): PdfPageRect? {
+    if (containerWidthPx <= 0f || containerHeightPx <= 0f || pageWidthPt <= 0 || pageHeightPt <= 0) {
+        return null
+    }
+    val fitScale = minOf(containerWidthPx / pageWidthPt, containerHeightPx / pageHeightPt)
+    if (fitScale <= 0f) return null
+    val renderedW = pageWidthPt * fitScale
+    val renderedH = pageHeightPt * fitScale
+    val offsetLeft = (containerWidthPx - renderedW) / 2f
+    val offsetTop = (containerHeightPx - renderedH) / 2f
+    val left = (offsetLeft + rect.left * fitScale).coerceIn(0f, containerWidthPx)
+    val top = (offsetTop + rect.top * fitScale).coerceIn(0f, containerHeightPx)
+    val right = (offsetLeft + rect.right * fitScale).coerceIn(left, containerWidthPx)
+    val bottom = (offsetTop + rect.bottom * fitScale).coerceIn(top, containerHeightPx)
+    return PdfPageRect(left = left, top = top, right = right, bottom = bottom)
+}
+
+private fun unionPdfPageRects(bounds: List<PdfPageRect>): PdfPageRect? {
+    if (bounds.isEmpty()) return null
+    var left = Float.POSITIVE_INFINITY
+    var top = Float.POSITIVE_INFINITY
+    var right = Float.NEGATIVE_INFINITY
+    var bottom = Float.NEGATIVE_INFINITY
+    for (rect in bounds) {
+        if (rect.left < left) left = rect.left
+        if (rect.top < top) top = rect.top
+        if (rect.right > right) right = rect.right
+        if (rect.bottom > bottom) bottom = rect.bottom
+    }
+    return if (left.isFinite() && top.isFinite() && right.isFinite() && bottom.isFinite() &&
+        right >= left && bottom >= top
+    ) {
+        PdfPageRect(left = left, top = top, right = right, bottom = bottom)
+    } else {
+        null
+    }
+}
+
+@Composable
+internal fun PdfPageContent(
+    pageBitmap: ImageBitmap,
+    pageNumber: Int,
+    totalPages: Int,
+    pageWidthPt: Int,
+    pageHeightPt: Int,
+    displayAspectRatio: Float,
+    links: List<PdfPageLink>,
+    sourceUri: String?,
+    onToggleZoom: () -> Unit,
+    onOpenUrl: (String) -> Boolean,
+    modifier: Modifier = Modifier,
+) {
+    var imageSize by remember(pageBitmap) { mutableStateOf(IntSize.Zero) }
+    val accessibleLinks = remember(links, sourceUri) {
+        resolveAccessiblePdfLinks(links, sourceUri)
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .aspectRatio(displayAspectRatio)
+            .onSizeChanged { imageSize = it },
+    ) {
+        Image(
+            bitmap = pageBitmap,
+            contentDescription = "Page $pageNumber of $totalPages",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(links, sourceUri, pageWidthPt, pageHeightPt, onOpenUrl) {
+                    detectTapGestures(
+                        onDoubleTap = { onToggleZoom() },
+                        onTap = if (links.isNotEmpty()) {
+                            { tapOffset ->
+                                val point = mapTapToPdfPagePoint(
+                                    tapX = tapOffset.x,
+                                    tapY = tapOffset.y,
+                                    containerWidthPx = imageSize.width.toFloat(),
+                                    containerHeightPx = imageSize.height.toFloat(),
+                                    pageWidthPt = pageWidthPt,
+                                    pageHeightPt = pageHeightPt,
+                                )
+                                val hit = point?.let { findPdfLinkAtPoint(it, links) }
+                                val resolved = hit?.let { pdfLinkUrl(it.uri, sourceUri) }
+                                if (resolved != null) {
+                                    onOpenUrl(resolved)
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                    )
+                },
+        )
+
+        if (accessibleLinks.isNotEmpty()) {
+            PdfAccessibleLinkOverlay(
+                accessibleLinks = accessibleLinks,
+                pageWidthPt = pageWidthPt,
+                pageHeightPt = pageHeightPt,
+                sourceUri = sourceUri,
+                onOpenUrl = onOpenUrl,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PdfAccessibleLinkOverlay(
+    accessibleLinks: List<PdfAccessibleLink>,
+    pageWidthPt: Int,
+    pageHeightPt: Int,
+    sourceUri: String?,
+    onOpenUrl: (String) -> Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Layout(
+        content = {
+            accessibleLinks.forEach { link ->
+                Box(
+                    modifier = Modifier.semantics {
+                        role = Role.Button
+                        contentDescription = link.label
+                        onClick(label = link.label) {
+                            val resolved = pdfLinkUrl(link.rawUri, sourceUri)
+                            if (resolved != null) onOpenUrl(resolved) else false
+                        }
+                    },
+                )
+            }
+        },
+        modifier = modifier,
+    ) { measurables, constraints ->
+        val containerW = constraints.maxWidth.coerceAtLeast(1)
+        val containerH = constraints.maxHeight.coerceAtLeast(1)
+        val placements = measurables.mapIndexed { index, measurable ->
+            val link = accessibleLinks[index]
+            val rectPx = mapPdfPageRectToContainerPx(
+                rect = link.boundsPt,
+                containerWidthPx = containerW.toFloat(),
+                containerHeightPx = containerH.toFloat(),
+                pageWidthPt = pageWidthPt,
+                pageHeightPt = pageHeightPt,
+            )
+            val left = rectPx?.left?.roundToInt()?.coerceIn(0, containerW - 1) ?: 0
+            val top = rectPx?.top?.roundToInt()?.coerceIn(0, containerH - 1) ?: 0
+            val width = rectPx?.let { (it.right - it.left).roundToInt() }
+                ?.coerceIn(1, containerW - left)
+                ?: 1
+            val height = rectPx?.let { (it.bottom - it.top).roundToInt() }
+                ?.coerceIn(1, containerH - top)
+                ?: 1
+            val placeable = measurable.measure(Constraints.fixed(width, height))
+            Triple(placeable, left, top)
+        }
+        layout(containerW, containerH) {
+            placements.forEach { (placeable, x, y) ->
+                placeable.placeRelative(x, y)
             }
         }
     }

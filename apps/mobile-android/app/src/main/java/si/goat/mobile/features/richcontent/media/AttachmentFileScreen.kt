@@ -452,11 +452,14 @@ fun AttachmentFileScreen(
                 }
 
                 activeDoc.kind == AttachmentPreviewKind.PDF -> {
+                    val pdfArgs = buildPdfPreviewArgs(payload)
                     PdfPagesBody(
-                        bytes = payload.bytes,
+                        bytes = pdfArgs.bytes,
                         loading = false,
                         errorMessage = null,
                         onRetry = { retryRevision++ },
+                        sourceUri = pdfArgs.sourceUri,
+                        initialPage = pdfArgs.initialPage,
                     )
                 }
 

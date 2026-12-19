@@ -149,11 +149,17 @@ data class TurnArtifactTarget(
     val version: Int?,
 )
 
-/** Bytes of an image, attachment or file the feed opens, read through the host asset URL. */
+/**
+ * Bytes of an image, attachment or file the feed opens, read through the host asset URL.
+ *
+ * @property sourceUrl The host asset URL the bytes came from, RN's preview `uri`, null when the
+ * host does not give one.
+ */
 class HostMediaPayload(
     val name: String,
     val mimeType: String,
     val bytes: ByteArray,
+    val sourceUrl: String? = null,
 )
 
 /** A message attachment as the feed shows it (RN `ChatAttachment`, MessageAttachments.tsx:216-262). */
