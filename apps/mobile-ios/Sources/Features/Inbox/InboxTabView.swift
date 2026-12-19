@@ -220,6 +220,7 @@ public struct InboxTabView: View {
                         routes.openMachines?()
                     }
                 }
+                .disabled(machines.isEmpty && !routes.addEnvironmentAvailable())
 
                 ForEach(InboxKindFilter.allCases) { filter in
                     let count = filter == .all

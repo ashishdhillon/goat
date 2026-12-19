@@ -52,6 +52,8 @@ public struct InboxRoutes {
     public var openDecisionInbox: (@MainActor () -> Void)?
     public var openMachines: (@MainActor () -> Void)?
     public var openAddEnvironment: (@MainActor () -> Void)?
+    /// Whether Add Environment has a registered screen; the empty machine pill is disabled until it does.
+    public var addEnvironmentAvailable: @MainActor () -> Bool = { true }
     public var openThread: @MainActor (String, String?) -> Void
     public var machineFilterID: @MainActor () -> String?
     /// Nil until the client can send per-question answers (RN InboxTabScreen.tsx:1192,1541; lane S7's
@@ -87,12 +89,12 @@ public struct InboxRoutes {
     /// Routes through the app navigator; a route opens only once its screen is registered (`GoatNavigator.canOpen`):
     /// - clock: RN `navigation.navigate("SettingsDecisionInbox")` (InboxTabScreen.tsx:384-387), a card push.
     /// - Add Environment: RN `openSettings(navigation, "SettingsEnvironmentNew")` (InboxTabScreen.tsx:917,1609);
-    ///   the trunk pairing sheet stays the stand-in until that page is registered.
+    ///   no other screen stands in, the control is disabled until that page is registered.
     /// - The machine pill keeps the trunk's Machines sheet flag until the fleet sheet replaces it.
     @MainActor
     public static func workspaceDefault(_ workspace: WorkspaceViewModel) -> InboxRoutes {
         let navigator = workspace.navigator
-        return InboxRoutes(
+        var routes = InboxRoutes(
             openDecisionInbox: {
                 guard navigator.canOpen(.settingsDecisionInbox),
                       let route = GoatRoute.settingsPageRoute(.settingsDecisionInbox) else { return }
@@ -100,12 +102,9 @@ public struct InboxRoutes {
             },
             openMachines: { workspace.isMachinePickerPresented = true },
             openAddEnvironment: {
-                if navigator.canOpen(.settingsEnvironmentNew),
-                   let route = GoatRoute.settingsPageRoute(.settingsEnvironmentNew) {
-                    navigator.openSettings(route)
-                } else {
-                    workspace.presentPairing()
-                }
+                guard navigator.canOpen(.settingsEnvironmentNew),
+                      let route = GoatRoute.settingsPageRoute(.settingsEnvironmentNew) else { return }
+                navigator.openSettings(route)
             },
             openThread: { threadID, machineID in
                 workspace.openThread(id: threadID, machineID: machineID)
@@ -115,5 +114,7 @@ public struct InboxRoutes {
             answerSecretRequest: nil,
             respondHandoff: nil
         )
+        routes.addEnvironmentAvailable = { navigator.canOpen(.settingsEnvironmentNew) }
+        return routes
     }
 }

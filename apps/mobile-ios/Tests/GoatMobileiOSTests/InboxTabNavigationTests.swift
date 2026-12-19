@@ -38,4 +38,15 @@ final class InboxTabNavigationTests: XCTestCase {
         XCTAssertTrue(workspace.navigator.isSettingsOpen)
         XCTAssertEqual(workspace.navigator.path, [try XCTUnwrap(GoatRoute.settingsPageRoute(.settingsEnvironmentNew))])
     }
+
+    /// Rule: an unregistered destination is never replaced by another screen. Add Environment does not open the
+    /// pairing sheet, and the empty machine pill reports it unavailable so it can be disabled.
+    func testUnregisteredAddEnvironmentOpensNothingElse() {
+        let workspace = workspace(registering: [])
+        let routes = InboxRoutes.workspaceDefault(workspace)
+        XCTAssertFalse(routes.addEnvironmentAvailable())
+        routes.openAddEnvironment?()
+        XCTAssertNil(workspace.activePairingViewModel)
+        XCTAssertTrue(workspace.navigator.path.isEmpty)
+    }
 }
