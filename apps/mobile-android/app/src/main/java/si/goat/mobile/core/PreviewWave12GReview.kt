@@ -3,6 +3,7 @@ package si.goat.mobile.core
 import si.goat.mobile.features.reviewdecisions.DecisionEnvironment
 import si.goat.mobile.features.reviewdecisions.DecisionHistoryPage
 import si.goat.mobile.features.reviewdecisions.DecisionHistoryQuery
+import si.goat.mobile.features.reviewdecisions.DecisionProjectScope
 import si.goat.mobile.features.reviewdecisions.DecisionStatus
 import si.goat.mobile.features.reviewdecisions.PreviewReviewDecisionsRepository
 import si.goat.mobile.features.reviewdecisions.ReviewDiffParser
@@ -22,10 +23,21 @@ internal class PreviewWave12GReview(
         ),
     )
 
+    private val projects = listOf(
+        DecisionProjectScope(
+            key = "proj-goat",
+            label = "goat",
+            environmentIds = setOf("env-studio"),
+        ),
+    )
+
     private val answeredLiveIds = HashSet<String>()
 
     override suspend fun loadDecisionHistoryEnvironments(): CoreValueResult<List<DecisionEnvironment>> =
         CoreValueResult.Success(environments)
+
+    override suspend fun loadDecisionHistoryProjects(): CoreValueResult<List<DecisionProjectScope>> =
+        CoreValueResult.Success(projects)
 
     override suspend fun loadDecisionHistory(query: DecisionHistoryQuery): CoreValueResult<DecisionHistoryPage> =
         previewRepository.loadDecisions(query).fold(

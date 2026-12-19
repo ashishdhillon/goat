@@ -3,6 +3,7 @@ package si.goat.mobile.core
 import si.goat.mobile.features.reviewdecisions.DecisionEnvironment
 import si.goat.mobile.features.reviewdecisions.DecisionHistoryPage
 import si.goat.mobile.features.reviewdecisions.DecisionHistoryQuery
+import si.goat.mobile.features.reviewdecisions.DecisionProjectScope
 import si.goat.mobile.features.reviewdecisions.DecisionRecord
 import si.goat.mobile.features.reviewdecisions.ReviewFile
 
@@ -17,6 +18,36 @@ enum class LiveDecisionKind {
     HANDOFF,
     SECRET,
 }
+
+/** One approval decision button option (PendingApprovalCard.tsx:48-72). */
+data class LiveApprovalOption(
+    val decision: String,
+    val label: String,
+)
+
+/** One selectable option on a pending user-input question (PendingUserInputBody.tsx). */
+data class LiveUserInputOption(
+    val value: String,
+    val label: String,
+    val description: String? = null,
+)
+
+/** One question inside a pending user-input request (DecisionsRouteScreen.tsx:334-394). */
+data class LiveUserInputQuestion(
+    val id: String,
+    val question: String,
+    val options: List<LiveUserInputOption> = emptyList(),
+    val initialAnswer: String? = null,
+)
+
+/** Thread surfaced in the overflow list when the capped feed omits older requests. */
+data class LiveOverflowThreadRef(
+    val environmentId: String,
+    val environmentLabel: String,
+    val threadId: String,
+    val threadTitle: String,
+    val projectTitle: String? = null,
+)
 
 /**
  * One pending request in the live Decisions inbox.
@@ -34,6 +65,13 @@ data class LiveDecisionItem(
     val record: DecisionRecord? = null,
     val parentTitle: String? = null,
     val canOperate: Boolean = true,
+    val requestId: String = id,
+    val routedToParent: Boolean = false,
+    val escalationBy: String? = null,
+    val escalationReason: String? = null,
+    val approvalOptions: List<LiveApprovalOption> = emptyList(),
+    val userInputQuestions: List<LiveUserInputQuestion> = emptyList(),
+    val isNotResumable: Boolean = false,
 )
 
 /**
@@ -45,6 +83,7 @@ data class LiveDecisionError(
     val threadId: String,
     val code: String? = null,
     val message: String,
+    val environmentLabel: String = environmentId,
 )
 
 /**
@@ -55,6 +94,7 @@ data class LiveDecisionInboxSnapshot(
     val items: List<LiveDecisionItem> = emptyList(),
     val errors: List<LiveDecisionError> = emptyList(),
     val unlistedApprovals: Int = 0,
+    val overflowThreads: List<LiveOverflowThreadRef> = emptyList(),
 )
 
 /**
@@ -74,6 +114,10 @@ data class ThreadReviewSection(
 interface Wave12GReviewCoreCalls {
     /** RN: apps/mobile/src/features/settings/settings-environment-filter.tsx:28-38,123-129. */
     suspend fun loadDecisionHistoryEnvironments(): CoreValueResult<List<DecisionEnvironment>> =
+        reviewNotAttached()
+
+    /** RN: apps/mobile/src/features/settings/settings-environment-filter.tsx:119-139. */
+    suspend fun loadDecisionHistoryProjects(): CoreValueResult<List<DecisionProjectScope>> =
         reviewNotAttached()
 
     /** RN: apps/mobile/src/features/settings/SettingsDecisionInboxRouteScreen.tsx:128-136. */

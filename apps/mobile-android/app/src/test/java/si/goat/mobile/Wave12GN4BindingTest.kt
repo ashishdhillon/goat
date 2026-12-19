@@ -96,12 +96,12 @@ class Wave12GN4BindingTest {
         val navigator = workspaceNavigator()
 
         assertTrue(navigator.canOpen(GoatRouteName.SettingsDecisionInbox))
+        assertTrue(navigator.canOpen(GoatRouteName.Decisions))
+        assertTrue(navigator.canOpen(GoatRouteName.ThreadAgents))
+        assertTrue(navigator.canOpen(GoatRouteName.ThreadBackgroundWork))
         assertTrue(navigator.canOpen(GoatRouteName.SettingsProjectOverview))
 
         val unregistered = listOf(
-            GoatRouteName.Decisions,
-            GoatRouteName.ThreadAgents,
-            GoatRouteName.ThreadBackgroundWork,
             GoatRouteName.AddProject,
             GoatRouteName.AddProjectRepository,
             GoatRouteName.AddProjectDestination,
@@ -150,6 +150,7 @@ class Wave12GN4BindingTest {
         val unbound = UnboundGoatCoreClient()
 
         assertNotAttachedValue(unbound.loadDecisionHistoryEnvironments())
+        assertNotAttachedValue(unbound.loadDecisionHistoryProjects())
         assertNotAttachedValue(unbound.loadDecisionHistory(DecisionHistoryQuery.of("env-studio", includeClosed = false)))
         assertNotAttachedValue(unbound.loadLiveDecisionInbox())
         assertNotAttachedAction(unbound.answerLiveDecision("env-studio", "dec-1", "yes"))
@@ -243,6 +244,9 @@ class Wave12GN4BindingTest {
 
         val envs = repo.loadEnvironments().getOrThrow()
         assertTrue(envs.any { it.environmentId == "env-studio" && it.connected })
+
+        val projects = repo.loadProjects().getOrThrow()
+        assertTrue(projects.any { it.key == "proj-goat" })
 
         val page = repo.loadDecisions(DecisionHistoryQuery.of("env-studio", includeClosed = false)).getOrThrow()
         assertEquals(listOf("Ship the release?"), page.items.map { it.title })

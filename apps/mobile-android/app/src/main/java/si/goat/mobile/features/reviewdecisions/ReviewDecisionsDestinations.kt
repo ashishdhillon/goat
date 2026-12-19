@@ -10,6 +10,8 @@ import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.navigation.GoatDestinationRegistry
 import si.goat.mobile.navigation.GoatRoute
 import si.goat.mobile.navigation.GoatRouteName
+import si.goat.mobile.navigation.GoatThreadRef
+import si.goat.mobile.navigation.GoatThreadTarget
 import si.goat.mobile.navigation.LocalGoatNavigator
 
 /**
@@ -18,7 +20,9 @@ import si.goat.mobile.navigation.LocalGoatNavigator
  * - `SettingsDecisionInbox` -> [DecisionHistoryScreen]
  *   (RN: apps/mobile/src/features/settings/goat-settings-screens.ts:93,
  *   apps/mobile/src/features/settings/SettingsDecisionInboxRouteScreen.tsx:61-117).
- * - `Decisions` (apps/mobile/src/Stack.tsx:708) stays unregistered until step 2 adds its screen.
+ * - `Decisions` -> [LiveDecisionsScreen]
+ *   (RN: apps/mobile/src/Stack.tsx:708,
+ *   apps/mobile/src/features/decisions/DecisionsRouteScreen.tsx:44-304).
  */
 internal fun GoatDestinationRegistry.registerReviewDecisionsDestinations(coreClient: GoatCoreClient) {
     register(GoatRouteName.SettingsDecisionInbox) {
@@ -45,15 +49,62 @@ internal fun GoatDestinationRegistry.registerReviewDecisionsDestinations(coreCli
             repository.loadEnvironments().onSuccess { environments ->
                 viewModel.setHistoryEnvironments(environments)
             }
+            repository.loadProjects().onSuccess { projects ->
+                viewModel.setHistoryProjects(projects)
+            }
         }
         val pairRoute = GoatRoute.settingsPageRoute(GoatRouteName.SettingsEnvironmentNew)
+        val canPair = pairRoute != null && navigator.canOpen(GoatRouteName.SettingsEnvironmentNew)
         DecisionHistoryScreen(
             viewModel = viewModel,
             onBack = { navigator.goBack() },
-            onPairMachine = {
-                if (pairRoute != null && navigator.canOpen(GoatRouteName.SettingsEnvironmentNew)) {
-                    navigator.navigate(pairRoute)
+            onPairMachine = if (canPair) {
+                { navigator.navigate(pairRoute!!) }
+            } else {
+                null
+            },
+        )
+    }
+
+    register(GoatRouteName.Decisions) {
+        val navigator = LocalGoatNavigator.current
+        val repository = remember(coreClient) { CoreReviewDecisionsRepository(coreClient) }
+        val owner = LocalViewModelStoreOwner.current
+        val viewModel: LiveDecisionsViewModel = if (owner != null) {
+            val factory = remember(repository) {
+                object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                        LiveDecisionsViewModel(repository) as T
                 }
+            }
+            viewModel(
+                viewModelStoreOwner = owner,
+                key = "wave12g_live_decisions_${System.identityHashCode(coreClient)}",
+                factory = factory,
+            )
+        } else {
+            remember(repository) { LiveDecisionsViewModel(repository) }
+        }
+        val historyRoute = GoatRoute.settingsPageRoute(GoatRouteName.SettingsDecisionInbox)
+        val canOpenHistory = historyRoute != null && navigator.canOpen(GoatRouteName.SettingsDecisionInbox)
+        val canOpenThread = navigator.canOpen(GoatRouteName.Thread)
+        LiveDecisionsScreen(
+            viewModel = viewModel,
+            onBack = { navigator.goBack() },
+            onOpenDecisionHistory = if (canOpenHistory) {
+                { navigator.navigate(historyRoute!!) }
+            } else {
+                null
+            },
+            onOpenThread = if (canOpenThread) {
+                { environmentId, threadId ->
+                    navigator.selectDetail(
+                        GoatRoute.Thread(GoatThreadTarget.Existing(GoatThreadRef(environmentId, threadId))),
+                    )
+                }
+            } else {
+                null
             },
         )
     }

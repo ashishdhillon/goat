@@ -7,12 +7,32 @@ import si.goat.mobile.core.ThreadReviewSection
 import si.goat.mobile.core.Wave12GReviewCoreCalls
 
 /**
- * Adapter implementing [ReviewDecisionsRepository] over [Wave12GReviewCoreCalls].
- * Fails closed when the underlying core client is not attached.
+ * Host contract for the live `Decisions` route (`DecisionsRouteScreen.tsx`).
+ */
+interface LiveDecisionInboxRepository {
+    suspend fun loadLiveDecisionInbox(): Result<LiveDecisionInboxSnapshot>
+    suspend fun answerLiveDecision(environmentId: String, decisionId: String, answer: String): Result<Unit>
+    suspend fun respondLiveApproval(
+        environmentId: String,
+        threadId: String,
+        requestId: String,
+        decision: String,
+    ): Result<Unit>
+    suspend fun submitLiveUserInput(
+        environmentId: String,
+        threadId: String,
+        requestId: String,
+        answers: Map<String, String>,
+    ): Result<Unit>
+}
+
+/**
+ * Adapter implementing [ReviewDecisionsRepository] and [LiveDecisionInboxRepository] over
+ * [Wave12GReviewCoreCalls]. Fails closed when the underlying core client is not attached.
  */
 class CoreReviewDecisionsRepository(
     private val coreClient: Wave12GReviewCoreCalls,
-) : ReviewDecisionsRepository {
+) : ReviewDecisionsRepository, LiveDecisionInboxRepository {
     override suspend fun loadDecisions(query: DecisionHistoryQuery): Result<DecisionHistoryPage> =
         coreClient.loadDecisionHistory(query).toResult()
 
@@ -20,24 +40,28 @@ class CoreReviewDecisionsRepository(
     suspend fun loadEnvironments(): Result<List<DecisionEnvironment>> =
         coreClient.loadDecisionHistoryEnvironments().toResult()
 
+    /** Project groups available for the Settings scope filter submenu. */
+    suspend fun loadProjects(): Result<List<DecisionProjectScope>> =
+        coreClient.loadDecisionHistoryProjects().toResult()
+
     /** Pending items for the live `Decisions` route (DecisionsRouteScreen.tsx). */
-    suspend fun loadLiveDecisionInbox(): Result<LiveDecisionInboxSnapshot> =
+    override suspend fun loadLiveDecisionInbox(): Result<LiveDecisionInboxSnapshot> =
         coreClient.loadLiveDecisionInbox().toResult()
 
-    suspend fun answerLiveDecision(
+    override suspend fun answerLiveDecision(
         environmentId: String,
         decisionId: String,
         answer: String,
     ): Result<Unit> = coreClient.answerLiveDecision(environmentId, decisionId, answer).toResult()
 
-    suspend fun respondLiveApproval(
+    override suspend fun respondLiveApproval(
         environmentId: String,
         threadId: String,
         requestId: String,
         decision: String,
     ): Result<Unit> = coreClient.respondLiveApproval(environmentId, threadId, requestId, decision).toResult()
 
-    suspend fun submitLiveUserInput(
+    override suspend fun submitLiveUserInput(
         environmentId: String,
         threadId: String,
         requestId: String,
