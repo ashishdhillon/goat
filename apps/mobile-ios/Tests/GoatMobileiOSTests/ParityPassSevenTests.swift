@@ -23,7 +23,9 @@ final class ParityPassSevenTests: XCTestCase {
     func testArtifactRowOpensTheArtifactViewer() async throws {
         let workspace = await appWorkspace()
         XCTAssertTrue(workspace.navigator.canOpen(.artifactViewer))
-        navigation(workspace).openArtifact(GoatBotFullFixtures.artifact)
+        let ref = GoatBotArtifactRef(artifactID: "art-release-notes", title: "Release notes draft", version: 3,
+                                     machineLabel: "mac-studio", machineID: "mac-studio")
+        navigation(workspace).openArtifact(ref)
         let route = try XCTUnwrap(workspace.navigator.path.last)
         guard case .artifactViewer(let params) = route else { return XCTFail("Expected the artifact viewer, got \(route)") }
         let viewer = try XCTUnwrap(ArtifactViewerDestination.viewerRoute(from: params))
@@ -53,17 +55,31 @@ final class ParityPassSevenTests: XCTestCase {
         XCTAssertEqual(ArtifactViewerDestination.viewerRoute(from: params)?.machineID, other.id)
     }
 
-    /// Review round 1 (P1): without an id, a label two machines share opens nothing rather than the wrong machine.
-    func testArtifactLabelSharedByTwoMachinesOpensNothing() {
+    /// Review round 1 and fix-check (P1): a label is never identity. Without a machine id nothing opens, even when
+    /// one machine has that name today (it may not be the machine that made the artifact).
+    func testArtifactWithoutAMachineIDOpensNothing() {
         let a = MachineSummary(id: "m1", name: "studio", transportLabel: "LAN", status: .online, activeThreadCount: 0)
         let b = MachineSummary(id: "m2", name: "studio", transportLabel: "LAN", status: .online, activeThreadCount: 0)
         let ref = GoatBotArtifactRef(artifactID: "a", title: "A", version: nil, machineLabel: "studio")
         XCTAssertNil(GoatBotRouteScreen.artifactMachine(ref, machines: [a, b]))
-        XCTAssertEqual(GoatBotRouteScreen.artifactMachine(ref, machines: [a])?.id, "m1")
+        XCTAssertNil(GoatBotRouteScreen.artifactMachine(ref, machines: [a]))
         XCTAssertNil(GoatBotRouteScreen.artifactMachine(
             GoatBotArtifactRef(artifactID: "a", title: "A", version: nil, machineLabel: "studio", machineID: "gone"),
             machines: [a]
         ))
+    }
+
+    /// An artifact without its own machine opens on the open chat's machine, like RN's chat environmentId.
+    func testArtifactTakesTheChatMachine() async {
+        var opened: [GoatBotArtifactRef] = []
+        let service = ScriptedGoatBotService(bots: [GoatBotFullBot(
+            id: "bot-goat", name: "GOAT Bot", machineName: "studio", machineID: "m2", isConnected: true,
+            chats: [GoatBotChat(id: "chat-main", title: "GOAT Bot")], isMain: true
+        )])
+        let viewModel = GoatBotFullViewModel(service: service, navigation: GoatBotFullNavigation(openArtifact: { opened.append($0) }))
+        await viewModel.start()
+        viewModel.openArtifact(GoatBotArtifactRef(artifactID: "a", title: "A", version: nil, machineLabel: "studio"))
+        XCTAssertEqual(opened.map(\.machineID), ["m2"])
     }
 
     /// Review round 1 (P2): a named machine that does not list the bot reads as unavailable, even when another machine
