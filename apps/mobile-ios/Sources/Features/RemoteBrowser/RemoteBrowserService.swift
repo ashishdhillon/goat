@@ -10,11 +10,14 @@ public struct RemoteBrowserCapabilities: Equatable, Sendable {
     public var liveControl: Bool
     /// computer_use_stop: the Stop browser control button.
     public var computerUseStop: Bool
+    /// The orchestration operate scope for this device, independent of host capabilities.
+    public var canOperate: Bool
 
-    public init(previewFrames: Bool, liveControl: Bool, computerUseStop: Bool) {
+    public init(previewFrames: Bool, liveControl: Bool, computerUseStop: Bool, canOperate: Bool = true) {
         self.previewFrames = previewFrames
         self.liveControl = liveControl
         self.computerUseStop = computerUseStop
+        self.canOperate = canOperate
     }
 
     public init(wire: [String]) {
