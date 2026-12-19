@@ -54,19 +54,21 @@ func mergeUsage(_ environments: [UsageEnvironmentRecord]) -> UsageMergedSeries {
     totals.unpricedShare = totals.records > 0
         ? weightedUnpriced / Double(totals.records)
         : (sources.count == 1 ? sources[0].totals.unpricedShare : 0)
-    if !sources.isEmpty && sources.allSatisfy({ $0.totals.categoryCost != nil }) {
-        totals.categoryCost = sources.compactMap(\.totals.categoryCost).reduce(UsageCategoryCost()) { result, value in
-            UsageCategoryCost(input: result.input + value.input, cacheRead: result.cacheRead + value.cacheRead,
-                              cacheWrite: result.cacheWrite + value.cacheWrite, output: result.output + value.output,
-                              unsplit: result.unsplit + value.unsplit)
-        }
+    let categories = sources.compactMap(\.totals.categoryCost).reduce(UsageCategoryCost()) { result, value in
+        UsageCategoryCost(input: result.input + value.input, cacheRead: result.cacheRead + value.cacheRead,
+                          cacheWrite: result.cacheWrite + value.cacheWrite, output: result.output + value.output)
     }
-    if !sources.isEmpty && sources.allSatisfy({ $0.totals.speedCost != nil }) {
-        totals.speedCost = sources.compactMap(\.totals.speedCost).reduce(UsageSpeedCost()) { result, value in
-            UsageSpeedCost(standard: result.standard + value.standard, fast: result.fast + value.fast,
-                           ultrafast: result.ultrafast + value.ultrafast, premium: result.premium + value.premium)
-        }
+    totals.categoryCost = UsageCategoryCost(
+        input: categories.input, cacheRead: categories.cacheRead, cacheWrite: categories.cacheWrite,
+        output: categories.output,
+        unsplit: max(0, totals.costUsd - categories.input - categories.cacheRead - categories.cacheWrite - categories.output)
+    )
+    let speeds = sources.compactMap(\.totals.speedCost).reduce(UsageSpeedCost()) { result, value in
+        UsageSpeedCost(fast: result.fast + value.fast, ultrafast: result.ultrafast + value.ultrafast,
+                       premium: result.premium + value.premium)
     }
+    totals.speedCost = UsageSpeedCost(standard: max(0, totals.costUsd - speeds.fast - speeds.ultrafast),
+                                      fast: speeds.fast, ultrafast: speeds.ultrafast, premium: speeds.premium)
     let daily = dailyMap.values.sorted { $0.key < $1.key }
     let hourly = hourlyMap.values.sorted { $0.key < $1.key }
     return UsageMergedSeries(

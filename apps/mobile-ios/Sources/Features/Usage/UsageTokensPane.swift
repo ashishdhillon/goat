@@ -131,24 +131,30 @@ struct UsageCostSection: View {
 
     var body: some View {
         let totals = viewModel.merged.totals
-        if viewModel.showsCostBreakdown && (totals.categoryCost != nil || totals.speedCost != nil) {
+        if viewModel.showsCostBreakdown {
             Section("Cost") {
-                if let category = totals.categoryCost {
+                let category = totals.categoryCost ?? UsageCategoryCost(unsplit: totals.costUsd)
+                if category.input > 0 || category.cacheRead > 0 || category.cacheWrite > 0 || category.output > 0 || category.unsplit >= 0.005 {
                     costRows("By type", [("Input", category.input), ("Cache read", category.cacheRead),
                                          ("Cache write", category.cacheWrite), ("Output", category.output),
                                          ("Other", category.unsplit >= 0.005 ? category.unsplit : 0)])
                 }
-                if let speed = totals.speedCost {
-                    costRows("By speed", [("Standard", speed.standard), ("Fast", speed.fast), ("Ultrafast", speed.ultrafast)])
+                if let speed = totals.speedCost, speed.fast + speed.ultrafast > 0 {
+                    costRows("By speed", [("Standard", speed.standard), ("Fast", speed.fast), ("Ultrafast", speed.ultrafast)],
+                             aside: "\(UsageFormatting.formatUsd(speed.premium)) premium")
                 }
             }
         }
     }
 
-    private func costRows(_ title: String, _ rows: [(String, Double)]) -> some View {
+    private func costRows(_ title: String, _ rows: [(String, Double)], aside: String? = nil) -> some View {
         VStack(alignment: .leading) {
-            Text(title).font(GoatTokens.Typography.caption)
-            ForEach(rows, id: \.0) { name, amount in
+            HStack {
+                Text(title).font(GoatTokens.Typography.caption)
+                Spacer()
+                if let aside { Text(aside).font(GoatTokens.Typography.caption) }
+            }
+            ForEach(rows.filter { $0.1 > 0 }, id: \.0) { name, amount in
                 HStack { Text(name); Spacer(); Text(UsageFormatting.formatUsd(amount)).monospacedDigit() }
             }
         }
