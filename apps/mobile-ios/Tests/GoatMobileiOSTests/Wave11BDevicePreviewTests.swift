@@ -338,4 +338,22 @@ final class Wave11BDevicePreviewLogicTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(palette.foreground.contrastRatio(against: palette.card), 4.5)
         }
     }
+
+    /// The frosted bar is the card tint over whatever the device shows. Worst cases: a black or a white picture
+    /// (material blur ignored, as when a renderer skips it).
+    @MainActor
+    func testFrostedBarTintKeepsInkReadableOverAnyPicture() {
+        func blend(_ top: GoatHexColor, over bottom: GoatHexColor, alpha: Double) -> GoatHexColor {
+            func mix(_ a: UInt8, _ b: UInt8) -> UInt8 { UInt8((Double(a) * alpha + Double(b) * (1 - alpha)).rounded()) }
+            return GoatHexColor(red: mix(top.red, bottom.red), green: mix(top.green, bottom.green), blue: mix(top.blue, bottom.blue))
+        }
+        let alpha = DevicePreviewFloatingBarStyle.frostedTintOpacity
+        for (name, palette) in [("light", GoatColorPalette.light), ("dark", GoatColorPalette.dark)] {
+            for backdrop in [GoatHexColor(hex: 0x000000), GoatHexColor(hex: 0xFFFFFF)] {
+                let bar = blend(palette.card, over: backdrop, alpha: alpha)
+                XCTAssertGreaterThanOrEqual(palette.foreground.contrastRatio(against: bar), 4.5, "\(name) title over \(backdrop.hexString)")
+                XCTAssertGreaterThanOrEqual(palette.icon.contrastRatio(against: bar), 3.0, "\(name) icon over \(backdrop.hexString)")
+            }
+        }
+    }
 }
