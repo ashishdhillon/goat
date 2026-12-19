@@ -100,7 +100,7 @@ private const val FLOW_MERMAID = """flowchart LR
   Verify -->|match| Paired[Paired]
   Verify -->|mismatch| Retry[Try again]"""
 
-private const val CHART_JSON = """{"type":"bar","title":"Weekly token use","data":[{"day":"Mon","tokens":42000},{"day":"Tue","tokens":51000},{"day":"Wed","tokens":38000},{"day":"Thu","tokens":64000},{"day":"Fri","tokens":57000}],"x":"day","y":"tokens"}"""
+private const val CHART_JSON = """{"type":"bar","title":"Weekly token use","xKey":"day","valueKey":"tokens","yLabel":"Tokens","data":[{"day":"Mon","tokens":42000},{"day":"Tue","tokens":51000},{"day":"Wed","tokens":38000},{"day":"Thu","tokens":64000},{"day":"Fri","tokens":57000}]}"""
 
 private const val WORDMARK_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="240" height="80" viewBox="0 0 240 80"><rect width="240" height="80" rx="16" fill="#0d0d0d"/><text x="120" y="52" font-size="36" text-anchor="middle" fill="#ececec" font-family="sans-serif">GOAT</text></svg>"""
 
