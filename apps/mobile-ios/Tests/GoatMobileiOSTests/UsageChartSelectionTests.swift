@@ -4,6 +4,17 @@ import Testing
 
 @Suite
 struct UsageChartSelectionTests {
+    @Test func selectedColumnDrivesInspectionAndDimmedPeers() {
+        let columns = [
+            UsageChartColumn(key: "a", label: "First", total: 10, segments: [.init(provider: .codex, value: 10)]),
+            UsageChartColumn(key: "b", label: "Second", total: 20, segments: [.init(provider: .claude, value: 20)]),
+        ]
+        let selection = usageChartSelection(columns: columns, selectedKey: "b")
+        #expect(selection.inspected == columns[1])
+        #expect(selection.opacity(for: columns[0]) == 0.45)
+        #expect(selection.opacity(for: columns[1]) == 1)
+        #expect(usageChartSelection(columns: columns, selectedKey: nil).opacity(for: columns[0]) == 1)
+    }
     @Test func heatmapLayoutUsesLargeCellsUntilTenWeeks() {
         let short = heatmapLayout(weeks: 10)
         #expect(short.cell == 22)
