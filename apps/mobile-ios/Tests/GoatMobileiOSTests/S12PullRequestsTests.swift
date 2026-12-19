@@ -361,5 +361,36 @@ final class S12PullRequestsTests: XCTestCase {
         XCTAssertTrue(detailSource.contains("PullRequestIdentityHeaderView(viewModel: viewModel)"), "Shared identity header renders above segmented tabs (P6G4-06)")
         XCTAssertTrue(guideSource.contains("while navigator?.path.last?.name == .pullRequestGuideStop"), "Finish tour pops all guide stops back to PR detail (P6G4-11)")
         XCTAssertTrue(identitySource.contains("roleLabel: \"base branch\"") && identitySource.contains("roleLabel: \"head branch\""), "Base and head branches have separate copy buttons (P6G4-13)")
+        XCTAssertTrue(fileScreenSource.contains("ScrollViewReader") && fileScreenSource.contains("loadPagesUntilLoaded"), "File screen loads target pages and scrolls to file/line anchors")
+    }
+
+    func testFileFocusResolverAndJumpConsumption() {
+        let lines = [
+            DiffLineItem(kind: .context, oldLine: 10, newLine: 10, content: "let a = 1"),
+            DiffLineItem(kind: .removed, oldLine: 11, newLine: nil, content: "let b = 2"),
+            DiffLineItem(kind: .added, oldLine: nil, newLine: 11, content: "let b = 3"),
+            DiffLineItem(kind: .added, oldLine: nil, newLine: 12, content: "let c = 4"),
+        ]
+        XCTAssertEqual(
+            PullRequestFileFocusResolver.lineIndex(in: lines, focus: GoatPullRequestDiffFocus(side: "left", start: 11, end: 11)),
+            1
+        )
+        XCTAssertEqual(
+            PullRequestFileFocusResolver.lineIndex(in: lines, focus: GoatPullRequestDiffFocus(side: "right", start: 12, end: 12)),
+            3
+        )
+        XCTAssertEqual(PRInlineReviewDiffContent.fileAnchorID(for: "a.swift"), "pr-diff-file::a.swift")
+        XCTAssertEqual(PRInlineReviewDiffContent.lineAnchorID(path: "a.swift", lineIndex: 3), "pr-diff-line::a.swift::3")
+
+        let coord = PullRequestCoordinatorStore(
+            client: PreviewGoatCoreClient(),
+            preferences: PullRequestPreferencesStore(storage: MemoryPullRequestStorage(), settingsPreferences: SettingsPreferences(storage: MemoryPreferenceStorage()))
+        )
+        coord.requestFileJump(for: sampleTarget, path: "a.swift", token: "tok-1")
+        XCTAssertEqual(coord.fileJumpByKey[sampleTarget.storageKey]?.path, "a.swift")
+        coord.consumeFileJump(for: sampleTarget, token: "wrong")
+        XCTAssertNotNil(coord.fileJumpByKey[sampleTarget.storageKey])
+        coord.consumeFileJump(for: sampleTarget, token: "tok-1")
+        XCTAssertNil(coord.fileJumpByKey[sampleTarget.storageKey])
     }
 }

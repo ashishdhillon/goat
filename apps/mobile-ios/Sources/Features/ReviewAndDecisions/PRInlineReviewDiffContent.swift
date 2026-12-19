@@ -31,6 +31,9 @@ private struct ReviewRenderedLine: Identifiable {
 
 /// The scrollable diff body. It has no `ScrollView`, `TextField` or `TextEditor`, so `ImageRenderer` can draw it.
 public struct PRInlineReviewDiffContent: View {
+    public static func fileAnchorID(for path: String) -> String { "pr-diff-file::\(path)" }
+    public static func lineAnchorID(path: String, lineIndex: Int) -> String { "pr-diff-line::\(path)::\(lineIndex)" }
+
     @Environment(\.goatPalette) private var palette
     @Bindable var viewModel: PRInlineReviewViewModel
     private let wordWrap: Bool
@@ -116,6 +119,7 @@ public struct PRInlineReviewDiffContent: View {
                 }
             }
         }
+        .id(Self.fileAnchorID(for: file.summary.path))
     }
 
     private func fileHeader(_ summary: DiffFileSummaryItem, isCollapsed: Bool) -> some View {
@@ -223,6 +227,7 @@ public struct PRInlineReviewDiffContent: View {
                 .background(palette.diffHunkSurface.color)
             ForEach(hunk.lines) { line in
                 lineBlock(path: path, rendered: line)
+                    .id(Self.lineAnchorID(path: path, lineIndex: line.index))
             }
         }
     }

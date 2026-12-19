@@ -63,7 +63,9 @@ public struct PullRequestDetailView: View {
     }
 
     private var showAIHelpers: Bool {
-        canDrawDraftThread || !drawableLinkedThreads.isEmpty
+        // Prompted AI helpers require a draft-capable destination (or composer-draft injection once #6567 lands)
+        // so task prompts are never silently discarded on existing threads.
+        canDrawDraftThread
     }
 
     public var body: some View {
@@ -395,29 +397,11 @@ public struct PullRequestDetailView: View {
         .accessibilityLabel("Pull request helpers")
     }
 
-    @ViewBuilder
     private func aiHelperMenuItem(title: String, systemImage: String, prompt: String, isDisabled: Bool) -> some View {
-        let threads = drawableLinkedThreads
-        if !isDisabled && PullRequestThreadNavigationHelper.shouldChooseThread(threads: threads) {
-            Menu {
-                PullRequestAgentThreadMenuContent(
-                    threads: threads,
-                    allowArchived: false,
-                    canStartNew: canDrawDraftThread,
-                    onStartNew: { launchPullRequestThread(prompt: prompt) },
-                    onSelectThread: { openLinkedThread($0) }
-                )
-            } label: { Label(title, systemImage: systemImage) }
-        } else if !isDisabled, let single = PullRequestThreadNavigationHelper.singleDefaultThread(from: threads) {
-            Button { openLinkedThread(single) } label: {
-                Label(title, systemImage: systemImage)
-            }
-        } else {
-            Button { launchPullRequestThread(prompt: prompt) } label: {
-                Label(title, systemImage: systemImage)
-            }
-            .disabled(isDisabled || !canDrawDraftThread)
+        Button { launchPullRequestThread(prompt: prompt) } label: {
+            Label(title, systemImage: systemImage)
         }
+        .disabled(isDisabled || !canDrawDraftThread)
     }
 
     @ViewBuilder

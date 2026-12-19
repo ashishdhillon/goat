@@ -156,6 +156,12 @@ public final class PullRequestCoordinatorStore {
         fileJumpByKey[target.storageKey] = (path: path, token: token)
     }
 
+    public func consumeFileJump(for target: GoatPullRequestTarget, token: String) {
+        if fileJumpByKey[target.storageKey]?.token == token {
+            fileJumpByKey.removeValue(forKey: target.storageKey)
+        }
+    }
+
     public func bumpRefresh(for target: GoatPullRequestTarget) {
         refreshNonceByKey[target.storageKey, default: 0] += 1
         listRefreshNonce += 1

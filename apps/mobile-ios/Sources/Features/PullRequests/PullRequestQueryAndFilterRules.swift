@@ -360,3 +360,25 @@ public enum PullRequestActivityFilterRules {
         return (rows, hiddenCount)
     }
 }
+
+/// Resolves a `GoatPullRequestDiffFocus` (from guide excerpts or deep links) to the first matching
+/// flattened line index in `PRInlineReviewViewModel.lines(for:)`.
+public enum PullRequestFileFocusResolver {
+    public static func lineIndex(in lines: [DiffLineItem], focus: GoatPullRequestDiffFocus) -> Int? {
+        let lower = min(focus.start, focus.end)
+        let upper = max(focus.start, focus.end)
+        let side = focus.side.lowercased()
+        let endSide = focus.endSide?.lowercased() ?? side
+        for (index, line) in lines.enumerated() {
+            let matchesLeft = (side == "left" || endSide == "left")
+                && line.oldLine.map { $0 >= lower && $0 <= upper } == true
+            let matchesRight = (side == "right" || endSide == "right")
+                && line.newLine.map { $0 >= lower && $0 <= upper } == true
+            if matchesLeft || matchesRight { return index }
+        }
+        return lines.firstIndex { line in
+            line.newLine.map { $0 >= lower && $0 <= upper } == true
+                || line.oldLine.map { $0 >= lower && $0 <= upper } == true
+        }
+    }
+}

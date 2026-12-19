@@ -27,11 +27,17 @@ public struct PullRequestFileScreenView: View {
     @State private var isLoading = false; @State private var isLoadingMore = false
     @State private var loadError: String?; @State private var moreError: String?; @State private var viewedError: String?
     @State private var replacingDraftId: String?
+    @State private var activeTargetPath: String
+    @State private var activeFocus: GoatPullRequestDiffFocus?
+    @State private var pendingScrollAnchor: String?
+    @State private var scrollNonce = 0
 
     public init(params: GoatPullRequestFileParams, coordinator: PullRequestCoordinatorStore) {
         self.params = params
         self.coordinator = coordinator
         _replacingDraftId = State(initialValue: params.replacingDraftId)
+        _activeTargetPath = State(initialValue: params.path)
+        _activeFocus = State(initialValue: params.focus)
     }
 
     private var title: String { params.commit == nil ? "Changes" : "Commit changes" }
@@ -60,7 +66,7 @@ public struct PullRequestFileScreenView: View {
 
     private var visibleFiles: [DiffFileDetail] {
         guard hideTestFiles else { return allFiles }
-        let pinnedPath = params.focus != nil ? params.path : nil
+        let pinnedPath = activeTargetPath.isEmpty ? nil : activeTargetPath
         return allFiles.filter { file in
             file.summary.path == pinnedPath || !PullRequestFilterRules.isTestOrMockFile(file.summary.path)
         }
@@ -112,11 +118,12 @@ public struct PullRequestFileScreenView: View {
             }
             Task { await syncViewModel() }
         }
-        .onChange(of: fileJumpToken) { _, _ in
-            if let path = coordinator.fileJumpByKey[params.target.storageKey]?.path {
-                collapsedPaths.remove(path)
-                diffViewModel?.selectFile(path)
-            }
+        .onChange(of: fileJumpToken) { _, newToken in
+            guard let newToken, let jump = coordinator.fileJumpByKey[params.target.storageKey], jump.token == newToken else { return }
+            coordinator.consumeFileJump(for: params.target, token: newToken)
+            activeTargetPath = jump.path
+            activeFocus = nil
+            Task { await jumpToTarget(path: jump.path, focus: nil) }
         }
     }
 
@@ -179,24 +186,32 @@ public struct PullRequestFileScreenView: View {
                 .font(GoatTokens.Typography.body).foregroundStyle(palette.foregroundMuted.color)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if let diffViewModel {
-                        PRInlineReviewDiffContent(
-                            viewModel: diffViewModel, wordWrap: wordWrap, collapsedPaths: collapsedPaths,
-                            viewedPaths: activeViewedPaths, canToggleViewed: canToggleViewed,
-                            onToggleCollapse: { toggleCollapse($0) },
-                            onToggleViewed: { path in Task { await toggleViewed(path) } },
-                            onTapLineOverride: { path, lineIndex in handleTapLine(path: path, lineIndex: lineIndex) },
-                            onOpenAnnotationOverride: { handleOpenAnnotation($0) }
-                        )
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let diffViewModel {
+                            PRInlineReviewDiffContent(
+                                viewModel: diffViewModel, wordWrap: wordWrap, collapsedPaths: collapsedPaths,
+                                viewedPaths: activeViewedPaths, canToggleViewed: canToggleViewed,
+                                onToggleCollapse: { toggleCollapse($0) },
+                                onToggleViewed: { path in Task { await toggleViewed(path) } },
+                                onTapLineOverride: { path, lineIndex in handleTapLine(path: path, lineIndex: lineIndex) },
+                                onOpenAnnotationOverride: { handleOpenAnnotation($0) }
+                            )
+                        }
+                        withheldSection
+                        pagingFooter
                     }
-                    withheldSection
-                    pagingFooter
+                    .padding(.bottom, 16)
                 }
-                .padding(.bottom, 16)
+                .refreshable { await loadInitial(resetHead: true) }
+                .task(id: scrollNonce) {
+                    guard let anchor = pendingScrollAnchor else { return }
+                    await Task.yield()
+                    withAnimation { proxy.scrollTo(anchor, anchor: .top) }
+                    pendingScrollAnchor = nil
+                }
             }
-            .refreshable { await loadInitial(resetHead: true) }
         }
     }
 
@@ -291,9 +306,10 @@ public struct PullRequestFileScreenView: View {
     }
 
     private var floatingToolbar: some View {
-        let showAIHelpers = canDrawDraftThread || !drawableLinkedThreads.isEmpty
+        // Prompted AI helpers require a draft-capable destination (or composer-draft injection once #6567 lands)
+        // so task prompts are never silently discarded on existing threads.
         return HStack(spacing: 10) {
-            if showAIHelpers { aiHelpersMenu }
+            if canDrawDraftThread { aiHelpersMenu }
             primaryToolbarAction
             GoatIconButton(systemImage: "doc.text.magnifyingglass", accessibilityLabel: "Changed files") {
                 navigator?.navigate(.pullRequestFiles(GoatPullRequestDiffParams(target: params.target, commit: params.commit)))
@@ -324,22 +340,9 @@ public struct PullRequestFileScreenView: View {
         .accessibilityLabel("AI helpers")
     }
 
-    @ViewBuilder
     private func fileAIHelperItem(title: String, systemImage: String, prompt: String, isDisabled: Bool) -> some View {
-        let threads = drawableLinkedThreads
-        if !isDisabled && PullRequestThreadNavigationHelper.shouldChooseThread(threads: threads) {
-            Menu {
-                PullRequestAgentThreadMenuContent(
-                    threads: threads, allowArchived: false, canStartNew: canDrawDraftThread,
-                    onStartNew: { openAgentDraft(prompt: prompt) }, onSelectThread: { openExistingThread($0) }
-                )
-            } label: { Label(title, systemImage: systemImage) }
-        } else if !isDisabled, let single = PullRequestThreadNavigationHelper.singleDefaultThread(from: threads) {
-            Button { openExistingThread(single) } label: { Label(title, systemImage: systemImage) }
-        } else {
-            Button { openAgentDraft(prompt: prompt) } label: { Label(title, systemImage: systemImage) }
-                .disabled(isDisabled || !canDrawDraftThread)
-        }
+        Button { openAgentDraft(prompt: prompt) } label: { Label(title, systemImage: systemImage) }
+            .disabled(isDisabled || !canDrawDraftThread)
     }
 
     @ViewBuilder
@@ -396,10 +399,45 @@ public struct PullRequestFileScreenView: View {
             if params.commit == nil && loadedDetail.capabilities.canToggleFilesViewed {
                 viewedPaths = (try? await coordinator.client.loadPullRequestFilesViewed(target: params.target)) ?? []
             }
+            let initialPath = activeTargetPath
+            if !initialPath.isEmpty { await loadPagesUntilLoaded(path: initialPath) }
             await syncViewModel()
+            if !initialPath.isEmpty { scheduleScrollToTarget(path: initialPath, focus: activeFocus) }
         } catch {
             loadError = ReviewAndDecisionsFormatting.actionErrorMessage(error, fallback: "Could not load diff.")
         }
+    }
+
+    private func loadPagesUntilLoaded(path: String) async {
+        var remaining = 8
+        while remaining > 0, nextCursor != nil, !allFiles.contains(where: { $0.summary.path == path }) {
+            remaining -= 1
+            let before = nextCursor
+            await loadMoreFiles()
+            if nextCursor == before { break }
+        }
+    }
+
+    private func jumpToTarget(path: String, focus: GoatPullRequestDiffFocus?) async {
+        guard !path.isEmpty else { return }
+        if !allFiles.contains(where: { $0.summary.path == path }) {
+            await loadPagesUntilLoaded(path: path)
+            await syncViewModel()
+        }
+        scheduleScrollToTarget(path: path, focus: focus)
+    }
+
+    private func scheduleScrollToTarget(path: String, focus: GoatPullRequestDiffFocus?) {
+        collapsedPaths.remove(path)
+        diffViewModel?.selectFile(path)
+        if let focus, let vm = diffViewModel,
+           let lineIndex = PullRequestFileFocusResolver.lineIndex(in: vm.lines(for: path), focus: focus) {
+            vm.tapLine(path: path, lineIndex: lineIndex)
+            pendingScrollAnchor = PRInlineReviewDiffContent.lineAnchorID(path: path, lineIndex: lineIndex)
+        } else {
+            pendingScrollAnchor = PRInlineReviewDiffContent.fileAnchorID(for: path)
+        }
+        scrollNonce &+= 1
     }
 
     private func refreshDetailOnly() async {
@@ -492,9 +530,7 @@ public struct PullRequestFileScreenView: View {
         let draft = params.commit == nil ? coordinator.draft(for: params.target).pendingReviewDraft : PendingReviewDraft()
         let vm = PRInlineReviewViewModel(prID: params.target.storageKey, service: SnapshotPRInlineReviewService(context: ctx, delegate: delegate), draft: draft)
         await vm.load()
-        if let targetPath = coordinator.fileJumpByKey[params.target.storageKey]?.path ?? (params.path.isEmpty ? nil : params.path) {
-            vm.selectFile(targetPath)
-        }
+        if !activeTargetPath.isEmpty { vm.selectFile(activeTargetPath) }
         diffViewModel = vm
     }
 

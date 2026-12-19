@@ -315,4 +315,3 @@ public struct PullRequestLinkedThread: Identifiable, Sendable, Equatable, Hashab
         self.isArchived = isArchived
     }
 }
-

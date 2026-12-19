@@ -22,11 +22,9 @@ public struct PullRequestOverviewContentView: View {
 
     private var canDrawDraftThread: Bool { PullRequestThreadNavigationHelper.canDrawDraft(navigator: navigator) }
 
-    private var drawableLinkedThreads: [PullRequestLinkedThread] {
-        PullRequestThreadNavigationHelper.drawableLinkedThreads(from: viewModel.linkedThreads, target: viewModel.target, navigator: navigator)
-    }
-
-    private var canDrawAgentAction: Bool { viewModel.isConnected && (canDrawDraftThread || !drawableLinkedThreads.isEmpty) }
+    /// Prompted overview agent actions ("Fix failing checks", "Resolve conflicts") require a destination that
+    /// carries the task prompt (draft thread today, or existing-thread composer draft injection once #6567 lands).
+    private var canDrawAgentAction: Bool { viewModel.isConnected && canDrawDraftThread }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: GoatTokens.Layout.sectionSpacing) {
@@ -208,20 +206,9 @@ public struct PullRequestOverviewContentView: View {
         .padding(GoatTokens.Layout.cardPadding)
     }
 
-    @ViewBuilder
     private func resolveConflictsMenuItem(prompt: String) -> some View {
-        let threads = drawableLinkedThreads
-        if !threads.isEmpty {
-            Menu {
-                if canDrawDraftThread {
-                    Button { PullRequestThreadNavigationHelper.launchDraftThread(prompt: prompt, target: viewModel.target, navigator: navigator) } label: { Label("Start new thread", systemImage: "plus") }
-                }
-                ForEach(threads) { thread in
-                    Button { PullRequestThreadNavigationHelper.openLinkedThread(thread, target: viewModel.target, navigator: navigator) } label: { Label(thread.title, systemImage: "bubble.left.and.bubble.right") }
-                }
-            } label: { Label("Resolve conflicts", systemImage: "exclamationmark.triangle") }
-        } else {
-            Button { PullRequestThreadNavigationHelper.launchDraftThread(prompt: prompt, target: viewModel.target, navigator: navigator) } label: { Label("Resolve conflicts", systemImage: "exclamationmark.triangle") }
+        Button { PullRequestThreadNavigationHelper.launchDraftThread(prompt: prompt, target: viewModel.target, navigator: navigator) } label: {
+            Label("Resolve conflicts", systemImage: "arrow.triangle.branch")
         }
     }
 
@@ -463,10 +450,7 @@ public struct PullRequestOverviewContentView: View {
     }
 
     private func launchAgentAction(prompt: String) {
-        let threads = drawableLinkedThreads
-        if threads.count == 1, let linked = threads.first { PullRequestThreadNavigationHelper.openLinkedThread(linked, target: viewModel.target, navigator: navigator) }
-        else if canDrawDraftThread { PullRequestThreadNavigationHelper.launchDraftThread(prompt: prompt, target: viewModel.target, navigator: navigator) }
-        else if let first = threads.first { PullRequestThreadNavigationHelper.openLinkedThread(first, target: viewModel.target, navigator: navigator) }
+        PullRequestThreadNavigationHelper.launchDraftThread(prompt: prompt, target: viewModel.target, navigator: navigator)
     }
 
     private var hairline: some View { Rectangle().fill(palette.hairlineColor).frame(height: GoatTokens.Layout.hairlineWidth) }

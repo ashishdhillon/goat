@@ -368,7 +368,7 @@ public final class PullRequestsViewModel {
             guard let stats = try? await client.loadPullRequestListStats(environmentID: envID, refs: refs),
                   generation == listGeneration,
                   !stats.isEmpty else { continue }
-            entries = entries.map { item in
+            rawEntries = rawEntries.map { item in
                 let ref = PullRequestReference(projectId: item.projectId, repository: item.repository, number: item.number, host: item.host)
                 guard item.environmentId == envID, let counts = stats[ref.key] else { return item }
                 return PullRequestListEntry(

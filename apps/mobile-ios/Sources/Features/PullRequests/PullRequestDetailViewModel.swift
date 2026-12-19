@@ -84,6 +84,9 @@ public final class PullRequestDetailViewModel {
     public private(set) var feedbackMessage: String?
     public private(set) var feedbackIsError = false
 
+    private var loadGeneration: UInt64 = 0
+    private var checksGeneration: UInt64 = 0
+
     public init(
         target: GoatPullRequestTarget,
         coordinator: PullRequestCoordinatorStore,
@@ -151,6 +154,8 @@ public final class PullRequestDetailViewModel {
     // MARK: - Loading & Refresh
 
     public func loadAll() async {
+        loadGeneration &+= 1
+        let generation = loadGeneration
         if detail == nil { isLoading = true }
         loadErrorMessage = nil
         let client = coordinator.client
@@ -165,22 +170,32 @@ public final class PullRequestDetailViewModel {
         async let threadsRes = Self.captureResult { try await client.loadPullRequestLinkedThreads(target: target) }
         async let guideRes = Self.captureResult { try await client.loadPullRequestReviewGuide(target: target) }
 
-        switch await detailRes {
+        let detailResult = await detailRes
+        let activityResult = await activityRes
+        let diffResult = await diffRes
+        let viewedResult = await viewedRes
+        let breakdownResult = await breakdownRes
+        let stackResult = await stackRes
+        let threadsResult = await threadsRes
+        let guideResult = await guideRes
+        guard generation == loadGeneration else { return }
+
+        switch detailResult {
         case .success(let loaded): detail = loaded; loadErrorMessage = nil
         case .failure(let error):
             if detail == nil { loadErrorMessage = Self.errorMessage(error, fallback: "Couldn't load this pull request.") }
         }
-        if case .success(let loaded) = await activityRes { activity = loaded }
-        if case .success(let loaded) = await diffRes {
+        if case .success(let loaded) = activityResult { activity = loaded }
+        if case .success(let loaded) = diffResult {
             diffPage = loaded
             diffFiles = loaded.files
             nextDiffCursor = loaded.nextCursor
         }
-        if case .success(let loaded) = await viewedRes { viewedPaths = loaded }
-        if case .success(let loaded) = await breakdownRes { changeBreakdown = loaded }
-        if case .success(let loaded) = await stackRes { stack = loaded }
-        if case .success(let loaded) = await threadsRes { linkedThreads = loaded }
-        switch await guideRes {
+        if case .success(let loaded) = viewedResult { viewedPaths = loaded }
+        if case .success(let loaded) = breakdownResult { changeBreakdown = loaded }
+        if case .success(let loaded) = stackResult { stack = loaded }
+        if case .success(let loaded) = threadsResult { linkedThreads = loaded }
+        switch guideResult {
         case .success(let loaded): guideEnvelope = loaded; guideErrorMessage = nil
         case .failure(let error): guideErrorMessage = Self.errorMessage(error, fallback: "Couldn't load the review guide.")
         }
@@ -193,15 +208,22 @@ public final class PullRequestDetailViewModel {
     }
 
     /// Refreshes live check runs for an open pull request (RN `usePullRequestLiveChecks.ts:17-37`).
+    /// Guards generation and merges fresh checks into the latest `detail` after awaiting.
     public func refreshLiveChecks() async {
-        guard let current = detail,
-              let freshChecks = try? await coordinator.client.loadPullRequestChecks(target: target) else { return }
+        guard detail != nil else { return }
+        checksGeneration &+= 1
+        let generation = checksGeneration
+        let loadGen = loadGeneration
+        guard let freshChecks = try? await coordinator.client.loadPullRequestChecks(target: target),
+              generation == checksGeneration,
+              loadGen == loadGeneration,
+              let latest = detail else { return }
         detail = PullRequestDetailRecord(
-            entry: current.entry, body: current.body, checks: freshChecks, checksUrl: current.checksUrl,
-            reviewers: current.reviewers, maintainerCanModify: current.maintainerCanModify,
-            autoMergeMethod: current.autoMergeMethod, mergeBlockedReason: current.mergeBlockedReason,
-            behindBy: current.behindBy, reactions: current.reactions, capabilities: current.capabilities,
-            isConnected: current.isConnected
+            entry: latest.entry, body: latest.body, checks: freshChecks, checksUrl: latest.checksUrl,
+            reviewers: latest.reviewers, maintainerCanModify: latest.maintainerCanModify,
+            autoMergeMethod: latest.autoMergeMethod, mergeBlockedReason: latest.mergeBlockedReason,
+            behindBy: latest.behindBy, reactions: latest.reactions, capabilities: latest.capabilities,
+            isConnected: latest.isConnected
         )
     }
 
