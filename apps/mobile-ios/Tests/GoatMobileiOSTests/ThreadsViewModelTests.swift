@@ -64,6 +64,15 @@ final class ThreadsViewModelTests: XCTestCase {
         XCTAssertFalse(vm.showsResetFilters, "projects are hidden while Terminals is on")
     }
 
+    /// U1-11: with Terminals on, RN's dock pill is New terminal (`WorkspaceMuseDock.tsx:149-168`).
+    func testDockComposeOpensNewTerminalWhileTerminalsAreShown() {
+        let vm = F.viewModel()
+        XCTAssertEqual(vm.composeTarget(terminalRouteAvailable: true), .newThread)
+        vm.toggleTerminals()
+        XCTAssertEqual(vm.composeTarget(terminalRouteAvailable: true), .newTerminal)
+        XCTAssertEqual(vm.composeTarget(terminalRouteAvailable: false), .newThread, "no roster without the route")
+    }
+
     func testRenameRejectsEmptyAndRenamesThroughTheClient() async throws {
         let client = PreviewGoatCoreClient()
         let vm = F.viewModel()

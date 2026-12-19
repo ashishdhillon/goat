@@ -300,7 +300,10 @@ public struct ThreadsTabView: View {
 
     private func consumeCompose() {
         guard workspace.consumePendingThreadsComposeRequest() else { return }
-        destinations.newThread?()
+        switch viewModel.composeTarget(terminalRouteAvailable: destinations.openTerminal != nil) {
+        case .newThread: destinations.newThread?()
+        case .newTerminal: destinations.newTerminal?()
+        }
     }
 
     /// Quiet connection subtitle shown only when connectivity is not healthy (`PHIL-02`).
