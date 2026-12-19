@@ -85,6 +85,9 @@ public struct BotsTabView: View {
                     routes.openMachines()
                 }
             }
+            // With no machine the pill leads to Add Environment (BotsTabScreen.tsx:768-771); it stays inert and
+            // dimmed until that screen is registered.
+            .disabled(machines.isEmpty && !routes.addEnvironmentAvailable())
         }
     }
 
@@ -92,11 +95,13 @@ public struct BotsTabView: View {
     private var content: some View {
         switch bodyState {
         case .pending(let pending):
-            BotsPendingSkeleton(bodyState: pending, showRecovery: viewModel.recoveryVisible) {
-                recover(pending.recovery)
-            }
+            BotsPendingSkeleton(
+                bodyState: pending,
+                showRecovery: viewModel.recoveryVisible,
+                onRecover: recoveryAction(pending.recovery)
+            )
         case .pairCard:
-            BotsPairCard { routes.openAddEnvironment() }
+            BotsPairCard(onScan: routes.addEnvironmentAvailable() ? { routes.openAddEnvironment() } : nil)
         case .roster(let strip):
             if let bots = workspace.snapshot?.bots {
                 let entries = BotRosterEntry.entries(from: bots)
@@ -115,7 +120,7 @@ public struct BotsTabView: View {
                 )
             }
             if let strip {
-                BotsConnectionCard(strip: strip) { recover(strip.recovery) }
+                BotsConnectionCard(strip: strip, onRecover: recoveryAction(strip.recovery))
             }
         }
     }
@@ -230,6 +235,13 @@ public struct BotsTabView: View {
         case .manageMachines:
             routes.openMachinesSettings?()
         }
+    }
+
+    /// The action for a recovery control, or nil to hide it: Manage machines needs a registered Machines page.
+    private func recoveryAction(_ recovery: BotsRecoveryControl?) -> (() -> Void)? {
+        guard let recovery else { return nil }
+        if recovery.kind == .manageMachines, !routes.machinesSettingsAvailable() { return nil }
+        return { recover(recovery) }
     }
 
     private func submit(_ model: NewBotSheetModel) async {

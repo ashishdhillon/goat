@@ -39,6 +39,10 @@ public struct BotsTabRoutes {
     public var openThread: (_ threadID: String, _ machineID: String) -> Void
     public var refresh: () async -> Void
     public var createBot: (NewBotRequest) async throws -> BotCreateResult
+    /// Whether Add Environment (`SettingsEnvironmentNew`) and Machines (`SettingsEnvironments`) have registered
+    /// screens. Controls that lead there are hidden until they do.
+    public var addEnvironmentAvailable: () -> Bool = { true }
+    public var machinesSettingsAvailable: () -> Bool = { true }
 
     public init(
         openMachines: @escaping () -> Void,
@@ -62,33 +66,27 @@ public struct BotsTabRoutes {
     /// (`GoatNavigator.canOpen`), so an unregistered screen never trips the navigator's assertion:
     /// - GoatBot: RN `useSelectWorkspaceDetail("GoatBot")` (BotsTabScreen.tsx:445,500-510).
     /// - SettingsEnvironmentNew / SettingsEnvironments: RN `openSettings(navigation, ...)` (BotsTabScreen.tsx:444,640,771,939).
-    ///   Until Add Environment is registered, the trunk's pairing sheet stays the stand-in.
+    ///   No other screen stands in: until they are registered the controls are hidden (`addEnvironmentAvailable`,
+    ///   `machinesSettingsAvailable`).
     /// - The machine pill keeps the trunk's Machines sheet flag until the fleet sheet replaces it.
     @MainActor
     public static func attached(to workspace: WorkspaceViewModel) -> BotsTabRoutes {
         let navigator = workspace.navigator
-        return BotsTabRoutes(
+        var routes = BotsTabRoutes(
             openMachines: { workspace.isMachinePickerPresented = true },
             openAddEnvironment: {
-                if navigator.canOpen(.settingsEnvironmentNew),
-                   let route = GoatRoute.settingsPageRoute(.settingsEnvironmentNew) {
-                    navigator.openSettings(route)
-                } else {
-                    workspace.presentPairing()
-                }
+                guard navigator.canOpen(.settingsEnvironmentNew),
+                      let route = GoatRoute.settingsPageRoute(.settingsEnvironmentNew) else { return }
+                navigator.openSettings(route)
             },
             openGoatBot: { botID in
                 guard navigator.canOpen(.goatBot) else { return }
                 navigator.selectDetail(.goatBot(botId: botID))
             },
             openMachinesSettings: {
-                if navigator.canOpen(.settingsEnvironments),
-                   let route = GoatRoute.settingsPageRoute(.settingsEnvironments) {
-                    navigator.openSettings(route)
-                } else {
-                    // Until Machines settings is registered, the trunk's machine list is the stand-in.
-                    workspace.isMachinePickerPresented = true
-                }
+                guard navigator.canOpen(.settingsEnvironments),
+                      let route = GoatRoute.settingsPageRoute(.settingsEnvironments) else { return }
+                navigator.openSettings(route)
             },
             openThread: { threadID, machineID in
                 workspace.openThread(id: threadID, machineID: machineID)
@@ -98,6 +96,9 @@ public struct BotsTabRoutes {
                 throw GoatCoreError.coreBindingNotAttached(operation: "createBot")
             }
         )
+        routes.addEnvironmentAvailable = { navigator.canOpen(.settingsEnvironmentNew) }
+        routes.machinesSettingsAvailable = { navigator.canOpen(.settingsEnvironments) }
+        return routes
     }
 }
 

@@ -3,7 +3,8 @@ import SwiftUI
 /// Pair card, connection strip and pending skeleton from BotsTabScreen.tsx and BotsRosterPending.tsx.
 struct BotsPairCard: View {
     @Environment(\.goatPalette) private var palette
-    let onScan: () -> Void
+    /// Nil while Add Environment has no registered screen: the button is hidden, never pointed elsewhere.
+    let onScan: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -27,6 +28,7 @@ struct BotsPairCard: View {
                 .font(.system(size: 14))
                 .foregroundStyle(palette.foregroundMuted.color)
                 .padding(.bottom, 16)
+            if let onScan {
             Button(action: onScan) {
                 HStack(spacing: 8) {
                     Image(systemName: "qrcode.viewfinder")
@@ -40,6 +42,7 @@ struct BotsPairCard: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Scan pairing QR code")
+            }
         }
         .padding(20)
         .background(palette.card.color, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -52,7 +55,8 @@ struct BotsPairCard: View {
 struct BotsConnectionCard: View {
     @Environment(\.goatPalette) private var palette
     let strip: BotsConnectionStrip
-    let onRecover: () -> Void
+    /// Nil while the recovery destination has no registered screen: the button is hidden.
+    let onRecover: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -69,6 +73,7 @@ struct BotsConnectionCard: View {
                         .foregroundStyle(palette.foregroundMuted.color)
                 }
             }
+            if let onRecover {
             Button(action: onRecover) {
                 Text(strip.recovery.label)
                     .font(.system(size: 14, weight: .medium))
@@ -79,6 +84,7 @@ struct BotsConnectionCard: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(strip.recovery.label)
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -94,7 +100,7 @@ struct BotsPendingSkeleton: View {
     @Environment(\.goatPalette) private var palette
     let bodyState: BotsPendingBody
     let showRecovery: Bool
-    let onRecover: () -> Void
+    let onRecover: (() -> Void)?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -126,7 +132,7 @@ struct BotsPendingSkeleton: View {
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 8)
-            if showRecovery, let recovery = bodyState.recovery {
+            if showRecovery, let recovery = bodyState.recovery, let onRecover {
                 Button(action: onRecover) {
                     Text(recovery.label)
                         .font(.system(size: 13, weight: .medium))
