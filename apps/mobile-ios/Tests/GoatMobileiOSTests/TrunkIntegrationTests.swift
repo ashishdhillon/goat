@@ -55,4 +55,59 @@ final class TrunkIntegrationTests: XCTestCase {
         renderer.scale = 1
         return try XCTUnwrap(renderer.cgImage, "bot reply must render").height
     }
+
+    /// #6525 hides the account menu's Settings row until a screen draws RN's `Settings` route; #6533 brings that
+    /// screen. With the app registrations the row shows and selects the Settings tab in place, and a tab closes it.
+    func testAccountMenuSettingsRowSelectsTheRegisteredSettingsTab() async {
+        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
+        XCTAssertFalse(workspace.accountMenuItems.contains(.settings), "Hidden while no screen draws Settings")
+
+        GoatAppDestinations.register(into: workspace.navigator.registry, workspace: workspace)
+        XCTAssertTrue(workspace.accountMenuItems.contains(.settings))
+
+        workspace.selectAccountMenuItem(.settings)
+        XCTAssertTrue(workspace.navigator.isSettingsOpen)
+        XCTAssertEqual(workspace.navigator.activeSlot, .settings)
+
+        workspace.navigator.selectTab(.bots)
+        XCTAssertFalse(workspace.navigator.isSettingsOpen)
+    }
+
+    /// Settings rows owned by other lanes leave through the navigator only when their screen exists.
+    func testExternalSettingsRoutesOpenOnlyWhenRegistered() {
+        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
+        let navigator = workspace.navigator
+        GoatAppDestinations.openExternalSettingsRoute(SettingsRouteRequest(.settingsDecisionInbox), in: navigator)
+        XCTAssertTrue(navigator.path.isEmpty, "Unregistered Decision inbox does nothing")
+
+        navigator.registry.register(.settingsDecisionInbox) { _ in Text("Decision inbox") }
+        GoatAppDestinations.openExternalSettingsRoute(SettingsRouteRequest(.settingsDecisionInbox), in: navigator)
+        XCTAssertEqual(navigator.path.last?.name, .settingsDecisionInbox)
+    }
+
+    /// The shell mounts the Settings tab inside its own NavigationStack (WorkspaceShellView retainedSlots). A
+    /// second NavigationStack in that tab crashed the app on the next push (open Settings, switch to Threads, open a
+    /// thread: SwiftUI NavigationColumnState.boundPathChange). The app registration must not nest one.
+    func testSettingsTabRegistrationDoesNotNestASecondNavigationStack() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let destinations = try String(
+            contentsOf: root.appendingPathComponent("Sources/App/Navigation/GoatAppDestinations.swift"), encoding: .utf8)
+        let shell = try String(
+            contentsOf: root.appendingPathComponent("Sources/Features/Workspace/WorkspaceShellView.swift"), encoding: .utf8)
+        XCTAssertTrue(shell.contains("NavigationStack(path: $navigator.path)"), "Shell still hosts the tabs in its own stack")
+        XCTAssertTrue(destinations.contains("embedsNavigationStack: false"), "The Settings tab must use the shell's stack")
+        XCTAssertTrue(destinations.contains("workspace.navigator.isSettingsOpen {"), "The hub is drawn only while Settings is open")
+    }
+
+    /// The registered Settings screen draws only while the Settings tab is open, so its title and rows never leak
+    /// into another tab's navigation bar or accessibility tree.
+    func testSettingsRouteDrawsOnlyWhileSettingsIsOpen() {
+        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
+        GoatAppDestinations.register(into: workspace.navigator.registry, workspace: workspace)
+        XCTAssertFalse(workspace.navigator.isSettingsOpen)
+        XCTAssertTrue(workspace.navigator.selectSettingsTab())
+        XCTAssertTrue(workspace.navigator.isSettingsOpen)
+        workspace.navigator.selectTab(.threads)
+        XCTAssertFalse(workspace.navigator.isSettingsOpen)
+    }
 }

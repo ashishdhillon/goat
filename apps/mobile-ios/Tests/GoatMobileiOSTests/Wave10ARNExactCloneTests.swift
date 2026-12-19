@@ -234,8 +234,13 @@ final class Wave10ARNExactCloneTests: XCTestCase {
             XCTAssertFalse(librarySource.contains(misplaced), "LibraryTabView must not contain \(misplaced); it is not part of RN LibraryTabScreen")
         }
 
+        // The account menu's Settings row selects RN's Settings tab in place (GoatNavigator.selectSettingsTab), which
+        // draws the RN Settings list (SettingsTabRootView); the invented "Device" sheet is gone (P3A-05).
         let shellSource = try readSource("Features/Workspace/WorkspaceShellView.swift")
         XCTAssertFalse(shellSource.contains("WorkspaceSettingsView("), "Settings is RN's Settings tab, not a sheet")
+        let destinationsSource = try readSource("App/Navigation/GoatAppDestinations.swift")
+        XCTAssertTrue(destinationsSource.contains("register(.settings)"), "The Settings route is registered so the account menu shows Settings")
+        XCTAssertTrue(destinationsSource.contains("SettingsTabRootView("), "The Settings tab draws the RN Settings list")
         XCTAssertTrue(shellSource.contains("WorkspacePullRequestsSheet("), "Shell presents Pull requests from the account menu")
         let pullRequestSheets = try readSource("Features/Workspace/WorkspacePullRequestSheets.swift")
         XCTAssertTrue(pullRequestSheets.contains("PullRequestsView("), "Account menu Pull requests sheet hosts the existing PullRequestsView")
