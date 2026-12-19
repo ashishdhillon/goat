@@ -361,7 +361,7 @@ final class S12PullRequestsTests: XCTestCase {
         XCTAssertTrue(detailSource.contains("PullRequestIdentityHeaderView(viewModel: viewModel)"), "Shared identity header renders above segmented tabs (P6G4-06)")
         XCTAssertTrue(guideSource.contains("while navigator?.path.last?.name == .pullRequestGuideStop"), "Finish tour pops all guide stops back to PR detail (P6G4-11)")
         XCTAssertTrue(identitySource.contains("roleLabel: \"base branch\"") && identitySource.contains("roleLabel: \"head branch\""), "Base and head branches have separate copy buttons (P6G4-13)")
-        XCTAssertTrue(fileScreenSource.contains("ScrollViewReader") && fileScreenSource.contains("loadPagesUntilLoaded"), "File screen loads target pages and scrolls to file/line anchors")
+        XCTAssertTrue(fileScreenSource.contains("ScrollViewReader") && fileScreenSource.contains("PullRequestDiffTargetSeeker"), "File screen loads target pages and scrolls to file/line anchors")
     }
 
     func testFileFocusResolverAndJumpConsumption() {
@@ -392,5 +392,83 @@ final class S12PullRequestsTests: XCTestCase {
         XCTAssertNotNil(coord.fileJumpByKey[sampleTarget.storageKey])
         coord.consumeFileJump(for: sampleTarget, token: "tok-1")
         XCTAssertNil(coord.fileJumpByKey[sampleTarget.storageKey])
+    }
+
+    func testDiffTargetSeekerHandlesDeepPaginationTransientErrorConcurrentLoadAndMissingFile() async {
+        func makeFile(_ name: String, line: Int = 10) -> DiffFileDetail {
+            DiffFileDetail(
+                summary: DiffFileSummaryItem(path: name, status: .modified, additions: 1, deletions: 0),
+                hunks: [DiffHunkItem(header: "@@ -1,1 +1,1 @@", oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, lines: [DiffLineItem(kind: .added, oldLine: nil, newLine: line, content: "+x")])]
+            )
+        }
+        // 1) Target on page 12 (> 8 pages) with focus resolves exact line anchor.
+        let seeker = PullRequestDiffTargetSeeker()
+        seeker.reset(with: PullRequestDiffPage(headSha: "sha", files: [makeFile("f0.swift")], nextCursor: "p1"))
+        let deepResolved = await seeker.seekTarget(path: "f12.swift", focus: GoatPullRequestDiffFocus(side: "right", start: 42, end: 42)) { cursor in
+            let idx = Int(cursor.dropFirst())!
+            return PullRequestDiffPage(
+                headSha: "sha",
+                files: [makeFile("f\(idx).swift", line: idx == 12 ? 42 : 10)],
+                nextCursor: idx < 12 ? "p\(idx + 1)" : nil
+            )
+        }
+        XCTAssertEqual(deepResolved?.path, "f12.swift")
+        XCTAssertEqual(deepResolved?.lineIndex, 0)
+        XCTAssertEqual(deepResolved?.anchorID, PRInlineReviewDiffContent.lineAnchorID(path: "f12.swift", lineIndex: 0))
+        XCTAssertNil(seeker.targetNotFoundPath)
+
+        // 2) Transient error preserves pending target and retry resumes to resolve it.
+        let retrySeeker = PullRequestDiffTargetSeeker()
+        retrySeeker.reset(with: PullRequestDiffPage(headSha: "sha", files: [makeFile("a.swift")], nextCursor: "p1"))
+        var shouldFailP2 = true
+        let firstAttempt = await retrySeeker.seekTarget(path: "target.swift") { cursor in
+            if cursor == "p1" { return PullRequestDiffPage(headSha: "sha", files: [makeFile("b.swift")], nextCursor: "p2") }
+            if cursor == "p2" && shouldFailP2 { throw GoatCoreError.rpcFailure(message: "offline") }
+            return PullRequestDiffPage(headSha: "sha", files: [makeFile("target.swift")], nextCursor: nil)
+        }
+        XCTAssertNil(firstAttempt)
+        XCTAssertEqual(retrySeeker.pendingTargetPath, "target.swift", "Pending target must survive transient pagination error")
+        XCTAssertNotNil(retrySeeker.moreError)
+        XCTAssertNil(retrySeeker.lastResolvedTarget, "Must not schedule scroll anchor before file loads")
+
+        shouldFailP2 = false
+        let recovered = await retrySeeker.loadMoreAndResumePending { _ in
+            PullRequestDiffPage(headSha: "sha", files: [makeFile("target.swift")], nextCursor: nil)
+        }
+        XCTAssertEqual(recovered?.path, "target.swift")
+        XCTAssertEqual(recovered?.anchorID, PRInlineReviewDiffContent.fileAnchorID(for: "target.swift"))
+        XCTAssertNil(retrySeeker.pendingTargetPath)
+
+        // 3) Concurrent jump during in-flight pagination is preserved and resolved after in-flight fetch returns.
+        let concurrentSeeker = PullRequestDiffTargetSeeker()
+        concurrentSeeker.reset(with: PullRequestDiffPage(headSha: "sha", files: [makeFile("p0.swift")], nextCursor: "p1"))
+        var gate: CheckedContinuation<PullRequestDiffPage, Error>?
+        let firstTask = Task { @MainActor in
+            await concurrentSeeker.seekTarget(path: "first.swift") { cursor in
+                if cursor == "p1" {
+                    return try await withCheckedThrowingContinuation { gate = $0 }
+                }
+                return PullRequestDiffPage(headSha: "sha", files: [makeFile("second.swift")], nextCursor: nil)
+            }
+        }
+        await Task.yield()
+        let duringInFlight = await concurrentSeeker.seekTarget(path: "second.swift") { _ in
+            PullRequestDiffPage(headSha: "sha", files: [], nextCursor: nil)
+        }
+        XCTAssertNil(duringInFlight)
+        XCTAssertEqual(concurrentSeeker.pendingTargetPath, "second.swift")
+        gate?.resume(returning: PullRequestDiffPage(headSha: "sha", files: [makeFile("p1.swift")], nextCursor: "p2"))
+        let concurrentResolved = await firstTask.value
+        XCTAssertEqual(concurrentResolved?.path, "second.swift")
+
+        // 4) Exhausted pagination without file sets targetNotFoundPath and schedules no anchor.
+        let missingSeeker = PullRequestDiffTargetSeeker()
+        missingSeeker.reset(with: PullRequestDiffPage(headSha: "sha", files: [makeFile("only.swift")], nextCursor: nil))
+        let missing = await missingSeeker.seekTarget(path: "ghost.swift") { _ in
+            PullRequestDiffPage(headSha: "sha", files: [], nextCursor: nil)
+        }
+        XCTAssertNil(missing)
+        XCTAssertEqual(missingSeeker.targetNotFoundPath, "ghost.swift")
+        XCTAssertNil(missingSeeker.lastResolvedTarget)
     }
 }

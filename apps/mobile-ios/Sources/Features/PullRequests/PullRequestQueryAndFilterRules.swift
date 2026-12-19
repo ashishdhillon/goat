@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 // MARK: - Query Parsing & List Filtering (RN pullRequestQuery.ts & pullRequestList.ts)
 
@@ -379,6 +380,158 @@ public enum PullRequestFileFocusResolver {
         return lines.firstIndex { line in
             line.newLine.map { $0 >= lower && $0 <= upper } == true
                 || line.oldLine.map { $0 >= lower && $0 <= upper } == true
+        }
+    }
+}
+
+/// Stateful pagination & file/line target seeker for `PullRequestFileScreenView`
+/// (RN `PullRequestRouteScreen.tsx:925-995`): seeks across any number of pages until the target
+/// path is loaded or pagination is exhausted, preserves pending jumps across concurrent in-flight
+/// loads and transient errors, and only emits a scroll anchor once the target file is present.
+@Observable
+@MainActor
+public final class PullRequestDiffTargetSeeker {
+    public struct ResolvedTarget: Sendable, Equatable {
+        public let path: String
+        public let lineIndex: Int?
+        public let anchorID: String
+    }
+
+    public private(set) var files: [DiffFileDetail] = []
+    public private(set) var withheldFiles: [PullRequestWithheldFileInfo] = []
+    public private(set) var nextCursor: String?
+    public private(set) var truncationNotice: String?
+    public private(set) var isLoadingMore = false
+    public private(set) var moreError: String?
+    public private(set) var pendingTargetPath: String?
+    public private(set) var pendingFocus: GoatPullRequestDiffFocus?
+    public private(set) var targetNotFoundPath: String?
+    public private(set) var lastResolvedTarget: ResolvedTarget?
+
+    private var seenCursors: Set<String> = []
+
+    public init() {}
+
+    public func reset(with page: PullRequestDiffPage) {
+        files = page.files
+        withheldFiles = page.withheldFiles
+        nextCursor = page.nextCursor
+        truncationNotice = page.truncationNotice
+        moreError = nil
+        targetNotFoundPath = nil
+        lastResolvedTarget = nil
+        seenCursors = []
+    }
+
+    public func replaceWithheldFile(_ loaded: DiffFileDetail) {
+        if let idx = files.firstIndex(where: { $0.summary.path == loaded.summary.path }) {
+            files[idx] = loaded
+        } else {
+            files.append(loaded)
+        }
+        withheldFiles.removeAll { $0.path == loaded.summary.path }
+        _ = resolvePendingIfPresent()
+    }
+
+    /// Sets a target path (and optional focus range) and seeks through remaining pages until found,
+    /// exhausted, or interrupted by a page error. Safe to call while pagination is already in flight.
+    @discardableResult
+    public func seekTarget(
+        path: String,
+        focus: GoatPullRequestDiffFocus? = nil,
+        fetchPage: @MainActor (String) async throws -> PullRequestDiffPage
+    ) async -> ResolvedTarget? {
+        guard !path.isEmpty else { return nil }
+        pendingTargetPath = path
+        pendingFocus = focus
+        targetNotFoundPath = nil
+        if let resolved = resolvePendingIfPresent() { return resolved }
+        return await continueSeekingPendingTarget(fetchPage: fetchPage)
+    }
+
+    /// Loads the next diff page (e.g. manual "Load more" / "Retry loading remaining files") and
+    /// automatically resumes seeking any preserved `pendingTargetPath`.
+    @discardableResult
+    public func loadMoreAndResumePending(
+        fetchPage: @MainActor (String) async throws -> PullRequestDiffPage
+    ) async -> ResolvedTarget? {
+        guard !isLoadingMore else { return nil }
+        if pendingTargetPath != nil {
+            return await continueSeekingPendingTarget(fetchPage: fetchPage)
+        }
+        let succeeded = await fetchNextSinglePage(fetchPage: fetchPage)
+        if pendingTargetPath != nil {
+            if let resolved = resolvePendingIfPresent() { return resolved }
+            return succeeded ? await continueSeekingPendingTarget(fetchPage: fetchPage) : nil
+        }
+        return nil
+    }
+
+    public func resolvePendingIfPresent() -> ResolvedTarget? {
+        guard let target = pendingTargetPath else { return nil }
+        guard let file = files.first(where: { $0.summary.path == target }) else {
+            if nextCursor == nil && moreError == nil && !withheldFiles.contains(where: { $0.path == target }) {
+                targetNotFoundPath = target
+                pendingTargetPath = nil
+                pendingFocus = nil
+            }
+            return nil
+        }
+        let flattened = file.hunks.flatMap(\.lines)
+        let lineIndex = pendingFocus.flatMap { PullRequestFileFocusResolver.lineIndex(in: flattened, focus: $0) }
+        let anchorID = lineIndex.map { PRInlineReviewDiffContent.lineAnchorID(path: target, lineIndex: $0) }
+            ?? PRInlineReviewDiffContent.fileAnchorID(for: target)
+        let resolved = ResolvedTarget(path: target, lineIndex: lineIndex, anchorID: anchorID)
+        lastResolvedTarget = resolved
+        pendingTargetPath = nil
+        pendingFocus = nil
+        targetNotFoundPath = nil
+        return resolved
+    }
+
+    private func continueSeekingPendingTarget(
+        fetchPage: @MainActor (String) async throws -> PullRequestDiffPage
+    ) async -> ResolvedTarget? {
+        if isLoadingMore { return nil }
+        while pendingTargetPath != nil {
+            if let resolved = resolvePendingIfPresent() { return resolved }
+            guard let cursor = nextCursor else {
+                _ = resolvePendingIfPresent()
+                return nil
+            }
+            guard seenCursors.insert(cursor).inserted else {
+                moreError = "Pagination cursor repeated before finding \(pendingTargetPath ?? "target file")."
+                return nil
+            }
+            let succeeded = await fetchNextSinglePage(cursor: cursor, fetchPage: fetchPage)
+            if !succeeded {
+                seenCursors.remove(cursor)
+                return nil
+            }
+        }
+        return lastResolvedTarget
+    }
+
+    private func fetchNextSinglePage(
+        cursor overrideCursor: String? = nil,
+        fetchPage: @MainActor (String) async throws -> PullRequestDiffPage
+    ) async -> Bool {
+        guard let cursor = overrideCursor ?? nextCursor, !isLoadingMore else { return false }
+        isLoadingMore = true
+        moreError = nil
+        defer { isLoadingMore = false }
+        do {
+            let page = try await fetchPage(cursor)
+            let existing = Set(files.map(\.summary.path))
+            files.append(contentsOf: page.files.filter { !existing.contains($0.summary.path) })
+            let existingWithheld = Set(withheldFiles.map(\.path))
+            withheldFiles.append(contentsOf: page.withheldFiles.filter { !existingWithheld.contains($0.path) })
+            nextCursor = page.nextCursor
+            if let notice = page.truncationNotice, !notice.isEmpty { truncationNotice = notice }
+            return true
+        } catch {
+            moreError = ReviewAndDecisionsFormatting.actionErrorMessage(error, fallback: "Could not load more files.")
+            return false
         }
     }
 }

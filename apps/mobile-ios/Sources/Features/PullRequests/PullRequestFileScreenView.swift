@@ -28,16 +28,16 @@ public struct PullRequestFileScreenView: View {
     @State private var loadError: String?; @State private var moreError: String?; @State private var viewedError: String?
     @State private var replacingDraftId: String?
     @State private var activeTargetPath: String
-    @State private var activeFocus: GoatPullRequestDiffFocus?
+    @State private var targetNotFoundPath: String?
     @State private var pendingScrollAnchor: String?
     @State private var scrollNonce = 0
+    @State private var seeker = PullRequestDiffTargetSeeker()
 
     public init(params: GoatPullRequestFileParams, coordinator: PullRequestCoordinatorStore) {
         self.params = params
         self.coordinator = coordinator
         _replacingDraftId = State(initialValue: params.replacingDraftId)
         _activeTargetPath = State(initialValue: params.path)
-        _activeFocus = State(initialValue: params.focus)
     }
 
     private var title: String { params.commit == nil ? "Changes" : "Commit changes" }
@@ -122,7 +122,6 @@ public struct PullRequestFileScreenView: View {
             guard let newToken, let jump = coordinator.fileJumpByKey[params.target.storageKey], jump.token == newToken else { return }
             coordinator.consumeFileJump(for: params.target, token: newToken)
             activeTargetPath = jump.path
-            activeFocus = nil
             Task { await jumpToTarget(path: jump.path, focus: nil) }
         }
     }
@@ -141,6 +140,13 @@ public struct PullRequestFileScreenView: View {
                 .font(GoatTokens.Typography.caption).foregroundStyle(palette.danger.color)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding).padding(.vertical, 6)
+        }
+        if let targetNotFoundPath, !targetNotFoundPath.isEmpty {
+            Text("\(targetNotFoundPath) was not found in this diff.")
+                .font(GoatTokens.Typography.caption).foregroundStyle(palette.foregroundMuted.color)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding).padding(.vertical, 6)
+                .background(palette.groupedCard.color)
         }
         if isStaleDiff {
             HStack(spacing: 10) {
@@ -391,8 +397,10 @@ public struct PullRequestFileScreenView: View {
             let page = try await diffTask
             let activity = (try? await activityTask) ?? PullRequestActivityRecord()
             linkedThreads = (try? await linkedTask) ?? []
-            detail = loadedDetail; allFiles = page.files; withheldFiles = page.withheldFiles
-            nextCursor = page.nextCursor; truncationNotice = page.truncationNotice; threads = activity.discussions.map(\.thread)
+            detail = loadedDetail
+            seeker.reset(with: page)
+            syncFromSeeker()
+            threads = activity.discussions.map(\.thread)
             if resetHead || loadedDiffHeadSha.isEmpty {
                 loadedDiffHeadSha = page.headSha.isEmpty ? loadedDetail.entry.headSha : page.headSha
             }
@@ -400,44 +408,45 @@ public struct PullRequestFileScreenView: View {
                 viewedPaths = (try? await coordinator.client.loadPullRequestFilesViewed(target: params.target)) ?? []
             }
             let initialPath = activeTargetPath
-            if !initialPath.isEmpty { await loadPagesUntilLoaded(path: initialPath) }
+            let resolved = initialPath.isEmpty ? nil : await seeker.seekTarget(path: initialPath, focus: params.focus) { cursor in
+                try await coordinator.client.loadPullRequestDiff(target: params.target, commit: params.commit, cursor: cursor)
+            }
+            syncFromSeeker()
             await syncViewModel()
-            if !initialPath.isEmpty { scheduleScrollToTarget(path: initialPath, focus: activeFocus) }
+            if let resolved { applyResolvedTarget(resolved) }
         } catch {
             loadError = ReviewAndDecisionsFormatting.actionErrorMessage(error, fallback: "Could not load diff.")
         }
     }
 
-    private func loadPagesUntilLoaded(path: String) async {
-        var remaining = 8
-        while remaining > 0, nextCursor != nil, !allFiles.contains(where: { $0.summary.path == path }) {
-            remaining -= 1
-            let before = nextCursor
-            await loadMoreFiles()
-            if nextCursor == before { break }
-        }
-    }
-
     private func jumpToTarget(path: String, focus: GoatPullRequestDiffFocus?) async {
         guard !path.isEmpty else { return }
-        if !allFiles.contains(where: { $0.summary.path == path }) {
-            await loadPagesUntilLoaded(path: path)
-            await syncViewModel()
+        let resolved = await seeker.seekTarget(path: path, focus: focus) { cursor in
+            try await coordinator.client.loadPullRequestDiff(target: params.target, commit: params.commit, cursor: cursor)
         }
-        scheduleScrollToTarget(path: path, focus: focus)
+        syncFromSeeker()
+        await syncViewModel()
+        if let resolved { applyResolvedTarget(resolved) }
     }
 
-    private func scheduleScrollToTarget(path: String, focus: GoatPullRequestDiffFocus?) {
-        collapsedPaths.remove(path)
-        diffViewModel?.selectFile(path)
-        if let focus, let vm = diffViewModel,
-           let lineIndex = PullRequestFileFocusResolver.lineIndex(in: vm.lines(for: path), focus: focus) {
-            vm.tapLine(path: path, lineIndex: lineIndex)
-            pendingScrollAnchor = PRInlineReviewDiffContent.lineAnchorID(path: path, lineIndex: lineIndex)
-        } else {
-            pendingScrollAnchor = PRInlineReviewDiffContent.fileAnchorID(for: path)
+    private func applyResolvedTarget(_ resolved: PullRequestDiffTargetSeeker.ResolvedTarget) {
+        collapsedPaths.remove(resolved.path)
+        diffViewModel?.selectFile(resolved.path)
+        if let lineIndex = resolved.lineIndex {
+            diffViewModel?.tapLine(path: resolved.path, lineIndex: lineIndex)
         }
+        pendingScrollAnchor = resolved.anchorID
         scrollNonce &+= 1
+    }
+
+    private func syncFromSeeker() {
+        allFiles = seeker.files
+        withheldFiles = seeker.withheldFiles
+        nextCursor = seeker.nextCursor
+        truncationNotice = seeker.truncationNotice
+        isLoadingMore = seeker.isLoadingMore
+        moreError = seeker.moreError
+        targetNotFoundPath = seeker.targetNotFoundPath
     }
 
     private func refreshDetailOnly() async {
@@ -457,22 +466,13 @@ public struct PullRequestFileScreenView: View {
     }
 
     private func loadMoreFiles() async {
-        guard let cursor = nextCursor, !isLoadingMore else { return }
         isLoadingMore = true
-        moreError = nil
-        defer { isLoadingMore = false }
-        do {
-            let page = try await coordinator.client.loadPullRequestDiff(target: params.target, commit: params.commit, cursor: cursor)
-            let existing = Set(allFiles.map(\.summary.path))
-            allFiles.append(contentsOf: page.files.filter { !existing.contains($0.summary.path) })
-            let existingWithheld = Set(withheldFiles.map(\.path))
-            withheldFiles.append(contentsOf: page.withheldFiles.filter { !existingWithheld.contains($0.path) })
-            nextCursor = page.nextCursor
-            if let notice = page.truncationNotice, !notice.isEmpty { truncationNotice = notice }
-            await syncViewModel()
-        } catch {
-            moreError = ReviewAndDecisionsFormatting.actionErrorMessage(error, fallback: "Could not load more files.")
+        let resolved = await seeker.loadMoreAndResumePending { cursor in
+            try await coordinator.client.loadPullRequestDiff(target: params.target, commit: params.commit, cursor: cursor)
         }
+        syncFromSeeker()
+        await syncViewModel()
+        if let resolved { applyResolvedTarget(resolved) }
     }
 
     private func loadWithheld(_ item: PullRequestWithheldFileInfo) async {
@@ -480,13 +480,11 @@ public struct PullRequestFileScreenView: View {
         defer { loadingWithheldPaths.remove(item.path) }
         do {
             let loaded = try await coordinator.client.loadPullRequestWithheldDiff(target: params.target, path: item.path, revision: item.revision)
-            if let idx = allFiles.firstIndex(where: { $0.summary.path == loaded.summary.path }) {
-                allFiles[idx] = loaded
-            } else {
-                allFiles.append(loaded)
-            }
-            withheldFiles.removeAll { $0.path == item.path }
+            let before = seeker.lastResolvedTarget
+            seeker.replaceWithheldFile(loaded)
+            syncFromSeeker()
             await syncViewModel()
+            if let resolved = seeker.lastResolvedTarget, resolved != before { applyResolvedTarget(resolved) }
         } catch {
             moreError = ReviewAndDecisionsFormatting.actionErrorMessage(error, fallback: "Could not load \(item.path).")
         }
