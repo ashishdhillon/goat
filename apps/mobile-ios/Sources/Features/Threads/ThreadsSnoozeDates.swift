@@ -190,17 +190,17 @@ private func isSnoozeDate(_ value: String) -> Bool {
     let chars = Array(value)
     guard chars.count == 10, chars[4] == "-", chars[7] == "-" else { return false }
     return chars.enumerated().allSatisfy { index, character in
-        index == 4 || index == 7 || isASCIIDigit(character)
+        index == 4 || index == 7 || isSnoozeASCIIDigit(character)
     }
 }
 
 private func isSnoozeTime(_ value: String) -> Bool {
     let chars = Array(value)
     guard chars.count == 5, chars[2] == ":" else { return false }
-    return [chars[0], chars[1], chars[3], chars[4]].allSatisfy(isASCIIDigit)
+    return [chars[0], chars[1], chars[3], chars[4]].allSatisfy(isSnoozeASCIIDigit)
 }
 
-private func isASCIIDigit(_ character: Character) -> Bool {
+private func isSnoozeASCIIDigit(_ character: Character) -> Bool {
     character.isASCII && character.isNumber
 }
 
