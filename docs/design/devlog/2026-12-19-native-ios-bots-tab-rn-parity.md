@@ -22,6 +22,6 @@ createBot (`MobileBotCreationForm.tsx:54-74`); bot role, face shape/colour, owne
 
 ## Verification
 
-`swift build -Xswiftc -warnings-as-errors` exit 0; `swift test` 615 tests, 0 failures; red-first `BotsTabParityTests` (14 tests / 67 failures on the stub), `BotsPinStoreRoundTripTests` failed on 332b51d6a7 and pass; `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD` 0 findings. Plan audit two rounds (FAIL → NEAR-PASS, folded); code review two rounds on gpt-6.1-terra xhigh.
+`swift build -Xswiftc -warnings-as-errors` exit 0; `swift test` 648 tests, 0 failures on the trunk merge c46895250a; red-first `BotsTabParityTests` (14 tests / 67 failures on the stub), `BotsPinStoreRoundTripTests` failed on 332b51d6a7 and pass; `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD` 0 findings. Plan audit two rounds (FAIL → NEAR-PASS, folded); code review two rounds on gpt-6.1-terra xhigh (FAIL, FAIL); every remaining P1 fixed after round 2 with tests (BotsReviewRoundTwoTests), not re-reviewed under the two-round cap. Until the GoatBot route is registered (12A screen is on the trunk with a preview service only), a bot tap opens the bot conversation thread.
 
 NOT RUN: simulator capture through Phone Use (no xcodegen on the build Mac for the app target; evidence is headless renders in the iOS Simulator test runner); GoatBot push end to end (screen not on the trunk yet).
