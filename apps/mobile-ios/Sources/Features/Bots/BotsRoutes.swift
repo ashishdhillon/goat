@@ -58,13 +58,34 @@ public struct BotsTabRoutes {
         self.createBot = createBot
     }
 
+    /// Routes through the app navigator. A route opens only once its screen is registered
+    /// (`GoatNavigator.canOpen`), so an unregistered screen never trips the navigator's assertion:
+    /// - GoatBot: RN `useSelectWorkspaceDetail("GoatBot")` (BotsTabScreen.tsx:445,500-510).
+    /// - SettingsEnvironmentNew / SettingsEnvironments: RN `openSettings(navigation, ...)` (BotsTabScreen.tsx:444,640,771,939).
+    ///   Until Add Environment is registered, the trunk's pairing sheet stays the stand-in.
+    /// - The machine pill keeps the trunk's Machines sheet flag until the fleet sheet replaces it.
     @MainActor
     public static func attached(to workspace: WorkspaceViewModel) -> BotsTabRoutes {
-        BotsTabRoutes(
+        let navigator = workspace.navigator
+        return BotsTabRoutes(
             openMachines: { workspace.isMachinePickerPresented = true },
-            openAddEnvironment: { workspace.presentPairing() },
-            openGoatBot: { _ in },
-            openMachinesSettings: nil,
+            openAddEnvironment: {
+                if navigator.canOpen(.settingsEnvironmentNew),
+                   let route = GoatRoute.settingsPageRoute(.settingsEnvironmentNew) {
+                    navigator.openSettings(route)
+                } else {
+                    workspace.presentPairing()
+                }
+            },
+            openGoatBot: { botID in
+                guard navigator.canOpen(.goatBot) else { return }
+                navigator.selectDetail(.goatBot(botId: botID))
+            },
+            openMachinesSettings: {
+                guard navigator.canOpen(.settingsEnvironments),
+                      let route = GoatRoute.settingsPageRoute(.settingsEnvironments) else { return }
+                navigator.openSettings(route)
+            },
             openThread: { threadID, machineID in
                 workspace.openThread(id: threadID, machineID: machineID)
             },
