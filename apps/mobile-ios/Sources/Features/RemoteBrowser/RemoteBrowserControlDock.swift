@@ -137,15 +137,8 @@ struct RemoteBrowserControlDock: View {
                         .disabled(!enabled)
                     }
                 }
-                if viewModel.isNavigating {
-                    ProgressView()
-                        .tint(palette.icon.color)
-                        .frame(minWidth: 56, minHeight: GoatTokens.Layout.minTouchTarget)
-                        .accessibilityLabel("Opening address")
-                } else {
-                    GoatSecondaryButton("Go", isDisabled: !canSubmit) { submitAddress() }
-                        .fixedSize()
-                }
+                GoatSecondaryButton("Go", isDisabled: !canSubmit) { submitAddress() }
+                    .fixedSize()
             }
             if let addressError = viewModel.addressError {
                 Text(addressError)

@@ -25,34 +25,16 @@ extension RemoteBrowserViewModel {
             )
         }
         switch intent {
-        case let .click(x, y, clickCount):
+        case let .click(x, y, _):
             guard let point = mapped(x, y) else {
                 blockedActionCount += 1
                 return false
             }
-            enqueueAction(RemoteBrowserInputFactory.click(at: point, clickCount: clickCount))
+            enqueueAction(RemoteBrowserInputFactory.click(at: point))
             return true
-        case let .scroll(x, y, deltaX, deltaY):
-            guard let rect = RemoteBrowserCoordinateMapper.contentRect(
-                containerWidth: containerWidth, containerHeight: containerHeight,
-                mediaWidth: Double(frame.width), mediaHeight: Double(frame.height)
-            ), let point = mapped(x, y) else {
-                blockedActionCount += 1
-                return false
-            }
-            // One scale for both axes (CSS px per fitted point), with sub-pixel remainders carried forward.
-            let scale = viewportWidth / rect.width
-            let totalX = deltaX * scale + wheelRemainder.x
-            let totalY = deltaY * scale + wheelRemainder.y
-            guard let event = RemoteBrowserInputFactory.wheel(at: point, deltaX: totalX, deltaY: totalY),
-                  case let .wheel(_, _, sentX, sentY, _) = event
-            else {
-                wheelRemainder = (totalX, totalY)
-                return true
-            }
-            wheelRemainder = (totalX - Double(sentX), totalY - Double(sentY))
-            enqueueAction([event])
-            return true
+        case .scroll:
+            blockedActionCount += 1
+            return false
         }
     }
 
@@ -69,8 +51,6 @@ extension RemoteBrowserViewModel {
         switch RemoteBrowserInputFactory.text(textDraft) {
         case .failure(.empty):
             return
-        case .failure(.tooLong):
-            errorMessage = "This text is too long to send."
         case let .success(event):
             textDraft = ""
             enqueueAction([event])

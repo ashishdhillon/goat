@@ -158,7 +158,6 @@ public struct RemoteBrowserScreenView: View {
     private var loadingIndicator: some View {
         ProgressView()
             .tint(palette.icon.color)
-            .accessibilityLabel("Loading browser")
     }
 
     private func statusView(symbol: String, message: String) -> some View {
