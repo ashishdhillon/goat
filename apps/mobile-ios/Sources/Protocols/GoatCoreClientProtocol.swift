@@ -128,6 +128,8 @@ public protocol GoatCoreClientProtocol: Sendable {
     func setMediaProviderEnabled(environmentId: String, provider: String, enabled: Bool) async throws -> MediaCapabilitiesResponse
     func saveMediaProviderKey(environmentId: String, provider: String, apiKey: String) async throws -> MediaCapabilitiesResponse
     func deleteMediaProviderKey(environmentId: String, provider: String) async throws -> MediaCapabilitiesResponse
+    /// Resolves a host-relative `/api/media-gen/file/...` path via the paired host transport (`environmentMediaUri.ts`, `mobileMediaShare.ts`).
+    func resolveMediaFileURL(environmentId: String, path: String) async throws -> URL
 }
 
 public extension GoatCoreClientProtocol {
@@ -263,6 +265,10 @@ public extension GoatCoreClientProtocol {
 
     func deleteMediaProviderKey(environmentId: String, provider: String) async throws -> MediaCapabilitiesResponse {
         throw GoatCoreError.coreBindingNotAttached(operation: "deleteMediaProviderKey(\(provider))")
+    }
+
+    func resolveMediaFileURL(environmentId: String, path: String) async throws -> URL {
+        throw GoatCoreError.coreBindingNotAttached(operation: "resolveMediaFileURL(\(path))")
     }
 }
 

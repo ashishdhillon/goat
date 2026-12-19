@@ -417,4 +417,9 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         try await ensureCutoverAllowed(operation: "removing media provider key")
         return try await underlying.deleteMediaProviderKey(environmentId: environmentId, provider: provider)
     }
+
+    public func resolveMediaFileURL(environmentId: String, path: String) async throws -> URL {
+        try await ensureCutoverAllowed(operation: "loading media file")
+        return try await underlying.resolveMediaFileURL(environmentId: environmentId, path: path)
+    }
 }

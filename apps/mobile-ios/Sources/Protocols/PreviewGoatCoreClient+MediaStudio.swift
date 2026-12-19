@@ -47,4 +47,9 @@ extension PreviewGoatCoreClient {
         try checkForcedError()
         return try await mediaStudioBacking.deleteMediaProviderKey(environmentId: environmentId, provider: provider)
     }
+
+    public func resolveMediaFileURL(environmentId: String, path: String) async throws -> URL {
+        try checkForcedError()
+        return try await mediaStudioBacking.resolveMediaFileURL(environmentId: environmentId, path: path)
+    }
 }

@@ -100,7 +100,8 @@ public struct MediaStudioPromptCapsule: View {
                 MediaStudioPlatformImage(
                     imageData: reference.previewImageData,
                     urlString: reference.previewUrl,
-                    contentMode: .fill
+                    contentMode: .fill,
+                    resolveURL: { path in await viewModel.resolveFileURL(path: path) }
                 )
                 .frame(width: 32, height: 32)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))

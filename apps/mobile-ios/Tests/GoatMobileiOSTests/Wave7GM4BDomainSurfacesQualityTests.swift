@@ -354,6 +354,10 @@ private actor SpyMediaStudioClient: MediaStudioClientProtocol {
     func deleteMediaProviderKey(environmentId: String, provider: String) async throws -> MediaCapabilitiesResponse {
         try await inner.deleteMediaProviderKey(environmentId: environmentId, provider: provider)
     }
+
+    func resolveMediaFileURL(environmentId: String, path: String) async throws -> URL {
+        try await inner.resolveMediaFileURL(environmentId: environmentId, path: path)
+    }
 }
 
 // MARK: - Wave 7G-iOS M4-B Domain Surfaces Quality Tests

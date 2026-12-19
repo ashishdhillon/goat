@@ -381,7 +381,10 @@ public struct MediaStudioScreen: View {
             ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
                 LazyVStack(spacing: 8) {
                     ForEach(column) { item in
-                        MediaStudioTile(item: item) {
+                        MediaStudioTile(
+                            item: item,
+                            resolveURL: { path in await viewModel.resolveFileURL(path: path) }
+                        ) {
                             viewModel.handleTileTap(item)
                         }
                         .onAppear {
@@ -430,6 +433,7 @@ private struct MediaStudioViewerPresentation: ViewModifier {
                 initialId: initialId,
                 capabilities: viewModel.capabilities,
                 findItem: { id in viewModel.item(withId: id) },
+                resolveURL: { path in await viewModel.resolveFileURL(path: path) },
                 onClose: { viewModel.viewerItemId = nil },
                 onToggleSaved: { item in
                     Task { await viewModel.toggleSaved(itemId: item.id) }
@@ -471,9 +475,12 @@ public struct MediaStudioRouteView: View {
         }()
 
         MediaStudioScreen(
-            environmentId: environmentId,
-            client: GoatCoreMediaStudioClient(core: workspace.client),
+            viewModel: MediaStudioSessionCache.shared.viewModel(
+                for: environmentId,
+                client: GoatCoreMediaStudioClient(core: workspace.client)
+            ),
             onOpenProviderAccounts: providerAccountsAction
         )
+        .id(environmentId)
     }
 }

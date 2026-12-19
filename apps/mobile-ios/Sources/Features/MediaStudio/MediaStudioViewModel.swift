@@ -6,7 +6,7 @@ import Observation
 @MainActor
 public final class MediaStudioViewModel {
     public let environmentId: String
-    public let client: any MediaStudioClientProtocol
+    public private(set) var client: any MediaStudioClientProtocol
     private let nowProvider: @Sendable () -> Int64
     private let pageSize: Int
     private let requestIdGenerator: @Sendable () -> String
@@ -21,8 +21,8 @@ public final class MediaStudioViewModel {
     public private(set) var pendingJobs: [MediaPendingJob] = []
     public private(set) var lastCreatedId: String?
 
-    public private(set) var capabilitiesStatus: MediaCapabilitiesStatus = .idle
-    public private(set) var capabilities: MediaCapabilitiesResponse?
+    public internal(set) var capabilitiesStatus: MediaCapabilitiesStatus = .idle
+    public internal(set) var capabilities: MediaCapabilitiesResponse?
     public private(set) var capabilitiesError: String?
 
     public var draft: MediaStudioDraft = .empty
@@ -33,14 +33,15 @@ public final class MediaStudioViewModel {
     public var capsuleHint: String?
     public private(set) var nowMs: Int64
 
-    public private(set) var busyProviderId: String?
-    public private(set) var providerErrorMessage: String?
+    public internal(set) var busyProviderId: String?
+    public internal(set) var providerErrorMessage: String?
 
     private var listEpoch: UInt64 = 0
     private var listTask: Task<Void, Never>?
     private var capabilitiesTask: Task<Void, Never>?
     private var generationTasks: [String: Task<Void, Never>] = [:]
-    private var disposed = false
+    private var resolvedFileURLsByPath: [String: URL] = [:]
+    var disposed = false
 
     public init(
         environmentId: String = "env-mac-studio",
@@ -123,6 +124,39 @@ public final class MediaStudioViewModel {
 
     public func item(withId id: String) -> MediaLibraryItem? {
         items.first { $0.id == id }
+    }
+
+    /// Re-attaches the active transport client when a cached per-environment session is reopened.
+    public func attachClient(_ next: any MediaStudioClientProtocol) {
+        client = next
+        if status == .notAttached && !environmentId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            status = .idle
+            capabilitiesStatus = .idle
+        }
+    }
+
+    /// Resolves a host-relative `/api/media-gen/file/...` path through the paired host transport (`environmentMediaUri.ts`).
+    public func resolveFileURL(path: String) async -> URL? {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let direct = URL(string: trimmed),
+           let scheme = direct.scheme?.lowercased(),
+           (scheme == "https" || scheme == "http" || scheme == "file")
+        {
+            return direct
+        }
+        if let cached = resolvedFileURLsByPath[trimmed] {
+            return cached
+        }
+        guard !disposed else { return nil }
+        do {
+            let resolved = try await client.resolveMediaFileURL(environmentId: environmentId, path: trimmed)
+            guard !disposed else { return nil }
+            resolvedFileURLsByPath[trimmed] = resolved
+            return resolved
+        } catch {
+            return nil
+        }
     }
 
     // MARK: - Lifecycle & Library Loading
@@ -272,6 +306,8 @@ public final class MediaStudioViewModel {
             status = .ready
             errorMessage = nil
             loadingMore = false
+            // Renew cached file links when the library refreshes so expiring host links stay fresh.
+            resolvedFileURLsByPath.removeAll()
         } catch is CancellationError {
             if expectedEpoch == listEpoch && status == .loading {
                 status = previousStatus == .idle ? .idle : previousStatus
@@ -296,6 +332,7 @@ public final class MediaStudioViewModel {
 
     public func setSaved(itemId: String, saved: Bool) async {
         guard let before = items.first(where: { $0.id == itemId }) else { return }
+        let expectedEpoch = listEpoch
         if filter == .saved && !saved {
             items.removeAll { $0.id == itemId }
             total = max(0, total - 1)
@@ -312,15 +349,18 @@ public final class MediaStudioViewModel {
             }
         } catch {
             guard !disposed else { return }
-            let wasRemoved = !items.contains(where: { $0.id == itemId })
-            items = MediaStudioLogic.mergeLibraryItems(current: items.filter { $0.id != itemId }, incoming: [before])
-            if wasRemoved { total += 1 }
+            if expectedEpoch == listEpoch && MediaStudioLogic.itemMatchesFilter(before, filter: filter) {
+                let wasRemoved = !items.contains(where: { $0.id == itemId })
+                items = MediaStudioLogic.mergeLibraryItems(current: items.filter { $0.id != itemId }, incoming: [before])
+                if wasRemoved { total += 1 }
+            }
             errorMessage = MediaStudioLogic.sanitizeError(error.localizedDescription, fallback: "Could not update the item.")
         }
     }
 
     public func remove(itemId: String) async {
         let before = items.first(where: { $0.id == itemId })
+        let expectedEpoch = listEpoch
         if before != nil {
             items.removeAll { $0.id == itemId }
             total = max(0, total - 1)
@@ -329,8 +369,10 @@ public final class MediaStudioViewModel {
             try await client.deleteMediaLibraryItem(environmentId: environmentId, itemId: itemId)
         } catch {
             guard !disposed, let before else { return }
-            items = MediaStudioLogic.mergeLibraryItems(current: items, incoming: [before])
-            total += 1
+            if expectedEpoch == listEpoch && MediaStudioLogic.itemMatchesFilter(before, filter: filter) {
+                items = MediaStudioLogic.mergeLibraryItems(current: items, incoming: [before])
+                total += 1
+            }
             errorMessage = MediaStudioLogic.sanitizeError(error.localizedDescription, fallback: "Could not delete the item.")
         }
     }
@@ -480,86 +522,6 @@ public final class MediaStudioViewModel {
     public func applyStarterPrompt(_ prompt: String) {
         capsuleHint = nil
         draft.prompt = prompt
-    }
-
-    // MARK: - Providers Sheet Mutations
-
-    public func toggleProvider(_ provider: String, enabled: Bool) async {
-        busyProviderId = provider
-        providerErrorMessage = nil
-        let activeBefore = resolvedModel
-        do {
-            let updated = try await client.setMediaProviderEnabled(
-                environmentId: environmentId,
-                provider: provider,
-                enabled: enabled
-            )
-            guard !disposed else { return }
-            capabilities = updated
-            capabilitiesStatus = .ready
-            if !enabled, let activeBefore, activeBefore.provider == provider, draft.modelId == nil {
-                // Pin disabled route so resolution returns nil ("Choose model") instead of silently switching.
-                draft.provider = activeBefore.provider
-                draft.modelId = activeBefore.modelId
-            }
-        } catch {
-            providerErrorMessage = MediaStudioLogic.sanitizeError(
-                error.localizedDescription,
-                fallback: "Could not update provider"
-            )
-        }
-        busyProviderId = nil
-    }
-
-    public func saveProviderKey(_ provider: String, apiKey: String) async -> Bool {
-        let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-        busyProviderId = provider
-        providerErrorMessage = nil
-        var succeeded = false
-        do {
-            let updated = try await client.saveMediaProviderKey(
-                environmentId: environmentId,
-                provider: provider,
-                apiKey: trimmed
-            )
-            guard !disposed else { return false }
-            capabilities = updated
-            capabilitiesStatus = .ready
-            succeeded = true
-        } catch {
-            providerErrorMessage = MediaStudioLogic.sanitizeError(
-                error.localizedDescription,
-                fallback: "Could not save API key"
-            )
-        }
-        busyProviderId = nil
-        return succeeded
-    }
-
-    public func deleteProviderKey(_ provider: String) async {
-        busyProviderId = provider
-        providerErrorMessage = nil
-        let activeBefore = resolvedModel
-        do {
-            let updated = try await client.deleteMediaProviderKey(
-                environmentId: environmentId,
-                provider: provider
-            )
-            guard !disposed else { return }
-            capabilities = updated
-            capabilitiesStatus = .ready
-            if let activeBefore, activeBefore.provider == provider, draft.modelId == nil {
-                draft.provider = activeBefore.provider
-                draft.modelId = activeBefore.modelId
-            }
-        } catch {
-            providerErrorMessage = MediaStudioLogic.sanitizeError(
-                error.localizedDescription,
-                fallback: "Could not remove API key"
-            )
-        }
-        busyProviderId = nil
     }
 
     public func dispose() {

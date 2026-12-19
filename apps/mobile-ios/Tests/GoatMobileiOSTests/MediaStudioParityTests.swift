@@ -95,6 +95,10 @@ private actor ControllableMediaClient: MediaStudioClientProtocol {
     func deleteMediaProviderKey(environmentId: String, provider: String) async throws -> MediaCapabilitiesResponse {
         try await inner.deleteMediaProviderKey(environmentId: environmentId, provider: provider)
     }
+
+    func resolveMediaFileURL(environmentId: String, path: String) async throws -> URL {
+        try await inner.resolveMediaFileURL(environmentId: environmentId, path: path)
+    }
 }
 
 final class MediaStudioParityTests: XCTestCase {
@@ -291,6 +295,60 @@ final class MediaStudioParityTests: XCTestCase {
         await vm.deleteProviderKey("openai")
         let openAIProvider = vm.capabilities?.providers.first(where: { $0.provider == "openai" })
         XCTAssertEqual(openAIProvider?.hasStoredKey, false)
+    }
+
+    @MainActor
+    func testSessionCachePreservesDraftAndPendingJobsAcrossNavigationAndResolvesHostRelativeURLs() async throws {
+        let cache = MediaStudioSessionCache()
+        let client = ControllableMediaClient()
+        let firstVM = cache.viewModel(for: "env-a", client: client)
+        await firstVM.loadInitial()
+        await client.setFailNextGenerate("request timed out")
+        firstVM.draft.prompt = "Persistent studio prompt"
+        _ = firstVM.submitGeneration()
+        await firstVM.awaitPendingGenerations()
+        XCTAssertEqual(firstVM.pendingJobs.count, 1)
+
+        // Re-entering Media Studio for the same environmentId reuses the cached session with draft & failed job intact.
+        let reopenedVM = cache.viewModel(for: "env-a", client: client)
+        XCTAssertTrue(firstVM === reopenedVM)
+        XCTAssertEqual(reopenedVM.draft.prompt, "Persistent studio prompt")
+        XCTAssertEqual(reopenedVM.pendingJobs.count, 1)
+        let retried = reopenedVM.retryJob(id: reopenedVM.pendingJobs[0].id)
+        XCTAssertNotNil(retried)
+        await reopenedVM.awaitPendingGenerations()
+        XCTAssertTrue(reopenedVM.pendingJobs.isEmpty)
+
+        // Different environmentId gets an isolated session.
+        let otherVM = cache.viewModel(for: "env-b", client: client)
+        XCTAssertFalse(firstVM === otherVM)
+        XCTAssertEqual(otherVM.draft.prompt, "")
+
+        // Host-relative `/api/media-gen/file/...` URL resolves through paired transport to a readable local file URL.
+        let resolvedURL = await reopenedVM.resolveFileURL(path: "/api/media-gen/file/media-01")
+        let fileURL = try XCTUnwrap(resolvedURL)
+        XCTAssertTrue(fileURL.isFileURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
+        cache.clearAll()
+    }
+
+    @MainActor
+    func testOptimisticMutationRollbackRespectsFilterChanges() async {
+        let client = ControllableMediaClient()
+        let vm = MediaStudioViewModel(client: client)
+        await vm.loadInitial()
+        await client.setFailNextUpdate(true)
+
+        // Start a failing update on an image item, then immediately switch to `.videos` filter.
+        let updateTask = Task { @MainActor in
+            await vm.setSaved(itemId: "media-02", saved: true)
+        }
+        vm.setFilter(.videos)
+        await vm.refresh()
+        await updateTask.value
+
+        XCTAssertEqual(vm.filter, .videos)
+        XCTAssertEqual(vm.items.map(\.id), ["media-04"], "Rollback of an image item must not leak into Videos filter")
     }
 
     // MARK: - Route Registration, Account Menu Hook, Deep Link, and Fabricated UI Deletion Guard

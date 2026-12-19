@@ -98,18 +98,26 @@ public struct MediaRatioGlyphView: View {
     }
 }
 
-/// Cross-platform image renderer supporting inline preview bytes and valid `http`/`https`/`file` URLs.
-/// Relative `/api/...` paths without `previewImageData` render a clean neutral placeholder without invalid fetches.
+/// Cross-platform image renderer supporting inline preview bytes, direct URLs, and host-relative `/api/...` paths.
 public struct MediaStudioPlatformImage: View {
     @Environment(\.goatPalette) private var palette
     public let imageData: Data?
     public let urlString: String?
     public let contentMode: ContentMode
+    public let resolveURL: (@MainActor (String) async -> URL?)?
 
-    public init(imageData: Data? = nil, urlString: String? = nil, contentMode: ContentMode = .fill) {
+    @State private var resolvedURL: URL?
+
+    public init(
+        imageData: Data? = nil,
+        urlString: String? = nil,
+        contentMode: ContentMode = .fill,
+        resolveURL: (@MainActor (String) async -> URL?)? = nil
+    ) {
         self.imageData = imageData
         self.urlString = urlString
         self.contentMode = contentMode
+        self.resolveURL = resolveURL
     }
 
     public static func validURL(from raw: String?) -> URL? {
@@ -131,32 +139,63 @@ public struct MediaStudioPlatformImage: View {
 
     public static func hasRenderableSource(imageData: Data?, urlString: String?) -> Bool {
         if let imageData, !imageData.isEmpty { return true }
-        return validURL(from: urlString) != nil
+        if validURL(from: urlString) != nil { return true }
+        if let trimmed = urlString?.trimmingCharacters(in: .whitespacesAndNewlines), trimmed.hasPrefix("/") {
+            return true
+        }
+        return false
     }
 
     public var body: some View {
-        if let rendered = decodedPlatformImage {
-            rendered.resizable().aspectRatio(contentMode: contentMode)
-        } else if let remoteURL = Self.validURL(from: urlString) {
-            AsyncImage(url: remoteURL) { phase in
-                if case .success(let image) = phase {
-                    image.resizable().aspectRatio(contentMode: contentMode)
+        Group {
+            if let rendered = decodedPlatformImage {
+                rendered.resizable().aspectRatio(contentMode: contentMode)
+            } else if let remoteURL = resolvedURL ?? Self.validURL(from: urlString) {
+                if remoteURL.isFileURL, let fileImage = decodedFileImage(at: remoteURL) {
+                    fileImage.resizable().aspectRatio(contentMode: contentMode)
                 } else {
-                    palette.groupedCard.color
+                    AsyncImage(url: remoteURL) { phase in
+                        if case .success(let image) = phase {
+                            image.resizable().aspectRatio(contentMode: contentMode)
+                        } else {
+                            palette.groupedCard.color
+                        }
+                    }
                 }
+            } else {
+                palette.groupedCard.color
             }
-        } else {
-            palette.groupedCard.color
+        }
+        .task(id: urlString) {
+            guard imageData == nil,
+                  Self.validURL(from: urlString) == nil,
+                  let path = urlString?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  path.hasPrefix("/"),
+                  let resolveURL
+            else {
+                resolvedURL = nil
+                return
+            }
+            resolvedURL = await resolveURL(path)
         }
     }
 
     private var decodedPlatformImage: Image? {
         guard let imageData, !imageData.isEmpty else { return nil }
+        return Self.decodeImage(from: imageData)
+    }
+
+    private func decodedFileImage(at url: URL) -> Image? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return Self.decodeImage(from: data)
+    }
+
+    private static func decodeImage(from data: Data) -> Image? {
         #if canImport(UIKit)
-        guard let uiImage = UIImage(data: imageData) else { return nil }
+        guard let uiImage = UIImage(data: data) else { return nil }
         return Image(uiImage: uiImage)
         #elseif canImport(AppKit)
-        guard let nsImage = NSImage(data: imageData) else { return nil }
+        guard let nsImage = NSImage(data: data) else { return nil }
         return Image(nsImage: nsImage)
         #else
         return nil
@@ -168,10 +207,16 @@ public struct MediaStudioPlatformImage: View {
 public struct MediaStudioTile: View {
     @Environment(\.goatPalette) private var palette
     public let item: MediaLibraryItem
+    public let resolveURL: (@MainActor (String) async -> URL?)?
     public let onTap: () -> Void
 
-    public init(item: MediaLibraryItem, onTap: @escaping () -> Void) {
+    public init(
+        item: MediaLibraryItem,
+        resolveURL: (@MainActor (String) async -> URL?)? = nil,
+        onTap: @escaping () -> Void
+    ) {
         self.item = item
+        self.resolveURL = resolveURL
         self.onTap = onTap
     }
 
@@ -186,7 +231,8 @@ public struct MediaStudioTile: View {
                         MediaStudioPlatformImage(
                             imageData: item.previewImageData,
                             urlString: item.thumbUrl ?? item.url,
-                            contentMode: .fill
+                            contentMode: .fill,
+                            resolveURL: resolveURL
                         )
                         .allowsHitTesting(false)
                     }
