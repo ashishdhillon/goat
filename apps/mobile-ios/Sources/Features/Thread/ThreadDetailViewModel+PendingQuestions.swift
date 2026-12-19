@@ -53,7 +53,7 @@ extension ThreadDetailViewModel {
     private func runDecision(
         _ decisionID: String,
         _ operation: () async throws -> Void,
-        failed: (Error) -> ThreadPendingRequestError
+        failed: (any Error) -> ThreadPendingRequestError
     ) async -> Bool {
         let scopeKey = loadTaskKey
         inFlightDecisionIDs.insert(decisionID)
