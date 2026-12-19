@@ -306,7 +306,9 @@ public enum PreviewGoatCoreFixtures {
                 threadTitle: "iOS scaffold",
                 questions: [
                     InboxQuestion(
-                        id: "layout",
+                        // The same request as the thread's ask card for dec-ask-2, whose one question carries the
+                        // request id, so an answer sent from the Inbox reaches that card.
+                        id: "dec-ask-2",
                         header: "Layout",
                         question: "Pick the default layout for the Threads tab",
                         options: [

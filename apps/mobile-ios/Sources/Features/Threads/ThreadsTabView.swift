@@ -135,7 +135,7 @@ public struct ThreadsTabView: View {
         if case .loaded(let snapshot) = workspace.loadState, layout.hasAnyThreads || snapshot.hasMoreThreads {
                 List {
                     // RN DecisionInboxRow heads the split-view thread sidebar (ThreadNavigationSidebar.tsx:775).
-                    if workspace.navigator.usesColumns {
+                    if Self.showsDecisionsRow(usesColumns: workspace.navigator.usesColumns) {
                         DecisionInboxRow(workspace: workspace)
                             .listRowInsets(EdgeInsets())
                             .listRowSeparator(.hidden)
@@ -180,9 +180,18 @@ public struct ThreadsTabView: View {
                     }
                 }
         } else {
-            emptyState
+            // RN keeps the row above an empty sidebar list too (ThreadNavigationSidebar.tsx:840, 854).
+            VStack(spacing: 0) {
+                if Self.showsDecisionsRow(usesColumns: workspace.navigator.usesColumns) {
+                    DecisionInboxRow(workspace: workspace)
+                }
+                emptyState
+            }
         }
     }
+
+    /// The Decisions row heads the thread list in split view only (RN sidebar); it hides itself with nothing pending.
+    static func showsDecisionsRow(usesColumns: Bool) -> Bool { usesColumns }
 
     /// Older threads load as the end scrolls into view (native has no settled page count); a failed page shows
     /// RN's "Load failed · Retry" (`thread-list-v2-group-rows.tsx:140-142`).

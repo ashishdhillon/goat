@@ -58,7 +58,9 @@ public final class GoatBotFullViewModel {
     public internal(set) var liveStatus: GoatBotLivePhase?
     public internal(set) var turnRunning = false
     public internal(set) var stopPending = false
-    public var composerText = ""
+    public var composerText = "" {
+        didSet { syncDismissedTrigger() }
+    }
     public internal(set) var presentedArtifact: GoatBotArtifactRef?
     public internal(set) var pendingCloseChatID: String?
     public internal(set) var attachments: [ComposerAttachmentItem] = []
@@ -138,6 +140,25 @@ public final class GoatBotFullViewModel {
 
     public var currentDate: Date { now() }
 
+    /// What the composer's @ can mention (machines and threads), set by the route from the workspace.
+    public var triggerSources: GoatBotTriggerSources?
+    /// The trigger whose menu the person closed ("kind:start"), until the text moves to another trigger.
+    var dismissedTriggerKey: String?
+    /// The text length when the menu was closed; shorter text reopens it (RN minLength).
+    var dismissedTriggerMinLength = 0
+    /// The bot the route asked for (RN `botId`); nil opens the main bot, the first listed.
+    public var requestedBotID: String?
+
+    /// P6G3-05: the route named a bot the loaded list does not have (RN "This bot isn't available.").
+    public var botUnavailable: Bool {
+        guard let requestedBotID, bot == nil, loadPhase == .loaded else { return false }
+        return !bots.contains { $0.id == requestedBotID }
+    }
+
+    /// P6G3-03: the header, chat tabs and composer belong to an open bot; the roster retry and the unavailable notice
+    /// stand alone (GoatBotRouteScreen.tsx:266-286).
+    public var showsChatChrome: Bool { !showsRosterRetry && !botUnavailable }
+
     /// The bot list could not be read, so no bot is open: RN's syncing line with Try again.
     public var showsRosterRetry: Bool {
         if case .failed = loadPhase, bot == nil { return true }
@@ -153,7 +174,9 @@ public final class GoatBotFullViewModel {
         do {
             let listed = try await service.listBots()
             bots = listed
-            guard let first = listed.first else {
+            // A named bot never falls back to another one (GoatBotRouteScreen.tsx:266-274).
+            let target = requestedBotID.map { id in listed.first { $0.id == id } } ?? listed.first
+            guard let first = target else {
                 loadPhase = .loaded
                 return
             }

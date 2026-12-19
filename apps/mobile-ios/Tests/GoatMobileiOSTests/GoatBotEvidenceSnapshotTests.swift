@@ -34,6 +34,22 @@ final class GoatBotEvidenceSnapshotTests: XCTestCase {
         let failed = GoatBotFullViewModel(service: failing)
         await failed.start()
 
+        // The composer's @ menu over the preview chat (P6G3-04).
+        let mentioning = GoatBotFullViewModel(
+            service: PreviewGoatBotFullService(),
+            clock: GoatBotFullFixtures.clock,
+            now: { GoatBotFullFixtures.referenceDate }
+        )
+        await mentioning.start()
+        await mentioning.loadTask?.value
+        mentioning.triggerSources = GoatBotRouteScreen.triggerSources(PreviewGoatCoreFixtures.sampleSnapshot)
+        mentioning.composerText = "Summarize @"
+
+        // A requested bot that is not listed (P6G3-05).
+        let missing = GoatBotFullViewModel(service: PreviewGoatBotFullService())
+        missing.requestedBotID = "bot-not-there"
+        await missing.start()
+
         let message = viewModel.rows.last(where: { !$0.text.isEmpty })?.text ?? ""
         for (theme, palette, scheme) in [("light", GoatColorPalette.light, ColorScheme.light), ("dark", .dark, .dark)] {
             try render(GoatBotRoutinesAndApprovalsView(viewModel: viewModel), palette: palette, scheme: scheme, height: 1500,
@@ -42,6 +58,10 @@ final class GoatBotEvidenceSnapshotTests: XCTestCase {
                        to: directory.appendingPathComponent("goat-bot-select-text-\(theme).png"))
             try render(GoatBotChatView(viewModel: failed), palette: palette, scheme: scheme,
                        to: directory.appendingPathComponent("goat-bot-first-load-failed-\(theme).png"))
+            try render(GoatBotChatView(viewModel: mentioning), palette: palette, scheme: scheme,
+                       to: directory.appendingPathComponent("goat-bot-mention-menu-\(theme).png"))
+            try render(GoatBotChatView(viewModel: missing), palette: palette, scheme: scheme,
+                       to: directory.appendingPathComponent("goat-bot-unavailable-\(theme).png"))
         }
         #else
         throw XCTSkip("Snapshot rendering needs UIKit")

@@ -295,6 +295,8 @@ public enum GoatBotChatCopy {
     /// RN unresolved roster with a retry (GoatBotRouteScreen.tsx:270-285).
     public static let rosterSyncing = "Syncing your bots and recent activity."
     public static let tryAgain = "Try again"
+    /// RN named member missing from the roster (GoatBotRouteScreen.tsx:272).
+    public static let botUnavailable = "This bot isn't available."
     /// RN close confirmation (MobileBotChatSwitcher.tsx:177-181).
     public static let closeTitle = "Close this chat?"
     public static let closeMessage = "You can reopen it later."
