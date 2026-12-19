@@ -54,12 +54,15 @@ public struct GoatBotArtifactRef: Sendable, Equatable, Hashable {
     public let title: String
     public let version: Int?
     public let machineLabel: String
+    /// The machine the artifact lives on (RN `environmentId`); nil when the host did not say.
+    public let machineID: String?
 
-    public init(artifactID: String, title: String, version: Int? = nil, machineLabel: String) {
+    public init(artifactID: String, title: String, version: Int? = nil, machineLabel: String, machineID: String? = nil) {
         self.artifactID = artifactID
         self.title = title
         self.version = version
         self.machineLabel = machineLabel
+        self.machineID = machineID
     }
 
     /// RN accessibilityLabel "Open {title}" (TurnArtifactChip.tsx:22).

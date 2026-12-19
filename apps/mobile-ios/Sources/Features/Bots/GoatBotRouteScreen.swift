@@ -75,7 +75,7 @@ public struct GoatBotRouteScreen: View {
             openArtifact: { [weak workspace] artifact in
                 // RN opens nothing without the chat's machine (environmentId === null).
                 guard let workspace, workspace.navigator.canOpen(.artifactViewer),
-                      let machine = workspace.snapshot?.machines.first(where: { $0.name == artifact.machineLabel }) else { return }
+                      let machine = GoatBotRouteScreen.artifactMachine(artifact, machines: workspace.snapshot?.machines ?? []) else { return }
                 workspace.navigator.navigate(ArtifactViewerDestination.route(for: ArtifactViewerRoute(
                     machineID: machine.id,
                     machineLabel: artifact.machineLabel,
@@ -93,6 +93,14 @@ public struct GoatBotRouteScreen: View {
             },
             channelsAvailable: { [weak workspace] in workspace?.navigator.canOpen(.settingsChannels) ?? false }
         )
+    }
+
+    /// The machine an artifact opens on: its machine id when it carries one, otherwise the one machine with its label.
+    /// Two machines can share a name, so an ambiguous label opens nothing rather than another machine's artifact.
+    static func artifactMachine(_ artifact: GoatBotArtifactRef, machines: [MachineSummary]) -> MachineSummary? {
+        if let id = artifact.machineID { return machines.first { $0.id == id } }
+        let named = machines.filter { $0.name == artifact.machineLabel }
+        return named.count == 1 ? named[0] : nil
     }
 
     @MainActor

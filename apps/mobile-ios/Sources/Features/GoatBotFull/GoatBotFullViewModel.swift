@@ -158,7 +158,8 @@ public final class GoatBotFullViewModel {
     /// P6G3-05: the route named a bot the loaded list does not have (RN "This bot isn't available.").
     public var botUnavailable: Bool {
         guard let requestedBotID, bot == nil, loadPhase == .loaded else { return false }
-        return !bots.contains { $0.id == requestedBotID }
+        // The named machine decides: the same id on another machine is a different bot.
+        return !bots.contains { $0.id == requestedBotID && (requestedMachineName == nil || $0.machineName == requestedMachineName) }
     }
 
     /// P6G3-03: the header, chat tabs and composer belong to an open bot; the roster retry and the unavailable notice
