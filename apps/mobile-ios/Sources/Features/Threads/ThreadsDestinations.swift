@@ -1,7 +1,7 @@
 import Foundation
 
-/// Screens the Threads tab opens that other lanes own. Until the shell's `GoatNavigator` lands on the trunk,
-/// each is a closure; nil hides the control that would open it (reported in READY).
+/// Screens the Threads tab opens that other lanes own, through the shell's `GoatNavigator`. A destination whose
+/// route no screen draws yet is nil, and nil hides the control that would open it.
 public struct ThreadsTabDestinations {
     /// RN dock and empty-state New thread: push the new-thread draft (`AdaptiveWorkspaceLayout.tsx:547-566`).
     public var newThread: (@MainActor () -> Void)?
@@ -36,12 +36,42 @@ public struct ThreadsTabDestinations {
         self.addConnection = addConnection
     }
 
-    /// Today's trunk wiring: the existing machine picker and pairing entry points of the workspace.
+    /// The workspace's navigator routes (RN `Stack.tsx`), each offered only once a registered screen draws it.
+    /// The machine pill keeps the workspace machine picker until the Machines lane registers its sheet.
     @MainActor
     public static func workspaceDefaults(_ workspace: WorkspaceViewModel) -> ThreadsTabDestinations {
-        ThreadsTabDestinations(
+        let navigator = workspace.navigator
+        let draft = GoatRoute.thread(.draft(GoatThreadDraft()))
+        // RN pushes the draft, or Choose project when no project can be chosen (`AdaptiveWorkspaceLayout.tsx:547-566`).
+        let newThread: (@MainActor () -> Void)?
+        if navigator.registry.canDraw(draft) {
+            newThread = { _ = navigator.navigate(.thread(.draft(GoatThreadDraft()))) }
+        } else if navigator.canOpen(.newTaskProject) {
+            newThread = { _ = navigator.navigate(.newTaskProject(defaultMachine: true)) }
+        } else {
+            newThread = nil
+        }
+        var openTerminal: (@MainActor (TerminalSessionItem) -> Void)?
+        if navigator.canOpen(.threadTerminal) {
+            openTerminal = { (session: TerminalSessionItem) in
+                let ref = GoatThreadRef(environmentId: session.environmentID, threadId: session.threadID)
+                _ = navigator.navigate(.threadTerminal(ref, terminal: .existing(terminalId: session.sessionID)))
+            }
+        }
+        // RN "Scan QR code" / "Change hub" open Settings › Add Environment (`HomeScreen.tsx:841-845`).
+        let addEnvironment = GoatRoute.settingsPageRoute(.settingsEnvironmentNew)
+        let addConnection: @MainActor () -> Void = {
+            if let addEnvironment, navigator.canOpen(.settingsEnvironmentNew) {
+                _ = navigator.openSettings(addEnvironment)
+            } else {
+                workspace.presentPairing()
+            }
+        }
+        return ThreadsTabDestinations(
+            newThread: newThread,
+            openTerminal: openTerminal,
             openMachines: { workspace.isMachinePickerPresented = true },
-            addConnection: { workspace.presentPairing() }
+            addConnection: addConnection
         )
     }
 }

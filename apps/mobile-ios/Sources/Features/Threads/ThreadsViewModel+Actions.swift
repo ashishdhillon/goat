@@ -57,6 +57,7 @@ extension ThreadsViewModel {
     ) async {
         let thread = row.thread
         let list = ThreadListClientResolver.resolve(client)
+        let generation = beginAction(on: thread.id, action)
         switch action {
         case .copyThread:
             effects.copy(Self.threadReference(for: thread))
@@ -81,7 +82,8 @@ extension ThreadsViewModel {
             await run("Could not pin thread", refresh) { _ = try await client.setThreadPinned(threadID: thread.id, isPinned: true) }
         case .unpin:
             if await run("Could not unpin thread", refresh, { _ = try await client.setThreadPinned(threadID: thread.id, isPinned: false) }) {
-                showUndo(ThreadsUndoNotice(kind: .unpinned, threadID: thread.id, restorePin: true, restoreSnooze: nil))
+                showUndo(ThreadsUndoNotice(kind: .unpinned, threadID: thread.id, restorePin: true, restoreSnooze: nil),
+                         generation: generation)
             }
         case .stop:
             await run("Stop thread", refresh) { _ = try await client.stopThreadRun(threadID: thread.id) }
@@ -90,13 +92,13 @@ extension ThreadsViewModel {
             let snoozedUntil = row.lifecycle.snoozedUntil.flatMap { $0 > now() ? $0 : nil }
             if await run("Could not settle thread", refresh, { try await list.settleThread(threadID: thread.id) }) {
                 showUndo(ThreadsUndoNotice(kind: .settled, threadID: thread.id, restorePin: thread.isPinned,
-                                           restoreSnooze: snoozedUntil))
+                                           restoreSnooze: snoozedUntil), generation: generation)
             }
         case .unsettle:
             guard let list else { return }
             await run("Could not un-settle thread", refresh) { try await list.unsettleThread(threadID: thread.id) }
         case .snooze(let until):
-            await snooze(thread, until: until, client: client, refresh: refresh)
+            await snooze(thread, until: until, client: client, refresh: refresh, generation: generation)
         case .unsnooze:
             guard let list else { return }
             await run("Could not wake thread", refresh) { try await list.unsnoozeThread(threadID: thread.id) }
@@ -123,14 +125,16 @@ extension ThreadsViewModel {
     }
 
     public func snooze(_ thread: ThreadSummary, until: Date, client: any GoatCoreClientProtocol,
-                       refresh: @escaping @MainActor () async -> Void) async {
+                       refresh: @escaping @MainActor () async -> Void, generation: UInt64? = nil) async {
         guard let list = ThreadListClientResolver.resolve(client) else { return }
+        let generation = generation ?? beginAction(on: thread.id, .snooze(until: until))
         if until <= now() {
             alert = ThreadsAlert(title: "Could not snooze thread", message: "That snooze time has passed. Choose another time.")
             return
         }
         if await run("Could not snooze thread", refresh, { try await list.snoozeThread(threadID: thread.id, until: until) }) {
-            showUndo(ThreadsUndoNotice(kind: .snoozed, threadID: thread.id, restorePin: false, restoreSnooze: nil))
+            showUndo(ThreadsUndoNotice(kind: .snoozed, threadID: thread.id, restorePin: false, restoreSnooze: nil),
+                     generation: generation)
         }
     }
 
@@ -169,6 +173,19 @@ extension ThreadsViewModel {
             case .unpinned:
                 _ = try await client.setThreadPinned(threadID: notice.threadID, isPinned: true)
             }
+        }
+    }
+
+    /// A thread-changing action retires that thread's undo notice and outdates slower earlier actions.
+    func beginAction(on threadID: String, _ action: ThreadRowAction) -> UInt64 {
+        switch action {
+        case .copyThread, .copyThreadID, .rename, .delete, .customSnooze, .arrange, .newThreadOnBranch:
+            return actionGenerations[threadID, default: 0]
+        default:
+            let next = actionGenerations[threadID, default: 0] &+ 1
+            actionGenerations[threadID] = next
+            if undoNotice?.threadID == threadID { undoNotice = nil }
+            return next
         }
     }
 

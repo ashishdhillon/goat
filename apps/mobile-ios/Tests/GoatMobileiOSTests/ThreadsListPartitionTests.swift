@@ -131,7 +131,7 @@ final class ThreadsListPartitionTests: XCTestCase {
             $0.searchQuery = "Thread"
             $0.searchMatches = [F.thread("c"), F.thread("zz")]
         }
-        XCTAssertEqual(ids(result), ["row:a", "row:b", "row:c"])
+        XCTAssertEqual(ids(result), ["row:a", "row:b", "row:c", "row:zz"], "a server match not paged in yet still lists")
         XCTAssertEqual(result.rows.first?.variant, .slim)
         let serverOnly = layout(threads, lifecycle) {
             $0.searchQuery = "message body"

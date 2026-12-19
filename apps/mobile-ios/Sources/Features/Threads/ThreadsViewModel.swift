@@ -61,7 +61,7 @@ public final class ThreadsViewModel {
     public private(set) var settledLimit = ThreadListPartition.settledPageCount
     public private(set) var terminalSessions: [TerminalSessionItem] = []
     public private(set) var terminalsLoaded = false
-    /// Older threads paged in after the snapshot's first page (§WorkspaceSnapshot.nextThreadsCursor§).
+    /// Older threads paged in after the snapshot's first page (`WorkspaceSnapshot.nextThreadsCursor`).
     public private(set) var olderThreads: [ThreadSummary] = []
     @ObservationIgnored private var olderCursor: String?
     public private(set) var olderExhausted = false
@@ -74,8 +74,16 @@ public final class ThreadsViewModel {
     public var customSnoozeTarget: ThreadSummary?
     public internal(set) var undoNotice: ThreadsUndoNotice?
 
+    /// Bumped when the earliest snooze ends, so the list repartitions then (RN `HomeScreen.tsx:525-540`).
+    public internal(set) var clockTick: UInt64 = 0
+    public private(set) var olderLoadFailed = false
+
     @ObservationIgnored private var searchGeneration: UInt64 = 0
     @ObservationIgnored private var lifecycleGeneration: UInt64 = 0
+    @ObservationIgnored private var olderGeneration: UInt64 = 0
+    @ObservationIgnored private var terminalGeneration: UInt64 = 0
+    /// Per-thread action generation: a newer action on a thread retires its undo (RN `ThreadUndo.invalidate`).
+    @ObservationIgnored var actionGenerations: [String: UInt64] = [:]
 
     public init(
         preferences: ThreadListPreferencesStore? = nil,
@@ -184,6 +192,7 @@ public final class ThreadsViewModel {
     // MARK: Layout
 
     public func layout(threads: [ThreadSummary], selectedThreadID: String?) -> ThreadListLayout {
+        _ = clockTick
         var input = ThreadListPartitionInput(threads: threads)
         input.lifecycle = lifecycle
         input.searchQuery = isSearchPresented ? searchQuery : ""
@@ -249,21 +258,29 @@ public final class ThreadsViewModel {
     public func loadOlderThreads(snapshot: WorkspaceSnapshot, client: any GoatCoreClientProtocol) async {
         guard !loadingOlder, let cursor = olderCursor ?? snapshot.nextThreadsCursor else { return }
         loadingOlder = true
+        let generation = olderGeneration
         defer { loadingOlder = false }
         do {
             let page = try await client.searchThreads(query: ThreadSearchQuery(
                 query: "", machineID: nil, runState: nil, runStates: nil, ownedAgentsOnly: false,
                 includeArchived: false, cursor: cursor, limit: 20))
+            guard generation == olderGeneration else { return }
+            olderLoadFailed = false
             var seen = Set(olderThreads.map(\.id))
             olderThreads += page.items.filter { seen.insert($0.id).inserted }
             olderCursor = page.nextCursor
             olderExhausted = !page.hasMore || page.nextCursor == nil
         } catch {
-            olderExhausted = true
+            guard generation == olderGeneration else { return }
+            // A failed page stays retryable: the loader row asks again when it next appears.
+            olderLoadFailed = true
         }
     }
 
     public func resetOlderThreads() {
+        olderGeneration &+= 1
+        loadingOlder = false
+        olderLoadFailed = false
         olderThreads = []
         olderCursor = nil
         olderExhausted = false
@@ -271,6 +288,9 @@ public final class ThreadsViewModel {
 
     /// A removed machine takes its paged threads and its filter with it.
     public func invalidateForMachineChange(validMachineIDs: Set<String>) {
+        olderGeneration &+= 1
+        terminalGeneration &+= 1
+        loadingOlder = false
         olderThreads.removeAll { !validMachineIDs.contains($0.machineID) }
         if let machine = selectedMachineID, !validMachineIDs.contains(machine) {
             preferences.environmentId = nil
@@ -290,21 +310,33 @@ public final class ThreadsViewModel {
             guard generation == lifecycleGeneration else { return }
             lifecycle = snapshot
         } catch {
+            // Keep the last known lifecycle; a failed refresh must not turn shelves and menus back to defaults.
             guard generation == lifecycleGeneration else { return }
-            lifecycle = .empty
         }
     }
 
     /// The roster lists every connected machine's terminals, scoped to the chosen machine.
     public func loadTerminals(client: any GoatCoreClientProtocol) async {
+        terminalGeneration &+= 1
+        let generation = terminalGeneration
         do {
             let snapshot = try await client.loadTerminalSnapshot(threadID: nil)
+            guard generation == terminalGeneration else { return }
             terminalSessions = snapshot.sessions
         } catch {
+            guard generation == terminalGeneration else { return }
             terminalSessions = []
         }
         terminalsLoaded = true
     }
+
+    /// The earliest snooze still pending among these threads (RN `nextSnoozeWakeAt`).
+    public func nextSnoozeWake(threads: [ThreadSummary]) -> Date? {
+        let current = now()
+        return threads.compactMap { lifecycle.lifecycle(for: $0.id).snoozedUntil }.filter { $0 > current }.min()
+    }
+
+    public func snoozeWakeReached() { clockTick &+= 1 }
 
     /// RN lists terminals of connected machines only, narrowed to the chosen machine (`useThreadsTabTerminals`).
     public func scopedTerminalSessions(connectedMachineIDs: Set<String>) -> [TerminalSessionItem] {
@@ -316,7 +348,8 @@ public final class ThreadsViewModel {
 
     // MARK: Undo notice
 
-    func showUndo(_ notice: ThreadsUndoNotice) {
+    func showUndo(_ notice: ThreadsUndoNotice, generation: UInt64) {
+        guard actionGenerations[notice.threadID, default: 0] == generation else { return }
         undoNotice = notice
         let id = notice.id
         Task { @MainActor [weak self] in

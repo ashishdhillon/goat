@@ -61,6 +61,12 @@ public struct ThreadsTabView: View {
         .onChange(of: workspace.pendingThreadsComposeNonce) { _, _ in consumeCompose() }
         .onChange(of: machines.map(\.id)) { _, ids in viewModel.invalidateForMachineChange(validMachineIDs: Set(ids)) }
         .task(id: threads.map(\.id)) { await viewModel.loadLifecycle(threads: threads, client: workspace.client) }
+        .task(id: viewModel.nextSnoozeWake(threads: threads)) {
+            // RN arms a timer for the earliest snooze so the row wakes on time (`HomeScreen.tsx:525-540`).
+            guard let wake = viewModel.nextSnoozeWake(threads: threads) else { return }
+            try? await Task.sleep(for: .seconds(max(0, wake.timeIntervalSinceNow) + 0.05))
+            if !Task.isCancelled { viewModel.snoozeWakeReached() }
+        }
         .task {
             consumeCompose()
             await viewModel.loadTerminals(client: workspace.client)

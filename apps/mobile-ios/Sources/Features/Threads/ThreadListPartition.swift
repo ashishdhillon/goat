@@ -272,10 +272,15 @@ public enum ThreadListPartition {
     ) -> ThreadListLayout {
         // RN ranks listed threads with the command palette's scoring, typos included (`threadListV2.ts:501-530`).
         let local = ThreadsSearchRanking.rank(scoped, query: query, now: input.now)
-        let scopedIDs = Set(scoped.map(\.id))
+        // Server message matches join after the ranked rows, loaded or not, within the same scope.
+        let inScope = { (thread: ThreadSummary) -> Bool in
+            !thread.isArchived
+                && (input.machineID == nil || thread.machineID == input.machineID)
+                && (input.projectName == nil || thread.projectName == input.projectName)
+        }
         var seen = Set(local.map(\.id))
         var results = local
-        for match in input.searchMatches where scopedIDs.contains(match.id) && seen.insert(match.id).inserted {
+        for match in input.searchMatches where inScope(match) && seen.insert(match.id).inserted {
             results.append(scoped.first { $0.id == match.id } ?? match)
         }
         let items: [ThreadListItem] = results.map { thread in

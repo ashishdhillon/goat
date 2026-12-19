@@ -102,6 +102,55 @@ final class ThreadsViewModelTests: XCTestCase {
                                               message: "That snooze time has passed. Choose another time."))
     }
 
+    func testANewerActionOnTheSameThreadRetiresItsUndo() async throws {
+        let client = PreviewGoatCoreClient()
+        let vm = F.viewModel()
+        let target = try await row("thr-page2-push", client: client, vm: vm)
+        await vm.perform(.settle, on: target, client: client, destinations: destinations, refresh: {})
+        XCTAssertEqual(vm.undoNotice?.threadID, "thr-page2-push")
+        await vm.perform(.copyThreadID, on: target, client: client, destinations: destinations, refresh: {})
+        XCTAssertNotNil(vm.undoNotice, "copying does not change the thread")
+        await vm.perform(.pin, on: target, client: client, destinations: destinations, refresh: {})
+        XCTAssertNil(vm.undoNotice, "Undo must not reverse a settle after a newer pin")
+    }
+
+    func testAFailedLifecycleRefreshKeepsTheLastKnownState() async throws {
+        let client = PreviewGoatCoreClient()
+        let vm = F.viewModel()
+        _ = try await row("thr-pen-route", client: client, vm: vm)
+        XCTAssertTrue(vm.lifecycle.lifecycle(for: "thr-pen-route").settled)
+        client.forcedError = .rpcFailure(message: "offline")
+        await vm.loadLifecycle(threads: [F.thread("thr-pen-route")], client: client)
+        XCTAssertTrue(vm.lifecycle.lifecycle(for: "thr-pen-route").settled)
+        XCTAssertFalse(vm.lifecycle.calls.isEmpty)
+    }
+
+    func testAFailedOlderPageStaysRetryable() async throws {
+        let client = PreviewGoatCoreClient()
+        let vm = F.viewModel()
+        let snapshot = try await client.loadWorkspaceSnapshot()
+        client.forcedError = .rpcFailure(message: "offline")
+        await vm.loadOlderThreads(snapshot: snapshot, client: client)
+        XCTAssertTrue(vm.olderLoadFailed)
+        XCTAssertTrue(vm.hasOlderThreads(snapshot: snapshot))
+        client.forcedError = nil
+        await vm.loadOlderThreads(snapshot: snapshot, client: client)
+        XCTAssertFalse(vm.olderLoadFailed)
+        XCTAssertFalse(vm.olderThreads.isEmpty)
+    }
+
+    func testNextSnoozeWakeIsTheEarliestPendingOne() async throws {
+        let client = PreviewGoatCoreClient()
+        let vm = ThreadsViewModel(preferences: F.viewModel().preferences, tabFilter: ThreadsTabFilterStore(),
+                                  effects: ThreadsPlatformEffects(copy: { _ in }, lightImpact: {}))
+        _ = try await row("thr-page2-markdown", client: client, vm: vm)
+        let wake = try XCTUnwrap(vm.nextSnoozeWake(threads: vm.olderThreads))
+        XCTAssertGreaterThan(wake, Date())
+        let tick = vm.clockTick
+        vm.snoozeWakeReached()
+        XCTAssertEqual(vm.clockTick, tick + 1)
+    }
+
     func testCopyThreadWritesTheComposerReference() async {
         var copied: [String] = []
         let vm = F.viewModel(copied: { copied.append($0) })
