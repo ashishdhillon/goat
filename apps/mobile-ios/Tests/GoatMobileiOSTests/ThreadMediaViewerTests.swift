@@ -116,16 +116,25 @@ final class ThreadMediaViewerTests: XCTestCase {
     /// A thumbnail and a viewer page asking at once share one request.
     func testOverlappingLoadsShareOneRequest() async {
         var calls = 0
+        var waiting: [CheckedContinuation<Void, Never>] = []
         let loader = ThreadMediaLoader(loadWorkspace: { path in
             calls += 1
-            try await Task.sleep(nanoseconds: 20_000_000)
+            await withCheckedContinuation { waiting.append($0) }
             return URL(fileURLWithPath: "/tmp/\(path)")
         })
         let thumbnail = ThreadMediaItem(id: 0, title: "b", source: .workspace(path: "docs/b.png"), kind: .image)
         let page = ThreadMediaItem(id: 2, title: "b", source: .workspace(path: "docs/b.png"), kind: .image)
-        async let first: Void = loader.load(thumbnail)
-        async let second: Void = loader.load(page)
-        _ = await (first, second)
+        let first = Task { await loader.load(thumbnail) }
+        let second = Task { await loader.load(page) }
+        // Hold the request open until both loads have asked for it, then release every request made.
+        var spins = 0
+        while waiting.isEmpty, spins < 1_000 { spins += 1; await Task.yield() }
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(calls, 1)
+        waiting.forEach { $0.resume() }
+        waiting.removeAll()
+        await first.value
+        await second.value
         XCTAssertEqual(calls, 1)
         XCTAssertEqual(loader.url(for: page), URL(fileURLWithPath: "/tmp/docs/b.png"))
     }
