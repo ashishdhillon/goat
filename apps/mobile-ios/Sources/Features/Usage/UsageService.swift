@@ -36,6 +36,8 @@ public struct PreviewUsageService: UsageServiceProtocol {
             connected: true,
             hubEnabled: true,
             daily: daily,
+            hourly: [UsageBucket(key: "2026-12-19T09:00:00.000Z", totalTokens: 3_000_000, costUsd: 20,
+                                 sessions: 4, byProvider: [codex, claude])],
             totals: UsageTotals(
                 totalTokens: 2_000_000,
                 costUsd: 10.5,
@@ -66,9 +68,12 @@ public struct PreviewUsageService: UsageServiceProtocol {
             ]
         )
         return UsageSnapshot(
-            environments: [environment],
+            environments: [environment, UsageEnvironmentRecord(
+                id: "laptop", label: "Laptop", enabled: true, connected: true
+            )],
             fleetMachines: [
                 UsageFleetMachine(id: "studio", name: "Mac Studio", online: true, runningCount: 1, statusLabel: "Connected"),
+                UsageFleetMachine(id: "laptop", name: "Laptop", online: true, statusLabel: "Connected"),
             ]
         )
     }
