@@ -228,6 +228,10 @@ public struct UsageLimitAccount: Sendable, Equatable, Identifiable {
     }
 }
 
+public enum UsageContractMismatch: Sendable, Equatable {
+    case serverBehind, clientBehind
+}
+
 /// One paired environment's usage. The screen filters this; it does not fetch per range.
 public struct UsageEnvironmentRecord: Sendable, Equatable, Identifiable {
     public var id: String
@@ -238,6 +242,8 @@ public struct UsageEnvironmentRecord: Sendable, Equatable, Identifiable {
     public var canReadDiagnostics: Bool
     public var error: String?
     public var isSnapshot: Bool
+    public var contractMismatch: UsageContractMismatch?
+    public var hasSummary: Bool
     public var daily: [UsageBucket]
     public var hourly: [UsageBucket]
     public var totals: UsageTotals
@@ -254,6 +260,8 @@ public struct UsageEnvironmentRecord: Sendable, Equatable, Identifiable {
         canReadDiagnostics: Bool = true,
         error: String? = nil,
         isSnapshot: Bool = false,
+        contractMismatch: UsageContractMismatch? = nil,
+        hasSummary: Bool = false,
         daily: [UsageBucket] = [],
         hourly: [UsageBucket] = [],
         totals: UsageTotals = .zero,
@@ -269,6 +277,8 @@ public struct UsageEnvironmentRecord: Sendable, Equatable, Identifiable {
         self.canReadDiagnostics = canReadDiagnostics
         self.error = error
         self.isSnapshot = isSnapshot
+        self.contractMismatch = contractMismatch
+        self.hasSummary = hasSummary
         self.daily = daily
         self.hourly = hourly
         self.totals = totals
@@ -282,7 +292,7 @@ public struct UsageEnvironmentRecord: Sendable, Equatable, Identifiable {
     }
 
     public var hasSavedTotals: Bool {
-        totals.totalTokens > 0 || totals.costUsd > 0 || !daily.isEmpty
+        hasSummary || totals.totalTokens > 0 || totals.costUsd > 0 || !daily.isEmpty
     }
 }
 
