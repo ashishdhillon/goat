@@ -89,9 +89,9 @@ public enum ThreadInlineMarkdownRenderer {
             case .link(let label, let urlString):
                 var part = AttributedString(label)
                 part.font = baseFont
-                // A file link needs its screen; an image or video link needs the media viewer, never the file screen.
-                let inertFile: Bool = if case .file(let path, _) = ThreadFeedLink.classify(urlString) {
-                    ThreadMediaKind(path: path) == .file ? !canOpenFeedFile : !canOpenFeedMedia
+                // A file link needs its screen; a media link needs its preview and never falls back to the file screen.
+                let inertFile: Bool = if case .file(let path, let line) = ThreadFeedLink.classify(urlString) {
+                    ThreadFeedLinkTarget.resolve(path: path, line: line, canOpenFile: canOpenFeedFile, canLoadMedia: canOpenFeedMedia) == .inert
                 } else { false }
                 part.foregroundColor = inertFile ? resolvedBaseColor : palette.focus.color
                 if !inertFile { part.underlineStyle = .single }
@@ -321,17 +321,17 @@ struct ThreadInlineProseView: View {
 
     private func handleOpenURL(_ url: URL) -> OpenURLAction.Result {
         if case .file(let path, let line) = ThreadFeedLink.classify(url.absoluteString) {
-            // RN opens images and video in the media viewer and only other files in the file screen
-            // (thread-feed/useThreadFeedMarkdown.tsx:196-206).
-            let kind = ThreadMediaKind(path: path)
-            if kind != .file {
-                guard workspaceMediaLoader != nil else { return .discarded }
+            // RN opens media in its preview and only plain files in the file screen (thread-feed/useThreadFeedMarkdown.tsx:196-260).
+            switch ThreadFeedLinkTarget.resolve(path: path, line: line, canOpenFile: openFeedFile != nil, canLoadMedia: workspaceMediaLoader != nil) {
+            case .media(let kind):
                 mediaPreview = ThreadMediaItem(id: 0, title: (path as NSString).lastPathComponent, source: .workspace(path: path), kind: kind)
                 return .handled
+            case .file(let path, let line):
+                openFeedFile?(path, line)
+                return .handled
+            case .inert:
+                return .discarded
             }
-            guard let openFeedFile else { return .discarded }
-            openFeedFile(path, line)
-            return .handled
         }
         switch ThreadInlineMarkdownRenderer.resolveOpenURL(url, handler: activeThreadHandler) {
         case .handledInternally:

@@ -106,6 +106,8 @@ private struct ThreadMediaPresentation: Equatable {
 
 private struct ThreadMarkdownImageGalleryContent: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(\.goatOpenFeedFile) private var openFile
+    @Environment(\.threadWorkspaceRoot) private var workspaceRoot
     let images: [ThreadMarkdownImage]
     let group: [ThreadMarkdownImage]
     @StateObject var loader: ThreadMediaLoader
@@ -165,7 +167,9 @@ private struct ThreadMarkdownImageGalleryContent: View {
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
-        .contextMenu { ThreadMediaActions(item: item, url: loader.url(for: item)) }
+        .contextMenu {
+            ThreadMediaActions(item: item, url: loader.url(for: item), context: ThreadMediaContext(workspaceRoot: workspaceRoot, openFile: openFile))
+        }
         .accessibilityLabel(item.title.isEmpty ? "Markdown image" : item.title)
         .accessibilityHint("Touch and hold for media actions")
         .accessibilityAddTraits(.isImage)

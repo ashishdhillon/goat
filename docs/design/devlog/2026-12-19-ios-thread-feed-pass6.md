@@ -1,0 +1,31 @@
+# iOS thread feed, parity pass 6 follow-up
+
+Lane S7, branch `goat2_nt_ios_s7_feed_pass6` from `goat2_native_ios_trunk` at `e535fb231f` (with #6534, #6551, #6555 and #6569
+merged). RN reference: `origin/goat2` `apps/mobile/src/**`.
+
+| Row | RN | Native |
+|---|---|---|
+| P6G2-10 (P0) PDF and audio links | Workspace PDF and audio are preview kinds, never `file` (`lib/markdownMedia.ts:71-86`, extension lists `packages/goat2-client/src/shared/mediaPreview.ts:27-70`, `video.ts:3-11`); only `file` opens `ThreadFile`, and any link with a line is a file link (`markdownMedia.ts:57`, `useThreadFeedMarkdown.tsx:196-260`) | `ThreadMediaKind` gains `.pdf` and `.audio` with RN's extension lists; `ThreadFeedLinkTarget.resolve` sends media to the viewer, plain files and lined links to `ThreadFile`, and keeps a media kind the native viewer cannot show as plain text. Missing viewers: PDF and audio (Files lane PR 2); SVG and ICO images and AVI/MKV/OGV video are RN media kinds the native viewer cannot draw, so they stay text too. An embedded PDF or audio image shows its alt text. |
+| P6G2-11 (P1) media actions and caption | Copy full path, Copy relative path, Copy URL, Open in file viewer, Copy image, Save or share (`state/mediaActions.ts:163-236`); paths from `mediaReference.ts:33-58` and `markdownImages.ts:26-31,80-84`; the source caption under the header (`MediaImagePreview.tsx:64`, `MediaSourceCaption.tsx`); share downloads the media and shares the file | `ThreadMediaItem.actions(workspaceRoot:canOpenFile:)` in RN's order; "Open in file viewer" closes the viewer and opens `ThreadFile` at the relative path; the header shows the full path or URL; "Save or share" copies or downloads the media into a file named like it and shares that file; failures show RN's "Could not share file" / "Could not copy image" alerts. |
+| P6G2-12 (P1) Mermaid actions | The exported diagram has no reference: Copy image and Save or share only, shared as "Mermaid diagram.png", no caption (`MermaidCodeBlock.tsx:194-205`) | `ThreadMediaItem.Source.localExport`; the export is written as "Mermaid diagram.png" in a fresh temporary folder. |
+
+## The five pass-5 claims the audit marked partial
+
+| Claim | Real gap? | Where it stands on `e535fb231f` |
+|---|---|---|
+| P5B1-04 workspace media | Yes, two parts | PDF and audio: fixed here (P6G2-10). `loadWorkspaceMedia` has no production binding, so workspace media shows alt text outside the preview client: needs the FFI owner. |
+| P5B1-06 media actions, swipe | Yes | Fixed here (P6G2-11, P6G2-12). Swipe to close and the thumbnail long-press were already in place. |
+| P5A1-02 diff stat section | Yes, outside the feed | The feed stores `turn:<n>`, but `.threadReview` is still unregistered and no screen reads `ThreadReviewSelection`: review lane. |
+| P5B1-02 kept-output chips | Partly | `.artifactViewer` is now registered (`GoatAppDestinations.swift:72`), so that part is closed. `loadKeptItemOutput` has no production binding, and RN's query also passes `revision` (`state/queries.ts:549-565`, from the turn item) and the row's `sourceThreadId`, which the native activity does not carry: core contract owner. |
+| P5B1-03 artifact template | Yes, outside the feed | The prompt is appended; RN also focuses the composer (`ThreadDetailScreen.tsx:1372-1381`). No composer focus hook exists: composer lane. |
+
+## Hooks and limits
+
+- `threadWorkspaceRoot` (environment) is nil until the thread screen supplies the thread's workspace root; until then a relative
+  workspace path offers Copy relative path and no Copy full path, and its caption is the relative path.
+- The caption stops at five lines with the middle elided; RN scrolls a longer caption.
+- Windows host paths are not split into full and relative paths.
+
+## Verification
+
+Filled in at READY.
