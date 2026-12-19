@@ -83,17 +83,230 @@ internal object LiveGoatCoreClientProjections {
             val obj = array.optJSONObject(i) ?: continue
             val seq = obj.optLong("seq", 0L)
             if (seq > maxSeq) maxSeq = seq
-            parseFeedItem(obj, i)?.let(result::add)
+            if (obj.optString("type", "") == "request.resolved") {
+                val reqId = obj.optString("requestId", "").trim()
+                val outcome = obj.optString("outcome", "").lowercase()
+                if (reqId.isNotEmpty()) {
+                    for (j in result.indices) {
+                        val existing = result[j]
+                        if (existing.approval?.approvalId == reqId) {
+                            val decision = when (outcome) {
+                                "accept", "approved" -> InlineDecisionState.APPROVED
+                                "decline", "denied", "expired", "cancelled" -> InlineDecisionState.DENIED
+                                else -> existing.approval.decisionState
+                            }
+                            result[j] = existing.copy(approval = existing.approval.copy(decisionState = decision))
+                        }
+                    }
+                }
+                continue
+            }
+            parseLogLine(obj, i)?.let(result::add)
         }
         return ParsedThreadPage(items = result, maxSeq = maxSeq)
     }
 
-    private fun parseFeedItem(obj: JSONObject, index: Int): ThreadFeedItem? {
+    fun parseLogLine(obj: JSONObject, index: Int): ThreadFeedItem? {
+        val lineType = obj.optString("type", "").lowercase()
+        // Skip pure thread/run lifecycle metadata lines so real GOAT 2 logs never render empty bubbles.
+        if (lineType in IGNORED_LOG_LINE_TYPES) return null
+
+        val seq = obj.optLong("seq", 0L)
+        val tsMs = parseRfc3339Ms(obj.optString("at", ""))
+            ?: obj.optLong("createdAtMs", obj.optLong("updatedAtMs", 0L))
+        val timestampLabel = obj.optString("timestampLabel", "").ifBlank {
+            if (tsMs > 0L) formatRelativeTime(tsMs) else "now"
+        }
+
+        if (lineType == "item.completed") {
+            val itemObj = obj.optJSONObject("item") ?: return null
+            return parseCompletedTurnItem(itemObj, seq, index, timestampLabel)
+        }
+
+        if (lineType == "request.opened") {
+            val reqId = obj.optString("requestId", "").ifBlank { if (seq > 0L) "seq-$seq" else "req-$index" }
+            val reqKind = obj.optString("kind", "approval").lowercase()
+            val summary = obj.optString("summary", "").trim()
+            val context = obj.optString("context", "").trim()
+            val nestedItem = obj.optJSONObject("item")
+            return if (reqKind == "question" || reqKind == "decision") {
+                val opts = buildList {
+                    val arr = obj.optJSONArray("options")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i)
+                            val label = o?.optString("label", "")?.trim()?.ifEmpty { o.optString("id", "").trim() }
+                                ?: arr.optString(i, "").trim()
+                            if (label.isNotEmpty()) add(label)
+                        }
+                    }
+                }
+                ThreadFeedItem(
+                    id = reqId,
+                    kind = ThreadMessageKind.ASK,
+                    authorLabel = "Assistant",
+                    body = summary.ifEmpty { context },
+                    timestampLabel = timestampLabel,
+                    ask = InlineAskPayload(
+                        askId = reqId,
+                        question = summary.ifEmpty { context.ifEmpty { "Input requested" } },
+                        options = opts,
+                        selectedAnswer = null,
+                    ),
+                )
+            } else {
+                val prompt = nestedItem?.optString("prompt", "").orEmpty().trim()
+                ThreadFeedItem(
+                    id = reqId,
+                    kind = ThreadMessageKind.APPROVAL,
+                    authorLabel = "Assistant",
+                    body = summary.ifEmpty { context },
+                    timestampLabel = timestampLabel,
+                    approval = InlineApprovalPayload(
+                        approvalId = reqId,
+                        title = summary.ifEmpty { "Approval requested" },
+                        command = context.ifEmpty { prompt.ifEmpty { summary } },
+                        riskLabel = "Review required",
+                        decisionState = InlineDecisionState.PENDING,
+                    ),
+                )
+            }
+        }
+
+        return parseFlatFeedItem(obj, index, timestampLabel)
+    }
+
+    private fun parseCompletedTurnItem(
+        item: JSONObject,
+        seq: Long,
+        index: Int,
+        timestampLabel: String,
+    ): ThreadFeedItem? {
+        val id = item.optString("id", "").ifBlank { if (seq > 0L) "seq-$seq" else "item-$index" }
+        val bodyType = item.optString("type", "").lowercase()
+        return when (bodyType) {
+            "user_message" -> {
+                val text = item.optString("text", "")
+                if (text.isBlank()) null else ThreadFeedItem(
+                    id = id,
+                    kind = ThreadMessageKind.USER,
+                    authorLabel = "You",
+                    body = text,
+                    timestampLabel = timestampLabel,
+                )
+            }
+            "assistant_message" -> {
+                val text = item.optString("text", "")
+                if (text.isBlank()) null else ThreadFeedItem(
+                    id = id,
+                    kind = ThreadMessageKind.ASSISTANT,
+                    authorLabel = "Assistant",
+                    body = text,
+                    timestampLabel = timestampLabel,
+                    isStreaming = item.optBoolean("streaming", false),
+                )
+            }
+            "proposed_plan" -> {
+                val md = item.optString("markdown", "")
+                if (md.isBlank()) null else ThreadFeedItem(
+                    id = id,
+                    kind = ThreadMessageKind.ASSISTANT,
+                    authorLabel = "Plan",
+                    body = md,
+                    timestampLabel = timestampLabel,
+                )
+            }
+            "command_execution" -> {
+                val cmd = item.optString("input", "")
+                val out = item.optString("output", "")
+                val failed = item.optBoolean("outputIndicatesFailure", false) ||
+                    (item.has("exitCode") && !item.isNull("exitCode") && item.optInt("exitCode", 0) != 0)
+                ThreadFeedItem(
+                    id = id,
+                    kind = ThreadMessageKind.TOOL,
+                    authorLabel = "Command",
+                    body = cmd,
+                    timestampLabel = timestampLabel,
+                    toolCall = ToolCallPayload(
+                        toolName = "shell",
+                        commandOrPath = cmd,
+                        summary = cmd.ifBlank { "Command execution" },
+                        outputPreview = out,
+                        status = if (failed) ToolCallStatus.FAILED else ToolCallStatus.SUCCEEDED,
+                        durationLabel = "",
+                    ),
+                )
+            }
+            "file_change" -> {
+                val fileName = item.optString("fileName", "file")
+                val diff = item.optString("diffStr", "")
+                ThreadFeedItem(
+                    id = id,
+                    kind = ThreadMessageKind.DIFF,
+                    authorLabel = fileName,
+                    body = diff.ifBlank { fileName },
+                    timestampLabel = timestampLabel,
+                )
+            }
+            "approval_request" -> {
+                val reqId = item.optString("requestId", id)
+                val prompt = item.optString("prompt", item.optString("reason", "Approval requested"))
+                ThreadFeedItem(
+                    id = reqId,
+                    kind = ThreadMessageKind.APPROVAL,
+                    authorLabel = "Approval",
+                    body = prompt,
+                    timestampLabel = timestampLabel,
+                    approval = InlineApprovalPayload(
+                        approvalId = reqId,
+                        title = "Approval requested",
+                        command = prompt,
+                        riskLabel = item.optString("requestKind", "Review required"),
+                        decisionState = InlineDecisionState.PENDING,
+                    ),
+                )
+            }
+            "user_input_request" -> {
+                val reqId = item.optString("requestId", id)
+                val q0 = item.optJSONArray("questions")?.optJSONObject(0)
+                val question = q0?.optString("question", "Input requested") ?: "Input requested"
+                val opts = buildList {
+                    val arr = q0?.optJSONArray("options")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i)
+                            val label = o?.optString("label", "")?.trim()?.ifEmpty { o.optString("value", "").trim() }
+                            if (!label.isNullOrEmpty()) add(label)
+                        }
+                    }
+                }
+                ThreadFeedItem(
+                    id = reqId,
+                    kind = ThreadMessageKind.ASK,
+                    authorLabel = "Question",
+                    body = question,
+                    timestampLabel = timestampLabel,
+                    ask = InlineAskPayload(
+                        askId = reqId,
+                        question = question,
+                        options = opts,
+                        selectedAnswer = null,
+                    ),
+                )
+            }
+            "reasoning" -> null
+            else -> null
+        }
+    }
+
+    private fun parseFlatFeedItem(obj: JSONObject, index: Int, timestampLabel: String): ThreadFeedItem? {
         val seq = obj.optLong("seq", 0L)
         val id = obj.optString("id", "").ifBlank {
             obj.optString("itemId", "").ifBlank {
-                obj.optString("requestId", "").ifBlank {
-                    if (seq > 0L) "seq-$seq" else "item-$index"
+                obj.optString("inputId", "").ifBlank {
+                    obj.optString("requestId", "").ifBlank {
+                        if (seq > 0L) "seq-$seq" else "item-$index"
+                    }
                 }
             }
         }
@@ -123,9 +336,8 @@ internal object LiveGoatCoreClientProjections {
                 obj.optString("content", "").ifBlank { obj.optString("summary", "") }
             }
         }
-        val tsMs = obj.optLong("createdAtMs", obj.optLong("updatedAtMs", 0L))
-        val timestampLabel = obj.optString("timestampLabel", "").ifBlank {
-            if (tsMs > 0L) formatRelativeTime(tsMs) else "now"
+        if (body.isBlank() && kind != ThreadMessageKind.TOOL && kind != ThreadMessageKind.APPROVAL && kind != ThreadMessageKind.ASK) {
+            return null
         }
 
         val toolCall = if (kind == ThreadMessageKind.TOOL) {
@@ -271,6 +483,52 @@ internal object LiveGoatCoreClientProjections {
         }
         return fmt.format(Date(epochMs))
     }
+
+    /** API-24-safe RFC 3339 UTC timestamp parser (`2026-12-19T02:48:30.123Z` or `...Z`). */
+    fun parseRfc3339Ms(raw: String?): Long? {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        val normalized = text
+            .replace(Regex("\\.(\\d{3})\\d+(Z|[+-]\\d\\d:\\d\\d)$"), ".$1$2")
+            .replace(Regex("\\.(\\d{1,2})(Z|[+-]\\d\\d:\\d\\d)$")) { m ->
+                "." + m.groupValues[1].padEnd(3, '0') + m.groupValues[2]
+            }
+        val patterns = arrayOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+            "yyyy-MM-dd'T'HH:mm:ssXXX",
+        )
+        for (pattern in patterns) {
+            val parsed = runCatching {
+                SimpleDateFormat(pattern, Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                    isLenient = false
+                }.parse(normalized)?.time
+            }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return null
+    }
+
+    private val IGNORED_LOG_LINE_TYPES = setOf(
+        "thread.created",
+        "thread.changed",
+        "run.started",
+        "run.accepted",
+        "run.finished",
+        "input.delivered",
+        "input.changed",
+        "input.steering",
+        "input.steer_read",
+        "checkpoint",
+        "goal.updated",
+        "provider.switched",
+        "session.cleared",
+        "branch.switched",
+        "child.started",
+        "child.reported",
+    )
 
     fun parseStringList(arr: JSONArray?): List<String> {
         if (arr == null) return emptyList()

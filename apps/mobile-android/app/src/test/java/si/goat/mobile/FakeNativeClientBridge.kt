@@ -54,11 +54,16 @@ internal class FakeNativeClientBridge : NativeClientBridge {
     val queuedChanges = CopyOnWriteArrayList<NativeClientChange>()
 
     var wakeCallback: ((Long, Long) -> Unit)? = null
+    var inboundFrameListener: ((String, String, String) -> Unit)? = null
+    var socketCloseDetailListener: ((String, String, Int, String, String?) -> Unit)? = null
     var pairPollResponses = ArrayDeque<PenPairingHttpResponse>()
     var rpcResponder: ((SentRpc) -> Pair<Boolean, String>)? = null
     var activeMarkdown: String? = null
     var quiesceCount: Int = 0
     var resumeCount: Int = 0
+    var pairOpenCount: Int = 0
+    var newIdentityCount: Int = 0
+    var pairOpenError: Throwable? = null
     var metrics: FfiBoundaryMetricsSnapshot = FfiBoundaryMetricsSnapshot(
         rustInternalEventsTotal = 42L,
         ffiCallsTotal = 4L,
@@ -73,6 +78,18 @@ internal class FakeNativeClientBridge : NativeClientBridge {
     fun emitChange(change: NativeClientChange) {
         queuedChanges.add(change)
         wakeCallback?.invoke(change.revision, queuedChanges.size.toLong())
+    }
+
+    fun emitInboundFrame(environmentId: String, socketId: String, rawJson: String) {
+        val pong = si.goat.mobile.core.UniFFIPenSocketProxy.buildPongReplyIfPing(rawJson)
+        if (pong != null) {
+            sentRawTextFrames.add(socketId to pong)
+        }
+        inboundFrameListener?.invoke(environmentId, socketId, rawJson)
+    }
+
+    fun emitCloseDetail(environmentId: String, socketId: String, code: Int, reason: String, refusalReason: String?) {
+        socketCloseDetailListener?.invoke(environmentId, socketId, code, reason, refusalReason)
     }
 
     override fun subscribeWake(onWake: (Long, Long) -> Unit): Long {
@@ -195,23 +212,35 @@ internal class FakeNativeClientBridge : NativeClientBridge {
 
     override fun compiledRelays(): List<String> = PenChannel.DEFAULT_RELEASE_RELAYS
 
-    override fun newPenIdentity(): PenPhoneIdentityRecord = PenPhoneIdentityRecord(
-        nodeId = "aaaaaaaaaaaaaaaaaaaaaaaaaa",
-        noisePubB64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-        signPubB64 = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
-        noiseKeyB64 = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
-    )
+    override fun newPenIdentity(): PenPhoneIdentityRecord {
+        newIdentityCount += 1
+        val suffix = newIdentityCount.toString().padStart(2, '0')
+        return PenPhoneIdentityRecord(
+            nodeId = "aaaaaaaaaaaaaaaaaaaaaaaa$suffix",
+            noisePubB64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA$suffix",
+            signPubB64 = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB$suffix",
+            noiseKeyB64 = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC$suffix",
+        )
+    }
 
     override fun identityFromNoiseKey(noiseKeyB64: String): PenPhoneIdentityRecord =
-        newPenIdentity().copy(noiseKeyB64 = noiseKeyB64)
+        PenPhoneIdentityRecord(
+            nodeId = "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            noisePubB64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            signPubB64 = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+            noiseKeyB64 = noiseKeyB64,
+        )
 
-    override fun pairOpen(dial: PenPairingDialRequest, inviteSecretB64: String): PenPairingOpenedRecord =
-        PenPairingOpenedRecord(
-            pairingId = "pp-1",
+    override fun pairOpen(dial: PenPairingDialRequest, inviteSecretB64: String): PenPairingOpenedRecord {
+        pairOpenCount += 1
+        pairOpenError?.let { throw it }
+        return PenPairingOpenedRecord(
+            pairingId = "pp-$pairOpenCount",
             code = "482910",
             sasB64 = "sas-b64",
             handshakeHashB64 = "hash-b64",
         )
+    }
 
     override fun pairRequest(
         pairingId: String,
@@ -327,4 +356,16 @@ internal class FakeNativeClientBridge : NativeClientBridge {
     override fun ffiMetrics(): FfiBoundaryMetricsSnapshot = metrics
 
     override fun canonicalHostWsMethod(method: String): String = method
+
+    override fun setInboundFrameListener(
+        listener: ((environmentId: String, socketId: String, rawJson: String) -> Unit)?,
+    ) {
+        inboundFrameListener = listener
+    }
+
+    override fun setSocketCloseDetailListener(
+        listener: ((environmentId: String, socketId: String, code: Int, reason: String, refusalReason: String?) -> Unit)?,
+    ) {
+        socketCloseDetailListener = listener
+    }
 }

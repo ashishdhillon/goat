@@ -318,4 +318,21 @@ interface NativeClientBridge {
     fun ffiMetrics(): FfiBoundaryMetricsSnapshot
 
     fun canonicalHostWsMethod(method: String): String
+
+    /**
+     * Optional observer notified on every raw UTF-8 JSON host frame received over a managed Pen
+     * WebSocket (after Rust `ingestRawFrame` runs) so real `HostFrame` streams (`cards`, `inbox`,
+     * `thread_event`, `phone_hello`) project cleanly alongside Rust RPC/markdown ingestion.
+     */
+    fun setInboundFrameListener(
+        listener: ((environmentId: String, socketId: String, rawJson: String) -> Unit)?,
+    ) {}
+
+    /**
+     * Optional observer receiving terminal Pen close diagnostics (including authenticated Noise
+     * `refusalReason` such as `"unlisted"` / `"unregistered"`).
+     */
+    fun setSocketCloseDetailListener(
+        listener: ((environmentId: String, socketId: String, code: Int, reason: String, refusalReason: String?) -> Unit)?,
+    ) {}
 }

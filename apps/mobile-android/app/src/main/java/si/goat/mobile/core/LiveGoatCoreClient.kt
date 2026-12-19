@@ -72,6 +72,7 @@ class LiveGoatCoreClient(
         streamingDeltaFlows = streamingDeltaFlows,
         hostLookup = { pairingController.getHost(it) },
         allHostsProvider = { pairingController.allHosts() },
+        reconnectHostCallback = { host -> pairingController.openManagedSocketForHost(host) },
         ioDispatcher = ioDispatcher,
         clockMs = clockMs,
     )
@@ -167,6 +168,7 @@ class LiveGoatCoreClient(
         val envId = runtime.activeEnvironmentId ?: return CoreActionResult.Unavailable("No host selected.")
         val host = pairingController.getHost(envId)
             ?: return CoreActionResult.Unavailable("Host metadata not found.")
+        runtime.clearUserDisconnected(envId)
         return try {
             pairingController.openManagedSocketForHost(host)
             CoreActionResult.Accepted
@@ -176,6 +178,7 @@ class LiveGoatCoreClient(
     }
 
     override suspend fun disconnectHost(hostId: String): CoreActionResult {
+        runtime.markUserDisconnected(hostId)
         val attached = runtime.removeAttachedSocket(hostId)
         if (attached != null) {
             bridge.closePenSocket(attached.socketId, 1000, "user_disconnect")
@@ -188,6 +191,7 @@ class LiveGoatCoreClient(
     override suspend fun removeHost(hostId: String): CoreActionResult {
         disconnectHost(hostId)
         pairingController.removeHost(hostId)
+        runtime.frames.clearEnvironment(hostId)
         if (runtime.activeEnvironmentId == hostId) {
             runtime.activeEnvironmentId = pairingController.allHosts().firstOrNull()?.environmentId
         }
@@ -238,33 +242,54 @@ class LiveGoatCoreClient(
     // ---- Path 5: Inbox Approvals & Questions ----
 
     override suspend fun respondToInboxItem(itemId: String, approve: Boolean): CoreActionResult {
-        val scoped = _workspace.value.inboxItems.firstOrNull { it.id == itemId }?.threadId?.let(runtime::resolveScopedThreadId)
+        val meta = runtime.inboxResolutionMeta(itemId)
+        val envId = meta?.environmentId?.ifBlank { null }
+            ?: _workspace.value.inboxItems.firstOrNull { it.id == itemId }?.threadId
+                ?.let(runtime::resolveScopedThreadId)?.environmentId?.ifBlank { null }
+        val rawThreadId = meta?.threadId?.takeIf { it.isNotEmpty() }
+            ?: _workspace.value.inboxItems.firstOrNull { it.id == itemId }?.threadId
+                ?.let(runtime::resolveScopedThreadId)?.threadId?.takeIf { it.isNotEmpty() }
             ?: return CoreActionResult.Rejected("Cannot resolve approval: thread context is unavailable.")
-        if (scoped.threadId.isEmpty()) {
-            return CoreActionResult.Rejected("Cannot resolve approval: thread ID is empty.")
-        }
+        val requestId = meta?.requestId?.takeIf { it.isNotEmpty() } ?: itemId
         val params = JSONObject().apply {
-            put("threadId", scoped.threadId)
-            put("requestId", itemId)
+            put("threadId", rawThreadId)
+            put("requestId", requestId)
             put("outcome", if (approve) "accept" else "decline")
         }
-        return resolveRequestOrQueue(scoped.environmentId.ifBlank { null }, scoped.threadId, params)
+        return resolveRequestOrQueue(envId, rawThreadId, params)
     }
 
     override suspend fun answerInboxQuestion(itemId: String, answer: String): CoreActionResult {
-        if (answer.isBlank()) return CoreActionResult.Rejected("Enter an answer before submitting.")
-        val scoped = _workspace.value.inboxItems.firstOrNull { it.id == itemId }?.threadId?.let(runtime::resolveScopedThreadId)
+        val trimmed = answer.trim()
+        if (trimmed.isEmpty()) return CoreActionResult.Rejected("Enter an answer before submitting.")
+        val meta = runtime.inboxResolutionMeta(itemId)
+        val envId = meta?.environmentId?.ifBlank { null }
+            ?: _workspace.value.inboxItems.firstOrNull { it.id == itemId }?.threadId
+                ?.let(runtime::resolveScopedThreadId)?.environmentId?.ifBlank { null }
+        val rawThreadId = meta?.threadId?.takeIf { it.isNotEmpty() }
+            ?: _workspace.value.inboxItems.firstOrNull { it.id == itemId }?.threadId
+                ?.let(runtime::resolveScopedThreadId)?.threadId?.takeIf { it.isNotEmpty() }
             ?: return CoreActionResult.Rejected("Cannot answer question: thread context is unavailable.")
-        if (scoped.threadId.isEmpty()) {
-            return CoreActionResult.Rejected("Cannot answer question: thread ID is empty.")
-        }
+        val requestId = meta?.requestId?.takeIf { it.isNotEmpty() } ?: itemId
+        val matchedOptionId = meta?.options?.firstOrNull { (id, label) ->
+            id.equals(trimmed, ignoreCase = true) || label.equals(trimmed, ignoreCase = true)
+        }?.first
         val params = JSONObject().apply {
-            put("threadId", scoped.threadId)
-            put("requestId", itemId)
-            put("outcome", "answered")
-            put("text", answer.trim())
+            put("threadId", rawThreadId)
+            put("requestId", requestId)
+            if (meta?.source == "decision" && matchedOptionId != null) {
+                put("outcome", "decided")
+                put("optionId", matchedOptionId)
+                put("text", trimmed)
+            } else {
+                put("outcome", "answered")
+                put("text", trimmed)
+                if (!meta?.firstQuestionId.isNullOrBlank()) {
+                    put("answers", JSONObject().apply { put(meta!!.firstQuestionId!!, trimmed) })
+                }
+            }
         }
-        return resolveRequestOrQueue(scoped.environmentId.ifBlank { null }, scoped.threadId, params)
+        return resolveRequestOrQueue(envId, rawThreadId, params)
     }
 
     override suspend fun snoozeInboxItem(itemId: String, durationLabel: String): CoreActionResult {
@@ -480,6 +505,15 @@ class LiveGoatCoreClient(
         runCatching {
             bridge.resumeWrites(clockMs())
             bridge.setActiveSurface(lastForegroundSurface, clockMs())
+        }
+        val activeEnv = runtime.activeEnvironmentId
+        if (!activeEnv.isNullOrBlank() && !runtime.isConnected(activeEnv)) {
+            val host = pairingController.getHost(activeEnv)
+            if (host != null && _workspace.value.connectionState !is CoreConnectionState.AuthExpired) {
+                runtime.scope.launch {
+                    runCatching { pairingController.openManagedSocketForHost(host) }
+                }
+            }
         }
         runtime.scheduleDrain()
     }

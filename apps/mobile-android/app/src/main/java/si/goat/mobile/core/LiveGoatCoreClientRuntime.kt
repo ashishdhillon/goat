@@ -1,20 +1,18 @@
 package si.goat.mobile.core
 
-import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.coroutines.resume
 
 /**
  * Internal Megazord runtime engine for [LiveGoatCoreClient]:
@@ -34,18 +32,15 @@ internal class LiveGoatCoreClientRuntime(
     val streamingDeltaFlows: ConcurrentHashMap<String, MutableStateFlow<String>>,
     private val hostLookup: (String) -> PersistedPairedHost?,
     private val allHostsProvider: () -> List<PersistedPairedHost>,
+    private val reconnectHostCallback: ((PersistedPairedHost) -> Unit)? = null,
     ioDispatcher: CoroutineDispatcher,
     val clockMs: () -> Long,
+    private val reconnectBaseDelayMs: Long = DEFAULT_RECONNECT_BASE_DELAY_MS,
 ) {
     internal data class AttachedSocket(
         val environmentId: String,
         val socketId: String,
         val attachmentEpoch: Long,
-    )
-
-    private data class PendingRpc(
-        val environmentId: String,
-        val continuation: CancellableContinuation<CoreValueResult<String>>,
     )
 
     val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
@@ -59,9 +54,48 @@ internal class LiveGoatCoreClientRuntime(
     private val attachedSockets = ConcurrentHashMap<String, AttachedSocket>()
     private val subscribedThreads = ConcurrentHashMap.newKeySet<String>()
     private val latestSeqByThread = ConcurrentHashMap<String, Long>()
-    private val rpcLock = Any()
-    private val pendingRpcs = LinkedHashMap<String, PendingRpc>()
-    private val earlyRpcResponses = LinkedHashMap<String, CoreValueResult<String>>()
+    private val userDisconnectedEnvs = ConcurrentHashMap.newKeySet<String>()
+    private val lastRefusalReasonByEnv = ConcurrentHashMap<String, String>()
+    private val reconnectJobs = ConcurrentHashMap<String, Job>()
+    private val reconnectAttempts = ConcurrentHashMap<String, Int>()
+
+    private val rpc = LiveGoatCoreClientRpc(
+        bridge = bridge,
+        resolveAttachedSocket = ::resolveAttachedSocket,
+        clockMs = clockMs,
+    )
+
+    val frames = LiveGoatCoreClientFrames(
+        workspaceFlow = workspaceFlow,
+        threadFlows = threadFlows,
+        latestSeqByThread = latestSeqByThread,
+        defaultThreadSnapshot = ::defaultThreadSnapshot,
+        isConnected = ::isConnected,
+        clockMs = clockMs,
+    )
+
+    init {
+        bridge.setInboundFrameListener { envId, _, rawJson ->
+            frames.handleInboundFrame(envId, rawJson)
+        }
+        bridge.setSocketCloseDetailListener { envId, _, _, _, refusalReason ->
+            if (!refusalReason.isNullOrBlank()) {
+                lastRefusalReasonByEnv[envId] = refusalReason
+            }
+        }
+    }
+
+    fun markUserDisconnected(environmentId: String) {
+        userDisconnectedEnvs.add(environmentId)
+        reconnectJobs.remove(environmentId)?.cancel()
+    }
+
+    fun clearUserDisconnected(environmentId: String) {
+        userDisconnectedEnvs.remove(environmentId)
+    }
+
+    fun inboxResolutionMeta(itemId: String): InboxResolutionMeta? =
+        frames.inboxResolutionMeta(itemId)
 
     fun isConnected(environmentId: String): Boolean = attachedSockets.containsKey(environmentId)
 
@@ -167,7 +201,7 @@ internal class LiveGoatCoreClientRuntime(
     private fun handleNativeChange(change: NativeClientChange) {
         when (change.kind) {
             NativeChangeKind.SOCKET_STATE_CHANGED -> handleSocketStateChanged(change)
-            NativeChangeKind.RPC_RESPONSE_RECEIVED -> handleRpcResponse(change)
+            NativeChangeKind.RPC_RESPONSE_RECEIVED -> rpc.handleRpcResponse(change)
             NativeChangeKind.VISIBLE_THREAD_DELTA -> handleVisibleThreadDelta(change)
             NativeChangeKind.INBOX_SUMMARY_UPDATED -> {
                 workspaceFlow.update { it.copy(needsYouCount = change.needsYouCount) }
@@ -198,6 +232,10 @@ internal class LiveGoatCoreClientRuntime(
     private fun handleSocketStateChanged(change: NativeClientChange) {
         val envId = change.environmentId
         if (change.connected) {
+            userDisconnectedEnvs.remove(envId)
+            lastRefusalReasonByEnv.remove(envId)
+            reconnectAttempts.remove(envId)
+            reconnectJobs.remove(envId)?.cancel()
             val attached = AttachedSocket(envId, change.socketId, change.attachmentEpoch)
             attachedSockets[envId] = attached
             if (activeEnvironmentId == null) activeEnvironmentId = envId
@@ -229,8 +267,12 @@ internal class LiveGoatCoreClientRuntime(
             subscribedThreads.removeAll { key ->
                 HostScopedThreadId.parse(key, activeEnvironmentId.orEmpty()).environmentId == envId
             }
-            failPendingRpcsForEnvironment(envId, "Host connection closed (${change.closeCode ?: 1006}).")
-            if (change.closeCode == WS_CLOSE_REVOKED) {
+            rpc.failPendingRpcsForEnvironment(envId, "Host connection closed (${change.closeCode ?: 1006}).")
+            val refusal = lastRefusalReasonByEnv.remove(envId)
+            val isUnlisted = change.closeCode == WS_CLOSE_REVOKED &&
+                (refusal == null || refusal == "unlisted")
+            if (isUnlisted) {
+                reconnectJobs.remove(envId)?.cancel()
                 val envName = hostLookup(envId)?.label ?: envId
                 pairingFlow.value = PairingState.AuthExpired(envName, "Host revoked this device. Pair again.")
                 if (activeEnvironmentId == envId) {
@@ -244,12 +286,32 @@ internal class LiveGoatCoreClientRuntime(
                         )
                     }
                 }
-            } else if (activeEnvironmentId == envId) {
-                workspaceFlow.update {
-                    it.copy(connectionState = CoreConnectionState.Disconnected, isOffline = true)
+            } else {
+                if (activeEnvironmentId == envId) {
+                    workspaceFlow.update {
+                        it.copy(connectionState = CoreConnectionState.Disconnected, isOffline = true)
+                    }
                 }
+                scheduleReconnectIfEligible(envId)
             }
             rebuildHostList()
+        }
+    }
+
+    private fun scheduleReconnectIfEligible(environmentId: String) {
+        if (userDisconnectedEnvs.contains(environmentId)) return
+        val host = hostLookup(environmentId) ?: return
+        val reconnect = reconnectHostCallback ?: return
+        val attempt = reconnectAttempts.compute(environmentId) { _, prev -> ((prev ?: 0) + 1).coerceAtMost(6) } ?: 1
+        val delayMs = (reconnectBaseDelayMs shl (attempt - 1).coerceAtMost(3)).coerceAtMost(MAX_RECONNECT_DELAY_MS)
+        reconnectJobs.remove(environmentId)?.cancel()
+        reconnectJobs[environmentId] = scope.launch {
+            delay(delayMs)
+            if (isConnected(environmentId) || userDisconnectedEnvs.contains(environmentId)) return@launch
+            val currentHost = hostLookup(environmentId) ?: return@launch
+            GoatCoreLog.i("Auto-reconnecting Pen socket env=$environmentId attempt=$attempt")
+            runCatching { reconnect(currentHost) }
+                .onFailure { err -> GoatCoreLog.w("Auto-reconnect failed env=$environmentId", err) }
         }
     }
 
@@ -270,28 +332,6 @@ internal class LiveGoatCoreClientRuntime(
             refreshInboxItems()
             bridge.onOutboxSocketReconnected(attached.environmentId, attached.attachmentEpoch, clockMs())
             dispatchReadyOutbox(attached, targetClientRequestId = null, targetEntryId = null)
-        }
-    }
-
-    private fun handleRpcResponse(change: NativeClientChange) {
-        val result: CoreValueResult<String> = if (change.ok) {
-            CoreValueResult.Success(change.resultJson ?: "{}")
-        } else {
-            val codeSuffix = change.errorCode?.let { " (code $it)" }.orEmpty()
-            CoreValueResult.Failure("Host rejected '${change.method}'$codeSuffix.")
-        }
-        val waiter = synchronized(rpcLock) {
-            val pending = pendingRpcs.remove(change.requestId)
-            if (pending == null) {
-                if (earlyRpcResponses.size >= MAX_EARLY_RPC_RESPONSES) {
-                    earlyRpcResponses.keys.firstOrNull()?.let { earlyRpcResponses.remove(it) }
-                }
-                earlyRpcResponses[change.requestId] = result
-            }
-            pending
-        }
-        if (waiter != null && waiter.continuation.isActive) {
-            waiter.continuation.resume(result)
         }
     }
 
@@ -405,56 +445,9 @@ internal class LiveGoatCoreClientRuntime(
         method: String,
         params: JSONObject,
         clientRequestId: String?,
-        timeoutMs: Long = DEFAULT_RPC_TIMEOUT_MS,
-    ): CoreValueResult<String> {
-        val attached = resolveAttachedSocket(explicitEnvironmentId)
-            ?: return CoreValueResult.Failure("Host is not connected.", isUnavailable = true)
-
-        val canonicalMethod = bridge.canonicalHostWsMethod(method)
-        val outbound = try {
-            bridge.sendRpcRequest(
-                environmentId = attached.environmentId,
-                method = canonicalMethod,
-                paramsJson = params.toString(),
-                socketId = attached.socketId,
-                attachmentEpoch = attached.attachmentEpoch,
-                clientRequestId = clientRequestId,
-                timeoutMs = timeoutMs,
-                sendViaPen = true,
-                nowMs = clockMs(),
-            )
-        } catch (error: Throwable) {
-            return CoreValueResult.Failure(
-                "Failed to send '$canonicalMethod' (${error::class.simpleName}).",
-                isUnavailable = true,
-            )
-        }
-
-        val reqId = outbound.requestId ?: return CoreValueResult.Success("{}")
-        val awaited = withTimeoutOrNull(timeoutMs) {
-            suspendCancellableCoroutine<CoreValueResult<String>> { cont ->
-                val early = synchronized(rpcLock) {
-                    val existing = earlyRpcResponses.remove(reqId)
-                    if (existing == null) {
-                        pendingRpcs[reqId] = PendingRpc(attached.environmentId, cont)
-                    }
-                    existing
-                }
-                if (early != null && cont.isActive) {
-                    cont.resume(early)
-                } else {
-                    cont.invokeOnCancellation {
-                        synchronized(rpcLock) { pendingRpcs.remove(reqId) }
-                    }
-                }
-            }
-        }
-        if (awaited == null) {
-            synchronized(rpcLock) { pendingRpcs.remove(reqId) }
-            return CoreValueResult.Failure("Request '$canonicalMethod' timed out.", isUnavailable = true)
-        }
-        return awaited
-    }
+        timeoutMs: Long = LiveGoatCoreClientRpc.DEFAULT_RPC_TIMEOUT_MS,
+    ): CoreValueResult<String> =
+        rpc.performCanonicalRpc(explicitEnvironmentId, method, params, clientRequestId, timeoutMs)
 
     suspend fun loadThreadPage(scopedThreadId: String) {
         val scoped = resolveScopedThreadId(scopedThreadId)
@@ -555,30 +548,11 @@ internal class LiveGoatCoreClientRuntime(
         }
     }
 
-    private fun failPendingRpcsForEnvironment(environmentId: String, message: String) {
-        val matching = synchronized(rpcLock) {
-            val toFail = mutableListOf<PendingRpc>()
-            val iterator = pendingRpcs.entries.iterator()
-            while (iterator.hasNext()) {
-                val entry = iterator.next()
-                if (entry.value.environmentId == environmentId) {
-                    toFail.add(entry.value)
-                    iterator.remove()
-                }
-            }
-            toFail
-        }
-        val failure = CoreValueResult.Failure(message, isUnavailable = true)
-        for (waiter in matching) {
-            if (waiter.continuation.isActive) waiter.continuation.resume(failure)
-        }
-    }
-
     companion object {
         private const val WS_CLOSE_REVOKED: Int = 4401
         private const val MAX_SAFE_WIRE_INTEGER: Long = 9_007_199_254_740_991L
-        private const val DEFAULT_RPC_TIMEOUT_MS: Long = 15_000L
         private const val MAX_DRAIN_BATCHES_PER_PASS: Int = 64
-        private const val MAX_EARLY_RPC_RESPONSES: Int = 128
+        private const val DEFAULT_RECONNECT_BASE_DELAY_MS: Long = 2_000L
+        private const val MAX_RECONNECT_DELAY_MS: Long = 15_000L
     }
 }

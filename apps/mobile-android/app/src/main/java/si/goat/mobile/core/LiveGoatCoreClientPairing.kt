@@ -8,6 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import si.goat.mobile.BuildConfig
 import si.goat.mobile.cutover.SecureSecretStore
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
 
 /**
@@ -44,6 +45,11 @@ internal class LiveGoatCoreClientPairing(
 ) {
     private val lock = Any()
     private val hostsByEnvId = LinkedHashMap<String, PersistedPairedHost>()
+    private val pairedInviteByNode = LinkedHashMap<String, String>()
+    private val pairingInFlight = AtomicBoolean(false)
+
+    @Volatile
+    private var cachedIdentity: PenPhoneIdentityRecord? = null
 
     fun loadPersistedHosts(): List<PersistedPairedHost> {
         val raw = secretStore?.getString(KEY_PAIRED_HOSTS) ?: return emptyList()
@@ -98,13 +104,26 @@ internal class LiveGoatCoreClientPairing(
     }
 
     fun getOrCreatePhoneIdentity(): PenPhoneIdentityRecord {
+        cachedIdentity?.let { return it }
         val existingKey = secretStore?.getString(KEY_PHONE_NOISE_KEY)?.trim().orEmpty()
         if (existingKey.isNotEmpty()) {
-            return bridge.identityFromNoiseKey(existingKey)
+            val loaded = bridge.identityFromNoiseKey(existingKey)
+            synchronized(lock) {
+                cachedIdentity?.let { return it }
+                cachedIdentity = loaded
+            }
+            return loaded
         }
         val created = bridge.newPenIdentity()
+        synchronized(lock) {
+            cachedIdentity?.let { return it }
+            cachedIdentity = created
+        }
         if (created.noiseKeyB64.isNotEmpty()) {
-            secretStore?.putString(KEY_PHONE_NOISE_KEY, created.noiseKeyB64)
+            val persisted = secretStore?.putString(KEY_PHONE_NOISE_KEY, created.noiseKeyB64) ?: false
+            if (!persisted) {
+                GoatCoreLog.w("Phone Pen identity generated in memory only (secretStore unavailable or write failed); cached for session")
+            }
         }
         return created
     }
@@ -145,127 +164,162 @@ internal class LiveGoatCoreClientPairing(
 
     private suspend fun pairWithPenQr(qr: DecodedPenPairQr): CoreActionResult =
         withContext(Dispatchers.IO) {
-            onPairingState(PairingState.Submitting("Dialling host via Pen..."))
-            val identity = try {
-                getOrCreatePhoneIdentity()
-            } catch (error: Throwable) {
-                val msg = "Unable to load phone Pen identity (${error::class.simpleName})."
-                onPairingState(PairingState.Failed(msg))
-                return@withContext CoreActionResult.Unavailable(msg)
+            val existingHost = synchronized(lock) {
+                if (pairedInviteByNode[qr.nodeId] == qr.inviteSecretB64) {
+                    hostsByEnvId.values.firstOrNull { it.nodeId == qr.nodeId }
+                } else {
+                    null
+                }
             }
-
-            val relays = qr.relays.ifEmpty {
-                runCatching { bridge.compiledRelays() }.getOrDefault(penChannel.compiledDefaultRelays())
+            if (existingHost != null) {
+                GoatCoreLog.i("Ignoring duplicate submit of already-paired Pen QR nodeId=${qr.nodeId} env=${existingHost.environmentId}")
+                onPairingState(PairingState.Paired(existingHost.label, existingHost.routeKind))
+                return@withContext CoreActionResult.Accepted
             }
-            val dial = PenPairingDialRequest(
-                nodeId = qr.nodeId,
-                remoteNoisePubB64 = qr.serverNoisePubB64,
-                localNoiseKeyB64 = identity.noiseKeyB64,
-                relays = relays,
-                direct = qr.direct,
-                service = PEN_SERVICE_NAME,
-                timeoutMs = PAIR_DIAL_TIMEOUT_MS,
-            )
-
-            val opened = try {
-                bridge.pairOpen(dial, qr.inviteSecretB64)
-            } catch (error: Throwable) {
-                val msg = sanitizePairingError(error, "Could not reach Mac host over Pen.")
-                onPairingState(PairingState.Failed(msg))
-                return@withContext CoreActionResult.Unavailable(msg)
+            if (!pairingInFlight.compareAndSet(false, true)) {
+                GoatCoreLog.w("Pairing attempt ignored while another Pen pairing is already in flight")
+                return@withContext CoreActionResult.Rejected("Pairing is already in progress.")
             }
-
             try {
-                onPairingState(PairingState.Submitting("Confirm code ${opened.code} on your Mac"))
-                val requestBody = JSONObject().apply {
-                    put("name", sanitizeDeviceName(android.os.Build.MODEL))
-                    put("platform", "android")
-                    put("appVersion", BuildConfig.VERSION_NAME)
-                }.toString()
-
-                var response = bridge.pairRequest(
-                    pairingId = opened.pairingId,
-                    method = "POST",
-                    path = "/api/pen/pair",
-                    body = requestBody,
-                    timeoutMs = PAIR_REQUEST_TIMEOUT_MS,
-                )
-
-                var polls = 0
-                while ((response.status == 202 || response.status == 204) &&
-                    polls < MAX_PAIR_POLLS &&
-                    coroutineContext.isActive
-                ) {
-                    polls += 1
-                    if (response.status == 204) {
-                        delay(250L)
-                    }
-                    response = bridge.pairRequest(
-                        pairingId = opened.pairingId,
-                        method = "GET",
-                        path = "/api/pen/pair/result",
-                        body = "",
-                        timeoutMs = PAIR_POLL_TIMEOUT_MS,
-                    )
-                }
-
-                when (response.status) {
-                    200 -> {
-                        val bodyJson = runCatching { JSONObject(response.body) }.getOrNull()
-                        val deviceId = bodyJson?.optString("deviceId", "").orEmpty().trim()
-                        val environmentId = bodyJson?.optString("environmentId", "").orEmpty().trim()
-                        val label = bodyJson?.optString("label", "").orEmpty().trim()
-                        if (deviceId.isEmpty() || environmentId.isEmpty() || label.isEmpty()) {
-                            val msg = "Host returned an incomplete pairing response."
-                            onPairingState(PairingState.Failed(msg))
-                            return@withContext CoreActionResult.Rejected(msg)
-                        }
-
-                        val routeKind = when {
-                            qr.direct.any { it.startsWith("100.") } -> ConnectionRouteKind.TAILSCALE
-                            qr.direct.isNotEmpty() -> ConnectionRouteKind.DIRECT_LAN
-                            else -> ConnectionRouteKind.PEN_RELAY
-                        }
-                        val host = PersistedPairedHost(
-                            environmentId = environmentId,
-                            label = label,
-                            nodeId = qr.nodeId,
-                            remoteNoisePubB64 = qr.serverNoisePubB64,
-                            deviceId = deviceId,
-                            relays = relays,
-                            direct = qr.direct,
-                            routeKind = routeKind,
-                        )
-                        synchronized(lock) { hostsByEnvId[environmentId] = host }
-                        persistHostsLocked()
-                        onPairingState(PairingState.Paired(label, routeKind))
-                        onHostPaired(host)
-                        onOpenManagedSocket(host, identity)
-                        CoreActionResult.Accepted
-                    }
-
-                    409 -> {
-                        val reason = runCatching {
-                            JSONObject(response.body).optString("reason", "Pairing was declined on the host.")
-                        }.getOrDefault("Pairing was declined on the host.")
-                        onPairingState(PairingState.Failed(reason))
-                        CoreActionResult.Rejected(reason)
-                    }
-
-                    else -> {
-                        val msg = "Pairing timed out waiting for confirmation on your Mac (HTTP ${response.status})."
-                        onPairingState(PairingState.Failed(msg))
-                        CoreActionResult.Unavailable(msg)
-                    }
-                }
-            } catch (error: Throwable) {
-                val msg = sanitizePairingError(error, "Pairing handshake failed.")
-                onPairingState(PairingState.Failed(msg))
-                CoreActionResult.Unavailable(msg)
+                executePenQrPairing(qr)
             } finally {
-                bridge.pairClose(opened.pairingId)
+                pairingInFlight.set(false)
             }
         }
+
+    private suspend fun executePenQrPairing(qr: DecodedPenPairQr): CoreActionResult {
+        onPairingState(PairingState.Submitting("Dialling host via Pen..."))
+        val identity = try {
+            getOrCreatePhoneIdentity()
+        } catch (error: Throwable) {
+            GoatCoreLog.e("Unable to load phone Pen identity", error)
+            val msg = "Unable to load phone Pen identity (${error::class.simpleName})."
+            onPairingState(PairingState.Failed(msg))
+            return CoreActionResult.Unavailable(msg)
+        }
+
+        val relays = qr.relays.ifEmpty {
+            runCatching { bridge.compiledRelays() }.getOrDefault(penChannel.compiledDefaultRelays())
+        }
+        GoatCoreLog.i("Pen pairing dial started nodeId=${qr.nodeId} phoneNodeId=${identity.nodeId} relays=${relays.size} direct=${qr.direct.size}")
+        val dial = PenPairingDialRequest(
+            nodeId = qr.nodeId,
+            remoteNoisePubB64 = qr.serverNoisePubB64,
+            localNoiseKeyB64 = identity.noiseKeyB64,
+            relays = relays,
+            direct = qr.direct,
+            service = PEN_SERVICE_NAME,
+            timeoutMs = PAIR_DIAL_TIMEOUT_MS,
+        )
+
+        val opened = try {
+            bridge.pairOpen(dial, qr.inviteSecretB64)
+        } catch (error: Throwable) {
+            GoatCoreLog.w("Pen pairOpen failed nodeId=${qr.nodeId}", error)
+            val msg = sanitizePairingError(error, "Could not reach Mac host over Pen.")
+            onPairingState(PairingState.Failed(msg))
+            return CoreActionResult.Unavailable(msg)
+        }
+
+        return try {
+            GoatCoreLog.i("Pen pairing opened nodeId=${qr.nodeId} awaiting host confirmation")
+            onPairingState(PairingState.Submitting("Confirm code ${opened.code} on your Mac"))
+            val requestBody = JSONObject().apply {
+                put("name", sanitizeDeviceName(android.os.Build.MODEL))
+                put("platform", "android")
+                put("appVersion", BuildConfig.VERSION_NAME)
+            }.toString()
+
+            var response = bridge.pairRequest(
+                pairingId = opened.pairingId,
+                method = "POST",
+                path = "/api/pen/pair",
+                body = requestBody,
+                timeoutMs = PAIR_REQUEST_TIMEOUT_MS,
+            )
+
+            var polls = 0
+            while ((response.status == 202 || response.status == 204) &&
+                polls < MAX_PAIR_POLLS &&
+                coroutineContext.isActive
+            ) {
+                polls += 1
+                if (response.status == 204) {
+                    delay(250L)
+                }
+                response = bridge.pairRequest(
+                    pairingId = opened.pairingId,
+                    method = "GET",
+                    path = "/api/pen/pair/result",
+                    body = "",
+                    timeoutMs = PAIR_POLL_TIMEOUT_MS,
+                )
+            }
+
+            when (response.status) {
+                200 -> {
+                    val bodyJson = runCatching { JSONObject(response.body) }.getOrNull()
+                    val deviceId = bodyJson?.optString("deviceId", "").orEmpty().trim()
+                    val environmentId = bodyJson?.optString("environmentId", "").orEmpty().trim()
+                    val label = bodyJson?.optString("label", "").orEmpty().trim()
+                    if (deviceId.isEmpty() || environmentId.isEmpty() || label.isEmpty()) {
+                        val msg = "Host returned an incomplete pairing response."
+                        onPairingState(PairingState.Failed(msg))
+                        return CoreActionResult.Rejected(msg)
+                    }
+
+                    val routeKind = when {
+                        qr.direct.any { it.startsWith("100.") } -> ConnectionRouteKind.TAILSCALE
+                        qr.direct.isNotEmpty() -> ConnectionRouteKind.DIRECT_LAN
+                        else -> ConnectionRouteKind.PEN_RELAY
+                    }
+                    val host = PersistedPairedHost(
+                        environmentId = environmentId,
+                        label = label,
+                        nodeId = qr.nodeId,
+                        remoteNoisePubB64 = qr.serverNoisePubB64,
+                        deviceId = deviceId,
+                        relays = relays,
+                        direct = qr.direct,
+                        routeKind = routeKind,
+                    )
+                    synchronized(lock) {
+                        hostsByEnvId[environmentId] = host
+                        pairedInviteByNode[qr.nodeId] = qr.inviteSecretB64
+                    }
+                    persistHostsLocked()
+                    GoatCoreLog.i("Pen pairing accepted env=$environmentId label=$label deviceId=$deviceId route=$routeKind")
+                    onPairingState(PairingState.Paired(label, routeKind))
+                    onHostPaired(host)
+                    onOpenManagedSocket(host, identity)
+                    CoreActionResult.Accepted
+                }
+
+                409 -> {
+                    val reason = runCatching {
+                        JSONObject(response.body).optString("reason", "Pairing was declined on the host.")
+                    }.getOrDefault("Pairing was declined on the host.")
+                    GoatCoreLog.w("Pen pairing refused (409) nodeId=${qr.nodeId} reason=$reason")
+                    onPairingState(PairingState.Failed(reason))
+                    CoreActionResult.Rejected(reason)
+                }
+
+                else -> {
+                    GoatCoreLog.w("Pen pairing timed out nodeId=${qr.nodeId} status=${response.status}")
+                    val msg = "Pairing timed out waiting for confirmation on your Mac (HTTP ${response.status})."
+                    onPairingState(PairingState.Failed(msg))
+                    CoreActionResult.Unavailable(msg)
+                }
+            }
+        } catch (error: Throwable) {
+            GoatCoreLog.w("Pen pairing handshake failed nodeId=${qr.nodeId}", error)
+            val msg = sanitizePairingError(error, "Pairing handshake failed.")
+            onPairingState(PairingState.Failed(msg))
+            CoreActionResult.Unavailable(msg)
+        } finally {
+            bridge.pairClose(opened.pairingId)
+        }
+    }
 
     fun openManagedSocketForHost(host: PersistedPairedHost) {
         val identity = getOrCreatePhoneIdentity()
@@ -301,6 +355,9 @@ internal class LiveGoatCoreClientPairing(
 
     private fun sanitizePairingError(error: Throwable, fallback: String): String {
         val raw = error.message?.trim().orEmpty()
+        if (raw.contains("ERR_PEN_REFUSED", ignoreCase = true) || raw.contains("4401")) {
+            return "Pairing link was refused or already used on the host. Generate a fresh pairing QR and try again."
+        }
         if (raw.isEmpty() || raw.length > 160 || raw.contains("noiseKey", ignoreCase = true)) {
             return fallback
         }

@@ -38,6 +38,24 @@ class UniFFINativeClientBridge private constructor(
     private val threadSessionHandle: Any by lazy { invokeInstance(handle, "threadSession")!! }
     private val composerOutboxHandle: Any by lazy { invokeInstance(handle, "composerOutbox")!! }
 
+    @Volatile
+    private var inboundFrameListener: ((environmentId: String, socketId: String, rawJson: String) -> Unit)? = null
+
+    @Volatile
+    private var socketCloseDetailListener: ((environmentId: String, socketId: String, code: Int, reason: String, refusalReason: String?) -> Unit)? = null
+
+    override fun setInboundFrameListener(
+        listener: ((environmentId: String, socketId: String, rawJson: String) -> Unit)?,
+    ) {
+        inboundFrameListener = listener
+    }
+
+    override fun setSocketCloseDetailListener(
+        listener: ((environmentId: String, socketId: String, code: Int, reason: String, refusalReason: String?) -> Unit)?,
+    ) {
+        socketCloseDetailListener = listener
+    }
+
     override fun subscribeWake(onWake: (revision: Long, pendingChanges: Long) -> Unit): Long {
         val listenerInterface = Class.forName("$PKG.NativeClientWakeListener")
         val proxy = Proxy.newProxyInstance(
@@ -100,7 +118,30 @@ class UniFFINativeClientBridge private constructor(
             options.wsPath,
             options.timeoutMs,
         )
-        invokeInstance(handle, "openManagedSocket", environmentId, ffiOpts, nowMs)
+        val listenerInterface = loadClassOrNull("$PKG.PenSocketListener")
+        if (listenerInterface != null) {
+            val proxy = UniFFIPenSocketProxy.build(
+                listenerInterface = listenerInterface,
+                environmentId = environmentId,
+                onAttach = { socketId, tsMs -> attachSocket(environmentId, socketId, tsMs) },
+                onIngest = { socketId, epoch, text, tsMs ->
+                    ingestRawFrame(environmentId, socketId, epoch, text, tsMs)
+                },
+                onSendRaw = { socketId, payloadJson -> sendRawTextFrame(socketId, payloadJson) },
+                onClosed = { socketId, epoch, code, reason, refusalReason, tsMs ->
+                    socketCloseDetailListener?.invoke(environmentId, socketId, code, reason, refusalReason)
+                    onSocketClosed(environmentId, socketId, epoch, code, reason, tsMs)
+                },
+                onInboundFrame = { socketId, text ->
+                    inboundFrameListener?.invoke(environmentId, socketId, text)
+                },
+            )
+            GoatCoreLog.i("Opening Pen socket via PenTransportManager env=$environmentId socketId=${options.socketId} nodeId=${options.nodeId}")
+            invokeInstance(penTransportHandle, "openSocket", ffiOpts, proxy)
+        } else {
+            GoatCoreLog.w("PenSocketListener class missing; falling back to NativeClientHandle.openManagedSocket env=$environmentId")
+            invokeInstance(handle, "openManagedSocket", environmentId, ffiOpts, nowMs)
+        }
     }
 
     override fun attachSocket(environmentId: String, socketId: String, nowMs: Long): Long {
@@ -130,7 +171,7 @@ class UniFFINativeClientBridge private constructor(
 
     override fun closePenSocket(socketId: String, code: Int, reason: String) {
         runCatching {
-            invokeInstance(penTransportHandle, "closeSocket", socketId, code.toShort(), reason)
+            invokeInstance(penTransportHandle, "closeSocket", socketId, code.toUShort(), reason)
         }
     }
 
@@ -471,6 +512,17 @@ class UniFFINativeClientBridge private constructor(
             // Kotlin bindings are on the classpath; report unavailable honestly under Robolectric.
             if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) return false
             return loadClassOrNull(HANDLE_CLASS) != null && loadClassOrNull(TOP_LEVEL_CLASS) != null
+        }
+
+        fun availabilityDiagnostic(): String {
+            if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+                return "robolectric_jvm_fingerprint"
+            }
+            val missing = buildList {
+                if (loadClassOrNull(HANDLE_CLASS) == null) add(HANDLE_CLASS)
+                if (loadClassOrNull(TOP_LEVEL_CLASS) == null) add(TOP_LEVEL_CLASS)
+            }
+            return if (missing.isEmpty()) "available" else "missing_classes=${missing.joinToString(",")}"
         }
 
         fun open(

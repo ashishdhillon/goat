@@ -1,0 +1,358 @@
+package si.goat.mobile
+
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runTest
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import si.goat.mobile.core.CoreActionResult
+import si.goat.mobile.core.CutoverGatedGoatCoreClient
+import si.goat.mobile.core.GoatCoreLog
+import si.goat.mobile.core.InboxItemKind
+import si.goat.mobile.core.InlineDecisionState
+import si.goat.mobile.core.LiveGoatCoreClient
+import si.goat.mobile.core.NativeChangeKind
+import si.goat.mobile.core.NativeClientChange
+import si.goat.mobile.core.PairingLinkParser
+import si.goat.mobile.core.PenChannel
+import si.goat.mobile.core.PenPairingHttpResponse
+import si.goat.mobile.core.ThreadMessageKind
+import si.goat.mobile.core.UniFFIPenSocketProxy
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Regression suite proving all root causes from the first real-hub E2E run (`34cfa46a1b74`) are
+ * fixed:
+ * 1. Startup observability log line naming the active client & exact unavailability reason.
+ * 2. Lock-free [CutoverGatedGoatCoreClient] initialization (no synchronized monitor contention).
+ * 3. Stable phone Noise identity even when `secretStore` is unavailable + idempotent re-submit of
+ *    an already-paired QR invite (preventing `ERR_PEN_REFUSED (4401)`).
+ * 4. Real `HostFrame` projection (`card_changed`, `inbox` single & multi-part, `thread_event_batch`
+ *    with unwrapped `item.completed` and `request.resolved`), `ping -> pong` keepalive, and
+ *    auto-reconnect after non-revoked disconnects.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class M3IntAndroidE2EFixesTest {
+
+    @After
+    fun tearDown() {
+        GoatCoreLog.testSink = null
+    }
+
+    @Test
+    fun finding1_startupLogsActiveClientAndUnavailabilityReason() {
+        val logs = CopyOnWriteArrayList<String>()
+        GoatCoreLog.testSink = { _, msg -> logs.add(msg) }
+
+        val app = RuntimeEnvironment.getApplication() as GoatNativeApplication
+        val client = app.coreClient
+        assertEquals(PenChannel.fromBuildConfig(), client.penChannel)
+        assertTrue(
+            "Expected startup status log line in $logs",
+            logs.any { it.contains("Active core client: UnboundGoatCoreClient") && it.contains("reason=") },
+        )
+        assertTrue(app.lastCoreStartupStatus.contains("Active core client:"))
+    }
+
+    @Test
+    fun finding2_cutoverGateResolvesOnceOffMainWithoutSynchronizedContention() =
+        runTest(UnconfinedTestDispatcher()) {
+            val cutoverFlow = MutableStateFlow<CutoverMigrationState>(CutoverMigrationState.Running)
+            val invocations = AtomicInteger(0)
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val gated = CutoverGatedGoatCoreClient(
+                penChannel = PenChannel.DEV,
+                cutoverState = cutoverFlow,
+                underlyingProvider = {
+                    invocations.incrementAndGet()
+                    LiveGoatCoreClient(PenChannel.DEV, FakeNativeClientBridge(), ioDispatcher = dispatcher)
+                },
+                scope = backgroundScope,
+                ioDispatcher = dispatcher,
+            )
+
+            assertEquals(0, invocations.get())
+            cutoverFlow.value = CutoverMigrationState.NoLegacyData
+            assertEquals(1, invocations.get())
+            // Repeated observations must hit the lock-free StateFlow without re-invoking provider.
+            gated.observeThread("env-dev::thr-1")
+            gated.observeStreamingDelta("env-dev::thr-1")
+            assertEquals(1, invocations.get())
+        }
+
+    @Test
+    fun finding4_identityCachedWithoutSecretStoreAndDuplicateInviteDoesNotRedial4401() =
+        runTest(UnconfinedTestDispatcher()) {
+            val nowSec = 1_800_000_000L
+            val qrLink = buildPenQrV2Link(
+                relay = "wss://158-180-76-7.sslip.io",
+                directIpv4 = byteArrayOf(100, 64, 1, 22),
+                directPort = 47021,
+                expiresAtSeconds = nowSec + 300L,
+            )
+            val bridge = FakeNativeClientBridge()
+            bridge.pairPollResponses.addLast(
+                PenPairingHttpResponse(
+                    200,
+                    """{"deviceId":"dev-emu","environmentId":"env-demo-mac","label":"Demo Mac"}""",
+                ),
+            )
+            // secretStore == null simulates Keystore/EncryptedSharedPreferences unavailability:
+            // previously every reconnect generated a brand-new random Noise key causing 4401!
+            val client = LiveGoatCoreClient(
+                penChannel = PenChannel.DEV,
+                bridge = bridge,
+                secretStore = null,
+                ioDispatcher = UnconfinedTestDispatcher(testScheduler),
+                clockMs = { nowSec * 1000L },
+            )
+
+            assertEquals(CoreActionResult.Accepted, client.submitPairingLink(qrLink))
+            assertEquals(1, bridge.pairOpenCount)
+            assertEquals(1, bridge.openedManagedSockets.size)
+            val firstNoiseKey = bridge.openedManagedSockets.first().second.localNoiseKeyB64
+
+            // Re-submitting the exact same already-paired invite MUST NOT redial pairOpen (4401).
+            bridge.pairOpenError = IllegalStateException("code=ERR_PEN_REFUSED, detail=ERR_PEN_REFUSED: the node refused this phone (4401)")
+            assertEquals(CoreActionResult.Accepted, client.submitPairingLink(qrLink))
+            assertEquals(1, bridge.pairOpenCount)
+
+            // Reconnecting MUST reuse the exact same phone Noise key (never regenerating a second key).
+            assertEquals(CoreActionResult.Accepted, client.reconnectActiveHost())
+            assertEquals(2, bridge.openedManagedSockets.size)
+            assertEquals(firstNoiseKey, bridge.openedManagedSockets[1].second.localNoiseKeyB64)
+            assertEquals(1, bridge.newIdentityCount)
+        }
+
+    @Test
+    fun finding4_liveHostFramesPopulateCardsInboxThreadFeedPingPongAndAutoReconnect() =
+        runTest(UnconfinedTestDispatcher()) {
+            val nowSec = 1_800_000_000L
+            val qrLink = buildPenQrV2Link(
+                relay = "wss://158-180-76-7.sslip.io",
+                directIpv4 = byteArrayOf(100, 64, 1, 22),
+                directPort = 47021,
+                expiresAtSeconds = nowSec + 300L,
+            )
+            val bridge = FakeNativeClientBridge()
+            bridge.pairPollResponses.addLast(
+                PenPairingHttpResponse(
+                    200,
+                    """{"deviceId":"dev-emu","environmentId":"env-demo-mac","label":"Demo Mac"}""",
+                ),
+            )
+            bridge.rpcResponder = { true to "{}" }
+            val client = LiveGoatCoreClient(
+                penChannel = PenChannel.DEV,
+                bridge = bridge,
+                secretStore = null,
+                ioDispatcher = UnconfinedTestDispatcher(testScheduler),
+                clockMs = { nowSec * 1000L },
+            )
+
+            assertEquals(CoreActionResult.Accepted, client.submitPairingLink(qrLink))
+            bridge.emitChange(
+                NativeClientChange(
+                    kind = NativeChangeKind.SOCKET_STATE_CHANGED,
+                    environmentId = "env-demo-mac",
+                    socketId = "pen-env-demo-mac-1",
+                    connected = true,
+                    attachmentEpoch = 1L,
+                    revision = 1L,
+                ),
+            )
+
+            // 1. Ping -> immediate Pong reply prevents 90s host silence disconnect.
+            val pong = UniFFIPenSocketProxy.buildPongReplyIfPing("""{"type":"ping","at":"2026-12-19T02:49:00Z"}""")
+            assertTrue(pong != null && pong.contains("\"pong\"") && pong.contains("2026-12-19T02:49:00Z"))
+            bridge.emitInboundFrame("env-demo-mac", "pen-env-demo-mac-1", """{"type":"ping","at":"2026-12-19T02:49:00Z"}""")
+            assertTrue(bridge.sentRawTextFrames.any { it.second.contains("\"type\":\"pong\"") })
+
+            // 2. Real HostFrame::CardChanged populates all 17 threads in workspace.
+            for (i in 1..17) {
+                val cardFrame = JSONObject().apply {
+                    put("type", "card_changed")
+                    put("subId", "sub-cards")
+                    put(
+                        "card",
+                        JSONObject().apply {
+                            put("id", "thr-$i")
+                            put("kind", "user")
+                            put("title", "Seed Thread $i")
+                            put("projectId", "goat-demo")
+                            put("status", if (i == 1) "needs_you" else "idle")
+                            put("latestAnswerExcerpt", "Summary $i")
+                            put("updatedAt", "2026-12-19T02:48:30Z")
+                            put("openAsks", if (i <= 2) 1 else 0)
+                        },
+                    )
+                }.toString()
+                bridge.emitInboundFrame("env-demo-mac", "pen-env-demo-mac-1", cardFrame)
+            }
+            bridge.emitInboundFrame("env-demo-mac", "pen-env-demo-mac-1", """{"type":"cards_caught_up","subId":"sub-cards","cursor":{}}""")
+            assertEquals(17, client.workspace.value.threads.size)
+
+            // 3. Real HostFrame::Inbox populates 2 pending items and dispatches exact resolve_request payloads.
+            val inboxFrame = JSONObject().apply {
+                put("type", "inbox")
+                put("subId", "sub-inbox")
+                put(
+                    "items",
+                    JSONArray().apply {
+                        put(
+                            JSONObject().apply {
+                                put("id", "dec-approve-1")
+                                put("source", "pending_request")
+                                put("kind", "approval")
+                                put("title", "Run git status")
+                                put("context", "git status --short")
+                                put("status", "open")
+                                put("createdAt", "2026-12-19T02:48:30Z")
+                                put("updatedAt", "2026-12-19T02:48:30Z")
+                                put(
+                                    "pending",
+                                    JSONObject().apply {
+                                        put("threadId", "thr-1")
+                                        put("requestId", "req-approve-1")
+                                        put("questions", JSONArray())
+                                        put("approval", JSONObject().apply { put("kind", "command"); put("prompt", "git status") })
+                                    },
+                                )
+                            },
+                        )
+                        put(
+                            JSONObject().apply {
+                                put("id", "dec-q-2")
+                                put("source", "pending_request")
+                                put("kind", "question")
+                                put("title", "Target environment?")
+                                put("context", "Choose deploy target")
+                                put("status", "open")
+                                put("createdAt", "2026-12-19T02:48:31Z")
+                                put("updatedAt", "2026-12-19T02:48:31Z")
+                                put(
+                                    "pending",
+                                    JSONObject().apply {
+                                        put("threadId", "thr-2")
+                                        put("requestId", "req-q-2")
+                                        put(
+                                            "questions",
+                                            JSONArray().apply {
+                                                put(JSONObject().apply { put("id", "env_choice"); put("question", "Staging or Prod?") })
+                                            },
+                                        )
+                                    },
+                                )
+                            },
+                        )
+                    },
+                )
+            }.toString()
+            bridge.emitInboundFrame("env-demo-mac", "pen-env-demo-mac-1", inboxFrame)
+            assertEquals(2, client.workspace.value.inboxItems.size)
+            assertEquals(2, client.workspace.value.needsYouCount)
+            assertEquals(InboxItemKind.APPROVAL, client.workspace.value.inboxItems[0].kind)
+            assertEquals(InboxItemKind.QUESTION, client.workspace.value.inboxItems[1].kind)
+
+            assertEquals(CoreActionResult.Accepted, client.respondToInboxItem("dec-approve-1", true))
+            val approveParams = JSONObject(bridge.sentRpcs.last { it.method == "resolve_request" }.paramsJson)
+            assertEquals("thr-1", approveParams.getString("threadId"))
+            assertEquals("req-approve-1", approveParams.getString("requestId"))
+            assertEquals("accept", approveParams.getString("outcome"))
+
+            assertEquals(CoreActionResult.Accepted, client.answerInboxQuestion("dec-q-2", "Staging"))
+            val questionParams = JSONObject(bridge.sentRpcs.last { it.method == "resolve_request" }.paramsJson)
+            assertEquals("thr-2", questionParams.getString("threadId"))
+            assertEquals("req-q-2", questionParams.getString("requestId"))
+            assertEquals("answered", questionParams.getString("outcome"))
+            assertEquals("Staging", questionParams.getJSONObject("answers").getString("env_choice"))
+
+            // 4. Real HostFrame::ThreadEventBatch unwraps item.completed, skips lifecycle lines, applies request.resolved.
+            val threadFlow = client.observeThread("env-demo-mac::thr-1")
+            val batchFrame = """
+                {
+                  "type": "thread_event_batch",
+                  "subId": "sub-thr-1",
+                  "threadId": "thr-1",
+                  "lines": [
+                    {"v":1,"seq":1,"at":"2026-12-19T02:48:00Z","type":"thread.created"},
+                    {"v":1,"seq":2,"at":"2026-12-19T02:48:01Z","type":"input.accepted","inputId":"in-1","text":"Check git status"},
+                    {"v":1,"seq":3,"at":"2026-12-19T02:48:02Z","type":"run.started","runId":"r1"},
+                    {"v":1,"seq":4,"at":"2026-12-19T02:48:03Z","type":"item.completed","runId":"r1","item":{"id":"it-1","type":"assistant_message","text":"All clean!","streaming":false}},
+                    {"v":1,"seq":5,"at":"2026-12-19T02:48:04Z","type":"request.opened","requestId":"req-inline-1","kind":"approval","summary":"Run tests"},
+                    {"v":1,"seq":6,"at":"2026-12-19T02:48:05Z","type":"request.resolved","requestId":"req-inline-1","outcome":"accept"},
+                    {"v":1,"seq":7,"at":"2026-12-19T02:48:06Z","type":"run.finished","runId":"r1"}
+                  ]
+                }
+            """.trimIndent()
+            bridge.emitInboundFrame("env-demo-mac", "pen-env-demo-mac-1", batchFrame)
+            val feedItems = threadFlow.value?.items.orEmpty()
+            assertEquals(3, feedItems.size)
+            assertEquals(ThreadMessageKind.USER, feedItems[0].kind)
+            assertEquals("Check git status", feedItems[0].body)
+            assertEquals(ThreadMessageKind.ASSISTANT, feedItems[1].kind)
+            assertEquals("All clean!", feedItems[1].body)
+            assertEquals(ThreadMessageKind.APPROVAL, feedItems[2].kind)
+            assertEquals(InlineDecisionState.APPROVED, feedItems[2].approval?.decisionState)
+
+            // 5. Non-revoked disconnect triggers automatic reconnect.
+            val opensBefore = bridge.openedManagedSockets.size
+            bridge.emitChange(
+                NativeClientChange(
+                    kind = NativeChangeKind.SOCKET_STATE_CHANGED,
+                    environmentId = "env-demo-mac",
+                    socketId = "pen-env-demo-mac-1",
+                    connected = false,
+                    attachmentEpoch = 1L,
+                    closeCode = 1006,
+                    revision = 2L,
+                ),
+            )
+            advanceTimeBy(3_000L)
+            assertEquals(opensBefore + 1, bridge.openedManagedSockets.size)
+        }
+
+    private fun buildPenQrV2Link(
+        relay: String,
+        directIpv4: ByteArray,
+        directPort: Int,
+        expiresAtSeconds: Long,
+    ): String {
+        val out = ByteArrayOutputStream()
+        out.write(2)
+        out.write(ByteArray(16) { (it + 1).toByte() })
+        out.write(ByteArray(32) { (it + 17).toByte() })
+        out.write(ByteArray(32) { (it + 49).toByte() })
+        out.write(((expiresAtSeconds ushr 24) and 0xFF).toInt())
+        out.write(((expiresAtSeconds ushr 16) and 0xFF).toInt())
+        out.write(((expiresAtSeconds ushr 8) and 0xFF).toInt())
+        out.write((expiresAtSeconds and 0xFF).toInt())
+        out.write(1)
+        val relayBytes = relay.toByteArray(StandardCharsets.US_ASCII)
+        out.write(relayBytes.size)
+        out.write(relayBytes)
+        out.write(1)
+        out.write(4)
+        out.write(directIpv4)
+        out.write((directPort ushr 8) and 0xFF)
+        out.write(directPort and 0xFF)
+        val encoded = PairingLinkParser.encodeBase64Url(out.toByteArray())
+        return "goat2-native-dev://pair?pen=$encoded"
+    }
+}

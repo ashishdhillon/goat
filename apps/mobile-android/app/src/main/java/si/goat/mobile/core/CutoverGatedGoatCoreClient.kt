@@ -8,9 +8,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import si.goat.mobile.CutoverMigrationState
 import java.util.concurrent.ConcurrentHashMap
@@ -33,10 +37,20 @@ class CutoverGatedGoatCoreClient(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : GoatCoreClient {
 
-    @Volatile
-    private var resolvedUnderlying: GoatCoreClient? = null
+    private val resolvedClientFlow = MutableStateFlow<GoatCoreClient?>(null)
+    private val resolveMutex = Mutex()
 
     private val gatedPreferences = MutableStateFlow(AppPreferences())
+
+    init {
+        scope.launch(ioDispatcher) {
+            cutoverState.collect { state ->
+                if (isCutoverAllowed(state) && resolvedClientFlow.value == null) {
+                    resolveActiveClientOffMain()
+                }
+            }
+        }
+    }
 
     private fun isCutoverAllowed(state: CutoverMigrationState = cutoverState.value): Boolean =
         state is CutoverMigrationState.NoLegacyData || state is CutoverMigrationState.Completed
@@ -57,14 +71,6 @@ class CutoverGatedGoatCoreClient(
         -> ""
     }
 
-    private fun activeClientOrNull(): GoatCoreClient? {
-        if (!isCutoverAllowed()) return null
-        return resolvedUnderlying ?: synchronized(this) {
-            if (!isCutoverAllowed()) return@synchronized null
-            resolvedUnderlying ?: underlyingProvider().also { resolvedUnderlying = it }
-        }
-    }
-
     private fun gatedWorkspaceSnapshot(state: CutoverMigrationState): WorkspaceSnapshot =
         WorkspaceSnapshot(
             connectionState = CoreConnectionState.Unbound(gateReason(state)),
@@ -81,10 +87,12 @@ class CutoverGatedGoatCoreClient(
             isLoading = state is CutoverMigrationState.Pending || state is CutoverMigrationState.Running,
         )
 
-    override val workspace: StateFlow<WorkspaceSnapshot> = cutoverState
-        .flatMapLatest { state ->
-            if (isCutoverAllowed(state)) {
-                (activeClientOrNull()?.workspace) ?: flowOf(gatedWorkspaceSnapshot(state))
+    override val workspace: StateFlow<WorkspaceSnapshot> = combine(cutoverState, resolvedClientFlow) { state, client ->
+        state to client
+    }
+        .flatMapLatest { (state, client) ->
+            if (isCutoverAllowed(state) && client != null) {
+                client.workspace
             } else {
                 flowOf(gatedWorkspaceSnapshot(state))
             }
@@ -96,10 +104,12 @@ class CutoverGatedGoatCoreClient(
             initialValue = gatedWorkspaceSnapshot(cutoverState.value),
         )
 
-    override val pairingState: StateFlow<PairingState> = cutoverState
-        .flatMapLatest { state ->
-            if (isCutoverAllowed(state)) {
-                (activeClientOrNull()?.pairingState) ?: flowOf(PairingState.Unbound(gateReason(state)))
+    override val pairingState: StateFlow<PairingState> = combine(cutoverState, resolvedClientFlow) { state, client ->
+        state to client
+    }
+        .flatMapLatest { (state, client) ->
+            if (isCutoverAllowed(state) && client != null) {
+                client.pairingState
             } else {
                 flowOf(PairingState.Unbound(gateReason(state)))
             }
@@ -110,10 +120,12 @@ class CutoverGatedGoatCoreClient(
             initialValue = PairingState.Unbound(gateReason()),
         )
 
-    override val preferences: StateFlow<AppPreferences> = cutoverState
-        .flatMapLatest { state ->
-            if (isCutoverAllowed(state)) {
-                activeClientOrNull()?.preferences ?: gatedPreferences
+    override val preferences: StateFlow<AppPreferences> = combine(cutoverState, resolvedClientFlow) { state, client ->
+        state to client
+    }
+        .flatMapLatest { (state, client) ->
+            if (isCutoverAllowed(state) && client != null) {
+                client.preferences
             } else {
                 gatedPreferences
             }
@@ -129,16 +141,22 @@ class CutoverGatedGoatCoreClient(
 
     private suspend fun resolveActiveClientOffMain(): GoatCoreClient? {
         if (!isCutoverAllowed()) return null
-        resolvedUnderlying?.let { return it }
-        return withContext(ioDispatcher) { activeClientOrNull() }
+        resolvedClientFlow.value?.let { return it }
+        return resolveMutex.withLock {
+            if (!isCutoverAllowed()) return@withLock null
+            resolvedClientFlow.value?.let { return@withLock it }
+            withContext(ioDispatcher) { underlyingProvider() }.also { resolved ->
+                resolvedClientFlow.value = resolved
+            }
+        }
     }
 
     override fun observeThread(threadId: String): StateFlow<ThreadDetailSnapshot?> =
         observedThreadFlows.computeIfAbsent(threadId) { id ->
-            cutoverState
-                .flatMapLatest { state ->
-                    if (isCutoverAllowed(state)) {
-                        resolveActiveClientOffMain()?.observeThread(id) ?: flowOf(null)
+            combine(cutoverState, resolvedClientFlow) { state, client -> state to client }
+                .flatMapLatest { (state, client) ->
+                    if (isCutoverAllowed(state) && client != null) {
+                        client.observeThread(id)
                     } else {
                         flowOf(null)
                     }
@@ -152,10 +170,10 @@ class CutoverGatedGoatCoreClient(
 
     override fun observeStreamingDelta(threadId: String): StateFlow<String> =
         observedDeltaFlows.computeIfAbsent(threadId) { id ->
-            cutoverState
-                .flatMapLatest { state ->
-                    if (isCutoverAllowed(state)) {
-                        resolveActiveClientOffMain()?.observeStreamingDelta(id) ?: flowOf("")
+            combine(cutoverState, resolvedClientFlow) { state, client -> state to client }
+                .flatMapLatest { (state, client) ->
+                    if (isCutoverAllowed(state) && client != null) {
+                        client.observeStreamingDelta(id)
                     } else {
                         flowOf("")
                     }

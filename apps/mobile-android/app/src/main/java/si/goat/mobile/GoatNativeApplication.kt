@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import si.goat.mobile.core.CutoverGatedGoatCoreClient
 import si.goat.mobile.core.FfiBoundaryMetricsSnapshot
 import si.goat.mobile.core.GoatCoreClient
+import si.goat.mobile.core.GoatCoreLog
 import si.goat.mobile.core.LiveGoatCoreClient
 import si.goat.mobile.core.NativeClientBridge
 import si.goat.mobile.core.PenChannel
@@ -26,7 +27,9 @@ import si.goat.mobile.cutover.MigrationReport
 import si.goat.mobile.cutover.SecureSecretStore
 import si.goat.mobile.lifecycle.GoatAndroidLifecycleDriver
 import java.io.File
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Explicit, sanitized startup migration outcome observed by core startup (`M1-A` / `M1-INT`)
@@ -62,10 +65,14 @@ class GoatNativeApplication : Application() {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val migrationRunning = AtomicBoolean(false)
-    private val liveClientLock = Any()
+    private val liveClientInitFuture = AtomicReference<CompletableFuture<LiveGoatCoreClient?>?>(null)
 
     @Volatile
     private var liveCoreClient: LiveGoatCoreClient? = null
+
+    @Volatile
+    var lastCoreStartupStatus: String = "pending"
+        private set
 
     private val fallbackUnboundClient: UnboundGoatCoreClient by lazy {
         UnboundGoatCoreClient(penChannel = PenChannel.fromBuildConfig())
@@ -81,14 +88,19 @@ class GoatNativeApplication : Application() {
      *   honestly with zero fabricated data.
      */
     val coreClient: GoatCoreClient by lazy {
+        val channel = PenChannel.fromBuildConfig()
         if (UniFFINativeClientBridge.isAvailable()) {
             CutoverGatedGoatCoreClient(
-                penChannel = PenChannel.fromBuildConfig(),
+                penChannel = channel,
                 cutoverState = cutoverMigrationState,
                 underlyingProvider = { resolveOrOpenLiveCoreClient() ?: fallbackUnboundClient },
                 scope = appScope,
             )
         } else {
+            val diag = UniFFINativeClientBridge.availabilityDiagnostic()
+            val status = "Active core client: UnboundGoatCoreClient (penChannel=${channel.wireName}, reason=$diag)"
+            lastCoreStartupStatus = status
+            GoatCoreLog.w(status)
             fallbackUnboundClient
         }
     }
@@ -215,35 +227,70 @@ class GoatNativeApplication : Application() {
         }
     }
 
+    /**
+     * Lock-free single-flight initializer for [LiveGoatCoreClient]: never holds a JVM monitor
+     * across slow JNA `.so` load, SQLite open, or Android Keystore I/O.
+     */
     private fun resolveOrOpenLiveCoreClient(): LiveGoatCoreClient? {
         liveCoreClient?.let { return it }
-        if (!UniFFINativeClientBridge.isAvailable()) return null
-        return synchronized(liveClientLock) {
-            liveCoreClient?.let { return@synchronized it }
-            runCatching {
-                // Uses `no_backup/goat-conversation-cache` matching `backup_rules.xml` & RN cutover.
-                val cacheDir = File(noBackupFilesDir, CONVERSATION_CACHE_DIR_NAME).apply { mkdirs() }
-                val conversationsDbPath = File(cacheDir, "conversations.sqlite").absolutePath
-                val shellStorePath = File(cacheDir, "shell-store.sqlite").absolutePath
-                val channel = PenChannel.fromBuildConfig()
-                val bridge = UniFFINativeClientBridge.open(
-                    conversationsDbPath = conversationsDbPath,
-                    shellStorePath = shellStorePath,
-                    penChannel = channel,
-                )
-                val secretStore = runCatching { AndroidEncryptedSecretStore.open(this) }.getOrNull()
-                val client = LiveGoatCoreClient(
-                    penChannel = channel,
-                    bridge = bridge,
-                    secretStore = secretStore,
-                    ioDispatcher = Dispatchers.IO,
-                )
-                lifecycleDriver.registerLifecycleParticipant(client)
-                lifecycleDriver.registerMemoryParticipant(client)
-                liveCoreClient = client
-                client
-            }.getOrNull()
+        val channel = PenChannel.fromBuildConfig()
+        if (!UniFFINativeClientBridge.isAvailable()) {
+            val diag = UniFFINativeClientBridge.availabilityDiagnostic()
+            val status = "Active core client: UnboundGoatCoreClient (penChannel=${channel.wireName}, reason=$diag)"
+            lastCoreStartupStatus = status
+            GoatCoreLog.w(status)
+            return null
         }
+
+        val existing = liveClientInitFuture.get()
+        if (existing != null) {
+            return runCatching { existing.get() }.getOrNull()
+        }
+        val created = CompletableFuture<LiveGoatCoreClient?>()
+        if (!liveClientInitFuture.compareAndSet(null, created)) {
+            return runCatching { liveClientInitFuture.get()?.get() }.getOrNull()
+        }
+
+        val result = try {
+            // Uses `no_backup/goat-conversation-cache` matching `backup_rules.xml` & RN cutover.
+            val cacheDir = File(noBackupFilesDir, CONVERSATION_CACHE_DIR_NAME).apply { mkdirs() }
+            val conversationsDbPath = File(cacheDir, "conversations.sqlite").absolutePath
+            val shellStorePath = File(cacheDir, "shell-store.sqlite").absolutePath
+            val bridge = UniFFINativeClientBridge.open(
+                conversationsDbPath = conversationsDbPath,
+                shellStorePath = shellStorePath,
+                penChannel = channel,
+            )
+            var secretStoreStatus = "encrypted"
+            val secretStore = try {
+                AndroidEncryptedSecretStore.open(this)
+            } catch (storeErr: Throwable) {
+                secretStoreStatus = "unavailable:${storeErr::class.java.name}:${storeErr.message}"
+                GoatCoreLog.w("EncryptedSecretStore open failed; using in-memory identity fallback", storeErr)
+                null
+            }
+            val client = LiveGoatCoreClient(
+                penChannel = channel,
+                bridge = bridge,
+                secretStore = secretStore,
+                ioDispatcher = Dispatchers.IO,
+            )
+            lifecycleDriver.registerLifecycleParticipant(client)
+            lifecycleDriver.registerMemoryParticipant(client)
+            liveCoreClient = client
+            val status = "Active core client: LiveGoatCoreClient (penChannel=${channel.wireName}, secretStore=$secretStoreStatus)"
+            lastCoreStartupStatus = status
+            GoatCoreLog.i(status)
+            client
+        } catch (error: Throwable) {
+            val status = "Active core client: UnboundGoatCoreClient " +
+                "(penChannel=${channel.wireName}, reason=${error::class.java.name}: ${error.message})"
+            lastCoreStartupStatus = status
+            GoatCoreLog.e(status, error)
+            null
+        }
+        created.complete(result)
+        return result
     }
 
     companion object {
