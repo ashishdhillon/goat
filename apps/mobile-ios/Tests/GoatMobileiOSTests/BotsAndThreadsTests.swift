@@ -4,42 +4,26 @@ import XCTest
 
 final class BotsAndThreadsTests: XCTestCase {
     @MainActor
-    func testBotsSearchOwnedAgentsOnlyFilterAndQuickPromptLaunch() async {
-        let client = PreviewGoatCoreClient()
-        let botsVM = BotsViewModel()
+    func testBotsRosterUsesRNSectionsAndStatusInsteadOfSearchOrQuickPrompt() {
+        let suite = "bots.and.threads." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
         let bots = PreviewGoatCoreFixtures.sampleBots
-
-        XCTAssertEqual(botsVM.filteredBots(from: bots).count, 3)
-        XCTAssertEqual(botsVM.activeWorkingCount(in: bots), 1)
-        XCTAssertEqual(botsVM.scheduledCount(in: bots), 2)
-
-        // OwnedAgentsOnly filters out shared Release Watcher bot
-        botsVM.ownedAgentsOnly = true
-        let owned = botsVM.filteredBots(from: bots)
-        XCTAssertEqual(owned.count, 2)
-        XCTAssertTrue(owned.allSatisfy(\.isOwnedAgent))
-
-        // Search matches schedule cadence too
-        botsVM.ownedAgentsOnly = false
-        botsVM.searchQuery = "Every 30m"
-        XCTAssertEqual(botsVM.filteredBots(from: bots).map(\.id), ["bot-main"])
-
-        // Quick-prompt empty guard + valid launch creating new thread
-        botsVM.beginQuickLaunch(for: bots[0])
-        botsVM.quickPromptText = "   "
-        let failedLaunch = await botsVM.submitQuickLaunch(using: client)
-        XCTAssertNil(failedLaunch)
-        if case .failed(let msg) = botsVM.quickLaunchState {
-            XCTAssertTrue(msg.contains("prompt"))
-        } else {
-            XCTFail("Expected failed launch for empty prompt")
-        }
-
-        botsVM.quickPromptText = "Run full iOS simulator verification"
-        let created = await botsVM.submitQuickLaunch(using: client)
-        XCTAssertNotNil(created)
-        XCTAssertEqual(created?.runState, .running)
-        XCTAssertNil(botsVM.launchingBot)
+        let botsVM = BotsViewModel(
+            pinStore: UserDefaultsBotPinStore(defaults: defaults),
+            computerID: "mac-studio"
+        )
+        XCTAssertEqual(
+            botsVM.sections(for: bots).pinned.map(\.id),
+            ["bot-main", "bot-review", "bot-ci-shared"]
+        )
+        XCTAssertTrue(botsVM.sections(for: bots).unpinned.isEmpty)
+        XCTAssertEqual(BotStatusLine.resolve(bots[0], isMain: true).subtitle, "Needs you · \(bots[0].machineName)")
+        XCTAssertEqual(BotStatusLine.resolve(bots[2], isMain: false).subtitle, "Needs you · cc-linux-01")
+        botsVM.unpin(botID: "bot-review", in: bots)
+        XCTAssertEqual(botsVM.sections(for: bots).pinned.map(\.id), ["bot-main", "bot-ci-shared"])
+        XCTAssertEqual(botsVM.sections(for: bots).unpinned.map(\.id), ["bot-review"])
     }
 
     @MainActor

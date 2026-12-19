@@ -383,21 +383,20 @@ final class Wave10ARNExactCloneTests: XCTestCase {
 
     @MainActor
     func testBotsPinnedGridAndFlatUnpinnedSplitAndLibrarySearch() async {
+        let suite = "wave10.bots." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
         let bots = PreviewGoatCoreFixtures.sampleBots
-        let botsVM = BotsViewModel()
-
-        let pinned = botsVM.pinnedBots(from: bots)
-        let unpinned = botsVM.unpinnedBots(from: bots)
-        XCTAssertEqual(pinned.map(\.id), ["bot-main"])
-        XCTAssertEqual(unpinned.map(\.id), ["bot-ci-shared", "bot-review"], "Needs-attention bots must sort first in unpinned flat list")
-
-        botsVM.togglePin(botID: "bot-review", in: bots)
-        XCTAssertEqual(botsVM.pinnedBots(from: bots).map(\.id), ["bot-main", "bot-review"])
-        XCTAssertEqual(botsVM.unpinnedBots(from: bots).map(\.id), ["bot-ci-shared"])
-
-        // Main bot cannot be unpinned
-        botsVM.togglePin(botID: "bot-main", in: bots)
-        XCTAssertEqual(botsVM.pinnedBots(from: bots).first?.id, "bot-main")
+        let botsVM = BotsViewModel(pinStore: UserDefaultsBotPinStore(defaults: defaults), computerID: "mac-studio")
+        let sections = botsVM.sections(for: bots)
+        XCTAssertEqual(sections.pinned.map(\.id), ["bot-main", "bot-review", "bot-ci-shared"])
+        XCTAssertTrue(sections.unpinned.isEmpty, "Roster order stays put; needs-you does not reorder rows")
+        botsVM.unpin(botID: "bot-review", in: bots)
+        XCTAssertEqual(botsVM.sections(for: bots).pinned.map(\.id), ["bot-main", "bot-ci-shared"])
+        XCTAssertEqual(botsVM.sections(for: bots).unpinned.map(\.id), ["bot-review"])
+        botsVM.unpin(botID: "bot-main", in: bots)
+        XCTAssertEqual(botsVM.sections(for: bots).pinned.first?.id, "bot-main")
 
         // Library search toggle & filtering + RN segments & path label (dropped GOAT 1 Notes excluded)
         let libraryVM = LibraryViewModel()
@@ -436,25 +435,16 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         XCTAssertEqual(workspace.selectedTab, .threads)
         XCTAssertEqual(workspace.navigator.path, [draft])
 
-        // 2. Message GOAT targets main GOAT bot only — NEVER falls back to Reviewer when GOAT is absent
+        // 2. Message GOAT opens GoatBot with a nil id, never a member such as Reviewer.
         await workspace.selectMachine(id: "macbookpro2")
-        let botsVM = BotsViewModel()
-        XCTAssertEqual(botsVM.resolveMainBot(in: workspace.snapshot)?.id, "bot-main")
-
-        let snapshotWithoutMainBot = WorkspaceSnapshot(
-            accountInitials: "J",
-            activeMachine: workspace.snapshot?.activeMachine,
-            machines: workspace.snapshot?.machines ?? [],
-            bots: PreviewGoatCoreFixtures.sampleBots.filter { $0.id != "bot-main" },
-            threads: workspace.snapshot?.threads ?? [],
-            inboxItems: [],
-            librarySections: []
-        )
-        XCTAssertNil(botsVM.resolveMainBot(in: snapshotWithoutMainBot), "Message GOAT must return nil rather than silently targeting Reviewer")
-
-        // Duplicate bot IDs from aggregated rosters must never trap
+        XCTAssertNil(BotsDockRoute.goatBotID)
         let duplicatedBots = PreviewGoatCoreFixtures.sampleBots + [PreviewGoatCoreFixtures.sampleBots[0]]
-        XCTAssertEqual(botsVM.pinnedBots(from: duplicatedBots).map(\.id), ["bot-main"])
+        let duplicated = BotRosterSections.resolve(
+            entries: BotRosterEntry.entries(from: duplicatedBots),
+            customPinnedIds: nil,
+            showAll: false
+        )
+        XCTAssertEqual(duplicated.pinned.map(\.id), ["bot-main", "bot-review", "bot-ci-shared"])
 
         // 3. Library machine switch routes against active workspace machine and scopes pathLabel to that machine's project
         let libraryVM = LibraryViewModel()
