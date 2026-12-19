@@ -26,6 +26,8 @@ struct UsageChartSelectionTests {
         #expect(long.gap == 3)
         #expect(long.scrolls == true)
         #expect(long.step == 14)
+        #expect(heatmapInitialScrollWeek(weeks: 10) == nil)
+        #expect(heatmapInitialScrollWeek(weeks: 11) == 10)
     }
 
     @Test func heatmapGradesFollowQuartilesOfActiveDays() {
