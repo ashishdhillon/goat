@@ -2,7 +2,7 @@
   "schema": "goat.rn-golden.v1",
   "rnSha": "35886fd52328040b7a7b5bcd89ec75abc388f8bf",
   "app": "apps/mobile (React Native, GOAT 2 Dev variant, Debug dev client with Metro)",
-  "generatedAt": "2026-12-19T03:33:16.612Z",
+  "generatedAt": "2026-12-19T03:36:32.799Z",
   "layout": "rn-golden/35886fd52328/<ios-phone|ios-pad|android>/<light|dark>/<route>--<state>.png; recordings under <platform>/motion/",
   "notes": [
     "captures: one entry per capture (route is the React Navigation route name). captured:false entries carry the reason the state could not be produced.",
@@ -12,9 +12,9 @@
   "totals": {
     "routesRegistered": 114,
     "statesInventoried": 666,
-    "capturesPublished": 381,
-    "notCaptured": 12,
-    "routesWithACapture": 66
+    "capturesPublished": 391,
+    "notCaptured": 16,
+    "routesWithACapture": 71
   },
   "captures": [
     {
@@ -5151,6 +5151,178 @@
       "assetCommit": "a6e3c59b9dfeaf94bf9e8bb87f7f99a680e173b4",
       "kind": "screenshot",
       "note": "iPad deep links stack: this screen opened as a sheet over the Files column left by an earlier deep link, so the background is not the normal entry context. Gray box redacts the shell prompt user@host."
+    },
+    {
+      "route": "SettingsLanguage",
+      "state": "default-english",
+      "platform": "ios-pad",
+      "theme": "light",
+      "source": "apps/mobile/src/features/settings/SettingsLanguageRouteScreen.tsx:16",
+      "reach": "iPad split view. Deep link goat2-dev://settings/language (simctl openurl)",
+      "captured": true,
+      "path": "rn-golden/35886fd52328/ios-pad/light/SettingsLanguage--default-english.png",
+      "url": "https://raw.githubusercontent.com/goat-si/goat/7eb667fec9fa534fd15d0006653a5d3029b5ac01/rn-golden/35886fd52328/ios-pad/light/SettingsLanguage--default-english.png",
+      "assetCommit": "7eb667fec9fa534fd15d0006653a5d3029b5ac01",
+      "kind": "screenshot"
+    },
+    {
+      "route": "SettingsLanguage",
+      "state": "default-english",
+      "platform": "ios-pad",
+      "theme": "dark",
+      "source": "apps/mobile/src/features/settings/SettingsLanguageRouteScreen.tsx:16",
+      "reach": "iPad split view. Deep link goat2-dev://settings/language (simctl openurl)",
+      "captured": true,
+      "path": "rn-golden/35886fd52328/ios-pad/dark/SettingsLanguage--default-english.png",
+      "url": "https://raw.githubusercontent.com/goat-si/goat/7eb667fec9fa534fd15d0006653a5d3029b5ac01/rn-golden/35886fd52328/ios-pad/dark/SettingsLanguage--default-english.png",
+      "assetCommit": "7eb667fec9fa534fd15d0006653a5d3029b5ac01",
+      "kind": "screenshot"
+    },
+    {
+      "route": "AddProject",
+      "state": "default-local-only",
+      "platform": "ios-pad",
+      "theme": "light",
+      "source": "apps/mobile/src/features/projects/AddProjectSourceRoute.tsx:8. Screen AddProjectSourceScreen at apps/mobile/src/features/projects/AddProjectScreen.tsx:272.",
+      "reach": "iPad split view. Deep link goat2-dev://new/add-project (simctl openurl)",
+      "captured": true,
+      "path": "rn-golden/35886fd52328/ios-pad/light/AddProject--default-local-only.png",
+      "url": "https://raw.githubusercontent.com/goat-si/goat/7eb667fec9fa534fd15d0006653a5d3029b5ac01/rn-golden/35886fd52328/ios-pad/light/AddProject--default-local-only.png",
+      "assetCommit": "7eb667fec9fa534fd15d0006653a5d3029b5ac01",
+      "kind": "screenshot"
+    },
+    {
+      "route": "AddProject",
+      "state": "default-local-only",
+      "platform": "ios-pad",
+      "theme": "dark",
+      "source": "apps/mobile/src/features/projects/AddProjectSourceRoute.tsx:8. Screen AddProjectSourceScreen at apps/mobile/src/features/projects/AddProjectScreen.tsx:272.",
+      "reach": "iPad split view. Deep link goat2-dev://new/add-project (simctl openurl)",
+      "captured": true,
+      "path": "rn-golden/35886fd52328/ios-pad/dark/AddProject--default-local-only.png",
+      "url": "https://raw.githubusercontent.com/goat-si/goat/7eb667fec9fa534fd15d0006653a5d3029b5ac01/rn-golden/35886fd52328/ios-pad/dark/AddProject--default-local-only.png",
+      "assetCommit": "7eb667fec9fa534fd15d0006653a5d3029b5ac01",
+      "kind": "screenshot"
+    },
+    {
+      "route": "AddProjectRepository",
+      "state": "clone-disabled",
+      "platform": "ios-pad",
+      "theme": "light",
+      "source": "apps/mobile/src/features/projects/AddProjectRepositoryRoute.tsx:15. Screen AddProjectRepositoryScreen at apps/mobile/src/features/projects/AddProjectScreen.tsx:437.",
+      "reach": "iPad split view. Deep link goat2-dev://new/add-project/repository (simctl openurl)",
+      "captured": true,
+      "path": "rn-golden/35886fd52328/ios-pad/light/AddProjectRepository--clone-disabled.png",
+      "url": "https://raw.githubusercontent.com/goat-si/goat/7eb667fec9fa534fd15d0006653a5d3029b5ac01/rn-golden/35886fd52328/ios-pad/light/AddProjectRepository--clone-disabled.png",
+      "assetCommit": "7eb667fec9fa534fd15d0006653a5d3029b5ac01",
+      "kind": "screenshot"
+    },
+    {
+      "route": "AddProjectRepository",
+      "state": "clone-disabled",
+      "platform": "ios-pad",
+      "theme": "dark",
+      "source": "apps/mobile/src/features/projects/AddProjectRepositoryRoute.tsx:15. Screen AddProjectRepositoryScreen at apps/mobile/src/features/projects/AddProjectScreen.tsx:437.",
+      "reach": "iPad split view. Deep link goat2-dev://new/add-project/repository (simctl openurl)",
+      "captured": true,
+      "path": "rn-golden/35886fd52328/ios-pad/dark/AddProjectRepository--clone-disabled.png",
+      "url": "https://raw.githubusercontent.com/goat-si/goat/7eb667fec9fa534fd15d0006653a5d3029b5ac01/rn-golden/35886fd52328/ios-pad/dark/AddProjectRepository--clone-disabled.png",
+      "assetCommit": "7eb667fec9fa534fd15d0006653a5d3029b5ac01",
+      "kind": "screenshot"
+    },
+    {
+      "route": "AddProjectNew",
+      "state": "environment-unavailable",
+      "platform": "ios-pad",
+      "theme": "light",
+      "source": "apps/mobile/src/features/projects/AddProjectNewRoute.tsx:8. Screen AddProjectNewScreen at apps/mobile/src/features/projects/AddProjectScreen.tsx:686.",
+      "reach": "iPad split view. Deep link goat2-dev://new/add-project/new (simctl openurl)",
+      "captured": true,
+      "path": "rn-golden/35886fd52328/ios-pad/light/AddProjectNew--environment-unavailable.png",
+      "url": "https://raw.githubusercontent.com/goat-si/goat/7eb667fec9fa534fd15d0006653a5d3029b5ac01/rn-golden/35886fd52328/ios-pad/light/AddProjectNew--environment-unavailable.png",
+      "assetCommit": "7eb667fec9fa534fd15d0006653a5d3029b5ac01",
+      "kind": "screenshot"
+    },
+    {
+      "route": "AddProjectNew",
+      "state": "environment-unavailable",
+      "platform": "ios-pad",
+      "theme": "dark",
+      "source": "apps/mobile/src/features/projects/AddProjectNewRoute.tsx:8. Screen AddProjectNewScreen at apps/mobile/src/features/projects/AddProjectScreen.tsx:686.",
+      "reach": "iPad split view. Deep link goat2-dev://new/add-project/new (simctl openurl)",
+      "captured": true,
+      "path": "rn-golden/35886fd52328/ios-pad/dark/AddProjectNew--environment-unavailable.png",
+      "url": "https://raw.githubusercontent.com/goat-si/goat/7eb667fec9fa534fd15d0006653a5d3029b5ac01/rn-golden/35886fd52328/ios-pad/dark/AddProjectNew--environment-unavailable.png",
+      "assetCommit": "7eb667fec9fa534fd15d0006653a5d3029b5ac01",
+      "kind": "screenshot"
+    },
+    {
+      "route": "NewTaskFiles",
+      "state": "default",
+      "platform": "ios-pad",
+      "theme": "light",
+      "source": "apps/mobile/src/features/files/ThreadFilesRouteScreen.tsx",
+      "reach": "iPad split view. Deep link goat2-dev://new/draft/files (simctl openurl)",
+      "captured": true,
+      "path": "rn-golden/35886fd52328/ios-pad/light/NewTaskFiles--default.png",
+      "url": "https://raw.githubusercontent.com/goat-si/goat/7eb667fec9fa534fd15d0006653a5d3029b5ac01/rn-golden/35886fd52328/ios-pad/light/NewTaskFiles--default.png",
+      "assetCommit": "7eb667fec9fa534fd15d0006653a5d3029b5ac01",
+      "kind": "screenshot",
+      "note": "Deep link goat2-dev://new/draft/files with no draft open: the Debug build shows a LogBox Render Error (Cannot read property environmentId of undefined, ThreadFilesRouteScreen.tsx:285). Real RN behavior at rnSha; a Release build would show its error boundary instead."
+    },
+    {
+      "route": "NewTaskFiles",
+      "state": "default",
+      "platform": "ios-pad",
+      "theme": "dark",
+      "source": "apps/mobile/src/features/files/ThreadFilesRouteScreen.tsx",
+      "reach": "iPad split view. Deep link goat2-dev://new/draft/files (simctl openurl)",
+      "captured": true,
+      "path": "rn-golden/35886fd52328/ios-pad/dark/NewTaskFiles--default.png",
+      "url": "https://raw.githubusercontent.com/goat-si/goat/7eb667fec9fa534fd15d0006653a5d3029b5ac01/rn-golden/35886fd52328/ios-pad/dark/NewTaskFiles--default.png",
+      "assetCommit": "7eb667fec9fa534fd15d0006653a5d3029b5ac01",
+      "kind": "screenshot",
+      "note": "Deep link goat2-dev://new/draft/files with no draft open: the Debug build shows a LogBox Render Error (Cannot read property environmentId of undefined, ThreadFilesRouteScreen.tsx:285). Real RN behavior at rnSha; a Release build would show its error boundary instead."
+    },
+    {
+      "route": "AddProjectLocal",
+      "state": "default-home-folders",
+      "platform": "ios-pad",
+      "theme": "light",
+      "source": "apps/mobile/src/features/projects/AddProjectLocalRoute.tsx:8. Screen AddProjectLocalFolderScreen at apps/mobile/src/features/projects/AddProjectScreen.tsx:960.",
+      "reach": "goat2-dev://new/add-project/local",
+      "captured": false,
+      "reason": "Not publishable: the folder browser lists the real home folders of this Mac (the scratch host keeps the real HOME)."
+    },
+    {
+      "route": "AddProjectLocal",
+      "state": "default-home-folders",
+      "platform": "ios-pad",
+      "theme": "dark",
+      "source": "apps/mobile/src/features/projects/AddProjectLocalRoute.tsx:8. Screen AddProjectLocalFolderScreen at apps/mobile/src/features/projects/AddProjectScreen.tsx:960.",
+      "reach": "goat2-dev://new/add-project/local",
+      "captured": false,
+      "reason": "Not publishable: the folder browser lists the real home folders of this Mac (the scratch host keeps the real HOME)."
+    },
+    {
+      "route": "AddProjectDestination",
+      "state": "default",
+      "platform": "ios-pad",
+      "theme": "light",
+      "source": "apps/mobile/src/features/projects/AddProjectDestinationRoute.tsx:13. Screen AddProjectDestinationScreen at apps/mobile/src/features/projects/AddProjectScreen.tsx:1025.",
+      "reach": "goat2-dev://new/add-project/destination",
+      "captured": false,
+      "reason": "Not publishable: Browse folders lists the real home folders of this Mac (the scratch host keeps the real HOME)."
+    },
+    {
+      "route": "AddProjectDestination",
+      "state": "default",
+      "platform": "ios-pad",
+      "theme": "dark",
+      "source": "apps/mobile/src/features/projects/AddProjectDestinationRoute.tsx:13. Screen AddProjectDestinationScreen at apps/mobile/src/features/projects/AddProjectScreen.tsx:1025.",
+      "reach": "goat2-dev://new/add-project/destination",
+      "captured": false,
+      "reason": "Not publishable: Browse folders lists the real home folders of this Mac (the scratch host keeps the real HOME)."
     }
   ],
   "routes": [
