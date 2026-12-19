@@ -30,7 +30,7 @@ Lane S7, branch `goat2_nt_ios_s7_feed_pass7` against `goat2_native_ios_trunk` (`
 | P5B1-07 (P1) Tap to retry | "Image unavailable · Tap to retry", "Retrying image…"; a retry re-signs or adds `retry=<time>-<n>` to an http(s) URL (`MarkdownImage.tsx:152-238`) | `ThreadMediaLoader.retry`: a workspace image is fetched again, a web image gets the cache-busting URL; the failed thumbnail taps to retry. |
 | P5B1-08 (P1) link menus | Thread link: Open thread, Copy link; file link: Copy full path, Copy relative path, Open in file viewer, Save or share (`useThreadFeedMarkdown.tsx:298-380`, `fileChipMenu.ts:28-87`) | `ThreadFeedLinkMenu`. Standalone thread chips get their own menu. A prose paragraph gets one menu with a section per link, because SwiftUI text has no per-link menu. |
 | P2 from #6604 review | | A failed share copy or Mermaid write removes its folder; a share with nothing to present on discards its copy. |
-| P5A1-02 | | Closed end to end on the trunk: `ThreadReviewViewModel` reads `ThreadReviewSelection` (`Features/Review/ThreadReviewViewModel.swift:49`); test `testTheDiffStatOpensTheReviewAtItsTurn`. |
+| P5A1-02 | | Closed end to end on the trunk: `ThreadReviewViewModel` reads `ThreadReviewSelection` (`Features/Review/ThreadReviewViewModel.swift:50`); test `testTheDiffStatOpensTheReviewAtItsTurn`. |
 
 ## Not in RN parity yet
 
@@ -38,3 +38,16 @@ Lane S7, branch `goat2_nt_ios_s7_feed_pass7` against `goat2_native_ios_trunk` (`
   (View instructions, Copy skill) have no native counterpart.
 - In a prose paragraph with a file or thread link, a long-press opens the link menu, so the paragraph's text selection is not
   reachable by long-press there; the message's Copy button still copies the text.
+
+## Verification
+
+Code checks on the head before this devlog-only commit (`145cc3b894e`):
+
+- `swift build --build-tests -Xswiftc -warnings-as-errors` exit 0.
+- `swift test` exit 0: XCTest 1345 tests, 31 skipped, 0 failures; Swift Testing 182 passed.
+- `xcodebuild -scheme GoatMobileiOS -destination 'generic/platform=iOS Simulator' SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build`: BUILD
+  SUCCEEDED.
+- `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD`: 0 findings.
+- Red first: the memory-script test failed with the old wait; the pass-7 tests did not compile against the trunk.
+- NOT RUN: the 50-run load proof for the changed wait (AGENTS.md forbids load proofs on this machine, and no other Mac had both
+  room and idle cores); simulator or device runs (link menus, retry, viewer from a web link); live client bindings.
