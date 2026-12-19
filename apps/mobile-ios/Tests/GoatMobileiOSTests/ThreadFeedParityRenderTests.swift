@@ -83,4 +83,16 @@ final class ThreadFeedParityRenderTests: XCTestCase {
             ThreadResponseReaderView(text: "## Verification summary\n\n" + longReply)
         }
     }
+
+    /// U3-28 / U3-29: the live visual card always shows Expand; its error banner sits under the card.
+    /// The web view itself draws blank in headless renders.
+    func testLiveVisualCardWithExpandAndErrorBanner() throws {
+        try write("live-visual-expand-and-error") {
+            VStack(alignment: .leading, spacing: 6) {
+                LiveHtmlWebView(fragment: "<p>Build matrix</p>", title: "Build matrix", slotID: "evidence-live-visual", minHeight: 120, maxHeight: 120)
+                LiveHtmlErrorBanner(message: "ReferenceError: chart is not defined", onFix: { _ in }, onDismiss: {})
+            }
+            .padding(16)
+        }
+    }
 }
