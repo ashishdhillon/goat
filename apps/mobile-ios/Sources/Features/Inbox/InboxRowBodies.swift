@@ -314,6 +314,8 @@ struct InboxExpandedBody: View {
             Text(meta)
                 .font(.system(size: 12))
                 .foregroundStyle(palette.foregroundMuted.color)
+            // The hint and the three actions appear only when the handoff response call exists (P4S3-08).
+            if routes.respondHandoff != nil {
             if handoff?.target == .desktop || handoff?.target == .browser {
                 Text(handoff?.target == .desktop
                     ? "Finish this step on the computer running GOAT, then confirm below."
@@ -332,6 +334,7 @@ struct InboxExpandedBody: View {
                 InboxSubmitPill(title: "Cancel request", isEnabled: !viewModel.inFlightItemIDs.contains(item.id)) {
                     Task { _ = await viewModel.respondHandoff(item: item, response: .cancel, routes: routes) }
                 }
+            }
             }
         }
     }

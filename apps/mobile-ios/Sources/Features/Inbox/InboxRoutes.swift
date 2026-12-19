@@ -60,7 +60,9 @@ public struct InboxRoutes {
     /// Nil until the client can answer a secret request (RN SecretRequestCard.tsx:106). The fields, Save securely
     /// and Decline are shown only when it is set.
     public var answerSecretRequest: (@MainActor (String, InboxSecretSubmission) async throws -> Void)?
-    public var respondHandoff: @MainActor (String, InboxHandoffResponse) async throws -> Void
+    /// Nil until the client can respond to a handoff (RN HumanHandoffCard.tsx:337,432,440). Review request, Decline
+    /// and Cancel request are shown only when it is set.
+    public var respondHandoff: (@MainActor (String, InboxHandoffResponse) async throws -> Void)?
 
     public init(
         openDecisionInbox: (@MainActor () -> Void)?,
@@ -70,7 +72,7 @@ public struct InboxRoutes {
         machineFilterID: @escaping @MainActor () -> String?,
         answerUserInput: (@MainActor (String, [InboxUserInputAnswer]) async throws -> Void)?,
         answerSecretRequest: (@MainActor (String, InboxSecretSubmission) async throws -> Void)?,
-        respondHandoff: @escaping @MainActor (String, InboxHandoffResponse) async throws -> Void
+        respondHandoff: (@MainActor (String, InboxHandoffResponse) async throws -> Void)?
     ) {
         self.openDecisionInbox = openDecisionInbox
         self.openMachines = openMachines
@@ -111,9 +113,7 @@ public struct InboxRoutes {
             machineFilterID: { nil },
             answerUserInput: nil,
             answerSecretRequest: nil,
-            respondHandoff: { itemID, _ in
-                throw GoatCoreError.coreBindingNotAttached(operation: "respondHandoff(\(itemID))")
-            }
+            respondHandoff: nil
         )
     }
 }

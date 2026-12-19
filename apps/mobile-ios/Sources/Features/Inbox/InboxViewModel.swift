@@ -308,8 +308,9 @@ public final class InboxViewModel {
         response: InboxHandoffResponse,
         routes: InboxRoutes
     ) async -> Bool {
-        await perform(itemID: item.id) {
-            try await routes.respondHandoff(item.id, response)
+        guard let respondHandoff = routes.respondHandoff else { return false }
+        return await perform(itemID: item.id) {
+            try await respondHandoff(item.id, response)
         }
     }
 

@@ -47,4 +47,18 @@ final class InboxUnavailableActionsTests: XCTestCase {
         let sent = await model.submitSecret(item: secret, routes: routes, declined: false)
         XCTAssertFalse(sent)
     }
+
+    /// P4S3-08: no handoff response call yet, so no Review request, Decline or Cancel request (and no
+    /// "confirm below" hint pointing at them).
+    func testHandoffActionsNeedTheHandoffCall() async throws {
+        XCTAssertNil(routes.respondHandoff)
+        XCTAssertTrue(try source("InboxRowBodies.swift").contains("if routes.respondHandoff != nil {"))
+        let model = InboxViewModel(scheduler: ManualInboxUndoScheduler())
+        let handoff = InboxDecisionItem(
+            id: "h1", threadID: "t", kind: .handoff, title: "probe", summary: "", sourceLabel: "m", ageLabel: "now",
+            requiresBiometricApproval: false, machineID: "m"
+        )
+        let sent = await model.respondHandoff(item: handoff, response: .review, routes: routes)
+        XCTAssertFalse(sent)
+    }
 }
