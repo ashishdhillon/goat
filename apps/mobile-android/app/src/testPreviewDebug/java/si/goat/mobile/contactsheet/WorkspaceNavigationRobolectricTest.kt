@@ -7,7 +7,15 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.Modifier
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -92,6 +100,7 @@ class WorkspaceNavigationRobolectricTest {
         backReachesThePageBeforeThePopAndHomeLastWhateverTheCompositionOrder()
         afterRecreationBackClosesTheDiffBeforeThePullRequestsPage()
         aTabsOwnBackRunsBeforeTheReturnToBotsAndAHiddenTabsNever()
+        aPushedCardClearsTheStatusBarOnce()
         WorkspaceShellScenarios(ui, ::launch, ::removeWindowsExcept).runAll()
     }
 
@@ -139,6 +148,51 @@ class WorkspaceNavigationRobolectricTest {
         assertEquals("the hidden Library pane's handler never ran", 0, libraryBacks)
         controller.pause().stop().destroy()
         removeWindowsExcept(keep = null)
+    }
+
+    /**
+     * A pushed card starts below the status bar whether or not its page pads it (the trunk's Change machine page
+     * drew its header under the clock), and a page that pads it itself is not pushed down twice.
+     */
+    private fun aPushedCardClearsTheStatusBarOnce() {
+        val controller = launch()
+        val activity = controller.get()
+        val registry = GoatDestinationRegistry().apply {
+            register(GoatRouteName.PullRequests) { Text("Card without its own inset") }
+            register(GoatRouteName.Settings) {
+                Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) { Text("Card with its own inset") }
+            }
+        }
+        val navigator = GoatNavigator(GoatNavigationState(), registry)
+        activity.setContent {
+            GoatNativeTheme(darkTheme = false, dynamicColor = false) {
+                GoatNavigationHost(navigator) { Text("Home") }
+            }
+        }
+        ui.settle()
+        navigator.navigate(GoatRoute.PullRequests)
+        ui.settle()
+        // Compose reads the insets once a composable asks for them, so the status bar arrives after the push,
+        // as the system delivers it to a running window.
+        val statusBar = 63
+        val insets = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, statusBar, 0, 0))
+            .setVisible(WindowInsetsCompat.Type.statusBars(), true)
+            .build()
+        composeViews(activity.window.decorView).forEach { ViewCompat.dispatchApplyWindowInsets(it, insets) }
+        ui.settle()
+        assertEquals(statusBar.toFloat(), ui.topOf("Card without its own inset"), 0.5f)
+        navigator.navigate(GoatRoute.Settings)
+        ui.settle()
+        assertEquals(statusBar.toFloat(), ui.topOf("Card with its own inset"), 0.5f)
+        controller.pause().stop().destroy()
+        removeWindowsExcept(keep = null)
+    }
+
+    private fun composeViews(view: View): List<View> = when (view) {
+        is androidx.compose.ui.platform.ViewRootForTest -> listOf(view)
+        is android.view.ViewGroup -> (0 until view.childCount).flatMap { composeViews(view.getChildAt(it)) }
+        else -> emptyList()
     }
 
     private fun aSheetHidesEverythingUnderItFromAccessibilityAndOnlyTheSheetFollowsTheGesture() {

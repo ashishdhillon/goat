@@ -15,7 +15,10 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -150,7 +153,17 @@ private fun EntryContent(
     ) {
         holder.SaveableStateProvider(entry.key) {
             if (fill) {
-                Box(Modifier.fillMaxSize().background(GoatTheme.colors.screen)) { navigator.registry.Content(entry.route) }
+                // A pushed card starts below the status bar, as RN's native-stack header does; every card page
+                // paints the screen color there. The padding consumes the inset, so a page that pads the status
+                // bar itself is not pushed down twice. Full-screen modals (a dark lightbox) and sheets keep theirs.
+                val cardInset = if (entry.route.presentation is GoatRoutePresentation.Card) {
+                    Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                } else {
+                    Modifier
+                }
+                Box(Modifier.fillMaxSize().background(GoatTheme.colors.screen).then(cardInset)) {
+                    navigator.registry.Content(entry.route)
+                }
             } else {
                 navigator.registry.Content(entry.route)
             }

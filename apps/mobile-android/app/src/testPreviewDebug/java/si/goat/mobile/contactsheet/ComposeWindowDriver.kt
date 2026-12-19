@@ -97,6 +97,11 @@ internal class ComposeWindowDriver {
         throw AssertionError("'$label' is not on screen. Clickable now:\n" + describeClickables())
     }
 
+    /** Top edge, in window pixels, of the first node labelled [label]. */
+    fun topOf(label: String): Float = nodesByWindow().flatten().firstOrNull { node -> labelsOf(node).any { it == label } }
+        ?.boundsInRoot?.top
+        ?: throw AssertionError("'$label' is not on screen. Clickable now: " + describeClickables())
+
     fun describeClickables(): String = nodesByWindow().withIndex().joinToString("\n") { (index, window) ->
         "window $index: " + window.filter(::isClickable).joinToString(" | ") { labelsOf(it).joinToString("/") }
     }
