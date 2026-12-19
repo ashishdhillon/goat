@@ -113,5 +113,33 @@ class PdfLinkScanCompletenessTest {
         assertTrue(incomplete)
         assertEquals("Links in this PDF can't be opened here. Use Save or share to open it in another app.", PDF_LINKS_UNAVAILABLE_COPY)
     }
+
+    private fun objectStream(data: ByteArray, n: Int, first: Int, filter: String): String =
+        "6 0 obj\n<< /Type /ObjStm /N $n /First $first$filter /Length ${data.size} >>\nstream\n" +
+            String(data, Charsets.ISO_8859_1) + "\nendstream\nendobj\n"
+
+    @Test
+    fun aTruncatedCompressedObjectStreamMakesTheScanIncomplete() {
+        val raw = ("10 0 " + "<< /Type /Annot /Subtype /Link /Rect [10 10 20 20] /A << /S /URI /URI (https://e.example/x) >> >>")
+            .toByteArray(Charsets.ISO_8859_1)
+        val deflater = java.util.zip.Deflater()
+        deflater.setInput(raw)
+        deflater.finish()
+        val buffer = ByteArray(4096)
+        val compressed = buffer.copyOf(deflater.deflate(buffer))
+        deflater.end()
+        val whole = scanPdfPageLinks(onePage("/Annots [10 0 R]", extra = objectStream(compressed, 1, 5, " /Filter /FlateDecode")))
+        assertTrue(whole.complete)
+        assertEquals("https://e.example/x", whole.linksByPage[0]?.single()?.uri)
+        val cut = compressed.copyOf(compressed.size / 2)
+        assertFalse(scanPdfPageLinks(onePage("/Annots [10 0 R]", extra = objectStream(cut, 1, 5, " /Filter /FlateDecode"))).complete)
+    }
+
+    @Test
+    fun anObjectStreamHeaderShorterThanItsCountMakesTheScanIncomplete() {
+        val raw = "10 0 << >>".toByteArray(Charsets.ISO_8859_1)
+        assertTrue(scanPdfPageLinks(onePage("", extra = objectStream(raw, 1, 5, ""))).complete)
+        assertFalse(scanPdfPageLinks(onePage("", extra = objectStream(raw, 2, 5, ""))).complete)
+    }
 }
 

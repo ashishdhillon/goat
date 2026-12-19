@@ -317,6 +317,7 @@ private fun decodeObjectStreams(
             continue
         }
 
+        if (count > PDF_LINK_MAX_OBJECTS) complete = false
         val boundedCount = minOf(count, PDF_LINK_MAX_OBJECTS)
         val headerCursor = PdfByteCursor(decoded, pos = 0, end = first, budget = budget)
         val entries = ArrayList<Pair<Int, Int>>(minOf(boundedCount, 256))
@@ -324,11 +325,18 @@ private fun decodeObjectStreams(
         // same bytes again, so it is dropped.
         var lastOffset = -1
         for (i in 0 until boundedCount) {
-            val objNum = headerCursor.readIntOrNull()?.toInt() ?: break
-            val relOffset = headerCursor.readIntOrNull()?.toInt() ?: break
+            val objNum = headerCursor.readIntOrNull()?.toInt()
+            val relOffset = headerCursor.readIntOrNull()?.toInt()
+            if (objNum == null || relOffset == null) {
+                // The header lists fewer entries than /N says: the rest cannot be found.
+                complete = false
+                break
+            }
             if (objNum > 0 && relOffset > lastOffset && first + relOffset < decoded.size) {
                 entries.add(objNum to relOffset)
                 lastOffset = relOffset
+            } else {
+                complete = false
             }
         }
 
@@ -340,7 +348,11 @@ private fun decodeObjectStreams(
                 break
             }
             val itemCursor = PdfByteCursor(decoded, pos = first + relOffset, end = decoded.size, budget = budget)
-            val parsed = itemCursor.readValue(depth = 0) ?: continue
+            val parsed = itemCursor.readValue(depth = 0)
+            if (parsed == null) {
+                complete = false
+                continue
+            }
             objects[objNum] = IndexedPdfObj(seq = stream.seq, value = parsed)
         }
     }
@@ -414,7 +426,8 @@ private fun inflateBounded(
                 break
             }
         }
-        out.toByteArray()
+        // Inflate stops early on truncated data or a preset dictionary; a partial stream counts as unread.
+        if (inflater.finished()) out.toByteArray() else null
     } catch (_: DataFormatException) {
         null
     } finally {
