@@ -340,6 +340,12 @@ class NewTaskDraftController(
                 is CoreValueResult.Success -> result.value
             }
         }
+        // RN buildFleetThreadStart (use-new-task-fleet.ts:194-197): every attachment must have uploaded, so none is
+        // silently dropped; an attachment-only start (blank text) is allowed.
+        if (uploaded.size != state.attachments.size) {
+            store.update(requestId) { it.copy(submitting = false) }
+            return NewTaskStartOutcome.Ignored
+        }
         val result = coreClient.startFleetThread(
             NewTaskFleetStartRequest(
                 transportEnvironmentId = fleet.transportEnvironmentId,
