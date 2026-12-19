@@ -6,6 +6,36 @@ import XCTest
 final class Wave7EM4ADevSurfacesQualityTests: XCTestCase {
     // Terminal writes and clear operations stay ordered across suspension points.
     @MainActor
+    func testReconnectWriteFailurePreservesQueuedOrderUntilRetry() async {
+        let client = Wave7EControlledDevClient()
+        client.prepareReconnectingTerminal()
+        let vm = TerminalViewModel(client: client)
+        await vm.loadRoute()
+        _ = await vm.writeTerminal("first")
+        client.failNextTerminalInput = true
+        await vm.reconnectActiveSession()
+        XCTAssertEqual(vm.pendingInputCount, 1)
+        _ = await vm.writeTerminal("second")
+        XCTAssertEqual(vm.pendingInputCount, 2)
+        XCTAssertTrue(client.recordedTerminalInputs.isEmpty)
+        await vm.reconnectActiveSession()
+        XCTAssertEqual(client.recordedTerminalInputs, ["first", "second"])
+        XCTAssertEqual(vm.pendingInputCount, 0)
+    }
+
+    @MainActor
+    func testClosingTerminalClearsItsQueuedInput() async {
+        let client = Wave7EControlledDevClient()
+        client.prepareReconnectingTerminal()
+        let vm = TerminalViewModel(client: client)
+        await vm.loadRoute()
+        _ = await vm.writeTerminal("pending")
+        XCTAssertEqual(vm.queuedReconnectInputCount, 1)
+        await vm.closeTerminal()
+        XCTAssertEqual(vm.pendingInputCount, 0)
+    }
+
+    @MainActor
     func testTerminalSerializesInputAndClear() async {
         let client = Wave7EControlledDevClient()
         let vm = TerminalViewModel(threadID: "thr-ios-scaffold", client: client)

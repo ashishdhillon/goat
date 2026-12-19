@@ -135,9 +135,14 @@ public struct TerminalView: View {
                 Text(message).font(.caption).foregroundStyle(palette.foregroundMuted.color)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(8)
             }
-            if session.status == .reconnecting {
-                Text(viewModel.pendingInputCount > 0 ? "Reconnecting… (\(viewModel.pendingInputCount) queued)" : "Reconnecting…")
-                    .padding(8).terminalGlass(palette: palette)
+            if viewModel.showsDisconnectedBanner || viewModel.isReconnecting || viewModel.queuedReconnectInputCount > 0 {
+                HStack {
+                    let count = viewModel.queuedReconnectInputCount
+                    Text(count > 0 ? "Reconnecting… (\(count) queued)" : "Connection interrupted")
+                    Spacer()
+                    Button("Reconnect") { Task { await viewModel.reconnectActiveSession() } }
+                        .disabled(viewModel.isReconnecting || !viewModel.access.canOperate)
+                }.padding(8).terminalGlass(palette: palette)
             }
             HStack {
                 Spacer()
@@ -173,6 +178,12 @@ public struct TerminalView: View {
                 Button("Show keyboard") { focusRequest += 1 }
                     .disabled(!viewModel.access.canOperate)
             }
+        }
+        .task(id: session.sessionID) {
+            if session.status == .reconnecting { await viewModel.reconnectActiveSession() }
+        }
+        .onChange(of: session.status) { _, status in
+            if status == .reconnecting { Task { await viewModel.reconnectActiveSession() } }
         }
     }
 }

@@ -92,6 +92,18 @@ final class Wave7EControlledDevClient: GoatCoreClientProtocol, @unchecked Sendab
         lock.withLock { _recordedTerminalInputs }
     }
 
+    func prepareReconnectingTerminal() {
+        inner.lock.withLock {
+            let old = inner.devSurfaces.terminalSessions[1]
+            inner.devSurfaces.terminalSessions[1] = TerminalSessionItem(
+                sessionID: old.sessionID, environmentID: old.environmentID, threadID: old.threadID,
+                cwd: old.cwd, status: .reconnecting, dimensions: old.dimensions,
+                metadata: old.metadata, reconnectGeneration: old.reconnectGeneration,
+                cursor: old.cursor, outputLines: old.outputLines)
+            inner.devSurfaces.activeTerminalSessionID = old.sessionID
+        }
+    }
+
     var failDiffReviewComments: Bool {
         get { lock.withLock { _failDiffReviewComments } }
         set { lock.withLock { _failDiffReviewComments = newValue } }

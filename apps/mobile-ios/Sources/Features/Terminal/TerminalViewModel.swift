@@ -51,6 +51,11 @@ public final class TerminalViewModel {
         }
     }
 
+    var queuedReconnectInputCount: Int {
+        guard let id = activeSession?.sessionID else { return 0 }
+        return reconnectingInputs[id]?.count ?? 0
+    }
+
     public init(threadID: String? = nil, client: any GoatCoreClientProtocol,
                 environmentID: String? = nil, target: GoatTerminalTarget? = nil) {
         self.threadID = threadID
@@ -165,7 +170,8 @@ public final class TerminalViewModel {
         } else {
             payload = applyingModifier ? pendingModifier.consume(text) : text
         }
-        if session.status == .reconnecting || reconnectingSessionID == session.sessionID {
+        if session.status == .reconnecting || reconnectingSessionID == session.sessionID ||
+            !(reconnectingInputs[session.sessionID]?.isEmpty ?? true) {
             let count = reconnectingInputs[session.sessionID, default: []].reduce(0) { $0 + $1.utf8.count }
             guard count + payload.utf8.count <= 65536 else {
                 bannerMessage = "Terminal input queue is full."
@@ -199,7 +205,10 @@ public final class TerminalViewModel {
     /// RN terminalClose.ts:38-57 reports close failures separately from input errors.
     public func closeTerminal() async {
         guard access.canOperate, let id = activeSession?.sessionID else { return }
-        do { loadState = .loaded(Self.clampedSnapshot(try await client.closeTerminalSession(sessionID: id))) }
+        do {
+            loadState = .loaded(Self.clampedSnapshot(try await client.closeTerminalSession(sessionID: id)))
+            reconnectingInputs.removeValue(forKey: id)
+        }
         catch { closeFailed = true }
     }
 
