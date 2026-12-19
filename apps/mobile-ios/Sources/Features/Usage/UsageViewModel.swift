@@ -17,6 +17,7 @@ public final class UsageViewModel {
     public private(set) var isLoading = false
     public private(set) var loadError: String?
     public private(set) var resetCreditStatus: String?
+    public private(set) var resettingAccountID: String?
 
     private let service: (any UsageServiceProtocol)?
     private let tabParam: String?
@@ -196,7 +197,9 @@ public final class UsageViewModel {
     }
 
     public func redeemResetCredit(accountID: String) async {
-        guard let service else { return }
+        guard let service, resettingAccountID == nil else { return }
+        resettingAccountID = accountID
+        defer { resettingAccountID = nil }
         do {
             let outcome = try await service.consumeResetCredit(accountID: accountID)
             resetCreditStatus = UsageFormatting.resetCreditOutcome(outcome)

@@ -136,8 +136,9 @@ struct UsageLimitsPane: View {
                 .font(GoatTokens.Typography.caption)
                 .foregroundStyle(palette.foregroundMuted.color)
             if credits.canManage {
-                Button(choice.actionLabel) { pendingCredit = account }
+                Button(viewModel.resettingAccountID == account.id ? "Using…" : choice.actionLabel) { pendingCredit = account }
                     .foregroundStyle(palette.foreground.color)
+                    .disabled(viewModel.resettingAccountID != nil)
             } else {
                 Text("This connection cannot manage provider accounts.")
                     .font(GoatTokens.Typography.caption)
