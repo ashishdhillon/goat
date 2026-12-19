@@ -55,4 +55,33 @@ final class TrunkIntegrationTests: XCTestCase {
         renderer.scale = 1
         return try XCTUnwrap(renderer.cgImage, "bot reply must render").height
     }
+
+    /// #6525 hides the account menu's Settings row until a screen draws RN's `Settings` route; #6533 brings that
+    /// screen. With the app registrations the row shows and selects the Settings tab in place, and a tab closes it.
+    func testAccountMenuSettingsRowSelectsTheRegisteredSettingsTab() async {
+        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
+        XCTAssertFalse(workspace.accountMenuItems.contains(.settings), "Hidden while no screen draws Settings")
+
+        GoatAppDestinations.register(into: workspace.navigator.registry, workspace: workspace)
+        XCTAssertTrue(workspace.accountMenuItems.contains(.settings))
+
+        workspace.selectAccountMenuItem(.settings)
+        XCTAssertTrue(workspace.navigator.isSettingsOpen)
+        XCTAssertEqual(workspace.navigator.activeSlot, .settings)
+
+        workspace.navigator.selectTab(.bots)
+        XCTAssertFalse(workspace.navigator.isSettingsOpen)
+    }
+
+    /// Settings rows owned by other lanes leave through the navigator only when their screen exists.
+    func testExternalSettingsRoutesOpenOnlyWhenRegistered() {
+        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
+        let navigator = workspace.navigator
+        GoatAppDestinations.openExternalSettingsRoute(SettingsRouteRequest(.settingsDecisionInbox), in: navigator)
+        XCTAssertTrue(navigator.path.isEmpty, "Unregistered Decision inbox does nothing")
+
+        navigator.registry.register(.settingsDecisionInbox) { _ in Text("Decision inbox") }
+        GoatAppDestinations.openExternalSettingsRoute(SettingsRouteRequest(.settingsDecisionInbox), in: navigator)
+        XCTAssertEqual(navigator.path.last?.name, .settingsDecisionInbox)
+    }
 }
