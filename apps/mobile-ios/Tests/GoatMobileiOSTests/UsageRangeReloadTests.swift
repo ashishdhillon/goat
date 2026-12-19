@@ -18,6 +18,12 @@ private actor RecordingUsageService: UsageServiceProtocol {
 }
 
 @MainActor
+private final class UsageTestClock {
+    var now: Date
+    init(_ now: Date) { self.now = now }
+}
+
+@MainActor
 @Suite("Usage range windows")
 struct UsageRangeReloadTests {
     private let zone = TimeZone(identifier: "Asia/Seoul")!
@@ -32,6 +38,19 @@ struct UsageRangeReloadTests {
         #expect(windows.map(\.sinceDay) == [usageRangeWindow(.sevenDays, now: now, timeZone: zone).sinceDay,
                                             usageRangeWindow(.thirtyDays, now: now, timeZone: zone).sinceDay])
         #expect(model.snapshot.environments.first?.id == usageRangeWindow(.thirtyDays, now: now, timeZone: zone).sinceDay)
+    }
+
+    @Test func aRangeChangeOrRefreshAfterMidnightAsksForTheNewDay() async {
+        let service = RecordingUsageService()
+        let clock = UsageTestClock(now)
+        let model = UsageViewModel(service: service, timeZone: zone, clock: { clock.now })
+        clock.now = clock.now.addingTimeInterval(24 * 3600)
+        await model.selectRange(.oneDay)?.value
+        await model.refresh()
+        let windows = await service.windows
+        let tomorrow = usageRangeWindow(.oneDay, now: clock.now, timeZone: zone).sinceDay
+        #expect(windows.map(\.sinceDay) == [tomorrow, tomorrow])
+        #expect(tomorrow != usageRangeWindow(.oneDay, now: now, timeZone: zone).sinceDay)
     }
 
     @Test func oneDayHoursRunFromLocalMidnightToTheCurrentHour() {
