@@ -1,0 +1,237 @@
+package si.goat.mobile.features.mcpapp
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class McpAppWebPolicyTest {
+    private val appUri = "http://127.0.0.1:43123/api/assets/tok/app.html?goat-color-scheme=dark"
+    private val frameDomains = listOf(
+        "https://embed.trusted.example",
+        "https://*.cdn.example",
+        "https://charts.example:8443",
+    )
+
+    @Test
+    fun navigationPolicyAllowsOuterDocumentAndExactMintedAppUrl() {
+        assertTrue(shouldAllowMcpAppNavigation("about:blank", appUri, frameDomains, isTopFrame = true))
+        assertTrue(shouldAllowMcpAppNavigation("about:blank#section", appUri, frameDomains, isTopFrame = true))
+        assertTrue(shouldAllowMcpAppNavigation(appUri, appUri, frameDomains, isTopFrame = true))
+        assertTrue(shouldAllowMcpAppNavigation("$appUri#view", appUri, frameDomains, isTopFrame = false))
+    }
+
+    @Test
+    fun navigationPolicyNormalizesDefaultPortsAndHostCaseForExactAppUrl() {
+        val httpsApp = "https://Assets.Example.com/app/index.html?v=1"
+        assertTrue(
+            shouldAllowMcpAppNavigation(
+                url = "https://assets.example.com:443/app/index.html?v=1#hash",
+                appUri = httpsApp,
+                frameDomains = emptyList(),
+                isTopFrame = false,
+            ),
+        )
+        assertFalse(
+            shouldAllowMcpAppNavigation(
+                url = "https://assets.example.com:8443/app/index.html?v=1",
+                appUri = httpsApp,
+                frameDomains = emptyList(),
+                isTopFrame = false,
+            ),
+        )
+    }
+
+    @Test
+    fun navigationPolicyAllowsCspHttpsFrameDomainsInSubframesOnly() {
+        assertTrue(
+            shouldAllowMcpAppNavigation(
+                url = "https://embed.trusted.example/widget",
+                appUri = appUri,
+                frameDomains = frameDomains,
+                isTopFrame = false,
+            ),
+        )
+        assertTrue(
+            shouldAllowMcpAppNavigation(
+                url = "https://sub.cdn.example/frame",
+                appUri = appUri,
+                frameDomains = frameDomains,
+                isTopFrame = false,
+            ),
+        )
+        assertTrue(
+            shouldAllowMcpAppNavigation(
+                url = "https://deep.sub.cdn.example:443/frame",
+                appUri = appUri,
+                frameDomains = frameDomains,
+                isTopFrame = false,
+            ),
+        )
+        assertTrue(
+            shouldAllowMcpAppNavigation(
+                url = "https://charts.example:8443/view",
+                appUri = appUri,
+                frameDomains = frameDomains,
+                isTopFrame = false,
+            ),
+        )
+        // Top-frame navigation to a subframe domain is blocked on native Android.
+        assertFalse(
+            shouldAllowMcpAppNavigation(
+                url = "https://embed.trusted.example/widget",
+                appUri = appUri,
+                frameDomains = frameDomains,
+                isTopFrame = true,
+            ),
+        )
+    }
+
+    @Test
+    fun navigationPolicyBlocksUntrustedSchemesOriginsPortsCredentialsAndDowngrades() {
+        val blockedCases = listOf(
+            "" to true,
+            "about:blank?x=1" to true,
+            "about:srcdoc" to false,
+            "intent://scan/#Intent;end" to true,
+            "file:///etc/passwd" to true,
+            "file:///etc/passwd" to false,
+            "javascript:alert(1)" to true,
+            "javascript:alert(1)" to false,
+            "data:text/html,<script>alert(1)</script>" to false,
+            "tel:+15551234567" to false,
+            "sms:+15551234567" to true,
+            "itms-services://?action=download-manifest&url=https://evil.example/app.plist" to true,
+            "shortcuts://run-shortcut?name=exfil" to true,
+            "https://evil.example/phish" to true,
+            "https://evil.example/phish" to false,
+            "https://evil-cdn.example/frame" to false,
+            "https://.cdn.example/leading-dot" to false,
+            "https://cdn.example/apex" to false,
+            "https://embed.trusted.example:8443/wrong-port" to false,
+            "https://charts.example/default-port-mismatch" to false,
+            "https://user:pass@embed.trusted.example/creds" to false,
+            "https://@embed.trusted.example/empty-user" to false,
+            "http://embed.trusted.example/downgrade" to false,
+            "http://evil.example/phish" to true,
+            "http://127.0.0.1:43123/api/admin" to true,
+            "https://embed.trusted.example/ctrl\u0007" to false,
+            "https://embed.trusted.example/newline\n" to false,
+        )
+
+        for ((url, isTopFrame) in blockedCases) {
+            assertFalse(
+                "Expected block for url=$url (isTopFrame=$isTopFrame)",
+                shouldAllowMcpAppNavigation(url, appUri, frameDomains, isTopFrame),
+            )
+        }
+    }
+
+    @Test
+    fun externalUrlAllowlistPermitsOnlyCleanHttpAndHttpsUrls() {
+        assertTrue(isAllowedMcpAppExternalUrl("https://example.com/docs?q=1#top"))
+        assertTrue(isAllowedMcpAppExternalUrl("http://localhost:3000/callback"))
+
+        val rejected = listOf(
+            "",
+            " https://example.com",
+            "https://example.com ",
+            "https://user:pass@example.com/",
+            "https://@example.com/",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "data:text/plain,hello",
+            "intent://scan/#Intent;end",
+            "mailto:test@example.com",
+            "tel:+15551234567",
+            "goat2://settings",
+            "/relative/path",
+            "http:no-slashes",
+            "https://example.com/bad\nline",
+        )
+        for (url in rejected) {
+            assertFalse("Expected external URL rejection for $url", isAllowedMcpAppExternalUrl(url))
+        }
+    }
+
+    @Test
+    fun outerDocumentEscapesAllowAttributeAndScriptBreakoutsInUrlAndSecret() {
+        val maliciousUrl = "https://app.example/view?a=</script><script>alert(1)</script>&b=\"quote\""
+        val maliciousAllow = "camera \"onload=alert(1)\" & <microphone>"
+        val maliciousSecret = "sec</script>\"ret\\1\u2028\u2029"
+
+        val html = buildMcpAppOuterDocument(
+            src = maliciousUrl,
+            allow = maliciousAllow,
+            secret = maliciousSecret,
+        )
+
+        assertTrue(html.startsWith("<!doctype html>"))
+        assertTrue(html.contains("sandbox=\"allow-scripts allow-forms\""))
+        assertTrue(
+            html.contains(
+                "allow=\"camera &quot;onload=alert(1)&quot; &amp; &lt;microphone&gt;\"",
+            ),
+        )
+        // Only the one legitimate closing </script> tag may exist in the document.
+        assertEquals(1, "</script>".toRegex(RegexOption.IGNORE_CASE).findAll(html).count())
+        assertTrue(html.contains("\\u003c/script\\u003e"))
+        assertTrue(html.contains("\\u2028\\u2029"))
+        assertTrue(html.contains("window.$LEGACY_MCP_APP_RECEIVE_GLOBAL=window.$GOAT_MCP_APP_RECEIVE_GLOBAL="))
+        assertTrue(html.contains("window.$MCP_APP_ANDROID_BRIDGE_NAME.postMessage("))
+        assertTrue(html.contains("navigator.userActivation"))
+        assertTrue(html.contains("document.activeElement===frame"))
+        assertTrue(html.contains("send({t3:\"navigated\"})"))
+    }
+
+    @Test
+    fun receiveScriptSafelyEscapesJsonRpcPayloadAndTargetsBothReceiveGlobals() {
+        val payload = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"html\":\"</script><b>ok</b>\"}}"
+        val script = buildMcpAppReceiveScript(payload)
+
+        assertTrue(script.contains(GOAT_MCP_APP_RECEIVE_GLOBAL))
+        assertTrue(script.contains(LEGACY_MCP_APP_RECEIVE_GLOBAL))
+        assertFalse(script.contains("</script>"))
+        assertTrue(script.contains("\\u003c/script\\u003e"))
+        assertTrue(script.contains("JSON.parse("))
+    }
+
+    @Test
+    fun confirmCopyAndConstantsMatchRnStrings() {
+        assertEquals("__goatMcpAppReceive", GOAT_MCP_APP_RECEIVE_GLOBAL)
+        assertEquals("__t3McpAppReceive", LEGACY_MCP_APP_RECEIVE_GLOBAL)
+        assertEquals(25 * 1024 * 1024, MCP_APP_MAX_DOWNLOAD_BYTES)
+        assertEquals("Cancel", MCP_APP_CANCEL_LABEL)
+        assertEquals("Exit full screen", MCP_APP_EXIT_FULLSCREEN_LABEL)
+        assertEquals("This app cannot be shown.", MCP_APP_UNAVAILABLE_TEXT)
+
+        val openLink = McpAppConfirmCopy.openLink("Linear", "https://linear.app")
+        assertEquals("Open a link from Linear?", openLink.title)
+        assertEquals("https://linear.app", openLink.message)
+        assertEquals("Open", openLink.action)
+        assertEquals("Cancel", openLink.cancelLabel)
+
+        val sendMessage = McpAppConfirmCopy.sendMessage("Linear", "Create issue")
+        assertEquals("Send this message from Linear?", sendMessage.title)
+        assertEquals("Create issue", sendMessage.message)
+        assertEquals("Send", sendMessage.action)
+
+        val saveFile = McpAppConfirmCopy.saveFile("Linear", listOf("report.csv", "chart.png"))
+        assertEquals("Save a file from Linear?", saveFile.title)
+        assertEquals("report.csv, chart.png", saveFile.message)
+        assertEquals("Save", saveFile.action)
+
+        val toolWithTitle = McpAppConfirmCopy.callTool("Linear", "create_issue", "Create Issue", "{}")
+        assertEquals("Allow Linear to run Create Issue?", toolWithTitle.title)
+        assertEquals("{}", toolWithTitle.message)
+        assertEquals("Allow", toolWithTitle.action)
+
+        val toolWithoutTitle = McpAppConfirmCopy.callTool("Linear", "create_issue", null, "{}")
+        assertEquals("Allow Linear to run create_issue?", toolWithoutTitle.title)
+
+        assertEquals("Unable to load the Linear app", mcpAppUnableToLoadText("Linear"))
+        assertEquals("The Linear app was closed", mcpAppClosedText("Linear"))
+        assertEquals("The Linear app left its page and was stopped", mcpAppNavigatedAwayText("Linear"))
+        assertEquals("Linear app", mcpAppWebViewLabel("Linear"))
+    }
+}

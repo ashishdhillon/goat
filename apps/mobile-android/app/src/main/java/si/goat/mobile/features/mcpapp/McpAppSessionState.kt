@@ -1,0 +1,159 @@
+package si.goat.mobile.features.mcpapp
+
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import si.goat.mobile.core.McpAppDocument
+
+/** UI phase of the MCP app full-screen body (`McpAppFullscreenScreen.tsx` + `McpAppWebView.tsx`). */
+sealed interface McpAppBodyPhase {
+    data object Resolving : McpAppBodyPhase
+    data object Unavailable : McpAppBodyPhase
+    data class Active(
+        val document: McpAppDocument,
+        val generation: Int,
+        val documentKey: Int,
+        val loaded: Boolean,
+    ) : McpAppBodyPhase
+
+    data class NavigatedAway(val server: String) : McpAppBodyPhase
+    data class Closed(val server: String) : McpAppBodyPhase
+    data class Failed(val server: String) : McpAppBodyPhase
+}
+
+/** Pure state transitions for the MCP app document lifecycle, crash restart once, and restore. */
+object McpAppStateMachine {
+    fun serverLabel(server: String?): String =
+        server?.trim()?.takeIf { it.isNotEmpty() } ?: MCP_APP_DEFAULT_TITLE
+
+    fun onResolved(document: McpAppDocument, documentKey: Int = 0): McpAppBodyPhase {
+        if (!isAllowedMcpAppExternalUrl(document.frameUrl)) {
+            return McpAppBodyPhase.Failed(serverLabel(document.server))
+        }
+        return McpAppBodyPhase.Active(
+            document = document,
+            generation = 0,
+            documentKey = documentKey,
+            loaded = false,
+        )
+    }
+
+    fun onResolveFailed(): McpAppBodyPhase = McpAppBodyPhase.Unavailable
+
+    fun onSessionFailed(server: String): McpAppBodyPhase =
+        McpAppBodyPhase.Failed(serverLabel(server))
+
+    fun onPageLoaded(phase: McpAppBodyPhase): McpAppBodyPhase =
+        if (phase is McpAppBodyPhase.Active) phase.copy(loaded = true) else phase
+
+    /**
+     * RN `restart` (`McpAppWebView.tsx:293-303`): restart once when the render process crashes
+     * (`generation == 0 -> 1`), then transition to the crashed/unable-to-load state.
+     */
+    fun onRenderProcessGone(phase: McpAppBodyPhase): McpAppBodyPhase {
+        if (phase !is McpAppBodyPhase.Active) return phase
+        return if (phase.generation == 0) {
+            phase.copy(generation = 1, loaded = false)
+        } else {
+            McpAppBodyPhase.Failed(serverLabel(phase.document.server))
+        }
+    }
+
+    fun onLoadError(phase: McpAppBodyPhase): McpAppBodyPhase =
+        if (phase is McpAppBodyPhase.Active) {
+            McpAppBodyPhase.Failed(serverLabel(phase.document.server))
+        } else {
+            phase
+        }
+
+    fun onNavigatedAway(phase: McpAppBodyPhase): McpAppBodyPhase =
+        if (phase is McpAppBodyPhase.Active) {
+            McpAppBodyPhase.NavigatedAway(serverLabel(phase.document.server))
+        } else {
+            phase
+        }
+
+    fun onClosed(phase: McpAppBodyPhase): McpAppBodyPhase =
+        if (phase is McpAppBodyPhase.Active) {
+            McpAppBodyPhase.Closed(serverLabel(phase.document.server))
+        } else {
+            phase
+        }
+
+    fun onRestore(document: McpAppDocument, previousDocumentKey: Int): McpAppBodyPhase.Active =
+        McpAppBodyPhase.Active(
+            document = document,
+            generation = 0,
+            documentKey = previousDocumentKey + 1,
+            loaded = false,
+        )
+}
+
+/**
+ * Awaits user confirmation via a Compose `AlertDialog` (`McpAppWebView.tsx:173-185`).
+ * Mirrors Android's alert replacement behavior: a newer confirm request immediately declines any
+ * earlier pending request with `false`, and [dismissAll] declines on teardown or screen exit.
+ */
+class McpAppConfirmController {
+    private data class PendingEntry(
+        val id: Long,
+        val prompt: McpAppConfirmPrompt,
+        val continuation: CancellableContinuation<Boolean>,
+    )
+
+    private val lock = Any()
+    private var nextId = 0L
+    private var active: PendingEntry? = null
+
+    private val _pending = MutableStateFlow<McpAppConfirmPrompt?>(null)
+    val pending: StateFlow<McpAppConfirmPrompt?> = _pending.asStateFlow()
+
+    suspend fun confirm(title: String, message: String, action: String): Boolean =
+        suspendCancellableCoroutine { continuation ->
+            val prompt = McpAppConfirmPrompt(
+                title = title,
+                message = message,
+                action = action,
+                cancelLabel = MCP_APP_CANCEL_LABEL,
+            )
+            val entryId: Long
+            val replaced: PendingEntry?
+            synchronized(lock) {
+                nextId += 1L
+                entryId = nextId
+                replaced = active
+                active = PendingEntry(entryId, prompt, continuation)
+                _pending.value = prompt
+            }
+            if (replaced != null && replaced.continuation.isActive) {
+                replaced.continuation.resume(false)
+            }
+            continuation.invokeOnCancellation {
+                synchronized(lock) {
+                    if (active?.id == entryId) {
+                        active = null
+                        _pending.value = null
+                    }
+                }
+            }
+        }
+
+    fun respond(approved: Boolean) {
+        val current = synchronized(lock) {
+            val existing = active
+            active = null
+            _pending.value = null
+            existing
+        }
+        if (current != null && current.continuation.isActive) {
+            current.continuation.resume(approved)
+        }
+    }
+
+    fun dismissAll() {
+        respond(approved = false)
+    }
+}
