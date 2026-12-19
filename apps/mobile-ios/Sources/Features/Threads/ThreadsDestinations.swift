@@ -67,6 +67,7 @@ public struct ThreadsTabDestinations {
         }
         return ThreadsTabDestinations(
             newThread: newThread,
+            newTerminal: workspace.newTerminalAction,
             openTerminal: openTerminal,
             openMachines: { workspace.isMachinePickerPresented = true },
             addConnection: addConnection

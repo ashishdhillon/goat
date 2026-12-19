@@ -130,10 +130,10 @@ public struct BotsTabView: View {
         }
     }
 
-    private var bodyState: BotsBodyState {
+    var bodyState: BotsBodyState {
         let snapshot = workspace.snapshot
         let machines = snapshot?.machines ?? []
-        let online = machines.filter { $0.status == .online }.count
+        let online = machines.onlineCount
         let active = snapshot?.activeMachine
         let phase: BotsBodyInput.Phase
         let hasSnapshot: Bool
@@ -158,7 +158,7 @@ public struct BotsTabView: View {
                 machineCount: machines.count,
                 onlineCount: online,
                 activeMachineName: active?.name,
-                activeMachineOnline: active?.status == .online,
+                activeMachineOnline: active?.status.countsAsOnline == true,
                 retryPossible: false
             )
         )
@@ -201,7 +201,7 @@ public struct BotsTabView: View {
             syncing: syncing,
             activeMachineID: active?.id,
             activeMachineName: active?.name,
-            activeMachineOnline: active?.status == .online
+            activeMachineOnline: active?.status.countsAsOnline == true
         )
     }
 
@@ -216,7 +216,7 @@ public struct BotsTabView: View {
         case .alert(let title, let message):
             newBotAlert = NewBotAlert(title: title, message: message)
         case .present(let machineID):
-            let online = machines.filter { $0.status == .online }.map {
+            let online = machines.filter { $0.status.countsAsOnline }.map {
                 NewBotSheetModel.MachineChoice(id: $0.id, name: $0.name)
             }
             sheet = NewBotSheetModel(

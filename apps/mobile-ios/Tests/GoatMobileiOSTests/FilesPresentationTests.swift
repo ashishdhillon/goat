@@ -18,6 +18,59 @@ final class FilesPresentationTests: XCTestCase {
         }
     }
 
+    /// P6G2-09: word wrap is the appearance preference RN keeps (codeWordBreak, ThreadFilesRouteScreen.tsx:779).
+    @MainActor
+    func testWordWrapIsTheSharedAppearancePreference() {
+        let preferences = SettingsPreferences(storage: MemoryPreferenceStorage())
+        let first = FileScreenViewModel(scope: .thread("t1"), client: PreviewGoatCoreClient(), path: "a.swift", line: nil, preferences: preferences)
+        XCTAssertFalse(first.wordWrap)
+        first.wordWrap = true
+        XCTAssertEqual(preferences.document.codeWordBreak, true)
+        let reopened = FileScreenViewModel(scope: .thread("t1"), client: PreviewGoatCoreClient(), path: "b.swift", line: nil, preferences: preferences)
+        XCTAssertTrue(reopened.wordWrap)
+    }
+
+    /// P6G2-06: keyboard Return in New folder (RN NewFolderSheet.tsx:37-58): empty closes, the unchanged start folder asks
+    /// for a name after it, a ready name is created.
+    @MainActor
+    func testNewFolderReturnKey() async {
+        let model = FilesBrowserViewModel(context: GoatFilesContext(environmentId: "mac", threadId: "t1"), client: PreviewGoatCoreClient())
+        let empty = await model.submitFolderName("   ", startPath: "src/")
+        XCTAssertEqual(empty, .close)
+        XCTAssertNil(model.folderError)
+        let unchanged = await model.submitFolderName("src/", startPath: "src/")
+        XCTAssertEqual(unchanged, .stay)
+        XCTAssertEqual(model.folderError, "Type the new folder's name after src/.")
+        let created = await model.submitFolderName("src/new", startPath: "src/")
+        XCTAssertEqual(created, .created)
+    }
+
+    /// P6G2-04: a ThreadFile path that is a folder shows the Files browser for that folder, titled Files with the folder
+    /// path below, and its files push ThreadFile in the same context (RN ThreadFilesRouteScreen.tsx:906-933).
+    @MainActor
+    func testFolderOpenedAsAFileRouteKeepsItsContext() {
+        let context = GoatFilesContext(environmentId: "mac", threadId: "t1", projectId: "p1", cwd: "/repo", projectName: "goat")
+        let model = FileScreenViewModel(scope: .thread("t1"), client: PreviewGoatCoreClient(), path: "apps/mobile-ios", line: nil, context: context)
+        let browser = model.directoryBrowser()
+        XCTAssertEqual(browser.currentDirectoryPath, "apps/mobile-ios")
+        XCTAssertEqual(browser.context, GoatFilesContext(environmentId: "mac", threadId: "t1", projectId: "p1", cwd: "/repo", projectName: "apps/mobile-ios"))
+        XCTAssertEqual(browser.scope, FilesScope(environmentId: "mac", threadId: "t1", projectId: "p1", cwd: "/repo"))
+    }
+
+    /// RN FileMarkdownPreview omits `preserveSoftBreaks`, so a single newline inside a paragraph reads as a space.
+    @MainActor
+    func testMarkdownPreviewJoinsSoftBreaksWithASpace() async throws {
+        let model = FileScreenViewModel(scope: .thread("t1"), client: PreviewGoatCoreClient(), path: "README.md", line: nil)
+        await model.load()
+        let paragraphs: [String] = model.markdownBlocks.compactMap { block in
+            if case .paragraph(_, let text) = block { return text }
+            return nil
+        }
+        let joined = try XCTUnwrap(paragraphs.first { $0.contains("clients") })
+        XCTAssertTrue(joined.contains("clients sharing"), joined)
+        XCTAssertFalse(joined.contains("\n"), joined)
+    }
+
     @MainActor
     func testImagePresentationRequiresLoadedImageAndCanClose() {
         let model = FileScreenViewModel(scope: .thread(nil), client: PreviewGoatCoreClient(), path: "a.png", line: nil)

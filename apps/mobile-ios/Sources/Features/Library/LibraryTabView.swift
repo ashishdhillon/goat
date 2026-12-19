@@ -98,6 +98,9 @@ public struct LibraryTabView: View {
             owner.libraryMachinePick = { [weak owner] id in
                 model.chooseMachine(id, sharedID: owner?.snapshot?.activeMachine?.id)
             }
+            owner.librarySelectedMachineID = { [weak owner] in
+                model.activeMachine(in: owner?.snapshot?.machines ?? [], sharedID: owner?.snapshot?.activeMachine?.id)?.id
+            }
         }
         .onChange(of: isArtifactOpen) { wasOpen, isOpen in
             // RN reloads the list when Library regains focus (`LibraryTabScreen.tsx:136-137`).

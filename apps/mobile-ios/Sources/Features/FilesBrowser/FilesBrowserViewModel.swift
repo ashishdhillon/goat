@@ -324,6 +324,16 @@ public final class FilesBrowserViewModel {
         }
     }
 
+    public enum FolderSubmitResult: Equatable { case close, stay, created }
+
+    /// The New folder sheet's keyboard Return (RN `NewFolderSheet.tsx:37-58`): an empty name closes the sheet,
+    /// anything else goes through `createFolder`, which explains why it stays open.
+    public func submitFolderName(_ typed: String, startPath: String) async -> FolderSubmitResult {
+        guard !isCreatingFolder else { return .stay }
+        if typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .close }
+        return await createFolder(typed, startPath: startPath) ? .created : .stay
+    }
+
     /// RN `NewFolderSheet.tsx:37-60`: readiness, then the name problem, then the host's answer.
     func createFolder(_ rawPath: String, startPath: String = "", operation: (String) async throws -> Void) async -> Bool {
         guard !isCreatingFolder else { return false }

@@ -13,7 +13,11 @@ final class LibraryNavigationTests: XCTestCase {
 
     func testProjectRowsTargetRNProjectFilesNowRegistered() {
         let project = LibraryProject(id: "goat2", machineID: "mac-studio", title: "goat2", workspaceRoot: "~/Developer/goat2", activeThreadCount: 4)
-        XCTAssertEqual(LibraryTabModel.projectFilesRoute(project), .projectFiles(environmentId: "mac-studio", projectId: "goat2"))
+        // RN passes the project folder and title (LibraryTabScreen.tsx:560-565).
+        XCTAssertEqual(
+            LibraryTabModel.projectFilesRoute(project),
+            .projectFiles(environmentId: "mac-studio", projectId: "goat2", cwd: "~/Developer/goat2", projectName: "goat2")
+        )
         let workspace = registeredWorkspace()
         // On the trunk ProjectFiles (#6561) and Add Environment (#6536) are registered, so rows and pair buttons open.
         XCTAssertTrue(workspace.navigator.canOpen(.projectFiles), "Project rows push RN ProjectFiles")

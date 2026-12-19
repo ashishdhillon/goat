@@ -14,8 +14,6 @@ public struct ThreadChromeDestinations {
     public var openTerminal: ((String?) -> Void)?
     /// Opens a new terminal; gets the ids the thread already lists.
     public var openNewTerminal: (([String]) -> Void)?
-    /// Asks to close these terminals; the destination confirms (RN `ThreadGitControls.tsx:126-127`).
-    public var closeTerminals: (([String]) -> Void)?
     /// Runs a project script and opens its terminal (RN `ThreadRouteScreen.tsx:930-950`).
     public var runProjectScript: ((String) -> Void)?
     /// Opens the branch's open change request (RN `useOpenPullRequest`); false when it could not be opened.
@@ -44,7 +42,6 @@ public struct ThreadChromeDestinations {
         openFiles: (() -> Void)? = nil,
         openTerminal: ((String?) -> Void)? = nil,
         openNewTerminal: (([String]) -> Void)? = nil,
-        closeTerminals: (([String]) -> Void)? = nil,
         runProjectScript: ((String) -> Void)? = nil,
         openChangeRequest: ((String) -> Bool)? = nil,
         pullBranch: (() -> Void)? = nil,
@@ -66,7 +63,6 @@ public struct ThreadChromeDestinations {
         self.openFiles = openFiles
         self.openTerminal = openTerminal
         self.openNewTerminal = openNewTerminal
-        self.closeTerminals = closeTerminals
         self.runProjectScript = runProjectScript
         self.openChangeRequest = openChangeRequest
         self.pullBranch = pullBranch
@@ -95,7 +91,6 @@ public struct ThreadChromeDestinations {
             (.openFiles, openFiles != nil),
             (.openTerminal, openTerminal != nil),
             (.openNewTerminal, openNewTerminal != nil),
-            (.closeTerminals, closeTerminals != nil),
             (.runProjectScript, runProjectScript != nil),
             (.openChangeRequest, openChangeRequest != nil),
             (.pullBranch, pullBranch != nil),
@@ -130,7 +125,6 @@ public struct ThreadChromeDestinations {
         case .openFiles: return run(openFiles)
         case .openTerminal(let id): return run(openTerminal.map { open in { open(id) } })
         case .openNewTerminal(let listed): return run(openNewTerminal.map { open in { open(listed) } })
-        case .closeTerminals(let ids): return run(closeTerminals.map { close in { close(ids) } })
         case .runProjectScript(let id): return run(runProjectScript.map { start in { start(id) } })
         case .copyThread: return run(copyThread)
         case .openSideChat: return run(openSideChat)
@@ -140,7 +134,8 @@ public struct ThreadChromeDestinations {
         case .followThread: return run(followThread)
         case .stopFollowing: return run(stopFollowing)
         case .startNewTask: return run(startNewTask)
-        case .none, .gitQuickAction, .openBoard, .findInThread: return false
+        // The thread screen runs these itself (ThreadChromeViewModel).
+        case .none, .gitQuickAction, .openBoard, .findInThread, .closeTerminals: return false
         }
     }
 

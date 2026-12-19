@@ -7,12 +7,19 @@ final class FileScreenViewModel {
     enum Action: Equatable { case preview, source, wordWrap, selectText, copyPath, copyContents, copyPreview, refresh }
     enum State { case loading, directory, content(GoatFileContent), image(Data), failed(String) }
     let scope: FilesScope
+    /// The route's context, so a folder opened here pushes its files through the navigator.
+    let context: GoatFilesContext?
     let client: any GoatCoreClientProtocol
     let path: String
     let presentation: FilePresentation
     var mode: FilePresentation.Mode
     var state: State = .loading
-    var wordWrap = false
+    /// RN keeps word wrap in the appearance preferences (`appearance.codeWordBreak`, `ThreadFilesRouteScreen.tsx:779`),
+    /// so it carries to every file and to Settings > Appearance.
+    var wordWrap: Bool {
+        didSet { preferences.update { $0.codeWordBreak = wordWrap } }
+    }
+    @ObservationIgnored private let preferences: SettingsPreferences
     var selectingText = false
     var imageRevision = 0
     var imagePresented = false
@@ -24,9 +31,48 @@ final class FileScreenViewModel {
 
     func closeImage() { imagePresented = false }
 
-    init(scope: FilesScope, client: any GoatCoreClientProtocol, path: String, line: Int?) {
+    /// A path that turned out to be a folder: the Files browser for that folder, titled Files with the folder path
+    /// as its subtitle (RN passes the directory as `projectName`, `ThreadFilesRouteScreen.tsx:906-933`).
+    func directoryBrowser() -> FilesBrowserViewModel {
+        let browser: FilesBrowserViewModel
+        if let context {
+            browser = FilesBrowserViewModel(
+                context: GoatFilesContext(
+                    environmentId: context.environmentId,
+                    threadId: context.threadId,
+                    projectId: context.projectId,
+                    cwd: context.cwd,
+                    projectName: path
+                ),
+                client: client
+            )
+        } else {
+            browser = FilesBrowserViewModel(scope: scope, client: client)
+        }
+        browser.currentDirectoryPath = path
+        return browser
+    }
+
+    /// The Markdown preview's blocks. RN `FileMarkdownPreview` omits `preserveSoftBreaks`, so a single newline inside a
+    /// paragraph reads as a space (`FileMarkdownPreview.tsx`, compare `AssistantReader.tsx:61`).
+    var markdownBlocks: [MarkdownBlock] {
+        guard case .content(let file) = state else { return [] }
+        return MarkdownBlockParser.parseCached(file.contents, preserveSoftBreaks: false)
+    }
+
+    init(
+        scope: FilesScope,
+        client: any GoatCoreClientProtocol,
+        path: String,
+        line: Int?,
+        context: GoatFilesContext? = nil,
+        preferences: SettingsPreferences = .app
+    ) {
         self.scope = scope
+        self.context = context
         self.client = client
+        self.preferences = preferences
+        wordWrap = preferences.document.resolvedCodeWordBreak
         self.path = path
         presentation = FilePresentation(path: path, line: line)
         mode = presentation.mode

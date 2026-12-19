@@ -14,17 +14,16 @@ struct FileRouteScreen: View {
         let scope = FilesScope(
             environmentId: context.environmentId, threadId: context.threadId, projectId: context.projectId, cwd: context.cwd
         )
-        _viewModel = State(initialValue: FileScreenViewModel(scope: scope, client: client, path: path, line: line))
+        _viewModel = State(initialValue: FileScreenViewModel(scope: scope, client: client, path: path, line: line, context: context))
     }
     var body: some View { FileScreen(viewModel: viewModel) }
 }
 
+/// A folder opened as a file route: the Files browser alone, without the file screen's title and menu.
 struct DirectoryFileScreen: View {
     @State private var viewModel: FilesBrowserViewModel
-    init(scope: FilesScope, path: String, client: any GoatCoreClientProtocol) {
-        let model = FilesBrowserViewModel(scope: scope, client: client)
-        model.currentDirectoryPath = path
-        _viewModel = State(initialValue: model)
+    init(viewModel: FilesBrowserViewModel) {
+        _viewModel = State(initialValue: viewModel)
     }
     var body: some View { FilesBrowserView(viewModel: viewModel) }
 }

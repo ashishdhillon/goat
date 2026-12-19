@@ -153,17 +153,73 @@ final class ThreadChromeViewModelTests: XCTestCase {
         let destinations = ThreadChromeDestinations(
             openFiles: { log.append("files") },
             openTerminal: { log.append("terminal:\($0 ?? "nil")") },
-            closeTerminals: { log.append("close:\($0.joined(separator: ","))") },
             runProjectScript: { log.append("script:\($0)") }
         )
         XCTAssertTrue(destinations.perform(.openFiles))
         XCTAssertTrue(destinations.perform(.openTerminal(terminalID: nil)))
         XCTAssertTrue(destinations.perform(.openTerminal(terminalID: "a")))
-        XCTAssertTrue(destinations.perform(.closeTerminals(["a", "b"])))
+        XCTAssertFalse(destinations.perform(.closeTerminals(["a", "b"])), "the thread screen closes terminals itself")
         XCTAssertTrue(destinations.perform(.runProjectScript(id: "test")))
         XCTAssertFalse(destinations.perform(.openReview))
-        XCTAssertEqual(log, ["files", "terminal:nil", "terminal:a", "close:a,b", "script:test"])
-        XCTAssertEqual(destinations.available, [.openFiles, .openTerminal, .closeTerminals, .runProjectScript])
+        XCTAssertEqual(log, ["files", "terminal:nil", "terminal:a", "script:test"])
+        XCTAssertEqual(destinations.available, [.openFiles, .openTerminal, .runProjectScript])
+    }
+
+    // MARK: P6G2-05 Close terminal (RN ThreadGitControls.tsx:153-174, useCloseThreadTerminals.ts, terminalClose.ts)
+
+    func testTerminalMenuOffersCloseWhenTheHostHasTerminals() async {
+        let chrome = ThreadChromeViewModel(threadID: "t1", client: PreviewGoatCoreClient())
+        await chrome.load()
+        let entries = ThreadHeaderLogic.terminalMenuEntries(snapshot: chrome.snapshot, available: chrome.available(with: .none))
+        let close = entries.first { $0.id == "terminal-close" }
+        XCTAssertEqual(close?.title, "Close terminal")
+        XCTAssertEqual(close?.children?.map(\.title), ["Terminal 1"])
+    }
+
+    func testCloseAsksForRNConfirmationBeforeClosing() async {
+        let chrome = ThreadChromeViewModel(threadID: "t1", client: PreviewGoatCoreClient())
+        await chrome.load()
+        chrome.perform(.closeTerminals(["term-1"]), destinations: .none, messages: [])
+        XCTAssertEqual(chrome.pendingTerminalClose?.title, "Close terminal \"Terminal 1\"?")
+        XCTAssertEqual(chrome.pendingTerminalClose?.message, "This stops the running process and clears its history.")
+        chrome.cancelTerminalClose()
+        XCTAssertNil(chrome.pendingTerminalClose)
+    }
+
+    func testConfirmedCloseClosesEachTerminalOnTheHost() async throws {
+        let client = PreviewGoatCoreClient()
+        _ = try await client.openTerminal(threadID: "t1", terminalID: "term-1")
+        let chrome = ThreadChromeViewModel(threadID: "t1", client: client)
+        await chrome.load()
+        chrome.perform(.closeTerminals(["term-1"]), destinations: .none, messages: [])
+        await chrome.confirmTerminalClose()
+        XCTAssertNil(chrome.pendingTerminalClose)
+        XCTAssertNil(chrome.alert)
+        let terminals = try await client.loadTerminalSnapshot(threadID: "t1")
+        XCTAssertFalse(terminals.sessions.contains { $0.sessionID == "term-1" })
+    }
+
+    func testConfirmAfterTheAlertDismissedStillCloses() async throws {
+        let client = PreviewGoatCoreClient()
+        _ = try await client.openTerminal(threadID: "t1", terminalID: "term-1")
+        let chrome = ThreadChromeViewModel(threadID: "t1", client: client)
+        await chrome.load()
+        chrome.perform(.closeTerminals(["term-1"]), destinations: .none, messages: [])
+        let request = try XCTUnwrap(chrome.pendingTerminalClose)
+        chrome.cancelTerminalClose()
+        await chrome.confirmTerminalClose(request)
+        let terminals = try await client.loadTerminalSnapshot(threadID: "t1")
+        XCTAssertFalse(terminals.sessions.contains { $0.sessionID == "term-1" })
+    }
+
+    func testFailedCloseShowsRNAlert() async {
+        let client = PreviewGoatCoreClient()
+        let chrome = ThreadChromeViewModel(threadID: "t1", client: client)
+        await chrome.load()
+        chrome.perform(.closeTerminals(["term-1"]), destinations: .none, messages: [])
+        client.forcedError = .environmentOffline(environmentID: "mac")
+        await chrome.confirmTerminalClose()
+        XCTAssertEqual(chrome.alert, ThreadChromeAlert(title: "Couldn't close terminal", message: "Check the connection and try again."))
     }
 }
 

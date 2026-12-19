@@ -168,7 +168,8 @@ public final class LibraryTabModel {
 
     /// RN pushes ProjectFiles with the project's machine and id (LibraryTabScreen.tsx:559-566).
     public nonisolated static func projectFilesRoute(_ project: LibraryProject) -> GoatRoute {
-        .projectFiles(environmentId: project.machineID, projectId: project.id)
+        // RN pushes ProjectFiles with the project folder and title (LibraryTabScreen.tsx:560-565).
+        .projectFiles(environmentId: project.machineID, projectId: project.id, cwd: project.workspaceRoot, projectName: project.title)
     }
 
     public nonisolated static func threadCountLabel(_ count: Int) -> String {

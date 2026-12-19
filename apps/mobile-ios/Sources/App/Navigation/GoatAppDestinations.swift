@@ -105,6 +105,43 @@ public enum GoatAppDestinations {
                 TerminalRouteScreen(ref: ref, target: target, client: workspace.client)
             }
         }
+        // Review and Git sheets (lane s10, TICKET-16 / TICKET-20).
+        registry.register(.threadReview) { [weak workspace] route in
+            if let workspace, case .threadReview(let ref) = route {
+                ThreadReviewScreen(thread: ref, client: workspace.client)
+            }
+        }
+        registry.register(.threadReviewComment) { [weak workspace] route in
+            if let workspace, case .threadReviewComment(let ref) = route {
+                ThreadReviewCommentSheet(thread: ref, client: workspace.client)
+            }
+        }
+        registry.register(.gitOverview) { [weak workspace] route in
+            if let workspace, case .gitOverview(let ref) = route {
+                GitOverviewSheetView(thread: ref, client: workspace.client)
+            }
+        }
+        registry.register(.gitCommit) { [weak workspace] route in
+            if let workspace, case .gitCommit(let ref) = route {
+                GitCommitSheetView(thread: ref, client: workspace.client)
+            }
+        }
+        registry.register(.gitBranches) { [weak workspace] route in
+            if let workspace, case .gitBranches(let ref) = route {
+                GitBranchesSheetView(thread: ref, client: workspace.client)
+            }
+        }
+        registry.register(.gitConfirm) { [weak workspace] route in
+            if let workspace, case .gitConfirm(let ref, let action) = route {
+                GitConfirmSheetView(thread: ref, confirmAction: action, client: workspace.client)
+            }
+        }
+        // Media Studio (lane s13b, Stack.tsx:675-681).
+        registry.register(.mediaStudio) { [weak workspace] route in
+            if let workspace, case .mediaStudio(let environmentId) = route {
+                MediaStudioRouteView(environmentId: environmentId, workspace: workspace)
+            }
+        }
     }
 
     /// Opens a Settings route through the navigator once its screen is registered (this lane's pages, Decision
