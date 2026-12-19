@@ -15,8 +15,13 @@ let package = Package(
         ),
     ],
     targets: [
+        .binaryTarget(
+            name: "GhosttyKit",
+            path: "../mobile/modules/goat-terminal/Vendor/libghostty/GhosttyKit.xcframework"
+        ),
         .target(
             name: "GoatMobileiOSCore",
+            dependencies: [.target(name: "GhosttyKit", condition: .when(platforms: [.iOS]))],
             path: "Sources",
             exclude: [
                 "AppEntry",
@@ -24,6 +29,15 @@ let package = Package(
             resources: [.process("Resources")],
             swiftSettings: [
                 .enableUpcomingFeature("ExistentialAny"),
+            ],
+            linkerSettings: [
+                .linkedFramework("IOSurface", .when(platforms: [.iOS])),
+                .linkedFramework("Metal", .when(platforms: [.iOS])),
+                .linkedFramework("MetalKit", .when(platforms: [.iOS])),
+                .linkedFramework("QuartzCore", .when(platforms: [.iOS])),
+                .linkedFramework("UIKit", .when(platforms: [.iOS])),
+                .linkedLibrary("c++", .when(platforms: [.iOS])),
+                .linkedLibrary("z", .when(platforms: [.iOS])),
             ]
         ),
         .testTarget(

@@ -1,11 +1,14 @@
 import Foundation
 import Observation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 @Observable
 @MainActor
 public final class TerminalViewModel {
     private enum SessionOperationKind {
-        case input(payload: String, restoreDraft: String?)
+        case input(payload: String)
         case clearScrollback
         case reconnect
     }
@@ -24,26 +27,23 @@ public final class TerminalViewModel {
     public var closeFailed = false
     public var textSize = TerminalTextSize().value
     public let client: any GoatCoreClientProtocol
-    public let ansiCache = TerminalAnsiParseCache()
+    @ObservationIgnored var flushComposition: (() -> String)?
 
-    public var commandInput: String = ""
-    public var pendingKillSessionID: String?
-    public var isCtrlModifierActive: Bool = false
-    public var isLineWrappingEnabled: Bool = true
     public private(set) var loadState: TerminalLoadState = .idle
     public private(set) var isSendingInput: Bool = false
     public private(set) var isReconnecting: Bool = false
     public private(set) var bannerMessage: String?
-    public private(set) var lastCopiedText: String?
-    public private(set) var userInputSequence: UInt64 = 0
+    public func showOutputError(_ message: String) { bannerMessage = message }
 
     private var loadGeneration: UInt64 = 0
     private var pendingOperationsBySession: [String: [QueuedSessionOperation]] = [:]
+    private var reconnectingInputs: [String: [String]] = [:]
+    private var reconnectingSessionID: String?
     private var drainingSessionIDs: Set<String> = []
     private var activeInputOperations: Int = 0
 
     internal var pendingInputCount: Int {
-        pendingOperationsBySession.values.reduce(0) { partial, ops in
+        reconnectingInputs.values.reduce(0) { $0 + $1.count } + pendingOperationsBySession.values.reduce(0) { partial, ops in
             partial + ops.reduce(0) { count, op in
                 if case .input = op.kind { return count + 1 }
                 return count
@@ -141,14 +141,44 @@ public final class TerminalViewModel {
     /// RN terminalInput.ts:52-74 applies a modifier to the next PTY write, including paste.
     @discardableResult
     public func writeTerminal(_ text: String) async -> Bool {
+        await writeTerminal(text, applyingModifier: true)
+    }
+
+    @discardableResult
+    func writeTerminal(_ text: String, applyingModifier: Bool) async -> Bool {
         guard !text.isEmpty else { return false }
-        guard access.canOperate, let session = activeSession, session.status.isInteractive else {
+        guard access.canOperate, let session = activeSession else {
             bannerMessage = "Terminal input is unavailable while the session is disconnected."
             return false
         }
-        let payload = pendingModifier.consume(text)
-        userInputSequence &+= 1
-        await enqueueSessionOperation(sessionID: session.sessionID, kind: .input(payload: payload, restoreDraft: nil))
+        let payload: String
+        let pasteModifier: TerminalPendingModifier.Modifier = access.isMac ? .meta : .ctrl
+        if applyingModifier, pendingModifier.pending == pasteModifier, text.lowercased() == "v" {
+            pendingModifier = TerminalPendingModifier()
+            #if canImport(UIKit)
+            guard let clipboard = UIPasteboard.general.string, !clipboard.isEmpty else { return false }
+            payload = terminalPlainPaste(clipboard)
+            #else
+            bannerMessage = "Clipboard paste is unavailable."
+            return false
+            #endif
+        } else {
+            payload = applyingModifier ? pendingModifier.consume(text) : text
+        }
+        if session.status == .reconnecting || reconnectingSessionID == session.sessionID {
+            let count = reconnectingInputs[session.sessionID, default: []].reduce(0) { $0 + $1.utf8.count }
+            guard count + payload.utf8.count <= 65536 else {
+                bannerMessage = "Terminal input queue is full."
+                return false
+            }
+            reconnectingInputs[session.sessionID, default: []].append(payload)
+            return true
+        }
+        guard session.status.isInteractive else {
+            bannerMessage = "Terminal input is unavailable while the session is disconnected."
+            return false
+        }
+        await enqueueSessionOperation(sessionID: session.sessionID, kind: .input(payload: payload))
         return bannerMessage == nil
     }
 
@@ -173,115 +203,6 @@ public final class TerminalViewModel {
         catch { closeFailed = true }
     }
 
-    public func selectSession(_ sessionID: String) async {
-        loadGeneration &+= 1
-        let gen = loadGeneration
-        bannerMessage = nil
-        do {
-            let next = try await client.selectTerminalSession(sessionID: sessionID)
-            guard gen == loadGeneration else { return }
-            loadState = .loaded(Self.clampedSnapshot(next))
-        } catch {
-            guard gen == loadGeneration else { return }
-            bannerMessage = error.localizedDescription
-        }
-    }
-
-    public func createSession(cwd: String? = nil, title: String? = nil) async {
-        loadGeneration &+= 1
-        let gen = loadGeneration
-        bannerMessage = nil
-        do {
-            _ = try await client.createTerminalSession(threadID: threadID, cwd: cwd, title: title)
-            let next = try await client.loadTerminalSnapshot(threadID: threadID)
-            guard gen == loadGeneration else { return }
-            loadState = .loaded(Self.clampedSnapshot(next))
-        } catch {
-            guard gen == loadGeneration else { return }
-            bannerMessage = error.localizedDescription
-        }
-    }
-
-    public func toggleCtrlModifier() {
-        isCtrlModifierActive.toggle()
-    }
-
-    public func toggleLineWrapping() {
-        isLineWrappingEnabled.toggle()
-    }
-
-    /// Submits the current shell input (including empty Enter `\r` for interactive PTY prompts)
-    /// and applies the sticky Ctrl modifier when armed on a single ASCII key (including Ctrl+Space, Ctrl+?, Ctrl+-).
-    public func submitCommand() async {
-        guard let session = activeSession, session.status.isInteractive else { return }
-        let draft = commandInput
-        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let payload: String
-        let restoreDraft: String?
-        if isCtrlModifierActive {
-            isCtrlModifierActive = false
-            // Preserve a single Space (" ") for Ctrl+Space -> NUL before falling back to trimmed input.
-            let candidate = draft == " " ? draft : trimmed
-            if let ctrlSequence = TerminalCtrlModifier.controlSequence(for: candidate) {
-                payload = ctrlSequence
-                restoreDraft = nil
-                commandInput = ""
-            } else if trimmed.isEmpty {
-                payload = "\r"
-                restoreDraft = nil
-                commandInput = ""
-            } else {
-                payload = trimmed
-                restoreDraft = draft
-                commandInput = ""
-            }
-        } else if trimmed.isEmpty {
-            payload = "\r"
-            restoreDraft = nil
-            commandInput = ""
-        } else {
-            payload = trimmed
-            restoreDraft = draft
-            commandInput = ""
-        }
-
-        userInputSequence &+= 1
-        await enqueueSessionOperation(
-            sessionID: session.sessionID,
-            kind: .input(payload: payload, restoreDraft: restoreDraft)
-        )
-    }
-
-    /// Serializes rapid quick-key taps in a strict per-session FIFO queue instead of dropping taps while sending.
-    public func sendQuickKey(_ key: TerminalQuickKey) async {
-        guard let session = activeSession, session.status.isInteractive else { return }
-        userInputSequence &+= 1
-        await enqueueSessionOperation(
-            sessionID: session.sessionID,
-            kind: .input(payload: key.sequence, restoreDraft: nil)
-        )
-    }
-
-    @discardableResult
-    public func copyScrollback() -> String? {
-        guard let session = activeSession, !session.outputLines.isEmpty else { return nil }
-        let plain = session.outputLines
-            .map { TerminalAnsiParser.plainText(for: $0.text) }
-            .joined(separator: "\n")
-        lastCopiedText = plain
-        bannerMessage = "Copied \(session.outputLines.count) terminal line(s)."
-        return plain
-    }
-
-    @discardableResult
-    public func copyLine(_ line: TerminalOutputLine) -> String {
-        let plain = TerminalAnsiParser.plainText(for: line.text)
-        lastCopiedText = plain
-        bannerMessage = "Copied terminal line."
-        return plain
-    }
-
     /// Serializes scrollback clears with input writes per session so a late clear never erases subsequent output
     /// and a stale input never resurrects cleared lines.
     public func clearScrollback() async {
@@ -292,33 +213,9 @@ public final class TerminalViewModel {
     public func reconnectActiveSession() async {
         guard let session = activeSession, !isReconnecting else { return }
         isReconnecting = true
-        defer { isReconnecting = false }
+        reconnectingSessionID = session.sessionID
+        defer { isReconnecting = false; reconnectingSessionID = nil }
         await enqueueSessionOperation(sessionID: session.sessionID, kind: .reconnect)
-    }
-
-    public func requestKillActiveSession() {
-        pendingKillSessionID = activeSession?.sessionID
-    }
-
-    public func cancelKillSession() {
-        pendingKillSessionID = nil
-    }
-
-    public func confirmKillSession() async {
-        guard let targetID = pendingKillSessionID else { return }
-        pendingKillSessionID = nil
-        loadGeneration &+= 1
-        let gen = loadGeneration
-        bannerMessage = nil
-        do {
-            let next = try await client.closeTerminalSession(sessionID: targetID)
-            guard gen == loadGeneration else { return }
-            loadState = .loaded(Self.clampedSnapshot(next))
-            bannerMessage = "Closed terminal session."
-        } catch {
-            guard gen == loadGeneration else { return }
-            bannerMessage = error.localizedDescription
-        }
     }
 
     private func enqueueSessionOperation(sessionID: String, kind: SessionOperationKind) async {
@@ -363,7 +260,7 @@ public final class TerminalViewModel {
     private func executeSessionOperation(sessionID: String, kind: SessionOperationKind) async {
         guard sessions.contains(where: { $0.sessionID == sessionID }) else { return }
         switch kind {
-        case .input(let payload, let restoreDraft):
+        case .input(let payload):
             if activeSession?.sessionID == sessionID {
                 bannerMessage = nil
             }
@@ -371,9 +268,6 @@ public final class TerminalViewModel {
                 let updated = try await client.sendTerminalInput(sessionID: sessionID, input: payload)
                 replaceSession(updated)
             } catch {
-                if let restoreDraft, activeSession?.sessionID == sessionID, commandInput.isEmpty {
-                    commandInput = restoreDraft
-                }
                 if activeSession?.sessionID == sessionID {
                     bannerMessage = error.localizedDescription
                 }
@@ -402,6 +296,12 @@ public final class TerminalViewModel {
             do {
                 let updated = try await client.reconnectTerminalSession(sessionID: sessionID)
                 replaceSession(updated)
+                while let payload = reconnectingInputs[sessionID]?.first {
+                    let sent = try await client.sendTerminalInput(sessionID: sessionID, input: payload)
+                    reconnectingInputs[sessionID]?.removeFirst()
+                    replaceSession(sent)
+                }
+                reconnectingInputs.removeValue(forKey: sessionID)
                 if activeSession?.sessionID == sessionID {
                     bannerMessage = "Reconnected \(updated.metadata.title) (gen \(updated.reconnectGeneration))."
                 }

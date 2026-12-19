@@ -18,7 +18,7 @@ final class TerminalSnapshotTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let client = PreviewGoatCoreClient()
         let model = TerminalViewModel(threadID: "preview", client: client,
-                                      environmentID: "preview", target: .new)
+                                      environmentID: "preview", target: .existing(terminalId: "preview-terminal"))
         await model.loadRoute()
         guard model.activeSession != nil else { XCTFail("Preview terminal did not load"); return }
         for (device, size) in [("iphone", CGSize(width: 393, height: 852)), ("ipad", CGSize(width: 820, height: 1180))] {

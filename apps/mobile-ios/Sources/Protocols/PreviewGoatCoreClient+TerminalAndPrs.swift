@@ -7,7 +7,7 @@ extension PreviewGoatCoreClient {
         try checkForcedError()
         let exists = lock.withLock { devSurfaces.terminalSessions.contains { $0.sessionID == sessionID } }
         guard exists else { throw GoatCoreError.rpcFailure(message: "Terminal session not found.") }
-        let recording = "\u{1B}[?1049h\u{1B}[2J\u{1B}[H\u{1B}[36mGOAT terminal\u{1B}[0m\u{1B}[2;1H\u{1B}[32m✓ Connected\u{1B}[0m\u{1B}[?1049l\u{1B}[36mjun@goat\u{1B}[0m ~/workspace % \u{1B}[32mswift test\u{1B}[0m\r\nAll tests passed.\r\n$ "
+        let recording = "\u{1B}[?1049h\u{1B}[2J\u{1B}[H\u{1B}[36mGOAT terminal\u{1B}[0m\u{1B}[2;1H\u{1B}[32m✓ Connected\u{1B}[0m\u{1B}[?1049l\u{1B}[36mdev@goat\u{1B}[0m ~/workspace % \u{1B}[32mswift test\u{1B}[0m\r\nAll tests passed.\r\n$ "
         return AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             continuation.yield(Data(recording.utf8))
             continuation.finish()
@@ -253,7 +253,8 @@ extension PreviewGoatCoreClient {
 
     public func runTerminalProjectScript(threadID: String?, scriptID: String) async throws -> TerminalSnapshot {
         try checkForcedError()
-        throw GoatCoreError.rpcFailure(message: "Project scripts are not available in terminal previews.")
+        guard scriptID == "build" else { throw GoatCoreError.rpcFailure(message: "Project script not found.") }
+        return try await openTerminal(threadID: threadID, terminalID: "preview-script-build")
     }
 
     // MARK: - Pull Requests
