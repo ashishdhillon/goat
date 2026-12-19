@@ -167,7 +167,13 @@ enum ThreadFeedNavigation {
     ) -> ((ThreadFeedCheckpoint) -> Void)? {
         if let caller { return caller }
         guard let navigator, navigator.canOpen(.threadReview) else { return nil }
-        return { _ in _ = navigator.navigate(.threadReview(thread)) }
+        // RN selects the checkpoint's review section, then opens the review (ThreadFeed.tsx:159-170).
+        return { checkpoint in
+            if let turnCount = checkpoint.turnCount {
+                ThreadReviewSelection.shared.select(sectionID: "turn:\(turnCount)", for: thread)
+            }
+            _ = navigator.navigate(.threadReview(thread))
+        }
     }
 }
 

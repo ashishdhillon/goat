@@ -321,12 +321,15 @@ public struct ThreadFeedCheckpoint: Sendable, Equatable, Hashable {
     public let fileCount: Int
     public let additions: Int
     public let deletions: Int
+    /// RN `checkpointTurnCount`: the turn the review opens at (`turn:<count>`); nil when the host sent none.
+    public let turnCount: Int?
 
-    public init(runID: String, fileCount: Int, additions: Int, deletions: Int) {
+    public init(runID: String, fileCount: Int, additions: Int, deletions: Int, turnCount: Int? = nil) {
         self.runID = runID
         self.fileCount = fileCount
         self.additions = additions
         self.deletions = deletions
+        self.turnCount = turnCount
     }
 }
 

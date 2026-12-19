@@ -34,6 +34,17 @@ final class ThreadFeedNavigationTests: XCTestCase {
         XCTAssertEqual(nav.path.last, .threadReview(thread))
     }
 
+    /// P5A1-02: each diff stat opens its own turn's review section (RN ThreadFeed.tsx:159-170).
+    func testTheDiffStatSelectsItsTurnsReviewSection() throws {
+        let nav = navigator(registering: [.threadReview])
+        let open = try XCTUnwrap(ThreadFeedNavigation.openTurnDiff(caller: nil, navigator: nav, thread: thread))
+        open(ThreadFeedCheckpoint(runID: "r3", fileCount: 1, additions: 1, deletions: 0, turnCount: 3))
+        XCTAssertEqual(ThreadReviewSelection.shared.selectedSectionID(for: thread), "turn:3")
+        open(ThreadFeedCheckpoint(runID: "r7", fileCount: 2, additions: 4, deletions: 1, turnCount: 7))
+        XCTAssertEqual(ThreadReviewSelection.shared.selectedSectionID(for: thread), "turn:7")
+        XCTAssertEqual(nav.path.last, .threadReview(thread))
+    }
+
     func testAChildAgentOpensItsThread() throws {
         let nav = navigator(registering: [.thread])
         let open = try XCTUnwrap(ThreadFeedNavigation.openThread(caller: nil, navigator: nav, environmentID: "mac-studio"))
