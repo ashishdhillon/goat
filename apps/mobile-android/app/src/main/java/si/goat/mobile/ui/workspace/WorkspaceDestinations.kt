@@ -10,6 +10,7 @@ import si.goat.mobile.core.DiffScope
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.features.agentawareness.registerAgentAwarenessDestinations
 import si.goat.mobile.features.cloudprojects.registerCloudProjectsDestinations
+import si.goat.mobile.features.cloudprojects.addproject.registerAddProjectDestinations
 import si.goat.mobile.features.diffviewer.DiffViewerScreen
 import si.goat.mobile.features.newtask.NewTaskDraftDestination
 import si.goat.mobile.features.newtask.registerNewTaskDestinations
@@ -55,6 +56,7 @@ internal fun GoatDestinationRegistry.registerWorkspaceDestinations(
     registerAgentAwarenessDestinations(coreClient)
     registerReviewDecisionsDestinations(coreClient)
     registerCloudProjectsDestinations(coreClient)
+    registerAddProjectDestinations(coreClient)
     registerPairingDestinations(coreClient)
     register(GoatRouteName.PullRequests) {
         PullRequestsDestination(coreClient, lastOpenedThreadId)

@@ -20,6 +20,7 @@ internal class PreviewWave12GAddProject : Wave12GAddProjectCoreCalls {
             connectionPhase = NewTaskConnectionPhase.CONNECTED,
             supportsCloneTracking = true,
             ghqCloneLayout = false,
+            offeredSourceControlProviders = emptyMap(),
         ),
         AddProjectEnvironmentOption(
             environmentId = "env-mini",
@@ -31,10 +32,18 @@ internal class PreviewWave12GAddProject : Wave12GAddProjectCoreCalls {
             connectionPhase = NewTaskConnectionPhase.CONNECTED,
             supportsCloneTracking = false,
             ghqCloneLayout = false,
+            offeredSourceControlProviders = emptyMap(),
         ),
     )
 
     private val directories = LinkedHashMap<String, MutableList<AddProjectBrowseEntry>>().apply {
+        put(
+            "/",
+            mutableListOf(
+                AddProjectBrowseEntry(name = "src", fullPath = "/src"),
+                AddProjectBrowseEntry(name = "Users", fullPath = "/Users"),
+            ),
+        )
         put(
             "/src",
             mutableListOf(
@@ -44,7 +53,25 @@ internal class PreviewWave12GAddProject : Wave12GAddProjectCoreCalls {
         )
         put("/src/goat", mutableListOf())
         put("/src/docs", mutableListOf())
+        put(
+            "/Users/dev",
+            mutableListOf(
+                AddProjectBrowseEntry(name = "src", fullPath = "/Users/dev/src"),
+            ),
+        )
+        put("/Users/dev/src", mutableListOf())
     }
+
+    private val projects = mutableListOf(
+        AddProjectExistingProject(
+            environmentId = "env-mbp",
+            projectId = "proj-goat-mbp",
+            title = "goat",
+            workspaceRoot = "/src/goat",
+            canonicalRepositoryKey = "github.com/goat-si/goat",
+            archived = false,
+        ),
+    )
 
     override suspend fun loadAddProjectEnvironments(): CoreValueResult<List<AddProjectEnvironmentOption>> =
         CoreValueResult.Success(environments)
@@ -71,6 +98,12 @@ internal class PreviewWave12GAddProject : Wave12GAddProjectCoreCalls {
                     owner = "goat-si",
                     canPublishPrivate = true,
                 ),
+                AddProjectRemoteSourceStatus(
+                    source = "gitlab",
+                    label = "GitLab",
+                    ready = false,
+                    hint = "GitLab is not authenticated. Open Source Control settings for setup guidance.",
+                ),
             ),
         )
     }
@@ -85,11 +118,16 @@ internal class PreviewWave12GAddProject : Wave12GAddProjectCoreCalls {
         val normalized = if ('/' in trimmed) trimmed else "goat-si/$trimmed"
         val dirName = normalized.substringAfterLast('/')
         val host = if (provider.equals("gitlab", ignoreCase = true)) "gitlab.com" else "github.com"
+        val httpsUrl = "https://$host/$normalized.git"
+        val sshUrl = "git@$host:$normalized.git"
         return CoreValueResult.Success(
             AddProjectRepositoryInfo(
                 nameWithOwner = normalized,
-                defaultCloneUrl = "https://$host/$normalized.git",
+                defaultCloneUrl = if (provider.equals("gitlab", ignoreCase = true)) sshUrl else httpsUrl,
                 directoryName = dirName,
+                provider = provider,
+                url = httpsUrl,
+                sshUrl = sshUrl,
             ),
         )
     }
@@ -97,14 +135,37 @@ internal class PreviewWave12GAddProject : Wave12GAddProjectCoreCalls {
     override suspend fun browseAddProjectFolder(
         environmentId: String,
         partialPath: String,
-    ): CoreValueResult<AddProjectBrowseListing> {
-        val normalized = partialPath.trim().trimEnd('/').ifEmpty { "/" }
+    ): CoreValueResult<AddProjectBrowseListing> = when (val outcome = browseAddProjectFolderWithOutcome(environmentId, partialPath)) {
+        is AddProjectBrowseOutcome.Success -> CoreValueResult.Success(outcome.listing)
+        is AddProjectBrowseOutcome.Failure -> CoreValueResult.Failure(outcome.message, isUnavailable = outcome.isUnavailable)
+    }
+
+    override suspend fun browseAddProjectFolderWithOutcome(
+        environmentId: String,
+        partialPath: String,
+    ): AddProjectBrowseOutcome {
+        val trimmed = partialPath.trim()
+        if (trimmed == "~" || trimmed == "~/") {
+            val homeEntries = directories["/Users/dev"]?.toList().orEmpty()
+            return AddProjectBrowseOutcome.Success(
+                AddProjectBrowseListing(
+                    directoryPath = "/Users/dev",
+                    parentPath = "/Users/dev",
+                    entries = homeEntries,
+                ),
+            )
+        }
+        val expanded = if (trimmed.startsWith("~/")) "/Users/dev/${trimmed.removePrefix("~/")}" else trimmed
+        val normalized = expanded.trimEnd('/').ifEmpty { "/" }
         val entries = directories[normalized]
-            ?: return CoreValueResult.Failure("Folder not found: $normalized")
+            ?: return AddProjectBrowseOutcome.Failure(
+                message = "Folder not found: $normalized",
+                pathMissing = true,
+            )
         val parent = normalized.substringBeforeLast('/', missingDelimiterValue = "").ifEmpty {
             if (normalized == "/") null else "/"
         }
-        return CoreValueResult.Success(
+        return AddProjectBrowseOutcome.Success(
             AddProjectBrowseListing(
                 directoryPath = normalized,
                 parentPath = parent,
@@ -117,20 +178,60 @@ internal class PreviewWave12GAddProject : Wave12GAddProjectCoreCalls {
         environmentId: String,
         parentPath: String,
         name: String,
-    ): CoreValueResult<AddProjectBrowseEntry> {
+    ): CoreValueResult<AddProjectBrowseEntry> = when (val outcome = createAddProjectFolderWithOutcome(environmentId, parentPath, name)) {
+        is AddProjectCreateFolderOutcome.Success -> CoreValueResult.Success(outcome.entry)
+        is AddProjectCreateFolderOutcome.Failure -> CoreValueResult.Failure(outcome.message, isUnavailable = outcome.isUnavailable)
+    }
+
+    override suspend fun createAddProjectFolderWithOutcome(
+        environmentId: String,
+        parentPath: String,
+        name: String,
+    ): AddProjectCreateFolderOutcome {
         val trimmed = name.trim()
-        if (trimmed.isEmpty() || '/' in trimmed) {
-            return CoreValueResult.Failure("Enter a valid folder name.")
+        if (trimmed.isEmpty() || '/' in trimmed || '\\' in trimmed || trimmed == "." || trimmed == "..") {
+            return AddProjectCreateFolderOutcome.Failure(
+                message = "Enter a valid folder name.",
+                reason = "invalid_name",
+            )
         }
-        val parent = parentPath.trim().trimEnd('/').ifEmpty { "/" }
+        val expandedParent = if (parentPath.trim().startsWith("~")) {
+            "/Users/dev" + parentPath.trim().removePrefix("~")
+        } else {
+            parentPath.trim()
+        }
+        val parent = expandedParent.trimEnd('/').ifEmpty { "/" }
+        val siblings = directories[parent]
+            ?: return AddProjectCreateFolderOutcome.Failure(
+                message = "Parent missing",
+                reason = "parent_missing",
+            )
+        if (siblings.any { it.name == trimmed }) {
+            return AddProjectCreateFolderOutcome.Failure(
+                message = "Already exists",
+                reason = "already_exists",
+            )
+        }
         val fullPath = if (parent == "/") "/$trimmed" else "$parent/$trimmed"
         val entry = AddProjectBrowseEntry(name = trimmed, fullPath = fullPath)
-        val siblings = directories.getOrPut(parent) { mutableListOf() }
-        if (siblings.none { it.name == trimmed }) {
-            siblings += entry
-        }
+        siblings += entry
         directories.putIfAbsent(fullPath, mutableListOf())
-        return CoreValueResult.Success(entry)
+        return AddProjectCreateFolderOutcome.Success(entry)
+    }
+
+    override suspend fun loadAddProjectExistingProjects(
+        environmentId: String,
+    ): CoreValueResult<List<AddProjectExistingProject>> =
+        CoreValueResult.Success(projects.filter { it.environmentId == environmentId })
+
+    override suspend fun unarchiveAddProject(
+        environmentId: String,
+        projectId: String,
+    ): CoreActionResult {
+        val index = projects.indexOfFirst { it.environmentId == environmentId && it.projectId == projectId }
+        if (index < 0) return CoreActionResult.Rejected("Project not found.")
+        projects[index] = projects[index].copy(archived = false)
+        return CoreActionResult.Accepted
     }
 
     override suspend fun addLocalProject(
@@ -140,14 +241,19 @@ internal class PreviewWave12GAddProject : Wave12GAddProjectCoreCalls {
         val normalized = workspaceRoot.trim().trimEnd('/')
         if (normalized.isEmpty()) return CoreValueResult.Failure("Enter a folder path.")
         val title = normalized.substringAfterLast('/').ifEmpty { normalized }
-        return CoreValueResult.Success(
-            AddProjectCreated(
-                environmentId = environmentId,
-                projectId = "proj-local-${sequence.getAndIncrement()}",
-                title = title,
-                workspaceRoot = normalized,
-            ),
+        val created = AddProjectCreated(
+            environmentId = environmentId,
+            projectId = "proj-local-${sequence.getAndIncrement()}",
+            title = title,
+            workspaceRoot = normalized,
         )
+        projects += AddProjectExistingProject(
+            environmentId = created.environmentId,
+            projectId = created.projectId,
+            title = created.title,
+            workspaceRoot = created.workspaceRoot,
+        )
+        return CoreValueResult.Success(created)
     }
 
     override suspend fun createNewProject(
@@ -160,15 +266,24 @@ internal class PreviewWave12GAddProject : Wave12GAddProjectCoreCalls {
         val root = (env.newProjectsRoot ?: "/src").trimEnd('/')
         val fullPath = "$root/$trimmed"
         createAddProjectFolder(request.environmentId, root, trimmed)
-        return CoreValueResult.Success(
-            AddProjectCreated(
-                environmentId = request.environmentId,
-                projectId = "proj-new-${sequence.getAndIncrement()}",
-                title = trimmed,
-                workspaceRoot = fullPath,
-            ),
+        val created = AddProjectCreated(
+            environmentId = request.environmentId,
+            projectId = "proj-new-${sequence.getAndIncrement()}",
+            title = trimmed,
+            workspaceRoot = fullPath,
         )
+        projects += AddProjectExistingProject(
+            environmentId = created.environmentId,
+            projectId = created.projectId,
+            title = created.title,
+            workspaceRoot = created.workspaceRoot,
+        )
+        return CoreValueResult.Success(created)
     }
+
+    override suspend fun publishAddProjectRepository(
+        request: PublishNewProjectRepositoryRequest,
+    ): CoreActionResult = CoreActionResult.Accepted
 
     override suspend fun cloneProjectRepository(
         request: CloneProjectRequest,
@@ -179,13 +294,35 @@ internal class PreviewWave12GAddProject : Wave12GAddProjectCoreCalls {
         }
         val title = request.title?.trim()?.takeIf { it.isNotEmpty() }
             ?: destination.substringAfterLast('/').ifEmpty { destination }
+        val created = AddProjectCreated(
+            environmentId = request.environmentId,
+            projectId = "proj-clone-${sequence.getAndIncrement()}",
+            title = title,
+            workspaceRoot = destination,
+            cloning = request.tracked,
+        )
+        projects += AddProjectExistingProject(
+            environmentId = created.environmentId,
+            projectId = created.projectId,
+            title = created.title,
+            workspaceRoot = created.workspaceRoot,
+        )
+        return CoreValueResult.Success(created)
+    }
+
+    override suspend fun waitForAddProjectProjected(
+        environmentId: String,
+        projectId: String,
+        timeoutMs: Long,
+    ): CoreValueResult<AddProjectProjected?> {
+        val found = projects.firstOrNull { it.environmentId == environmentId && it.projectId == projectId }
+            ?: return CoreValueResult.Success(null)
         return CoreValueResult.Success(
-            AddProjectCreated(
-                environmentId = request.environmentId,
-                projectId = "proj-clone-${sequence.getAndIncrement()}",
-                title = title,
-                workspaceRoot = destination,
-                cloning = request.tracked,
+            AddProjectProjected(
+                environmentId = found.environmentId,
+                projectId = found.projectId,
+                title = found.title,
+                workspaceRoot = found.workspaceRoot,
             ),
         )
     }
