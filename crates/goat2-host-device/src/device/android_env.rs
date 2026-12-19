@@ -1,12 +1,73 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AndroidSdkInfo {
     pub root: PathBuf,
     pub adb: PathBuf,
     pub emulator: Option<PathBuf>,
     pub avdmanager: Option<PathBuf>,
+    pub(crate) has_sdk_root: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AndroidTool {
+    Adb,
+    Emulator,
+    AvdManager,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AndroidDiscoveryContext {
+    pub platform: &'static str,
+    pub system_prefixes: Vec<PathBuf>,
+    pub system_sdk_roots: Vec<PathBuf>,
+}
+
+impl AndroidDiscoveryContext {
+    pub(crate) fn for_platform(platform: &'static str) -> Self {
+        match platform {
+            "macos" => Self {
+                platform,
+                system_prefixes: vec![PathBuf::from("/opt/homebrew"), PathBuf::from("/usr/local")],
+                system_sdk_roots: Vec::new(),
+            },
+            "linux" => Self {
+                platform,
+                system_prefixes: vec![
+                    PathBuf::from("/home/linuxbrew/.linuxbrew"),
+                    PathBuf::from("/usr/local"),
+                ],
+                system_sdk_roots: vec![
+                    PathBuf::from("/opt/android-sdk"),
+                    PathBuf::from("/usr/lib/android-sdk"),
+                ],
+            },
+            _ => Self {
+                platform,
+                system_prefixes: Vec::new(),
+                system_sdk_roots: Vec::new(),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AndroidSdkDiscovery {
+    pub sdk: Option<AndroidSdkInfo>,
+    pub env_hints: Vec<(&'static str, Option<PathBuf>)>,
+    pub adb_tried: Vec<PathBuf>,
+    pub emulator_tried: Vec<PathBuf>,
+    pub avdmanager_tried: Vec<PathBuf>,
+    pub path_dir_count: usize,
+    pub platform: &'static str,
+}
+
+impl AndroidSdkDiscovery {
+    pub fn missing_tool_message(&self, _tool: AndroidTool) -> String {
+        // Red-first stub keeping the old generic message.
+        "Android SDK Platform-Tools were not found. Install them with Android Studio or set ANDROID_HOME to your SDK directory.".to_owned()
+    }
 }
 
 fn var(name: &str) -> Option<OsString> {
@@ -39,6 +100,7 @@ fn sdk_at(root: PathBuf, windows: bool) -> Option<AndroidSdkInfo> {
         } else {
             legacy.is_file().then_some(legacy)
         },
+        has_sdk_root: true,
     })
 }
 
@@ -97,9 +159,34 @@ fn find_android_sdk_with(
     None
 }
 
-pub fn find_android_sdk() -> Option<AndroidSdkInfo> {
-    find_android_sdk_with(&var, std::env::consts::OS)
+pub(crate) fn discover_android_sdk_with(
+    get: &impl Fn(&str) -> Option<OsString>,
+    ctx: &AndroidDiscoveryContext,
+) -> AndroidSdkDiscovery {
+    // Red-first stub keeping the old discovery behavior.
+    AndroidSdkDiscovery {
+        sdk: find_android_sdk_with(get, ctx.platform),
+        env_hints: Vec::new(),
+        adb_tried: Vec::new(),
+        emulator_tried: Vec::new(),
+        avdmanager_tried: Vec::new(),
+        path_dir_count: 0,
+        platform: ctx.platform,
+    }
 }
+
+pub fn discover_android_sdk() -> AndroidSdkDiscovery {
+    discover_android_sdk_with(&var, &AndroidDiscoveryContext::for_platform(std::env::consts::OS))
+}
+
+pub fn find_android_sdk() -> Option<AndroidSdkInfo> {
+    discover_android_sdk().sdk
+}
+
+pub fn missing_tool_message(tool: AndroidTool) -> String {
+    discover_android_sdk().missing_tool_message(tool)
+}
+
 pub fn android_avds_available() -> bool {
     find_android_sdk().is_some_and(|s| s.emulator.is_some())
 }
@@ -152,19 +239,23 @@ pub fn find_android_java_home() -> Option<PathBuf> {
     find_android_java_home_with(&var, std::env::consts::OS)
 }
 
-pub fn device_host_env_overrides_os() -> Vec<(OsString, OsString)> {
+pub(crate) fn device_host_env_overrides_with(
+    get: &impl Fn(&str) -> Option<OsString>,
+    ctx: &AndroidDiscoveryContext,
+) -> Vec<(OsString, OsString)> {
+    // Red-first stub keeping the old env override behavior.
     let mut out = vec![
         ("FORCE_COLOR".into(), "0".into()),
         ("NO_COLOR".into(), "1".into()),
     ];
-    if let Some(sdk) = find_android_sdk() {
+    if let Some(sdk) = discover_android_sdk_with(get, ctx).sdk {
         out.push(("ANDROID_HOME".into(), sdk.root.as_os_str().to_owned()));
-        if var("ANDROID_SDK_ROOT").is_none() {
+        if get("ANDROID_SDK_ROOT").is_none() {
             out.push(("ANDROID_SDK_ROOT".into(), sdk.root.as_os_str().to_owned()));
         }
-        let (key, path) = if let Some(p) = std::env::var_os("PATH") {
+        let (key, path) = if let Some(p) = get("PATH") {
             ("PATH", p)
-        } else if let Some(p) = std::env::var_os("Path") {
+        } else if let Some(p) = get("Path") {
             ("Path", p)
         } else {
             ("PATH", OsString::new())
@@ -182,12 +273,16 @@ pub fn device_host_env_overrides_os() -> Vec<(OsString, OsString)> {
             out.push((key.into(), path));
         }
     }
-    if let Some(java) = find_android_java_home()
-        && var("JAVA_HOME").as_deref() != Some(java.as_os_str())
+    if let Some(java) = find_android_java_home_with(get, ctx.platform)
+        && get("JAVA_HOME").as_deref() != Some(java.as_os_str())
     {
         out.push(("JAVA_HOME".into(), java.into_os_string()));
     }
     out
+}
+
+pub fn device_host_env_overrides_os() -> Vec<(OsString, OsString)> {
+    device_host_env_overrides_with(&var, &AndroidDiscoveryContext::for_platform(std::env::consts::OS))
 }
 
 pub fn parse_emulator_version(output: &str) -> Option<(u32, u32, u32)> {
@@ -415,6 +510,10 @@ fn loopback_tcp_socket(socket: &str) -> Option<String> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "android_env_tests.rs"]
+mod discovery_tests;
 
 #[cfg(test)]
 mod tests {

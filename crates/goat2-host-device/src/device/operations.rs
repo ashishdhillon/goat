@@ -443,6 +443,18 @@ fn needs_own_adb_listing(errors: &[HubErrorEntry]) -> bool {
         .any(|e| e.message.starts_with("[android-utils] "))
 }
 
+/// Appends actionable missing-tool diagnostics to host status details when Android discovery
+/// failed because a required tool was not found (#6582).
+fn append_missing_android_tool_details(
+    _hub_errors: &[HubErrorEntry],
+    _android_available: bool,
+    _avds_available: bool,
+    _discovery: &super::android_env::AndroidSdkDiscovery,
+    _details: &mut Vec<String>,
+) {
+    // Red-first stub keeping the old behavior (no extra missing-tool detail).
+}
+
 /// Whether adb's output says it could not reach or start its server.
 fn mentions_adb_server_failure(text: &str) -> bool {
     [
@@ -937,6 +949,52 @@ mod tests {
         assert!(!needs_own_adb_listing(&[entry(
             "[apple-utils] Failed to run `xcrun simctl list devices`"
         )]));
+    }
+
+    /// #6582: when the hub fails `avdmanager list avd` and GOAT could not find `avdmanager`
+    /// anywhere, host status details name `avdmanager` and the places tried.
+    #[test]
+    fn hub_avdmanager_failure_reports_missing_avdmanager_places_tried() {
+        let discovery = super::super::android_env::AndroidSdkDiscovery {
+            sdk: Some(super::super::android_env::AndroidSdkInfo {
+                root: PathBuf::from("/Users/studio/Library/Android/sdk"),
+                adb: PathBuf::from("/Users/studio/Library/Android/sdk/platform-tools/adb"),
+                emulator: Some(PathBuf::from(
+                    "/Users/studio/Library/Android/sdk/emulator/emulator",
+                )),
+                avdmanager: None,
+                has_sdk_root: true,
+            }),
+            env_hints: vec![
+                (
+                    "ANDROID_HOME",
+                    Some(PathBuf::from("/Users/studio/Library/Android/sdk")),
+                ),
+                ("ANDROID_SDK_ROOT", None),
+            ],
+            adb_tried: Vec::new(),
+            emulator_tried: Vec::new(),
+            avdmanager_tried: vec![
+                PathBuf::from(
+                    "/Users/studio/Library/Android/sdk/cmdline-tools/latest/bin/avdmanager",
+                ),
+                PathBuf::from("/opt/homebrew/bin/avdmanager"),
+            ],
+            path_dir_count: 2,
+            platform: "macos",
+        };
+        let hub_errors = vec![HubErrorEntry {
+            message: "[android-utils] Failed to run `avdmanager list avd`:".to_owned(),
+            error: Some("spawn avdmanager ENOENT".to_owned()),
+        }];
+        let mut details = Vec::new();
+        append_missing_android_tool_details(&hub_errors, true, true, &discovery, &mut details);
+        let joined = details.join("\n");
+        assert!(joined.contains("avdmanager"), "{joined}");
+        assert!(
+            joined.contains("/opt/homebrew/bin/avdmanager"),
+            "must include Homebrew path tried: {joined}"
+        );
     }
 
     #[test]
