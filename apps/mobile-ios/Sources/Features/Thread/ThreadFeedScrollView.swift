@@ -251,10 +251,10 @@ public struct ThreadFeedRowView: View {
             if model.showsAssistantMeta, let checkpoint = model.checkpoint {
                 ThreadTurnDiffStatView(checkpoint: checkpoint, onOpen: onOpenTurnDiff)
             }
-            if model.showsAssistantMeta, !model.message.artifacts.isEmpty, let onOpenArtifact {
+            if model.showsAssistantMeta, !model.artifacts.isEmpty, let onOpenArtifact {
                 // RN mounts the turn's artifact chips under its last reply (`renderMessageEntry.tsx:691`).
                 TurnArtifactCardsStackView(
-                    items: model.message.artifacts.map { ref in
+                    items: model.artifacts.map { ref in
                         GoatTurnArtifactItem(
                             id: ref.id,
                             artifactId: ref.artifactID,

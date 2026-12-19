@@ -163,6 +163,8 @@ public struct ThreadFeedActivity: Identifiable, Sendable, Equatable, Hashable {
     public let delegatedChildID: String?
     /// A notification that names a child agent thread opens that thread on tap.
     public let notifiedChildThreadID: String?
+    /// The artifact a completed tool saved (RN `turnArtifactCards.logic.ts:34-69` reads it from the tool output).
+    public let savedArtifact: ThreadFeedArtifactRef?
 
     public init(
         id: String,
@@ -188,7 +190,8 @@ public struct ThreadFeedActivity: Identifiable, Sendable, Equatable, Hashable {
         isStreaming: Bool = false,
         deferredWork: Bool = false,
         delegatedChildID: String? = nil,
-        notifiedChildThreadID: String? = nil
+        notifiedChildThreadID: String? = nil,
+        savedArtifact: ThreadFeedArtifactRef? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -214,6 +217,7 @@ public struct ThreadFeedActivity: Identifiable, Sendable, Equatable, Hashable {
         self.deferredWork = deferredWork
         self.delegatedChildID = delegatedChildID
         self.notifiedChildThreadID = notifiedChildThreadID
+        self.savedArtifact = savedArtifact
     }
 
     /// A failed provider error (RN `item.type === "error" && item.status === "failed"`).
@@ -276,6 +280,36 @@ public enum ThreadFeedInputIntent: String, Sendable, Equatable, Hashable, Codabl
 public enum ThreadFeedAnswerPhase: String, Sendable, Equatable, Hashable, Codable {
     case finalAnswer
     case commentary
+}
+
+/// RN `ProviderApprovalDecision`.
+public enum ThreadApprovalDecision: String, Sendable, Equatable, Hashable, Codable {
+    case accept
+    case acceptForSession
+    case decline
+    case cancel
+
+    /// The native decision call this choice sends.
+    public var action: InboxDecisionAction {
+        switch self {
+        case .accept: return .approve
+        case .acceptForSession: return .approveForSession
+        case .decline, .cancel: return .deny
+        }
+    }
+}
+
+/// One choice a provider offers on an approval (RN `ProviderApprovalOption`).
+public struct ThreadApprovalOption: Sendable, Equatable, Hashable {
+    public let decision: ThreadApprovalDecision
+    public let label: String
+    public let warning: String?
+
+    public init(decision: ThreadApprovalDecision, label: String, warning: String? = nil) {
+        self.decision = decision
+        self.label = label
+        self.warning = warning
+    }
 }
 
 /// Files a turn changed, for its +N −N stat (RN `ThreadCheckpointSummary`).

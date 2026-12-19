@@ -178,6 +178,40 @@ enum ThreadFeedRunFolds {
     }
 
     /// RN `deriveThreadFeedRunFolds` (`lib/threadActivity.ts:793-1023`).
+    /// RN `TurnArtifactCards` (`turnArtifactCards.logic.ts:34-69`, `thread-feed/useThreadFeedRowLookups.ts:36-41`): the
+    /// artifacts each run saved, from its completed tools and its messages, keyed by the run's last reply.
+    static func turnArtifactsByTerminalMessage(_ feed: [ThreadFeedGroupedEntry]) -> [String: [ThreadFeedArtifactRef]] {
+        var byRun: [String: [ThreadFeedArtifactRef]] = [:]
+        var terminalByRun: [String: String] = [:]
+        var runlessKey: String?
+        func add(_ ref: ThreadFeedArtifactRef, to runID: String) {
+            let key = ref.artifactID ?? ref.id
+            guard !(byRun[runID] ?? []).contains(where: { ($0.artifactID ?? $0.id) == key }) else { return }
+            byRun[runID, default: []].append(ref)
+        }
+        for entry in feed {
+            if let user = entry.userMessage {
+                runlessKey = user.runID == nil ? "runless:\(user.id)" : nil
+                continue
+            }
+            guard let runID = foldRunID(entry, runlessKey: runlessKey) else { continue }
+            switch entry {
+            case .message(let message):
+                terminalByRun[runID] = message.id
+                message.artifacts.forEach { add($0, to: runID) }
+            case .group(let group):
+                for activity in group.activities where activity.lifecycle == .completed {
+                    if let ref = activity.savedArtifact { add(ref, to: runID) }
+                }
+            }
+        }
+        var result: [String: [ThreadFeedArtifactRef]] = [:]
+        for (runID, refs) in byRun {
+            if let messageID = terminalByRun[runID] { result[messageID] = refs }
+        }
+        return result
+    }
+
     static func derive(
         _ feed: [ThreadFeedGroupedEntry],
         latestRun: ThreadFeedRun?,

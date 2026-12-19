@@ -60,6 +60,8 @@ public struct ThreadFeedMessageRow: Identifiable, Sendable, Equatable {
     /// Copy, fork, read-aloud and time sit only under a settled turn's last reply (`renderMessageEntry.tsx:85-93`).
     public let showsAssistantMeta: Bool
     public var checkpoint: ThreadFeedCheckpoint?
+    /// The turn's saved artifacts, set on the row that shows the turn's meta (RN `TurnArtifactCards` by run).
+    public var artifacts: [ThreadFeedArtifactRef] = []
 
     public var id: String { message.id }
 }
@@ -145,6 +147,7 @@ public enum ThreadFeedPresenter {
             collapsed.formUnion(fold.hiddenEntryIDs)
         }
         let terminalIDs = ThreadFeedRunFolds.terminalAssistantMessageIDs(sourceFeed)
+        let artifactsByMessage = ThreadFeedRunFolds.turnArtifactsByTerminalMessage(sourceFeed)
         var liveFold = LiveFold(
             feed: sourceFeed,
             activeRunID: activeRunID,
@@ -174,11 +177,13 @@ public enum ThreadFeedPresenter {
             switch entry {
             case .message(let message):
                 let unsettled = message.item.role != .user && activeRunID != nil && message.runID == activeRunID
+                let showsMeta = message.item.role != .user && terminalIDs.contains(message.id)
+                    && !unsettled && !message.item.isStreaming
                 result.append(.message(ThreadFeedMessageRow(
                     message: message,
-                    showsAssistantMeta: message.item.role != .user && terminalIDs.contains(message.id)
-                        && !unsettled && !message.item.isStreaming,
-                    checkpoint: message.checkpoint
+                    showsAssistantMeta: showsMeta,
+                    checkpoint: message.checkpoint,
+                    artifacts: showsMeta ? (artifactsByMessage[message.id] ?? []) : []
                 )))
             case .group(let group):
                 if let runID = group.runID, failedRunIDs.contains(runID) {
@@ -562,7 +567,8 @@ extension ThreadFeedActivity {
             exitCode: exitCode, changedFiles: changedFiles, lineCounts: lineCounts, inlineDiff: inlineDiff,
             indicatesFailure: indicatesFailure, isProminentItem: isProminentItem, isUsageLimit: isUsageLimit,
             questionAnswer: questionAnswer, subagent: subagent, isStreaming: false, deferredWork: deferredWork,
-            delegatedChildID: delegatedChildID, notifiedChildThreadID: notifiedChildThreadID
+            delegatedChildID: delegatedChildID, notifiedChildThreadID: notifiedChildThreadID,
+            savedArtifact: savedArtifact
         )
     }
 }

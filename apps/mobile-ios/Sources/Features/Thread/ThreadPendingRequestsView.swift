@@ -7,6 +7,8 @@ public struct ThreadPendingRequestsView: View {
     @State private var approvalIndex = 0
     @State private var questionIndex = 0
     @State private var questionCollapsed = false
+    /// The option chosen on each question, kept by request so paging away and back keeps it (RN parent drafts).
+    @State private var selections: [String: String] = [:]
 
     public init(viewModel: ThreadDetailViewModel) {
         self.viewModel = viewModel
@@ -40,18 +42,23 @@ public struct ThreadPendingRequestsView: View {
                                 get: { viewModel.inlineAskDrafts[question.decisionID] ?? "" },
                                 set: { viewModel.inlineAskDrafts[question.decisionID] = $0 }
                             ),
+                            selectedOption: Binding(
+                                get: { selections[question.decisionID] },
+                                set: { selections[question.decisionID] = $0 }
+                            ),
                             onSubmit: { answer in
                                 Task { await viewModel.answerInlineAsk(decisionID: question.decisionID, answer: answer) }
                             }
                         )
-                        // A new request starts with nothing selected.
-                        .id(question.decisionID)
                     }
                 }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 12)
             .transition(.move(edge: .bottom).combined(with: .opacity))
+            // Requests that go away pull the pager back into range.
+            .onChange(of: approvals.count) { _, count in approvalIndex = min(approvalIndex, max(0, count - 1)) }
+            .onChange(of: questions.count) { _, count in questionIndex = min(questionIndex, max(0, count - 1)) }
         }
     }
 }
@@ -117,7 +124,8 @@ struct ThreadPendingPagerBar: View {
     }
 }
 
-/// RN `PendingApprovalCard` default presentation: "Approval needed", the request, Allow once / Allow session / Decline.
+/// RN `PendingApprovalCard` (`PendingApprovalCard.tsx:48-319`): badge, title, the request (scrolling inside a 160pt box),
+/// the provider's choices or RN's fallback for the kind of request, and "Waiting for thread update…" while answering.
 struct ThreadPendingApprovalCard: View {
     @Environment(\.goatPalette) private var palette
     let approval: ThreadInlineApprovalCard
@@ -125,28 +133,43 @@ struct ThreadPendingApprovalCard: View {
     let onRespond: (InboxDecisionAction) -> Void
 
     var body: some View {
+        let presentation = ThreadApprovalPresentation.resolve(approval)
+        let options = approval.options.isEmpty ? presentation.fallbackOptions : approval.options
+        let warning = options.compactMap(\.warning).first
+        let disabled = isResponding || !approval.canRespond
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 12) {
                 Label {
-                    Text("Approval needed").font(.caption.weight(.medium))
+                    Text(presentation.badge).font(.caption.weight(.medium))
                 } icon: {
-                    Image(systemName: "exclamationmark.shield").font(.system(size: 13))
+                    Image(systemName: presentation.symbol).font(.system(size: 13))
                 }
                 .foregroundStyle(palette.warning.color)
                 .accessibilityAddTraits(.isHeader)
-                Text(approval.title).font(.title3.weight(.bold)).foregroundStyle(palette.foreground.color)
+                Text(presentation.title).font(.title3.weight(.bold)).foregroundStyle(palette.foreground.color)
             }
             if !approval.summary.isEmpty {
-                Text(approval.summary)
+                ThreadFeedScrollBox(maxHeight: 160) {
+                    Text(approval.summary)
+                        .font(.subheadline)
+                        .foregroundStyle(palette.foregroundMuted.color)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            if !approval.canRespond {
+                Text("The provider process for this request is no longer available. Interrupt or restart the run to continue.")
                     .font(.subheadline)
                     .foregroundStyle(palette.foregroundMuted.color)
-                    .textSelection(.enabled)
+            }
+            if let warning {
+                Text(warning).font(.caption).foregroundStyle(palette.warning.color)
             }
             VStack(alignment: .leading, spacing: 12) {
                 ThreadWrappingButtons {
-                    decision("Allow once", action: .approve, primary: true)
-                    decision("Allow session", action: .approveForSession, primary: false)
-                    decision("Decline", action: .deny, primary: false)
+                    ForEach(options, id: \.decision) { option in
+                        decision(option, disabled: disabled)
+                    }
                 }
                 if isResponding {
                     Text("Waiting for thread update…").font(.caption).foregroundStyle(palette.foregroundMuted.color)
@@ -159,12 +182,13 @@ struct ThreadPendingApprovalCard: View {
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth))
     }
 
-    private func decision(_ title: String, action: InboxDecisionAction, primary: Bool) -> some View {
+    private func decision(_ option: ThreadApprovalOption, disabled: Bool) -> some View {
+        let primary = option.decision == .accept
         let colors = primary
-            ? ThreadMessageCardView.primaryActionColors(palette: palette, isDisabled: isResponding)
-            : ThreadMessageCardView.secondaryActionColors(palette: palette, isDisabled: isResponding)
-        return Button { onRespond(action) } label: {
-            Text(title)
+            ? ThreadMessageCardView.primaryActionColors(palette: palette, isDisabled: disabled)
+            : ThreadMessageCardView.secondaryActionColors(palette: palette, isDisabled: disabled)
+        return Button { onRespond(option.decision.action) } label: {
+            Text(option.label)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(colors.foreground.color)
                 .padding(.horizontal, 14)
@@ -172,7 +196,63 @@ struct ThreadPendingApprovalCard: View {
                 .background(Capsule().fill(colors.background.color))
         }
         .buttonStyle(.plain)
-        .disabled(isResponding)
+        .disabled(disabled)
+    }
+}
+
+/// RN `resolveApprovalPresentation` (`PendingApprovalCard.tsx:48-146`): badge, title, symbol and fallback choices.
+enum ThreadApprovalPresentation {
+    struct Resolved: Equatable {
+        let badge: String
+        let title: String
+        let symbol: String
+        let fallbackOptions: [ThreadApprovalOption]
+    }
+
+    static let defaultOptions = [
+        ThreadApprovalOption(decision: .accept, label: "Allow once"),
+        ThreadApprovalOption(decision: .acceptForSession, label: "Allow session"),
+        ThreadApprovalOption(decision: .decline, label: "Decline"),
+    ]
+    static let singleCallOptions = [
+        ThreadApprovalOption(decision: .accept, label: "Allow once"),
+        ThreadApprovalOption(decision: .decline, label: "Decline"),
+    ]
+
+    static func resolve(_ approval: ThreadInlineApprovalCard) -> Resolved {
+        let appName = approval.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isCua = approval.decisionID.hasPrefix("cua_")
+        let combined = "\(appName) \(approval.summary)"
+        func matches(_ pattern: String) -> Bool {
+            combined.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        let humanPause = #"paused,\s*you\s+used\s+the\s+screen|stopped\s+sending\s+input\s+to\s+apps\s+when\s+you\s+used\s+the\s+mouse\s+or\s+keyboard"#
+        let permission = #"accessibility|screen\s*(?:&|and)?\s*(?:system\s+audio\s+)?recording|computer[\s-]use\s+permission|helper\s+(?:did\s+not|didn't)\s+(?:answer|respond)|wayland[_\s-]*portal|desktop\s+portal|at[\s_-]*spi|toolkit-accessibility|uac[_\s-]*secure[_\s-]*desktop|secure\s+desktop|session[\s_-]*0|uia[_\s-]*helper|ui\s+automation"#
+        let singleCall = #"this\s+exact\s+single\s+call\s+only|code[\s_-]*cell"#
+        if appName == "Sign in" {
+            return Resolved(badge: "Sign-in required", title: "Sign in", symbol: "person.crop.circle", fallbackOptions: [
+                ThreadApprovalOption(decision: .accept, label: "Continue"), ThreadApprovalOption(decision: .cancel, label: "Cancel"),
+            ])
+        }
+        if appName == "Computer use paused" || (isCua && matches(humanPause)) {
+            return Resolved(badge: "Computer use paused", title: "Resume computer use", symbol: "pause", fallbackOptions: [
+                ThreadApprovalOption(decision: .accept, label: "Resume"), ThreadApprovalOption(decision: .decline, label: "Keep paused"),
+            ])
+        }
+        if appName == "Computer use permission" || (isCua && matches(permission)) {
+            return Resolved(badge: "Computer use permission", title: "Permission required", symbol: "desktopcomputer", fallbackOptions: [
+                ThreadApprovalOption(decision: .accept, label: "Check again"), ThreadApprovalOption(decision: .cancel, label: "Not now"),
+            ])
+        }
+        if appName.hasPrefix("Computer use") || isCua {
+            let target = appName.hasPrefix("Computer use:")
+                ? appName.dropFirst("Computer use:".count).trimmingCharacters(in: .whitespaces)
+                : appName
+            return Resolved(badge: "Computer use approval", title: target.isEmpty ? "Computer use" : target,
+                            symbol: "desktopcomputer", fallbackOptions: singleCallOptions)
+        }
+        return Resolved(badge: "Approval needed", title: appName, symbol: "exclamationmark.shield",
+                        fallbackOptions: matches(singleCall) ? singleCallOptions : defaultOptions)
     }
 }
 
@@ -196,8 +276,8 @@ struct ThreadPendingQuestionCard: View {
     @Binding var isCollapsed: Bool
     let isResponding: Bool
     @Binding var customAnswer: String
+    @Binding var selectedOption: String?
     let onSubmit: (String) -> Void
-    @State private var selectedOption: String?
 
     private var answer: String? {
         let custom = customAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -251,6 +331,9 @@ struct ThreadPendingQuestionCard: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Collapse user input")
 
+            // The question and its options scroll inside a capped box so Submit stays in reach
+            // (RN `PendingUserInputCard.tsx:198-235`).
+            ThreadFeedScrollBox(maxHeight: 320) {
             VStack(alignment: .leading, spacing: 8) {
                 Text(question.question).font(.subheadline).foregroundStyle(palette.foreground.color)
                 ForEach(question.options, id: \.self) { option in
@@ -268,6 +351,7 @@ struct ThreadPendingQuestionCard: View {
                             if !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { selectedOption = nil }
                         }
                 }
+            }
             }
 
             let colors = answer == nil

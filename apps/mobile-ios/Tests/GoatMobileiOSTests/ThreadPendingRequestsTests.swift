@@ -13,6 +13,25 @@ final class ThreadPendingRequestsTests: XCTestCase {
         ThreadMessageItem(id: "m", role: .assistant, authorLabel: "GOAT", body: "Needs a decision.", timestampLabel: "9:41", isStreaming: false, inlineApproval: approval, askRequest: ask)
     }
 
+    func testApprovalChoicesFollowRNForEachKindOfRequest() {
+        func labels(_ title: String, _ summary: String = "", id: String = "a1", options: [ThreadApprovalOption] = []) -> [String] {
+            let approval = ThreadInlineApprovalCard(decisionID: id, title: title, summary: summary, requiresBiometricApproval: false, options: options)
+            let resolved = ThreadApprovalPresentation.resolve(approval)
+            return (approval.options.isEmpty ? resolved.fallbackOptions : approval.options).map(\.label)
+        }
+        XCTAssertEqual(labels("Run a command", "swift test"), ["Allow once", "Allow session", "Decline"])
+        XCTAssertEqual(labels("Run a code cell", "Approve this exact single call only."), ["Allow once", "Decline"])
+        XCTAssertEqual(labels("Sign in"), ["Continue", "Cancel"])
+        XCTAssertEqual(labels("Computer use: Safari", id: "cua_1"), ["Allow once", "Decline"])
+        XCTAssertEqual(labels("Computer use paused"), ["Resume", "Keep paused"])
+        XCTAssertEqual(labels("Anything", options: [ThreadApprovalOption(decision: .accept, label: "Yes")]), ["Yes"])
+        XCTAssertEqual(ThreadApprovalPresentation.resolve(
+            ThreadInlineApprovalCard(decisionID: "cua_2", title: "Computer use: Safari", summary: "", requiresBiometricApproval: false)
+        ).title, "Safari")
+        XCTAssertEqual(ThreadApprovalDecision.cancel.action, .deny)
+        XCTAssertEqual(ThreadApprovalDecision.acceptForSession.action, .approveForSession)
+    }
+
     func testOnlyOpenRequestsArePending() {
         let open = ThreadInlineApprovalCard(decisionID: "a1", title: "Run a command", summary: "swift test", requiresBiometricApproval: false)
         let closed = ThreadInlineApprovalCard(decisionID: "a2", title: "Run", summary: "", requiresBiometricApproval: false, resolutionLabel: "Approved")

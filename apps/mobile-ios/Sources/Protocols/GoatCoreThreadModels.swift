@@ -66,19 +66,27 @@ public struct ThreadInlineApprovalCard: Sendable, Equatable, Hashable {
     public let summary: String
     public let requiresBiometricApproval: Bool
     public let resolutionLabel: String?
+    /// The provider's choices; empty means RN's fallback for the kind of request (s7 hook, TICKET-10).
+    public let options: [ThreadApprovalOption]
+    /// False when the provider process behind the request is gone (RN `responseCapability !== "live"`).
+    public let canRespond: Bool
 
     public init(
         decisionID: String,
         title: String,
         summary: String,
         requiresBiometricApproval: Bool,
-        resolutionLabel: String? = nil
+        resolutionLabel: String? = nil,
+        options: [ThreadApprovalOption] = [],
+        canRespond: Bool = true
     ) {
         self.decisionID = decisionID
         self.title = title
         self.summary = summary
         self.requiresBiometricApproval = requiresBiometricApproval
         self.resolutionLabel = resolutionLabel
+        self.options = options
+        self.canRespond = canRespond
     }
 }
 

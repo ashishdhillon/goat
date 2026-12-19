@@ -290,7 +290,9 @@ extension PreviewGoatCoreClient {
                         title: approval.title,
                         summary: approval.summary,
                         requiresBiometricApproval: approval.requiresBiometricApproval,
-                        resolutionLabel: label
+                        resolutionLabel: label,
+                        options: approval.options,
+                        canRespond: approval.canRespond
                     ),
                     askRequest: msg.askRequest
                 )
