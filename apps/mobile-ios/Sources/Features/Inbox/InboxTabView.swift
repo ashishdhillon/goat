@@ -104,19 +104,22 @@ public struct InboxTabView: View {
                                 RoundedRectangle(cornerRadius: 20, style: .continuous)
                                     .stroke(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
                             }
-                        } else if viewModel.viewMode == .focus, let focus = viewModel.focusedItem(in: filtered, snapshot: workspace.snapshot) {
+                        } else if viewModel.viewMode == .focus {
+                            if let focus = viewModel.focusedItem(in: items),
+                               filtered.contains(where: { $0.id == focus.item.id }) {
                             InboxFocusView(
                                 viewModel: viewModel,
                                 item: focus.item,
                                 position: focus.position,
                                 total: focus.total,
                                 machineLabel: inboxMachineKey(for: focus.item, machines: machines).label,
-                                queue: filtered,
+                                queue: items,
                                 routes: routes,
                                 client: workspace.client,
                                 onRefresh: { await workspace.refresh() },
                                 onOpenThread: { openThread(focus.item) }
                             )
+                            }
                         } else {
                             groupedList(filtered: filtered, machines: machines)
                         }
@@ -136,11 +139,25 @@ public struct InboxTabView: View {
             }
         }
         .background(palette.screen.color)
-        .onDisappear {
-            if workspace.selectedTab != .inbox {
-                Task { await viewModel.flushStaged() }
-            }
+        // RN renders the inbox body only while it is visible (`inboxVisible = focused && tabActive`,
+        // InboxTabScreen.tsx:337,392-404), so a tab switch or a screen pushed on top unmounts it and flushes
+        // every staged decision (:507-525). Tabs stay mounted here, so the flush follows visibility.
+        .onChange(of: isOnScreen) { _, visible in
+            if !visible { Task { await viewModel.flushStaged() } }
         }
+        .onDisappear {
+            Task { await viewModel.flushStaged() }
+        }
+    }
+
+    private var isOnScreen: Bool {
+        let navigator = workspace.navigator
+        return inboxIsOnScreen(
+            activeSlotIsInbox: navigator.activeSlot == .tab(.inbox),
+            pushedRouteCount: navigator.path.count,
+            presentationCount: navigator.presentations.count,
+            usesColumns: navigator.usesColumns
+        )
     }
 
     private func countAndMode(countLabel: String?, queueCount: Int) -> some View {

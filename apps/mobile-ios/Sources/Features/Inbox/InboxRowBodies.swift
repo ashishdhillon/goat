@@ -251,7 +251,11 @@ struct InboxExpandedBody: View {
                     .foregroundStyle(palette.foregroundMuted.color)
             }
             secretFields(secret)
-            InboxSubmitPill(title: "Save securely", isEnabled: !viewModel.inFlightItemIDs.contains(item.id)) {
+            // RN disables Save securely until the reply is complete (SecretRequestCard.tsx:288-304).
+            InboxSubmitPill(
+                title: "Save securely",
+                isEnabled: viewModel.canSaveSecret(item) && !viewModel.inFlightItemIDs.contains(item.id)
+            ) {
                 Task { _ = await viewModel.submitSecret(item: item, routes: routes, declined: false) }
             }
             // RN footer row: shield + privacy note, then the text Decline button (SecretRequestCard.tsx:321-344).
@@ -326,8 +330,9 @@ struct InboxExpandedBody: View {
 
     private var hasAnswer: Bool {
         for question in item.questions {
-            if !(viewModel.questionSelections[question.id] ?? []).isEmpty { return true }
-            let custom = viewModel.customAnswers[question.id] ?? ""
+            let key = InboxViewModel.draftKey(itemID: item.id, questionID: question.id)
+            if !(viewModel.questionSelections[key] ?? []).isEmpty { return true }
+            let custom = viewModel.customAnswers[key] ?? ""
             if !custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
         }
         return false
@@ -338,22 +343,24 @@ struct InboxExpandedBody: View {
     }
 
     private func customBinding(_ questionID: String) -> Binding<String> {
-        Binding(
-            get: { viewModel.customAnswers[questionID] ?? "" },
-            set: { viewModel.customAnswers[questionID] = $0 }
+        let key = InboxViewModel.draftKey(itemID: item.id, questionID: questionID)
+        return Binding(
+            get: { viewModel.customAnswers[key] ?? "" },
+            set: { viewModel.customAnswers[key] = $0 }
         )
     }
 
     private func questionOption(question: InboxQuestion, option: InboxQuestionOption) -> some View {
-        let selected = viewModel.questionSelections[question.id]?.contains(option.label) == true
+        let key = InboxViewModel.draftKey(itemID: item.id, questionID: question.id)
+        let selected = viewModel.questionSelections[key]?.contains(option.label) == true
         return Button {
-            var current = viewModel.questionSelections[question.id] ?? []
+            var current = viewModel.questionSelections[key] ?? []
             if question.multiSelect {
                 if current.contains(option.label) { current.remove(option.label) } else { current.insert(option.label) }
             } else {
                 current = selected ? [] : [option.label]
             }
-            viewModel.questionSelections[question.id] = current
+            viewModel.questionSelections[key] = current
         } label: {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {

@@ -83,23 +83,41 @@ public final class InboxViewModel {
         return kindFilter.matches(item.kind)
     }
 
-    public func focusedItem(
-        in items: [InboxDecisionItem],
-        snapshot: WorkspaceSnapshot? = nil
-    ) -> (item: InboxDecisionItem, position: Int, total: Int)? {
-        let ordered = filteredItems(from: items, in: snapshot)
-        guard !ordered.isEmpty else { return nil }
-        let safeIndex = focusIndex % ordered.count
-        return (ordered[safeIndex], safeIndex + 1, ordered.count)
+    /// The Focus item walks the whole queue, and its position and total count the whole queue, not the filtered
+    /// rows (RN `current`, `position` and `queue.length`, InboxTabScreen.tsx:1086-1088,1209-1215). The view shows it
+    /// only when it matches the filters (`currentMatchesFilters`, :773-778).
+    public func focusedItem(in queue: [InboxDecisionItem]) -> (item: InboxDecisionItem, position: Int, total: Int)? {
+        guard !queue.isEmpty else { return nil }
+        let index = focusIndex % queue.count
+        return (queue[index], index + 1, queue.count)
     }
 
-    public func advanceFocus(
-        in items: [InboxDecisionItem],
-        snapshot: WorkspaceSnapshot? = nil
-    ) {
-        let total = filteredItems(from: items, in: snapshot).count
-        guard total > 0 else { return }
-        focusIndex = (focusIndex + 1) % total
+    /// RN `skip`: Next moves to the following request in the queue.
+    public func advanceFocus(in queue: [InboxDecisionItem]) {
+        guard !queue.isEmpty else { return }
+        focusIndex = (focusIndex + 1) % queue.count
+    }
+
+    /// Question drafts belong to one request (RN keeps drafts for the current request, PendingUserInputBody.tsx:123-125),
+    /// so two requests that reuse a question id never share an answer.
+    public static func draftKey(itemID: String, questionID: String) -> String {
+        itemID + "\u{1F}" + questionID
+    }
+
+    /// RN `secretRequestAnswerInput` validity for Save securely (SecretRequestCard.tsx:288-304).
+    public func canSaveSecret(_ item: InboxDecisionItem) -> Bool {
+        func filled(_ value: String?) -> Bool {
+            !(value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        switch item.secret?.requestKind {
+        case .login:
+            return filled(secretUsernames[item.id]) && filled(secretPasswords[item.id])
+        case .card:
+            let card = secretCardFields[item.id] ?? [:]
+            return ["number", "expiryMonth", "expiryYear", "cvc"].allSatisfy { filled(card[$0]) }
+        default:
+            return filled(secretValues[item.id])
+        }
     }
 
     public func clearFilters() {
@@ -176,10 +194,11 @@ public final class InboxViewModel {
         routes: InboxRoutes
     ) async -> Bool {
         let answers = item.questions.map { question in
-            InboxUserInputAnswer(
+            let key = Self.draftKey(itemID: item.id, questionID: question.id)
+            return InboxUserInputAnswer(
                 questionID: question.id,
-                selectedLabels: Array(questionSelections[question.id] ?? []).sorted(),
-                customAnswer: customAnswers[question.id]
+                selectedLabels: Array(questionSelections[key] ?? []).sorted(),
+                customAnswer: customAnswers[key]
             )
         }
         let hasAnswer = answers.contains { answer in
@@ -189,9 +208,17 @@ public final class InboxViewModel {
             itemErrors[item.id] = "Choose or type an answer before submitting."
             return false
         }
-        return await perform(itemID: item.id) {
+        let sent = await perform(itemID: item.id) {
             try await routes.answerUserInput(item.id, answers)
         }
+        if sent {
+            for question in item.questions {
+                let key = Self.draftKey(itemID: item.id, questionID: question.id)
+                questionSelections[key] = nil
+                customAnswers[key] = nil
+            }
+        }
+        return sent
     }
 
     public func submitSecret(
@@ -207,9 +234,23 @@ public final class InboxViewModel {
             card: secretCardFields[item.id] ?? [:],
             declined: declined
         )
-        return await perform(itemID: item.id) {
+        let sent = await perform(itemID: item.id) {
             try await routes.answerSecretRequest(item.id, submission)
         }
+        if sent {
+            // RN clears every field once the reply is sent (SecretRequestCard.tsx:142-147).
+            clearSecretDrafts(itemID: item.id)
+        }
+        return sent
+    }
+
+    /// Drops every secret draft for one request.
+    public func clearSecretDrafts(itemID: String) {
+        secretValues[itemID] = nil
+        secretUsernames[itemID] = nil
+        secretPasswords[itemID] = nil
+        secretAuthenticators[itemID] = nil
+        secretCardFields[itemID] = nil
     }
 
     public func respondHandoff(

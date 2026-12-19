@@ -456,11 +456,11 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         let items = snapshot?.inboxItems ?? PreviewGoatCoreFixtures.sampleInboxItems
         XCTAssertEqual(inboxVM.viewMode, .grouped)
         inboxVM.viewMode = .focus
-        let firstFocus = inboxVM.focusedItem(in: items, snapshot: snapshot)
+        let firstFocus = inboxVM.focusedItem(in: items)
         XCTAssertEqual(firstFocus?.position, 1)
         XCTAssertEqual(firstFocus?.total, 5)
-        inboxVM.advanceFocus(in: items, snapshot: snapshot)
-        XCTAssertEqual(inboxVM.focusedItem(in: items, snapshot: snapshot)?.position, 2)
+        inboxVM.advanceFocus(in: items)
+        XCTAssertEqual(inboxVM.focusedItem(in: items)?.position, 2)
 
         // Substring "mac" MUST NOT conflate "mac-studio" and "macbookpro2"
         inboxVM.selectedMachineID = "mac"

@@ -414,7 +414,7 @@ public final class WorkspaceViewModel {
             connectionBannerMessage = "Cannot resolve unknown decision \(id)."
             return
         }
-        if action == .approve && item.requiresBiometricApproval {
+        if action != .deny && item.requiresBiometricApproval {
             let authOutcome = await biometricAuthorizer.authorizeApproval(
                 reason: "Authenticate to approve: \(item.title)"
             )

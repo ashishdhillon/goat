@@ -191,6 +191,18 @@ public func inboxFocusShowsNext(position: Int, queueCount: Int) -> Bool {
     queueCount > 1 || (position == 0 && queueCount > 0)
 }
 
+/// RN `inboxVisible`: the Inbox tab is active and nothing is pushed or presented over it on a phone
+/// (InboxTabScreen.tsx:337). In columns a pushed route fills the detail column and the inbox stays visible.
+public func inboxIsOnScreen(
+    activeSlotIsInbox: Bool,
+    pushedRouteCount: Int,
+    presentationCount: Int,
+    usesColumns: Bool
+) -> Bool {
+    guard activeSlotIsInbox, presentationCount == 0 else { return false }
+    return usesColumns || pushedRouteCount == 0
+}
+
 @MainActor
 public final class InboxAccordion {
     public private(set) var expandedID: String?
