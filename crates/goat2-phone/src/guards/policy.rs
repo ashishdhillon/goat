@@ -336,6 +336,17 @@ impl DenylistPolicyGuard {
         }
     }
 
+    /// A denylist that denies no app (`blockSensitiveApps: false`); a mutation still needs a known
+    /// foreground app, which the curtain and Home-escape checks rely on.
+    pub fn empty() -> Self {
+        Self {
+            denied_bundles: BTreeSet::new(),
+            denied_prefixes: Vec::new(),
+            block_read_on_denied: false,
+            fail_closed_on_unknown: true,
+        }
+    }
+
     /// Returns `true` when `bundle_id` matches a hard-denied sensitive app (case-insensitive).
     pub fn is_denied(&self, bundle_id: &str) -> bool {
         let norm = bundle_id.trim().to_ascii_lowercase();

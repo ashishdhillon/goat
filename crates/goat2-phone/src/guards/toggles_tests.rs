@@ -1,0 +1,208 @@
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::protocol::{Platform, PolicyContext, PolicyDecision, PolicyGuard};
+
+fn android_flag_secure() -> Value {
+    json!({
+        "platform": "physical_android",
+        "locked": false,
+        "secureScreenDetected": true,
+        "privacyCurtainActive": true,
+        "banners": ["flag_secure_window"],
+        "curtainSignals": {
+            "secureScreenDetected": true,
+            "s1WindowManagerFlagSecure": true,
+            "fired": ["S1"],
+            "platform": { "flag_secure": true, "transient_transition": false }
+        },
+        "elements": []
+    })
+}
+
+fn ctx(bundle: Option<&str>, allow_control: bool) -> PolicyContext {
+    PolicyContext {
+        device_id: "dev".to_owned(),
+        platform: Platform::PhysicalAndroid,
+        foreground_bundle: bundle.map(str::to_owned),
+        allow_control,
+        method: "phone.tap".to_owned(),
+        is_mutating: true,
+        secret_handle: None,
+    }
+}
+
+#[test]
+fn toggles_default_off_and_follow_the_person() {
+    let toggles = PhoneGuardToggles::default();
+    assert!(!toggles.block_sensitive_apps());
+    assert!(!toggles.secure_screen_curtain());
+    assert_eq!(toggles.serve_args(), vec![ALLOW_SENSITIVE_APPS_ARG]);
+    toggles.set_block_sensitive_apps(true);
+    toggles.set_secure_screen_curtain(true);
+    assert!(toggles.serve_args().is_empty());
+    assert!(toggles.secure_screen_curtain());
+    let opted = PhoneGuardToggles::new(true, false);
+    assert!(opted.block_sensitive_apps() && !opted.secure_screen_curtain());
+}
+
+#[test]
+fn sensitive_app_policy_is_neutral_by_default_and_denylist_when_opted_in() {
+    let toggles = Arc::new(PhoneGuardToggles::default());
+    let guard = ToggledPolicyGuard::new(Arc::clone(&toggles));
+    let wallet = ctx(Some("com.1password.android"), true);
+    assert_eq!(guard.evaluate(&wallet), PolicyDecision::Allow);
+    assert_eq!(guard.profile_name(), "neutral");
+    // Control grants and the known-foreground check still apply with the denylist off.
+    assert!(matches!(
+        guard.evaluate(&ctx(Some("com.example.notes"), false)),
+        PolicyDecision::Deny { code, .. } if code == "control_disabled"
+    ));
+    assert!(matches!(
+        guard.evaluate(&ctx(None, true)),
+        PolicyDecision::Deny { code, .. } if code == "foreground_app_unknown"
+    ));
+    toggles.set_block_sensitive_apps(true);
+    assert!(matches!(
+        guard.evaluate(&wallet),
+        PolicyDecision::Deny { code, .. } if code == "hard_denied_app"
+    ));
+    assert!(matches!(
+        guard.evaluate(&ctx(None, true)),
+        PolicyDecision::Deny { code, .. } if code == "foreground_app_unknown"
+    ));
+    assert_eq!(guard.profile_name(), "denylist_sensitive");
+}
+
+#[test]
+fn secondary_surface_denylist_follows_the_toggle() {
+    let toggles = Arc::new(PhoneGuardToggles::default());
+    let denylist = ToggledDenylist::new(Arc::clone(&toggles));
+    assert!(!denylist.is_denied("com.1password.android"));
+    toggles.set_block_sensitive_apps(true);
+    assert!(denylist.is_denied("com.1password.android"));
+}
+
+#[test]
+fn flag_secure_only_android_frame_is_relaxed_by_default() {
+    let toggles = PhoneGuardToggles::default();
+    let mut result = json!({ "verdict": "confirmed", "detail": android_flag_secure() });
+    toggles.relax_sidecar_result(Some(&mut result));
+    let detail = &result["detail"];
+    assert_eq!(detail["secureScreenDetected"], json!(false));
+    assert_eq!(detail["privacyCurtainActive"], json!(false));
+    assert_eq!(detail["flagSecureWindow"], json!(true));
+    assert_eq!(detail["banners"], json!([]));
+    assert_eq!(
+        detail["curtainSignals"]["s1WindowManagerFlagSecure"],
+        json!(false)
+    );
+    assert_eq!(
+        detail["curtainSignals"]["platform"]["flag_secure"],
+        json!(false)
+    );
+    assert!(crate::wait::wait_stable_receipt_is_clear(detail));
+}
+
+#[test]
+fn batch_receipts_are_relaxed_too() {
+    let toggles = PhoneGuardToggles::default();
+    let mut result = json!({ "receipts": [{ "detail": android_flag_secure() }] });
+    toggles.relax_sidecar_result(Some(&mut result));
+    assert_eq!(
+        result["receipts"][0]["detail"]["secureScreenDetected"],
+        json!(false)
+    );
+}
+
+#[test]
+fn opted_in_curtain_keeps_flag_secure_frames_untouched() {
+    let toggles = PhoneGuardToggles::new(false, true);
+    let mut result = json!({ "detail": android_flag_secure() });
+    let before = result.clone();
+    toggles.relax_sidecar_result(Some(&mut result));
+    assert_eq!(result, before);
+    assert!(crate::wait::wait_stable_receipt_is_curtained(
+        &result["detail"]
+    ));
+}
+
+#[test]
+fn anything_beyond_flag_secure_keeps_the_curtain() {
+    type Mutate = Box<dyn Fn(&mut Value)>;
+    let cases: Vec<(&str, Mutate)> = vec![
+        ("ios", Box::new(|d| d["platform"] = json!("physical_ios"))),
+        (
+            "no platform",
+            Box::new(|d| {
+                d.as_object_mut()
+                    .map(|o| o.remove("platform"))
+                    .map(drop)
+                    .unwrap_or(())
+            }),
+        ),
+        ("locked", Box::new(|d| d["locked"] = json!(true))),
+        ("lock unknown", Box::new(|d| d["locked"] = Value::Null)),
+        (
+            "password field",
+            Box::new(|d| d["hasPasswordField"] = json!(true)),
+        ),
+        (
+            "pin keypad banner",
+            Box::new(|d| {
+                d["banners"] = json!(["flag_secure_window", "secure_pin_keypad_detected"])
+            }),
+        ),
+        (
+            "biometric signal",
+            Box::new(|d| d["curtainSignals"]["s2KeyguardOrBiometric"] = json!(true)),
+        ),
+        (
+            "password signal",
+            Box::new(|d| d["curtainSignals"]["platform"]["hasPasswordField"] = json!(true)),
+        ),
+        (
+            "transient",
+            Box::new(|d| d["curtainSignals"]["transientTransition"] = json!(true)),
+        ),
+        (
+            "other fired probe",
+            Box::new(|d| d["curtainSignals"]["fired"] = json!(["S1", "S2"])),
+        ),
+        (
+            "malformed banners",
+            Box::new(|d| d["banners"] = json!("flag_secure_window")),
+        ),
+        (
+            "no evidence",
+            Box::new(|d| {
+                d["banners"] = json!([]);
+                d["curtainSignals"] = json!({});
+            }),
+        ),
+    ];
+    for (name, mutate) in cases {
+        let mut detail = android_flag_secure();
+        mutate(&mut detail);
+        let before = detail.clone();
+        assert!(!relax_flag_secure(&mut detail), "{name}");
+        assert_eq!(detail, before, "{name}");
+    }
+}
+
+#[test]
+fn clear_frames_and_non_objects_are_left_alone() {
+    let mut clear = json!({
+        "platform": "android_emulator",
+        "locked": false,
+        "secureScreenDetected": false,
+        "privacyCurtainActive": false
+    });
+    let before = clear.clone();
+    assert!(!relax_flag_secure(&mut clear));
+    assert_eq!(clear, before);
+    assert!(!relax_flag_secure(&mut json!(null)));
+    PhoneGuardToggles::default().relax_sidecar_result(None);
+}

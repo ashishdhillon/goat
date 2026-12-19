@@ -75,7 +75,7 @@ const defaults = {
   automaticRuntimeUpdates: true,
   automaticServerUpdates: true,
   computerUseEnabled: true,
-  cuaStrictInputGuards: true,
+  cuaStrictInputGuards: false,
   finalConfirm: false,
   promptSuggestions: true,
   defaultExecutionMachine: "last",

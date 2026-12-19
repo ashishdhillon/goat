@@ -1,0 +1,38 @@
+# 2026-12-19: GOAT 2 user-facing guards default to off (opt-in)
+
+- **Base**: `origin/goat2` `65516bca12`
+- **Owner directive (2026-12-19)**: every user-facing safety, input and privacy-curtain guard in GOAT 2 starts off and is turned on by a person; turned on, it is enforced as before. Secret redaction, credential handoff (`handoff.create`, `fillSecret`/`fillLogin`), authentication, pairing, device trust and sandbox escape prevention are unchanged.
+- **Class**: C4 (permissions and public settings contracts).
+
+## What changed
+
+| Guard | Before | After | Where |
+|---|---|---|---|
+| Computer use strict input guards (`cuaStrictInputGuards`) | on | off; `true` opts in | `crates/goat2-contracts/src/settings.rs`, `crates/goat2-host-cua/src/cua/engine/construct.rs`, `desktop/bound.rs`, `desktop/guards.rs`, `engine/launch.rs` (an unset per-window policy now reads as relaxed) |
+| Android `FLAG_SECURE` privacy curtain on the host (`phoneSecureScreenCurtain`, new) | always on | off; `true` opts in | `crates/goat2-phone/src/guards/toggles.rs` (`relax_flag_secure`, applied to every sidecar reply in `SidecarTransport`) |
+| Sensitive-app denylist (`blockSensitiveApps`) | contract said off, host and sidecar enforced it anyway | off in the host policy, the secondary-surface screen and the sidecar (`--allow-sensitive-apps`); `true` opts in | `ToggledPolicyGuard`, `ToggledDenylist`, `PhoneGuardToggles::serve_args`, `native_daemon_args.rs` |
+
+The two phone choices live in Settings > Devices (`device/config.json`, `DeviceSettingsRequest::Configure`, `POST /api/device/configure`). `DeviceService` hands every change to the shared `agent-iphone` daemon (at build) and to the phone engine (`server.rs`) through `follow_phone_guards`.
+
+## What stays on
+
+- Lock screen, unknown lock state, biometric and PIN keypad findings, password fields (`hasPasswordField`, `isSecure` elements, masked regions), `secure_field_requires_fill_secret`, `fillSecret`/`fillLogin`, taint and `taint_abort`, the host curtain (pause, emergency stop, protected steps), incoming-call and banner guards, secure overlays in the surface-leak screen.
+- The known-foreground check: with the denylist off a mutation still needs a known foreground app (`DenylistPolicyGuard::empty` keeps `fail_closed_on_unknown`). The Home-escape path and the sidecar curtain read rely on it.
+- Computer use: `open_file` secret-file and terminal-handler refusals, web app shim refusals and the `destructive: true` requirement for system chords (an agent sets it; no person prompt).
+- `finalConfirm` (already off), `remoteLiveAccess` (already `control`), `memoryDreamRequireL1Approval` (memory integrity, not an input guard), physical phone control grants (device trust).
+
+## FLAG_SECURE relaxation rule
+
+`relax_flag_secure` rewrites an observation-shaped detail only when all of these hold: the platform names Android, `locked` is exactly `false`, there is no password field, there is positive `FLAG_SECURE` evidence (`flag_secure_window`, `secure_surface_blackout` or `dex_window_secure_reflection` banners, or `s1WindowManagerFlagSecure`/`s1DexWindowSecure`/`s4BlackFrameWhileDisplayOn`/`flag_secure` signals, or `fired` labels S1/S4), and every other banner or raised signal is one of those. Anything else keeps the curtain. It then sets `secureScreenDetected` and `privacyCurtainActive` to false, drops the `FLAG_SECURE` banners and signals and adds `flagSecureWindow: true`.
+
+The signal names come from the strings in the pinned `agent-iphone` v0.1.0-alpha.18 linux-x86_64 binary (SHA-256 `3e9e1b68...de77`); the exact JSON shape of `curtainSignals` is not documented, so unknown shapes fail closed.
+
+## Known limit
+
+`agent-iphone` v0.1.0-alpha.18 enforces `FLAG_SECURE` inside the sidecar as well (it returns no elements or image and refuses `tap_point`/`swipe` on a secure screen) and has no switch to turn that off. Until a sidecar release adds one (planned `--allow-flag-secure` in alpha.19, wired by its pin bump when `phoneSecureScreenCurtain` is false), a Samsung Fold4 screen that the sidecar curtains stays curtained. This change removes the host's own refusals on top of it.
+
+The sidecar's `--allow-sensitive-apps` flag is read when the daemon starts. Turning `blockSensitiveApps` on takes effect at once in the host guards; the sidecar's own denylist follows on its next start.
+
+## Line budgets
+
+Files over 600 lines that this change touches end up shorter than on the base. That meant moving `Goat2PhoneConfig` to `adapter/config.rs`, the UDS envelopes to `sidecar/envelope.rs`, `build_serve_args` to `native_daemon_args.rs`, `holder_text` to `server/start_support.rs` and the `types.rs` unit tests to `types_tests.rs`, plus small blank-line removals in tests. `goat2-host-core` production lines went down (the configure conversion moved to `DeviceConfigureInput::from_settings_request`).

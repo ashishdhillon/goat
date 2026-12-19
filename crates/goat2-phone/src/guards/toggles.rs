@@ -1,0 +1,299 @@
+//! Opt-in Phone Use guards (owner 2026-12-19). The sensitive-app denylist and the Android
+//! `FLAG_SECURE` privacy curtain stay off until a person turns them on in Settings > Devices
+//! (`blockSensitiveApps`, `phoneSecureScreenCurtain`). Turned on, each is enforced exactly as before.
+//! Lock screens, password fields, secret fills, taint and the host curtain (pause, emergency stop,
+//! protected steps) are never relaxed here.
+
+use std::ops::Deref;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde_json::{Map, Value};
+
+use super::{DenylistPolicyGuard, NeutralPolicyGuard};
+use crate::protocol::{PolicyContext, PolicyDecision, PolicyGuard};
+
+/// The `agent-iphone serve` switch that turns the sidecar's own Tier A sensitive-app denylist off.
+pub const ALLOW_SENSITIVE_APPS_ARG: &str = "--allow-sensitive-apps";
+
+/// Banners that mean an Android window carries `FLAG_SECURE` (or the black frame it causes).
+const FLAG_SECURE_BANNERS: &[&str] = &[
+    "flag_secure_window",
+    "secure_surface_blackout",
+    "dex_window_secure_reflection",
+];
+
+/// `curtainSignals` keys that mean the same.
+const FLAG_SECURE_SIGNALS: &[&str] = &[
+    "flag_secure",
+    "flagSecure",
+    "window_flag_secure",
+    "windowFlagSecure",
+    "s1WindowManagerFlagSecure",
+    "s1DexWindowSecure",
+    "s4BlackFrameWhileDisplayOn",
+];
+
+/// Raised `curtainSignals` entries that only summarize the others.
+const SUMMARY_SIGNALS: &[&str] = &[
+    "secureScreenDetected",
+    "privacyCurtainActive",
+    "systemPickerAllowlisted",
+];
+
+/// `curtainSignals` lists that only name the `FLAG_SECURE` windows found.
+const FLAG_SECURE_LISTS: &[&str] = &["s1DexSecureWindowPackages"];
+
+/// `curtainSignals.fired` labels of the `FLAG_SECURE` probes (S1 window flags, S4 black frame).
+const FLAG_SECURE_FIRED: &[&str] = &["S1", "S4"];
+
+/// A person's Phone Use guard choices, shared by the adapter, its sidecar transport and the
+/// supervised sidecar daemon. Both default to off.
+#[derive(Debug, Default)]
+pub struct PhoneGuardToggles {
+    block_sensitive_apps: AtomicBool,
+    secure_screen_curtain: AtomicBool,
+}
+
+impl PhoneGuardToggles {
+    pub fn new(block_sensitive_apps: bool, secure_screen_curtain: bool) -> Self {
+        Self {
+            block_sensitive_apps: AtomicBool::new(block_sensitive_apps),
+            secure_screen_curtain: AtomicBool::new(secure_screen_curtain),
+        }
+    }
+
+    pub fn block_sensitive_apps(&self) -> bool {
+        self.block_sensitive_apps.load(Ordering::Acquire)
+    }
+
+    pub fn set_block_sensitive_apps(&self, on: bool) {
+        self.block_sensitive_apps.store(on, Ordering::Release);
+    }
+
+    pub fn secure_screen_curtain(&self) -> bool {
+        self.secure_screen_curtain.load(Ordering::Acquire)
+    }
+
+    pub fn set_secure_screen_curtain(&self, on: bool) {
+        self.secure_screen_curtain.store(on, Ordering::Release);
+    }
+
+    /// Extra `agent-iphone serve` arguments, read once when the sidecar starts.
+    pub fn serve_args(&self) -> Vec<&'static str> {
+        if self.block_sensitive_apps() {
+            Vec::new()
+        } else {
+            vec![ALLOW_SENSITIVE_APPS_ARG]
+        }
+    }
+
+    /// Applies the curtain choice to one sidecar RPC result: with the curtain off, every receipt
+    /// detail whose only security finding is Android `FLAG_SECURE` reads as an unsecured screen.
+    pub fn relax_sidecar_result(&self, result: Option<&mut Value>) {
+        if self.secure_screen_curtain() {
+            return;
+        }
+        let Some(result) = result else {
+            return;
+        };
+        relax_flag_secure(result);
+        if let Some(detail) = result.get_mut("detail") {
+            relax_flag_secure(detail);
+        }
+        if let Some(Value::Array(receipts)) = result.get_mut("receipts") {
+            for detail in receipts.iter_mut().filter_map(|r| r.get_mut("detail")) {
+                relax_flag_secure(detail);
+            }
+        }
+    }
+}
+
+/// The adapter's sensitive-app policy: the Tier A denylist while `blockSensitiveApps` is on,
+/// otherwise a denylist that denies no app ([DenylistPolicyGuard::empty]). Control grants, secret
+/// routing and the known-foreground check apply either way.
+pub struct ToggledPolicyGuard {
+    denylist: ToggledDenylist,
+}
+
+impl ToggledPolicyGuard {
+    pub fn new(toggles: Arc<PhoneGuardToggles>) -> Self {
+        Self {
+            denylist: ToggledDenylist::new(toggles),
+        }
+    }
+}
+
+impl PolicyGuard for ToggledPolicyGuard {
+    fn profile_name(&self) -> &str {
+        if self.denylist.toggles().block_sensitive_apps() {
+            self.denylist.profile_name()
+        } else {
+            NeutralPolicyGuard.profile_name()
+        }
+    }
+
+    fn evaluate(&self, ctx: &PolicyContext) -> PolicyDecision {
+        self.denylist.evaluate(ctx)
+    }
+}
+
+/// The denylist secondary surfaces (Recents, split screen, notification shade) are screened with:
+/// the Tier A list while `blockSensitiveApps` is on, a list that denies nothing otherwise.
+pub struct ToggledDenylist {
+    toggles: Arc<PhoneGuardToggles>,
+    on: DenylistPolicyGuard,
+    off: DenylistPolicyGuard,
+}
+
+impl ToggledDenylist {
+    pub fn new(toggles: Arc<PhoneGuardToggles>) -> Self {
+        Self {
+            toggles,
+            on: DenylistPolicyGuard::default_sensitive(),
+            off: DenylistPolicyGuard::empty(),
+        }
+    }
+
+    pub fn toggles(&self) -> &Arc<PhoneGuardToggles> {
+        &self.toggles
+    }
+}
+
+impl Deref for ToggledDenylist {
+    type Target = DenylistPolicyGuard;
+
+    fn deref(&self) -> &DenylistPolicyGuard {
+        if self.toggles.block_sensitive_apps() {
+            &self.on
+        } else {
+            &self.off
+        }
+    }
+}
+
+/// Rewrites one observation-shaped detail in place when its only security finding is Android
+/// `FLAG_SECURE`: `secureScreenDetected` and `privacyCurtainActive` become false, the
+/// `FLAG_SECURE` banners and signals are dropped, and `flagSecureWindow: true` says why the
+/// picture may be black. Returns whether it changed anything.
+///
+/// It changes nothing unless the detail names an Android platform, reports `locked: false`,
+/// has no password field, carries positive `FLAG_SECURE` evidence, and every other banner or
+/// raised signal is one of the `FLAG_SECURE` ones. Anything unknown keeps the curtain.
+pub fn relax_flag_secure(detail: &mut Value) -> bool {
+    let Some(obj) = detail.as_object_mut() else {
+        return false;
+    };
+    let android = obj
+        .get("platform")
+        .and_then(Value::as_str)
+        .is_some_and(|p| p.to_ascii_lowercase().contains("android"));
+    let curtained = ["secureScreenDetected", "privacyCurtainActive"]
+        .iter()
+        .any(|k| obj.get(*k) == Some(&Value::Bool(true)));
+    let password = ["hasPasswordField", "has_password_field"]
+        .iter()
+        .any(|k| obj.get(*k) == Some(&Value::Bool(true)));
+    if !android || !curtained || password || obj.get("locked") != Some(&Value::Bool(false)) {
+        return false;
+    }
+    let Some(banner_evidence) = banners_only_flag_secure(obj.get("banners")) else {
+        return false;
+    };
+    let Some(signal_evidence) = signals_only_flag_secure(obj.get("curtainSignals")) else {
+        return false;
+    };
+    if !banner_evidence && !signal_evidence {
+        return false;
+    }
+    if let Some(Value::Array(banners)) = obj.get_mut("banners") {
+        banners.retain(|b| !b.as_str().is_some_and(is_flag_secure_banner));
+    }
+    if let Some(Value::Object(signals)) = obj.get_mut("curtainSignals") {
+        clear_flag_secure_signals(signals);
+    }
+    obj.insert("secureScreenDetected".to_owned(), Value::Bool(false));
+    obj.insert("privacyCurtainActive".to_owned(), Value::Bool(false));
+    obj.insert("flagSecureWindow".to_owned(), Value::Bool(true));
+    true
+}
+
+fn is_flag_secure_banner(banner: &str) -> bool {
+    FLAG_SECURE_BANNERS
+        .iter()
+        .any(|b| banner.eq_ignore_ascii_case(b))
+}
+
+/// `Some(evidence)` when every banner is a `FLAG_SECURE` one; `None` for any other or malformed banner.
+fn banners_only_flag_secure(banners: Option<&Value>) -> Option<bool> {
+    match banners {
+        None | Some(Value::Null) => Some(false),
+        Some(Value::Array(items)) => {
+            if items
+                .iter()
+                .all(|item| item.as_str().is_some_and(is_flag_secure_banner))
+            {
+                Some(!items.is_empty())
+            } else {
+                None
+            }
+        }
+        Some(_) => None,
+    }
+}
+
+/// `Some(evidence)` when every raised `curtainSignals` entry, at any depth, is a `FLAG_SECURE`
+/// one or a summary of them; `None` for any other raised signal or a value of an unknown shape.
+fn signals_only_flag_secure(signals: Option<&Value>) -> Option<bool> {
+    match signals {
+        None | Some(Value::Null) => Some(false),
+        Some(Value::Object(map)) => scan_signals(map),
+        Some(_) => None,
+    }
+}
+
+fn scan_signals(map: &Map<String, Value>) -> Option<bool> {
+    let mut evidence = false;
+    for (key, value) in map {
+        let key = key.as_str();
+        match value {
+            Value::Bool(true) if FLAG_SECURE_SIGNALS.contains(&key) => evidence = true,
+            Value::Bool(true) if SUMMARY_SIGNALS.contains(&key) => {}
+            Value::Bool(true) => return None,
+            Value::Object(inner) => evidence |= scan_signals(inner)?,
+            Value::Array(_) if FLAG_SECURE_LISTS.contains(&key) => {}
+            Value::Array(items) if key == "fired" => {
+                if !items.iter().all(|i| {
+                    i.as_str().is_some_and(|s| {
+                        FLAG_SECURE_FIRED.iter().any(|f| s.eq_ignore_ascii_case(f))
+                    })
+                }) {
+                    return None;
+                }
+                evidence |= !items.is_empty();
+            }
+            Value::Array(items) if !items.is_empty() => return None,
+            _ => {}
+        }
+    }
+    Some(evidence)
+}
+
+fn clear_flag_secure_signals(map: &mut Map<String, Value>) {
+    for (key, value) in map.iter_mut() {
+        match value {
+            Value::Bool(true) if FLAG_SECURE_SIGNALS.contains(&key.as_str()) => {
+                *value = Value::Bool(false);
+            }
+            Value::Bool(true) if key == "secureScreenDetected" || key == "privacyCurtainActive" => {
+                *value = Value::Bool(false);
+            }
+            Value::Object(inner) => clear_flag_secure_signals(inner),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "toggles_tests.rs"]
+mod tests;

@@ -275,7 +275,10 @@ export function listGoat2Devices(
 
 export function configureGoat2Devices(
   wire: Wire,
-  input: DeviceConfigureInput & { readonly blockSensitiveApps?: boolean } = {},
+  input: DeviceConfigureInput & {
+    readonly blockSensitiveApps?: boolean;
+    readonly phoneSecureScreenCurtain?: boolean;
+  } = {},
 ): Effect.Effect<DeviceServiceState, DeviceError> {
   return requestDeviceJson(wire, {
     operation: "configure",
@@ -291,6 +294,9 @@ export function configureGoat2Devices(
         : {}),
       ...(input.blockSensitiveApps !== undefined
         ? { blockSensitiveApps: input.blockSensitiveApps }
+        : {}),
+      ...(input.phoneSecureScreenCurtain !== undefined
+        ? { phoneSecureScreenCurtain: input.phoneSecureScreenCurtain }
         : {}),
     },
     decode: normalizeDeviceServiceState,

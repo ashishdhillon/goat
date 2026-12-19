@@ -41,6 +41,7 @@ mod auth;
 mod control;
 mod policy;
 mod surface_leak;
+mod toggles;
 mod vault;
 
 pub use auth::*;
@@ -48,5 +49,9 @@ pub use control::*;
 pub use policy::*;
 pub use surface_leak::{
     SensitiveSurfaceLeak, detail_has_attested_surface_metadata, detect_sensitive_surface_leak,
+};
+pub use toggles::{
+    ALLOW_SENSITIVE_APPS_ARG, PhoneGuardToggles, ToggledDenylist, ToggledPolicyGuard,
+    relax_flag_secure,
 };
 pub use vault::*;

@@ -20,6 +20,8 @@ mod engine;
 mod frontier_regression_tests;
 #[cfg(test)]
 mod frontier_tests;
+#[cfg(all(test, unix))]
+mod guard_defaults_tests;
 mod guards;
 #[cfg(all(test, unix))]
 mod home_escape_tests;
@@ -63,13 +65,14 @@ pub use adb_addr::{resolve_adb_server_addr, resolve_adb_server_addr_from};
 pub use cover::CoverRecheck;
 pub use engine::{CommandEngine, MockPhoneDriver, default_sidecar_capabilities};
 pub use guards::{
-    ControlLockDenied, ControlLockLease, ControlLockState, ControlLockTable, CurtainSnapshot,
-    DEFAULT_SENSITIVE_PHONE_BUNDLE_PREFIXES, DEFAULT_SENSITIVE_PHONE_BUNDLES, DenylistPolicyGuard,
-    EmergencyStopDeviceError, EmergencyStopReport, InMemorySecretProvider, InMemoryVault,
-    NeutralPolicyGuard, PixelGuard, PixelGuardConfig, PrivacyCurtainGate, PrivacyCurtainHold,
+    ALLOW_SENSITIVE_APPS_ARG, ControlLockDenied, ControlLockLease, ControlLockState,
+    ControlLockTable, CurtainSnapshot, DEFAULT_SENSITIVE_PHONE_BUNDLE_PREFIXES,
+    DEFAULT_SENSITIVE_PHONE_BUNDLES, DenylistPolicyGuard, EmergencyStopDeviceError,
+    EmergencyStopReport, InMemorySecretProvider, InMemoryVault, NeutralPolicyGuard,
+    PhoneGuardToggles, PixelGuard, PixelGuardConfig, PrivacyCurtainGate, PrivacyCurtainHold,
     ResumeToken, SecretScopePolicy, SensitiveSurfaceLeak, TaintState, TaintTracker,
-    WaitAuthChallenge, WaitAuthController, WaitAuthIssue, WaitAuthRejection, WaitAuthResumed,
-    detect_sensitive_surface_leak,
+    ToggledPolicyGuard, WaitAuthChallenge, WaitAuthController, WaitAuthIssue, WaitAuthRejection,
+    WaitAuthResumed, detect_sensitive_surface_leak, relax_flag_secure,
 };
 pub use input_budget::{InputBudget, scope_input_budget};
 pub use ios_diagnostics::{
