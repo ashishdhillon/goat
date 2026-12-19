@@ -38,7 +38,8 @@ public struct BotsTabRoutes {
     public var openMachinesSettings: (() -> Void)?
     public var openThread: (_ threadID: String, _ machineID: String) -> Void
     public var refresh: () async -> Void
-    public var createBot: (NewBotRequest) async throws -> BotCreateResult
+    /// Nil until the client has a create-bot call (RN `manage.create`, MobileBotCreationForm.tsx:54-74).
+    public var createBot: ((NewBotRequest) async throws -> BotCreateResult)?
     /// Whether Add Environment (`SettingsEnvironmentNew`) and Machines (`SettingsEnvironments`) have registered
     /// screens. Controls that lead there are hidden until they do.
     public var addEnvironmentAvailable: () -> Bool = { true }
@@ -51,7 +52,7 @@ public struct BotsTabRoutes {
         openMachinesSettings: (() -> Void)?,
         openThread: @escaping (_ threadID: String, _ machineID: String) -> Void,
         refresh: @escaping () async -> Void,
-        createBot: @escaping (NewBotRequest) async throws -> BotCreateResult
+        createBot: ((NewBotRequest) async throws -> BotCreateResult)?
     ) {
         self.openMachines = openMachines
         self.openAddEnvironment = openAddEnvironment
@@ -92,9 +93,8 @@ public struct BotsTabRoutes {
                 workspace.openThread(id: threadID, machineID: machineID)
             },
             refresh: { await workspace.refresh() },
-            createBot: { _ in
-                throw GoatCoreError.coreBindingNotAttached(operation: "createBot")
-            }
+            // GoatCoreClientProtocol has no create-bot call yet: Create stays disabled (canCreate false).
+            createBot: nil
         )
         routes.addEnvironmentAvailable = { navigator.canOpen(.settingsEnvironmentNew) }
         routes.machinesSettingsAvailable = { navigator.canOpen(.settingsEnvironments) }

@@ -27,6 +27,9 @@ public final class NewBotSheetModel: Identifiable {
     public var choosingMachine = false
     public var busy = false
     public var errorText: String?
+    /// RN `manage.canCreate` (MobileBotCreationForm.tsx:47): false while the client has no create-bot call, so
+    /// Create stays disabled instead of failing after the tap.
+    public let canCreate: Bool
     public private(set) var nameTyped = false
     public private(set) var nameChecked = false
     private var inFlight: Task<BotCreateResult, any Error>?
@@ -37,7 +40,8 @@ public final class NewBotSheetModel: Identifiable {
         onlineMachines: [MachineChoice],
         takenNames: [String],
         seed: String = "new-bot",
-        moreOpen: Bool = false
+        moreOpen: Bool = false,
+        canCreate: Bool = true
     ) {
         self.id = openedOnMachineID
         self.openedOnMachineID = openedOnMachineID
@@ -50,6 +54,7 @@ public final class NewBotSheetModel: Identifiable {
         self.shapeIndex = face.shapeIndex
         self.colorHex = face.colorHex
         self.moreOpen = moreOpen
+        self.canCreate = canCreate
     }
 
     public var trimmedName: String {
@@ -78,7 +83,7 @@ public final class NewBotSheetModel: Identifiable {
     }
 
     public var canSubmit: Bool {
-        !busy && !trimmedName.isEmpty && !machineID.isEmpty && unavailableReason == nil
+        canCreate && !busy && !trimmedName.isEmpty && !machineID.isEmpty && unavailableReason == nil
     }
 
     public var createLabel: String {

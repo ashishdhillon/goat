@@ -215,7 +215,8 @@ public struct BotsTabView: View {
                 openedOnMachineID: machineID,
                 machineName: active?.name ?? machineID,
                 onlineMachines: online,
-                takenNames: (workspace.snapshot?.bots ?? []).map(\.name)
+                takenNames: (workspace.snapshot?.bots ?? []).map(\.name),
+                canCreate: routes.createBot != nil
             )
         }
     }
@@ -247,7 +248,8 @@ public struct BotsTabView: View {
     private func submit(_ model: NewBotSheetModel) async {
         let openedOn = model.openedOnMachineID
         let tapped = BotsScreenLocation(workspace.navigator)
-        guard let outcome = await model.submit(using: routes.createBot) else { return }
+        guard let create = routes.createBot,
+              let outcome = await model.submit(using: create) else { return }
         guard case .success(let result) = outcome else { return }
         // A sheet closes only itself: a late answer for an older sheet leaves a newer one open
         // (BotsTabScreen.tsx:976-977).

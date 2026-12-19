@@ -194,7 +194,8 @@ final class BotsTabSnapshotTests: XCTestCase {
             ],
             takenNames: ["GOAT"],
             seed: "snapshot",
-            moreOpen: true
+            moreOpen: true,
+            canCreate: false
         )
         return NewBotSheet(model: model, onCancel: {}, onSubmit: {})
     }
