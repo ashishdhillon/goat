@@ -40,8 +40,14 @@ import si.goat.mobile.ui.theme.GoatTokens
  * buttons; lists, cards and settings stay opaque.
  */
 object WorkspaceChrome {
-    /** Theme tint over what scrolls underneath (iOS fallback tint: card at 0.74 light / 0.72 dark). */
-    fun tint(colors: GoatColorTokens): Color = colors.card.copy(alpha = if (colors.isDark) 0.72f else 0.74f)
+    /**
+     * Fill of the floating chrome. iOS lays card at 0.74 / 0.72 over a frosted material, which blurs what scrolls
+     * underneath. Android has no cheap backdrop blur, and any translucency without it lets the text under the dock
+     * and the account menu show through (captures at 0.94 still did). RN's Android `GlassSurface` falls back to an
+     * opaque backdrop (GlassSurface.tsx:135-160) and DESIGN.md keeps default overlays opaque, so the fill is the
+     * opaque card; shape, hairline, highlight and shadow stay the iOS ones.
+     */
+    fun tint(colors: GoatColorTokens): Color = colors.card
 
     fun shadowColor(colors: GoatColorTokens): Color = Color.Black.copy(alpha = if (colors.isDark) 0.36f else 0.08f)
 
