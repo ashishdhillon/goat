@@ -82,9 +82,13 @@ public struct BotsTabRoutes {
                 navigator.selectDetail(.goatBot(botId: botID))
             },
             openMachinesSettings: {
-                guard navigator.canOpen(.settingsEnvironments),
-                      let route = GoatRoute.settingsPageRoute(.settingsEnvironments) else { return }
-                navigator.openSettings(route)
+                if navigator.canOpen(.settingsEnvironments),
+                   let route = GoatRoute.settingsPageRoute(.settingsEnvironments) {
+                    navigator.openSettings(route)
+                } else {
+                    // Until Machines settings is registered, the trunk's machine list is the stand-in.
+                    workspace.isMachinePickerPresented = true
+                }
             },
             openThread: { threadID, machineID in
                 workspace.openThread(id: threadID, machineID: machineID)

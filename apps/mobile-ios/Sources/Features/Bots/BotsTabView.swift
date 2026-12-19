@@ -235,7 +235,9 @@ public struct BotsTabView: View {
         let openedOn = model.openedOnMachineID
         guard let outcome = await model.submit(using: routes.createBot) else { return }
         guard case .success(let result) = outcome else { return }
-        sheet = nil
+        // A sheet closes only itself: a late answer for an older sheet leaves a newer one open
+        // (BotsTabScreen.tsx:976-977).
+        if sheet === model { sheet = nil }
         switch NewBotCreateRouting.open(
             tabMounted: tabMounted,
             activeMachineID: workspace.snapshot?.activeMachine?.id,

@@ -9,6 +9,9 @@ public final class BotsViewModel {
     public var computerID: String
     public private(set) var showAllUnpinned = false
     public private(set) var recoveryVisible = false
+    /// Bumped on every pin write. The store is not observable, so views read this to redraw after a pin change
+    /// (RN notifies its subscribers on every write, mobileBotPinned.ts:57).
+    public private(set) var pinRevision = 0
 
     public init(pinStore: any BotPinStore = UserDefaultsBotPinStore(), computerID: String = "") {
         self.pinStore = pinStore
@@ -16,7 +19,8 @@ public final class BotsViewModel {
     }
 
     public func sections(for bots: [BotRosterItem]) -> BotRosterSections {
-        BotRosterSections.resolve(
+        _ = pinRevision
+        return BotRosterSections.resolve(
             entries: BotRosterEntry.entries(from: bots),
             customPinnedIds: pinStore.pinnedIDs(for: computerID),
             showAll: showAllUnpinned
@@ -32,6 +36,7 @@ public final class BotsViewModel {
         guard !base.contains(botID) else { return }
         base.append(botID)
         pinStore.setPinnedIDs(Array(base.prefix(BotRosterSections.maxPinnedBots)), for: computerID)
+        pinRevision += 1
     }
 
     public func unpin(botID: String, in bots: [BotRosterItem]) {
@@ -41,6 +46,7 @@ public final class BotsViewModel {
         let defaults = BotRosterSections.resolve(entries: entries, customPinnedIds: nil, showAll: false).defaultPinnedIds
         let base = (pinStore.pinnedIDs(for: computerID) ?? defaults).filter { live.contains($0) && $0 != botID }
         pinStore.setPinnedIDs(base, for: computerID)
+        pinRevision += 1
     }
 
     public func toggleShowAll() {

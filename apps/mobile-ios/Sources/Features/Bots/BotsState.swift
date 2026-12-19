@@ -110,9 +110,9 @@ public struct BotStatusLine: Sendable, Equatable {
         let subtitle: String
         if bot.activityState == .needsAttention {
             subtitle = "Needs you · \(bot.machineName)"
-        } else if bot.needsYou, bot.unreadCount > 0 {
-            subtitle = bot.unreadCount == 1 ? "1 item needs you" : "\(bot.unreadCount) items need you"
         } else if bot.needsYou {
+            // RN counts the asks the bot owns ("{n} items need you", rosterStatus.ts:115-117); the roster item
+            // carries no owned-ask count (unreadCount is unread messages), so the waiting line is used.
             subtitle = "Needs you · \(bot.machineName)"
         } else if bot.activityState == .working {
             subtitle = "Working · \(bot.machineName)"

@@ -19,7 +19,7 @@ final class BotsAndThreadsTests: XCTestCase {
             ["bot-main", "bot-review", "bot-ci-shared"]
         )
         XCTAssertTrue(botsVM.sections(for: bots).unpinned.isEmpty)
-        XCTAssertEqual(BotStatusLine.resolve(bots[0], isMain: true).subtitle, "2 items need you")
+        XCTAssertEqual(BotStatusLine.resolve(bots[0], isMain: true).subtitle, "Needs you · \(bots[0].machineName)")
         XCTAssertEqual(BotStatusLine.resolve(bots[2], isMain: false).subtitle, "Needs you · cc-linux-01")
         botsVM.unpin(botID: "bot-review", in: bots)
         XCTAssertEqual(botsVM.sections(for: bots).pinned.map(\.id), ["bot-main", "bot-ci-shared"])

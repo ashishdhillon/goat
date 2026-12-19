@@ -286,12 +286,13 @@ final class BotsTabParityTests: XCTestCase {
         XCTAssertFalse(attention.working)
 
         let counted = BotStatusLine.resolve(bot("m", needsYou: true, unread: 2, machine: "Studio"), isMain: false)
-        XCTAssertEqual(counted.subtitle, "2 items need you")
+        // Unread messages are not owned asks (rosterStatus.ts:115-117): the waiting line, never a count.
+        XCTAssertEqual(counted.subtitle, "Needs you · Studio")
         XCTAssertTrue(counted.needsYou)
         XCTAssertFalse(counted.working)
 
-        let one = BotStatusLine.resolve(bot("m", needsYou: true, unread: 1), isMain: false)
-        XCTAssertEqual(one.subtitle, "1 item needs you")
+        let one = BotStatusLine.resolve(bot("m", needsYou: true, unread: 1, machine: "Mini"), isMain: false)
+        XCTAssertEqual(one.subtitle, "Needs you · Mini")
 
         let flagOnly = BotStatusLine.resolve(bot("m", needsYou: true, unread: 0, machine: "Mini"), isMain: false)
         XCTAssertEqual(flagOnly.subtitle, "Needs you · Mini")

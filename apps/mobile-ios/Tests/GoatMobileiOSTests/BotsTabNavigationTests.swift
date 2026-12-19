@@ -51,4 +51,12 @@ final class BotsTabNavigationTests: XCTestCase {
         BotsTabRoutes.attached(to: workspace).openMachinesSettings?()
         XCTAssertEqual(workspace.navigator.path, [try XCTUnwrap(GoatRoute.settingsPageRoute(.settingsEnvironments))])
     }
+
+    /// Before Machines settings is registered, "Manage machines" opens the trunk machine list instead of doing nothing.
+    func testManageMachinesFallsBackToMachineListUntilRegistered() {
+        let (workspace, refused) = workspace(registering: [])
+        BotsTabRoutes.attached(to: workspace).openMachinesSettings?()
+        XCTAssertTrue(workspace.isMachinePickerPresented)
+        XCTAssertTrue(refused.isEmpty)
+    }
 }

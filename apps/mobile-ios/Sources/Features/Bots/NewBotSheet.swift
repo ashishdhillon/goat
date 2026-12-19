@@ -90,6 +90,7 @@ struct NewBotSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", action: onCancel)
                         .disabled(model.busy)
+                        .tint(palette.foreground.color)
                 }
                 // RN header title, text-base semibold foreground (MobileBotProfileSheet.tsx:233-235).
                 ToolbarItem(placement: .principal) {
@@ -102,6 +103,7 @@ struct NewBotSheet: View {
                     Button(model.createLabel, action: onSubmit)
                         .disabled(!model.canSubmit)
                         .accessibilityValue(model.unavailableReason ?? "")
+                        .tint(palette.foreground.color)
                 }
             }
         }
