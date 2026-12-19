@@ -20,11 +20,17 @@ final class GoatBotMessageActionsTests: XCTestCase {
         XCTAssertNil(state.text)
     }
 
-    func testCopyAndShareLeaveTheSheetClosed() {
+    /// Share from the menu is the system share; VoiceOver's Share action (RN accessibilityActions, :82-90) opens the
+    /// same share sheet for the whole message. Copy opens nothing.
+    func testCopyAndShareLeaveTheSelectSheetClosed() {
         let state = GoatBotSelectTextState()
         state.perform(.copy, text: "Hello")
         XCTAssertNil(state.text)
+        XCTAssertNil(state.shareText)
         state.perform(.share, text: "Hello")
         XCTAssertNil(state.text)
+        XCTAssertEqual(state.shareText, "Hello")
+        state.closeShare()
+        XCTAssertNil(state.shareText)
     }
 }
