@@ -24,19 +24,29 @@ public final class UsageViewModel {
     private var choice: UsageTab?
     private var scopeIsFleet = false
     private var reloadGeneration = 0
-    public let now: Date
+    /// The time the current window was chosen. A range change or refresh reads the clock again, like RN's
+    /// usageRangeWindow(range) in selectWindow and refreshWindow (UsageRouteScreen.tsx:372-391).
+    public private(set) var now: Date
     public let timeZone: TimeZone
+    @ObservationIgnored private let clock: @MainActor () -> Date
 
     public init(
         service: (any UsageServiceProtocol)? = nil,
         tabParam: String? = nil,
-        now: Date = Date(),
+        now: Date? = nil,
         timeZone: TimeZone = .current,
-        initialSnapshot: UsageSnapshot = .noEnvironments
+        initialSnapshot: UsageSnapshot = .noEnvironments,
+        clock: @escaping @MainActor () -> Date = { Date() }
     ) {
         self.service = service
         self.tabParam = tabParam
-        self.now = now
+        // A fixed now pins the clock (previews, evidence and tests).
+        if let now {
+            self.clock = { now }
+        } else {
+            self.clock = clock
+        }
+        self.now = self.clock()
         self.timeZone = timeZone
         self.snapshot = initialSnapshot
     }
@@ -162,6 +172,7 @@ public final class UsageViewModel {
     public func selectRange(_ range: UsageRange) -> Task<Void, Never>? {
         self.range = range
         selectedDayKey = nil
+        now = clock()
         guard let service else { return nil }
         return Task { await reload(service, refreshing: false) }
     }
@@ -219,6 +230,7 @@ public final class UsageViewModel {
 
     public func refresh() async {
         guard let service else { return }
+        now = clock()
         await reload(service, refreshing: true)
     }
 
