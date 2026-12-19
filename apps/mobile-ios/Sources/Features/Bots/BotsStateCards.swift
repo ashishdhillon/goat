@@ -27,7 +27,7 @@ struct BotsPairCard: View {
             Text("In GOAT Desktop, open Settings › Machines › Devices that can connect › Pair a device, then scan the QR code to manage bots, threads, and approvals from your phone.")
                 .font(.system(size: 14))
                 .foregroundStyle(palette.foregroundMuted.color)
-                .padding(.bottom, 16)
+                .padding(.bottom, onScan == nil ? 0 : 16)
             if let onScan {
             Button(action: onScan) {
                 HStack(spacing: 8) {

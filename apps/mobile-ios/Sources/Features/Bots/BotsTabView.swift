@@ -75,8 +75,10 @@ public struct BotsTabView: View {
             onTrailingTap: openNewBot
         ) {
             // With no machine the pill leads only to Add Environment (BotsTabScreen.tsx:768-771): it is hidden until
-            // that screen is registered.
-            if !(machines.isEmpty && !routes.addEnvironmentAvailable()) {
+            // that screen is registered, and the empty centre keeps the account and New bot buttons at the edges.
+            if machines.isEmpty && !routes.addEnvironmentAvailable() {
+                Spacer(minLength: 0)
+            } else {
             WorkspaceMachinePill(
                 machine: workspace.snapshot?.activeMachine,
                 machines: machines,
