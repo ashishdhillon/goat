@@ -26,15 +26,33 @@ final class S13aLiveBrowserFloatFeederTests: XCTestCase {
         await service.setOffline(false)
         let reconnected = await waitFor { feeder.model.cards.count == 2 }
         XCTAssertTrue(reconnected)
-        await service.pushFrame(tabId: "a", seq: 1)
         let reset = await waitFor { feeder.model.cards.first(where: { $0.tabId == "a" })?.frame?.seq == 1 }
-        XCTAssertTrue(reset)
+        XCTAssertTrue(reset, "the new session's first frame (seq 1) shows although the old session reached 100")
         await feeder.release(tabId: "a")
         let releases = await service.releaseCount()
         XCTAssertEqual(releases, 1)
         await service.hostClosedTab("b")
         let closed = await waitFor { feeder.model.cards.count == 1 }
         XCTAssertTrue(closed)
+        feeder.stop()
+    }
+
+    /// RN switches streams on every session change (liveViewCommands.ts:342-360): a disconnect ends the old frame
+    /// subscriptions and a new session generation subscribes every tab again.
+    func testNewSessionGenerationResubscribesEveryTab() async {
+        let service = PreviewRemoteBrowserService(tabs: [.init(id: "a", owner: .agent), .init(id: "b", owner: .person)])
+        let feeder = LiveBrowserFloatFeeder(service: service, threadId: "thread")
+        feeder.start()
+        let initial = await waitFor { await service.frameSubscriberCount() == 2 }
+        XCTAssertTrue(initial)
+        XCTAssertEqual(service.recordedSurfaces()["frames"]?.count, 2)
+        await service.setOffline(true)
+        let dropped = await waitFor { await service.frameSubscriberCount() == 0 }
+        XCTAssertTrue(dropped, "a disconnect ends the old session's frame subscriptions")
+        await service.setOffline(false)
+        let resubscribed = await waitFor { await service.frameSubscriberCount() == 2 }
+        XCTAssertTrue(resubscribed, "the new generation subscribes every tab again")
+        XCTAssertEqual(service.recordedSurfaces()["frames"]?.count, 4)
         feeder.stop()
     }
 

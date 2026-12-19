@@ -82,13 +82,16 @@ public final class LiveBrowserFloatFeeder {
         case .disconnected:
             epoch += 1
             loadTask?.cancel()
+            cancelFrameStreams()
             input.connected = false
-            update()
             input.frames = [:]
+            update()
         case .connected(let next):
             guard generation != next || !input.connected else { return }
             generation = next
             epoch += 1
+            // RN switches every stream to the new session (liveViewCommands.ts:342-360).
+            cancelFrameStreams()
             input.connected = true
             input.frames = [:]; input.unavailable = [:]; input.errors = [:]; lastSequences = [:]
             input.canRead = false
@@ -97,6 +100,11 @@ public final class LiveBrowserFloatFeeder {
             update()
             refresh()
         }
+    }
+
+    private func cancelFrameStreams() {
+        frameTasks.values.forEach { $0.cancel() }
+        frameTasks.removeAll()
     }
 
     private func refresh() {

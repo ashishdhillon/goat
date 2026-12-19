@@ -128,6 +128,8 @@ public actor PreviewRemoteBrowserService: RemoteBrowserServiceProtocol {
             sessionEvents.send(.disconnected)
         } else {
             sessionGeneration += 1
+            // A new host session starts its frame sequences over.
+            seqByTab = [:]
             sessionEvents.send(.connected(generation: sessionGeneration))
         }
     }
