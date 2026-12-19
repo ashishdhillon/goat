@@ -16,7 +16,9 @@ func mergeUsage(_ environments: [UsageEnvironmentRecord]) -> UsageMergedSeries {
     var modelMap: [String: UsageModelRow] = [:]
     var dailyMap: [String: UsageBucket] = [:]
     var hourlyMap: [String: UsageBucket] = [:]
-    for environment in environments where environment.canReadDiagnostics {
+    let sources = environments.filter(\.canReadDiagnostics)
+    var weightedUnpriced = 0.0
+    for environment in sources {
         totals.totalTokens += environment.totals.totalTokens
         totals.costUsd += environment.totals.costUsd
         totals.sessions += environment.totals.sessions
@@ -26,10 +28,8 @@ func mergeUsage(_ environments: [UsageEnvironmentRecord]) -> UsageMergedSeries {
         totals.outputTokens += environment.totals.outputTokens
         totals.reasoningTokens += environment.totals.reasoningTokens
         totals.cacheSavingsUsd += environment.totals.cacheSavingsUsd
-        let sources = environments.filter(\.canReadDiagnostics)
-        if sources.count == 1 {
-            totals.unpricedShare = environment.totals.unpricedShare
-        }
+        totals.records += environment.totals.records
+        weightedUnpriced += environment.totals.unpricedShare * Double(environment.totals.records)
         for amount in environment.providers {
             var current = providerMap[amount.provider] ?? UsageProviderAmount(provider: amount.provider, totalTokens: 0, costUsd: 0)
             current.totalTokens += amount.totalTokens
@@ -51,7 +51,9 @@ func mergeUsage(_ environments: [UsageEnvironmentRecord]) -> UsageMergedSeries {
             hourlyMap[bucket.key] = add(hourlyMap[bucket.key], bucket)
         }
     }
-    let sources = environments.filter(\.canReadDiagnostics)
+    totals.unpricedShare = totals.records > 0
+        ? weightedUnpriced / Double(totals.records)
+        : (sources.count == 1 ? sources[0].totals.unpricedShare : 0)
     if !sources.isEmpty && sources.allSatisfy({ $0.totals.categoryCost != nil }) {
         totals.categoryCost = sources.compactMap(\.totals.categoryCost).reduce(UsageCategoryCost()) { result, value in
             UsageCategoryCost(input: result.input + value.input, cacheRead: result.cacheRead + value.cacheRead,
