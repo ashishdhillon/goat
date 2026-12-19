@@ -66,15 +66,11 @@ public final class WorkspaceViewModel {
     @ObservationIgnored public var librarySelectedMachineID: (() -> String?)?
     /// Pinned, recent and selected machines (goat.fleet.ui.v1). Bots, Inbox and Threads filter on
     /// fleetUI.selectedEnvironmentId (nil = All machines).
-    public let fleetUI = FleetUIStore()
+    public let fleetUI: FleetUIStore
     /// Top-left account avatar menu (RN `AccountMenuPopover`), opened from every tab header.
     public var isAccountMenuPresented: Bool = false
     /// The popover shows its inline machine list for Media Studio (`AccountMenuPopover.tsx:194-204`).
     public var isPickingMediaMachine: Bool = false
-    /// The machine the user chose in the Machines sheet this session, `nil` for none (RN
-    /// `fleetUi.selectedEnvironmentId`, which starts as `null`, `fleetModel.ts:535-541`). The core's active
-    /// host is not a user choice.
-    public private(set) var fleetSelectedMachineID: String?
     /// The Threads tab's All / Terminals choice (RN `useThreadsTabFilter`, `WorkspaceRootScreen.tsx:275,558`):
     /// while it is Terminals the Threads dock pill reads New terminal (`WorkspaceMuseDock.tsx:149-168`).
     @ObservationIgnored public var threadsTabFilter: ThreadsTabFilterStore = .shared
@@ -114,7 +110,8 @@ public final class WorkspaceViewModel {
         cutoverGate: BootstrapCutoverGate? = nil,
         migrator: LegacyExpoSecureStoreMigrator? = nil,
         biometricAuthorizer: (any BiometricApprovalAuthorizer)? = nil,
-        navigator: GoatNavigator? = nil
+        navigator: GoatNavigator? = nil,
+        fleetUI: FleetUIStore? = nil
     ) {
         let resolvedGate = cutoverGate ?? migrator.map { BootstrapCutoverGate(migrator: $0) }
         self.cutoverGate = resolvedGate
@@ -126,6 +123,7 @@ public final class WorkspaceViewModel {
         self.identity = identity
         self.protectedDataGate = protectedDataGate
         self.navigator = navigator ?? GoatNavigator(registry: GoatDestinationRegistry())
+        self.fleetUI = fleetUI ?? FleetUIStore()
         self.deviceSettings = LibraryViewModel()
         #if canImport(LocalAuthentication)
         self.biometricAuthorizer = biometricAuthorizer ?? LocalAuthenticationBiometricAuthorizer()
@@ -257,7 +255,6 @@ public final class WorkspaceViewModel {
             let next = try await client.selectMachine(id: id)
             guard requestGen == workspaceGeneration else { return }
             applySnapshot(next, previousMachineID: previousMachineID)
-            fleetSelectedMachineID = id
             isMachinePickerPresented = false
         } catch let error as GoatCoreError {
             guard requestGen == workspaceGeneration else { return }
@@ -420,6 +417,9 @@ public final class WorkspaceViewModel {
 
     /// Opens Add Environment (RN `SettingsEnvironmentNew`, a card) with the route's intent. The page is drawn
     /// by the registration in `GoatAppDestinations`; without it (unit tests) only the pairing model is created.
+    /// From a tab (the Machines sheet's Pair a machine, empty states) RN calls `openSettings`, which opens the page
+    /// under the Settings tab (`BotsTabScreen.tsx:966`, `settings-navigation.ts:120-127`); inside Settings the card is
+    /// pushed on the Settings stack.
     public func presentPairing(route: AddEnvironmentRoute = AddEnvironmentRoute()) {
         guard !isBlockedByCutover else { return }
         if activePairingViewModel == nil {
@@ -429,7 +429,11 @@ public final class WorkspaceViewModel {
               navigator.path.last?.name != .settingsEnvironmentNew,
               let page = GoatRoute.settingsPageRoute(.settingsEnvironmentNew, GoatRouteParams(route.settingsParams))
         else { return }
-        navigator.navigate(page)
+        if navigator.isSettingsOpen {
+            navigator.navigate(page)
+        } else {
+            navigator.openSettings(page)
+        }
     }
 
     public func dismissPairing() {

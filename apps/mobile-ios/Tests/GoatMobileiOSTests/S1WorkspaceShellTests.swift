@@ -19,9 +19,55 @@ final class S1WorkspaceShellTests: XCTestCase {
             effects: GoatNavigatorEffects(dismissKeyboard: {}, selectionHaptic: { counter.count += 1 }),
             onUnregisteredRoute: { route in XCTFail("Unregistered route \(route.name.rawValue)") }
         )
-        let workspace = WorkspaceViewModel(client: TestGoatCoreClient(snapshot: snapshot), identity: .preview, navigator: navigator)
+        // A fresh fleet store per test: the app's store persists picks (RN goat.fleet.ui.v1).
+        let suite = "S1WorkspaceShellTests.\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let fleetUI = FleetUIStore(defaults: UserDefaults(suiteName: suite)!)
+        let workspace = WorkspaceViewModel(
+            client: TestGoatCoreClient(snapshot: snapshot), identity: .preview, navigator: navigator, fleetUI: fleetUI
+        )
         await workspace.refresh()
         return (workspace, counter)
+    }
+
+    // MARK: - Machines sheet picks (pass 7: P7T2b-03, P7T1a-12, P7T1a-03)
+
+    func testAllMachinesInTheMachinesSheetClearsTheMediaStudioMachine() async {
+        let (workspace, _) = await loadedWorkspace()
+        workspace.navigator.registry.register(.mediaStudio) { _ in Text("Media") }
+        // RN selectedMediaEnvironment reads fleetUi.selectedEnvironmentId (AccountMenuPopover.tsx:155-162).
+        workspace.fleetUI.recordPick("cc-linux-01", from: .threads)
+        XCTAssertEqual(workspace.selectedMediaMachine?.id, "cc-linux-01")
+        XCTAssertEqual(workspace.accountMenuBadge(for: .mediaStudio), "cc-linux-01")
+
+        workspace.fleetUI.recordPick(nil, from: .bots)
+        XCTAssertNil(workspace.selectedMediaMachine, "All machines is no machine")
+        XCTAssertNil(workspace.accountMenuBadge(for: .mediaStudio))
+        workspace.presentAccountMenu()
+        workspace.selectAccountMenuItem(.mediaStudio)
+        XCTAssertTrue(workspace.isPickingMediaMachine, "Two machines and none chosen: the card lists machines")
+        XCTAssertEqual(workspace.navigator.path, [])
+    }
+
+    func testPairAMachineFromTheMachinesSheetOpensAddEnvironmentUnderSettings() async {
+        let (workspace, _) = await loadedWorkspace()
+        workspace.navigator.registry.register(.settings) { _ in Text("Settings") }
+        workspace.navigator.registry.register(.settingsEnvironments) { _ in Text("Environments") }
+        workspace.navigator.registry.register(.settingsEnvironmentNew) { _ in Text("Add Environment") }
+        // Every Machines sheet passes onPairMachine: openSettings("SettingsEnvironmentNew") (BotsTabScreen.tsx:966,
+        // ThreadListFilters.tsx:470, InboxTabScreen.tsx:1609, LibraryTabScreen.tsx:718).
+        for tab in WorkspaceTab.allCases {
+            workspace.navigator.selectTab(tab)
+            workspace.presentPairing()
+            XCTAssertTrue(workspace.navigator.isSettingsOpen, "\(tab)")
+            XCTAssertEqual(workspace.navigator.path.map(\.name), [.settingsEnvironmentNew], "\(tab)")
+            workspace.dismissPairing()
+        }
+        // Inside Settings (Environments > Add) the card is pushed on the Settings stack.
+        let environments = try? XCTUnwrap(GoatRoute.settingsPageRoute(.settingsEnvironments))
+        workspace.navigator.openSettings(environments!)
+        workspace.presentPairing()
+        XCTAssertEqual(workspace.navigator.path.map(\.name), [.settingsEnvironments, .settingsEnvironmentNew])
     }
 
     // MARK: - Layout rule (U1-12, U1-13)
@@ -151,6 +197,8 @@ final class S1WorkspaceShellTests: XCTestCase {
         XCTAssertTrue(workspace.isPickingMediaMachine, "Two machines and no choice: the card lists machines")
         workspace.dismissAccountMenu()
 
+        // What the Machines sheet does for a pick on Threads (WorkspaceShellView onSelectMachine).
+        workspace.fleetUI.recordPick("cc-linux-01", from: .threads)
         await workspace.selectMachine(id: "cc-linux-01")
         XCTAssertEqual(workspace.selectedMediaMachine?.id, "cc-linux-01")
         XCTAssertEqual(workspace.accountMenuBadge(for: .mediaStudio), "cc-linux-01")

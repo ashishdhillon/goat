@@ -133,7 +133,11 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         XCTAssertTrue(shellSource.contains("AccountMenuPopover("), "Shell must mount the RN AccountMenuPopover overlay")
         XCTAssertTrue(shellSource.contains("viewModel.isAccountMenuPresented"), "Shell must drive the popover from isAccountMenuPresented")
 
-        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
+        let fleetSuite = "Wave10ARNExactCloneTests.\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: fleetSuite) }
+        let workspace = WorkspaceViewModel(
+            client: PreviewGoatCoreClient(), identity: .preview, fleetUI: FleetUIStore(defaults: UserDefaults(suiteName: fleetSuite)!)
+        )
         await workspace.refresh()
         XCTAssertFalse(workspace.isAccountMenuPresented)
         workspace.presentAccountMenu()
@@ -197,6 +201,7 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         // Media Studio: a machine chosen in Machines opens Media (badge: its name, since there are several machines).
         let active = try XCTUnwrap(workspace.snapshot?.activeMachine)
         XCTAssertNil(workspace.accountMenuBadge(for: .mediaStudio), "No machine chosen yet")
+        workspace.fleetUI.recordPick(active.id, from: .bots)
         await workspace.selectMachine(id: active.id)
         XCTAssertEqual(workspace.accountMenuBadge(for: .mediaStudio), active.name)
         workspace.presentAccountMenu()
