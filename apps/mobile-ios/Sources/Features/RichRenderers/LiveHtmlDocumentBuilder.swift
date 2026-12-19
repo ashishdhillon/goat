@@ -59,6 +59,15 @@ public enum LiveHtmlDocumentBuilder {
         var heightHandler=handlers&&handlers.\(LiveHtmlSecurityPolicy.heightHandlerName)?handlers.\(LiveHtmlSecurityPolicy.heightHandlerName):null;
         var readyHandler=handlers&&handlers.\(LiveHtmlSecurityPolicy.readyHandlerName)?handlers.\(LiveHtmlSecurityPolicy.readyHandlerName):null;
         var linkHandler=handlers&&handlers.\(LiveHtmlSecurityPolicy.openLinkHandlerName)?handlers.\(LiveHtmlSecurityPolicy.openLinkHandlerName):null;
+        var errorHandler=handlers&&handlers.\(LiveHtmlSecurityPolicy.runtimeErrorHandlerName)?handlers.\(LiveHtmlSecurityPolicy.runtimeErrorHandlerName):null;
+        // RN reportError (LiveVisualWebView.tsx:561-574): script errors and unhandled rejections, ResizeObserver noise skipped.
+        function reportError(msg){
+          var text=String(msg||"Render error");
+          if(text.indexOf("ResizeObserver loop")!==-1)return;
+          if(errorHandler){try{errorHandler.postMessage({secret:secret,message:text.slice(0,500)});}catch(_e){}}
+        }
+        window.addEventListener("error",function(e){reportError(e&&(e.message||String(e.error||"")));});
+        window.addEventListener("unhandledrejection",function(e){var r=e&&e.reason;reportError(r&&r.message?r.message:String(r||"Unhandled rejection"));});
         \(mcpRelaySnippet)
         var lastH=0,rafId=0;
         function measureHeight(){

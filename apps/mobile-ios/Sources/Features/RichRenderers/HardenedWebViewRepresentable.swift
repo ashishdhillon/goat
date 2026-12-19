@@ -9,18 +9,6 @@ import UIKit
 import AppKit
 #endif
 #if canImport(WebKit)
-private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
-    weak var target: (any WKScriptMessageHandler)?
-    init(target: any WKScriptMessageHandler) {
-        self.target = target
-    }
-    func userContentController(
-        _ userContentController: WKUserContentController,
-        didReceive message: WKScriptMessage
-    ) {
-        target?.userContentController(userContentController, didReceive: message)
-    }
-}
 @MainActor
 final class LiveHtmlWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     var mode: LiveHtmlRenderMode
@@ -33,6 +21,7 @@ final class LiveHtmlWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDele
     var onOpenExternalURL: ((URL) -> Void)?
     var onMcpAppMessage: ((McpAppBridgeMessage) -> Void)?
     var onProcessTerminated: () -> Void
+    var onRuntimeError: ((String) -> Void)?
 
     private var rulesInstalled: Bool = false
     private var rulesFailed: Bool = false
@@ -303,6 +292,8 @@ final class LiveHtmlWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDele
                let parsed = LiveHtmlSecurityPolicy.parseMcpAppMessage(payload) {
                 onMcpAppMessage?(parsed)
             }
+        case LiveHtmlSecurityPolicy.runtimeErrorHandlerName:
+            onRuntimeError?(LiveHtmlRuntimeError.message(fromBridgeBody: body))
         default:
             break
         }
@@ -353,75 +344,6 @@ final class LiveHtmlWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDele
     }
 }
 
-@MainActor
-private func makeHardenedConfiguration(
-    coordinator: LiveHtmlWebViewCoordinator,
-    bridgeSecret: String,
-    mode: LiveHtmlRenderMode,
-    sourceURL: URL?
-) -> WKWebViewConfiguration {
-    let configuration = WKWebViewConfiguration()
-    configuration.websiteDataStore = .nonPersistent()
-
-    let controller = WKUserContentController()
-    let proxy = WeakScriptMessageHandler(target: coordinator)
-
-    // Register bridge handlers strictly in isolated `.defaultClient` content world so untrusted page scripts
-    // cannot see or invoke `window.webkit.messageHandlers.*`.
-    controller.add(proxy, contentWorld: .defaultClient, name: LiveHtmlSecurityPolicy.heightHandlerName)
-    controller.add(proxy, contentWorld: .defaultClient, name: LiveHtmlSecurityPolicy.readyHandlerName)
-    controller.add(proxy, contentWorld: .defaultClient, name: LiveHtmlSecurityPolicy.openLinkHandlerName)
-    controller.add(proxy, contentWorld: .defaultClient, name: LiveHtmlSecurityPolicy.mcpAppHandlerName)
-
-    if mode != .svg {
-        controller.addUserScript(
-            WKUserScript(
-                source: LiveHtmlDocumentBuilder.pageWorldEgressLockdownScript,
-                injectionTime: .atDocumentStart,
-                forMainFrameOnly: true,
-                in: .page
-            )
-        )
-    }
-
-    // Isolated observer script runs in `.defaultClient` (works even for static `.svg` where page scripts are disabled).
-    controller.addUserScript(
-        WKUserScript(
-            source: LiveHtmlDocumentBuilder.buildIsolatedBridgeScript(
-                bridgeSecret: bridgeSecret,
-                enableMcpRelay: mode == .mcpApp
-            ),
-            injectionTime: .atDocumentEnd,
-            forMainFrameOnly: true,
-            in: .defaultClient
-        )
-    )
-
-    // Install external-network blocking rule list BEFORE initial load for all inline fragment documents.
-    // Asset-backed URI loads (`sourceURL != nil`) rely on exact-URI navigation allowlist + CSP instead of blanket `^https?://.*` blocking.
-    if sourceURL == nil {
-        coordinator.installContentRulesIfNeeded(on: controller)
-    } else {
-        coordinator.markContentRulesReadyWithoutNetworkBlock()
-    }
-
-    configuration.userContentController = controller
-    return configuration
-}
-
-@MainActor
-private func cleanupHardenedWebView(_ webView: WKWebView, coordinator: LiveHtmlWebViewCoordinator) {
-    coordinator.mcpChannel?.attach(nil)
-    let controller = webView.configuration.userContentController
-    controller.removeScriptMessageHandler(forName: LiveHtmlSecurityPolicy.heightHandlerName, contentWorld: .defaultClient)
-    controller.removeScriptMessageHandler(forName: LiveHtmlSecurityPolicy.readyHandlerName, contentWorld: .defaultClient)
-    controller.removeScriptMessageHandler(forName: LiveHtmlSecurityPolicy.openLinkHandlerName, contentWorld: .defaultClient)
-    controller.removeScriptMessageHandler(forName: LiveHtmlSecurityPolicy.mcpAppHandlerName, contentWorld: .defaultClient)
-    controller.removeAllUserScripts()
-    webView.navigationDelegate = nil
-    webView.uiDelegate = nil
-    webView.stopLoading()
-}
 
 #if canImport(UIKit)
 struct HardenedWebViewRepresentable: UIViewRepresentable {
@@ -441,6 +363,7 @@ struct HardenedWebViewRepresentable: UIViewRepresentable {
     let onOpenExternalURL: ((URL) -> Void)?
     let onMcpAppMessage: ((McpAppBridgeMessage) -> Void)?
     let onProcessTerminated: () -> Void
+    var onRuntimeError: ((String) -> Void)? = nil
 
     func makeCoordinator() -> LiveHtmlWebViewCoordinator {
         LiveHtmlWebViewCoordinator(
@@ -492,6 +415,7 @@ struct HardenedWebViewRepresentable: UIViewRepresentable {
         coordinator.onOpenExternalURL = onOpenExternalURL
         coordinator.onMcpAppMessage = onMcpAppMessage
         coordinator.onProcessTerminated = onProcessTerminated
+        coordinator.onRuntimeError = onRuntimeError
 
         coordinator.sync(
             webView: webView,
@@ -528,6 +452,7 @@ struct HardenedWebViewRepresentable: NSViewRepresentable {
     let onOpenExternalURL: ((URL) -> Void)?
     let onMcpAppMessage: ((McpAppBridgeMessage) -> Void)?
     let onProcessTerminated: () -> Void
+    var onRuntimeError: ((String) -> Void)? = nil
 
     func makeCoordinator() -> LiveHtmlWebViewCoordinator {
         LiveHtmlWebViewCoordinator(
@@ -574,6 +499,7 @@ struct HardenedWebViewRepresentable: NSViewRepresentable {
         coordinator.onOpenExternalURL = onOpenExternalURL
         coordinator.onMcpAppMessage = onMcpAppMessage
         coordinator.onProcessTerminated = onProcessTerminated
+        coordinator.onRuntimeError = onRuntimeError
 
         coordinator.sync(
             webView: webView,

@@ -36,12 +36,16 @@ public struct LiveHtmlWebView: View {
     public let onOpenExternalURL: ((URL) -> Void)?
     public let onExpand: ((LiveHtmlExpandPayload) -> Void)?
     public let onMcpAppMessage: ((McpAppBridgeMessage) -> Void)?
+    /// Fix on the error banner; nil hides Fix (RN `onRequestFix`).
+    public let onRequestFix: ((String) -> Void)?
 
     @ObservedObject private var pool: LiveHtmlWebViewPoolCoordinator
     @State private var generatedSlotID: String = UUID().uuidString
     @State private var measuredHeight: CGFloat
     @State private var isReady: Bool = false
-    @State private var didCrash: Bool = false
+    @State private var crashRecovery = LiveHtmlCrashRecovery()
+    @State private var runtimeError: String?
+    @State private var isExpandedSheetPresented = false
     @State private var reloadGeneration: Int = 0
     @State private var bridgeSecret: String = LiveHtmlSecurityPolicy.generateBridgeSecret()
 
@@ -61,7 +65,8 @@ public struct LiveHtmlWebView: View {
         mcpChannel: LiveHtmlMcpChannel? = nil,
         onOpenExternalURL: ((URL) -> Void)? = nil,
         onExpand: ((LiveHtmlExpandPayload) -> Void)? = nil,
-        onMcpAppMessage: ((McpAppBridgeMessage) -> Void)? = nil
+        onMcpAppMessage: ((McpAppBridgeMessage) -> Void)? = nil,
+        onRequestFix: ((String) -> Void)? = nil
     ) {
         self.fragment = fragment
         self.sourceURL = sourceURL
@@ -82,6 +87,7 @@ public struct LiveHtmlWebView: View {
         self.onOpenExternalURL = onOpenExternalURL
         self.onExpand = onExpand
         self.onMcpAppMessage = onMcpAppMessage
+        self.onRequestFix = onRequestFix
     }
 
     private var effectiveSlotID: String {
@@ -108,9 +114,7 @@ public struct LiveHtmlWebView: View {
             }
 
             ZStack {
-                if didCrash {
-                    crashFallbackView(displayTitle: displayTitle)
-                } else if !isSlotActive {
+                if !isSlotActive {
                     evictedPlaceholderView(displayTitle: displayTitle, slotKey: slotKey)
                 } else {
                     #if canImport(WebKit)
@@ -154,8 +158,17 @@ public struct LiveHtmlWebView: View {
                             onMcpAppMessage?(msg)
                         },
                         onProcessTerminated: {
-                            didCrash = true
-                        }
+                            // RN reloads a crashed visual up to three times, then shows the banner (LiveVisualWebView.tsx:1491-1510).
+                            switch crashRecovery.processTerminated() {
+                            case .reload:
+                                isReady = false
+                                bridgeSecret = LiveHtmlSecurityPolicy.generateBridgeSecret()
+                                reloadGeneration += 1
+                            case .showError(let message):
+                                runtimeError = message
+                            }
+                        },
+                        onRuntimeError: { runtimeError = $0 }
                     )
                     // Recreate WKWebView + WKWebViewConfiguration whenever mode/sourceURL/reloadGeneration changes
                     // so construction-only rules (static SVG vs interactive vs asset URI vs MCP relay) always match.
@@ -180,12 +193,20 @@ public struct LiveHtmlWebView: View {
             .frame(maxHeight: fullscreen ? .infinity : nil)
         }
 
-        Group {
-            if showCardChrome {
-                content.goatCardStyle(palette, radius: GoatTokens.Radius.card)
-            } else {
-                content
+        VStack(alignment: .leading, spacing: 6) {
+            Group {
+                if showCardChrome {
+                    content.goatCardStyle(palette, radius: GoatTokens.Radius.card)
+                } else {
+                    content
+                }
             }
+            if let runtimeError {
+                LiveHtmlErrorBanner(message: runtimeError, onFix: onRequestFix) { self.runtimeError = nil }
+            }
+        }
+        .sheet(isPresented: $isExpandedSheetPresented) {
+            expandedSheet(displayTitle: displayTitle)
         }
         .onAppear {
             if !fullscreen {
@@ -212,18 +233,22 @@ public struct LiveHtmlWebView: View {
                 .foregroundStyle(palette.foreground.color)
                 .lineLimit(1)
             Spacer(minLength: 8)
-            if let onExpand {
-                Button {
+            // RN always offers Expand and opens a page sheet with Done (LiveVisualWebView.tsx:1779-1794, :1862-1882);
+            // a caller's onExpand still takes over.
+            Button {
+                if let onExpand {
                     onExpand(LiveHtmlExpandPayload(title: displayTitle, mode: mode, fragment: fragment, sourceURL: sourceURL))
-                } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(palette.icon.color)
-                        .goatMinTouchTarget()
+                } else {
+                    isExpandedSheetPresented = true
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Expand \(displayTitle) fullscreen")
+            } label: {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(palette.icon.color)
+                    .goatMinTouchTarget()
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Expand \(displayTitle)")
         }
         .padding(.leading, 12)
         .padding(.trailing, 4)
@@ -251,28 +276,27 @@ public struct LiveHtmlWebView: View {
         .accessibilityLabel("Restore \(displayTitle)")
     }
 
-    private func crashFallbackView(displayTitle: String) -> some View {
-        VStack(spacing: 8) {
-            Text("Unable to render \(displayTitle)")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(palette.foregroundMuted.color)
-            Button {
-                didCrash = false
-                isReady = false
-                bridgeSecret = LiveHtmlSecurityPolicy.generateBridgeSecret()
-                reloadGeneration += 1
-            } label: {
-                Text("Reload")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(palette.foreground.color)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-                    .background(palette.groupedCard.color)
-                    .clipShape(Capsule())
+    /// The expanded visual in a page sheet with its title and Done (RN `LiveVisualWebView.tsx:1862-1882`).
+    private func expandedSheet(displayTitle: String) -> some View {
+        NavigationStack {
+            LiveHtmlWebView(
+                fragment: fragment, sourceURL: sourceURL, mode: mode, isFinal: isFinal, chromeStyle: .embedded,
+                title: title, fullscreen: true, allowedFrameDomains: allowedFrameDomains,
+                onOpenExternalURL: onOpenExternalURL, onRequestFix: onRequestFix
+            )
+            .background(palette.screen.color.ignoresSafeArea())
+            .navigationTitle(displayTitle)
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { isExpandedSheetPresented = false }
+                        .accessibilityLabel("Close \(displayTitle)")
+                }
             }
-            .buttonStyle(.plain)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .presentationSizing(.page)
     }
 }
 

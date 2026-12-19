@@ -24,6 +24,8 @@ public enum LiveHtmlSecurityPolicy {
     public static let readyHandlerName = "goatVisualReady"
     public static let openLinkHandlerName = "goatOpenLink"
     public static let mcpAppHandlerName = "goatMcpBridge"
+    /// Script errors and unhandled rejections the visual raised (RN `goat/error`).
+    public static let runtimeErrorHandlerName = "goatVisualError"
 
     /// Strict zero-egress CSP for interactive `live-html` / `html.render` / `mcp-app` documents.
     public static let strictCSP: String =
