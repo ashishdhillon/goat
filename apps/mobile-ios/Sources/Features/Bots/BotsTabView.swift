@@ -82,9 +82,11 @@ public struct BotsTabView: View {
                 Spacer(minLength: 0)
             } else {
             WorkspaceMachinePill(
-                machine: workspace.snapshot?.activeMachine,
+                machine: nil,
                 machines: machines,
-                needsYouCount: workspace.needsYouCount
+                selectedMachineName: MachinePillSelection.name(selectedID: workspace.fleetUI.selectedEnvironmentId, machines: machines),
+                needsYouCount: workspace.needsYouCount,
+                isActive: workspace.fleetUI.selectedEnvironmentId != nil
             ) {
                 if machines.isEmpty {
                     routes.openAddEnvironment()

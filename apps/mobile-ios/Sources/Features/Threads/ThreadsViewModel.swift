@@ -102,7 +102,14 @@ public final class ThreadsViewModel {
 
     // MARK: Filters
 
-    public var selectedMachineID: String? { preferences.environmentId }
+    /// The shared machine selection (lane S1b). Attached by the tab; when set it is the Threads machine filter
+    /// and the list preference only mirrors it for persistence (RN home-list-options.ts:61-71,76-94).
+    public var fleetUI: FleetUIStore?
+
+    public var selectedMachineID: String? {
+        if let fleetUI { return fleetUI.selectedEnvironmentId }
+        return preferences.environmentId
+    }
     public var selectedProjectName: String? { preferences.projectKey }
     public var showsTerminals: Bool { tabFilter.showsTerminals }
 
@@ -116,10 +123,12 @@ public final class ThreadsViewModel {
     }
 
     public func selectMachine(_ machineID: String?) {
+        fleetUI?.recordPick(machineID, from: .threads)
         preferences.environmentId = machineID
     }
 
     public func resetFilters() {
+        fleetUI?.recordPick(nil, from: .threads)
         preferences.environmentId = nil
         if !showsTerminals { preferences.projectKey = nil }
     }
@@ -313,7 +322,8 @@ public final class ThreadsViewModel {
         terminalGeneration &+= 1
         loadingOlder = false
         olderThreads.removeAll { !validMachineIDs.contains($0.machineID) }
-        if let machine = selectedMachineID, !validMachineIDs.contains(machine) {
+        // RN keeps the shared selection while its machine is unavailable (home-list-options.ts:76).
+        if fleetUI == nil, let machine = selectedMachineID, !validMachineIDs.contains(machine) {
             preferences.environmentId = nil
         }
         terminalSessions.removeAll { !validMachineIDs.contains($0.environmentID) }

@@ -67,6 +67,8 @@ public struct ThreadsTabView: View {
             // Without the ThreadTerminal route there is no roster, so a session's Terminals choice reads as All.
             if destinations.openTerminal == nil && viewModel.showsTerminals { viewModel.toggleTerminals() }
         }
+        // The Machines sheet's shared selection is this tab's machine filter (lane S1b, home-list-options.ts:76-94).
+        .onAppear { if viewModel.fleetUI !== workspace.fleetUI { viewModel.fleetUI = workspace.fleetUI } }
         .onChange(of: machines.map(\.id)) { _, ids in viewModel.invalidateForMachineChange(validMachineIDs: Set(ids)) }
         .task(id: threads.map(\.id)) { await viewModel.loadLifecycle(threads: threads, client: workspace.client) }
         .task(id: viewModel.nextSnoozeWake(threads: threads)) {

@@ -66,7 +66,7 @@ public final class WorkspaceViewModel {
     @ObservationIgnored public var librarySelectedMachineID: (() -> String?)?
     /// Pinned, recent and selected machines (goat.fleet.ui.v1). Bots, Inbox and Threads filter on
     /// fleetUI.selectedEnvironmentId (nil = All machines).
-    public let fleetUI = FleetUIStore()
+    public let fleetUI: FleetUIStore
     /// Top-left account avatar menu (RN `AccountMenuPopover`), opened from every tab header.
     public var isAccountMenuPresented: Bool = false
     /// The popover shows its inline machine list for Media Studio (`AccountMenuPopover.tsx:194-204`).
@@ -114,8 +114,10 @@ public final class WorkspaceViewModel {
         cutoverGate: BootstrapCutoverGate? = nil,
         migrator: LegacyExpoSecureStoreMigrator? = nil,
         biometricAuthorizer: (any BiometricApprovalAuthorizer)? = nil,
-        navigator: GoatNavigator? = nil
+        navigator: GoatNavigator? = nil,
+        fleetUI: FleetUIStore? = nil
     ) {
+        self.fleetUI = fleetUI ?? FleetUIStore()
         let resolvedGate = cutoverGate ?? migrator.map { BootstrapCutoverGate(migrator: $0) }
         self.cutoverGate = resolvedGate
         if let resolvedGate {

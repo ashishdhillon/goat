@@ -109,7 +109,7 @@ public struct InboxRoutes {
             openThread: { threadID, machineID in
                 workspace.openThread(id: threadID, machineID: machineID)
             },
-            machineFilterID: { nil },
+            machineFilterID: { workspace.fleetUI.selectedEnvironmentId },
             answerUserInput: nil,
             answerSecretRequest: nil,
             respondHandoff: nil
