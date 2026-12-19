@@ -87,6 +87,16 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         try await underlying.answerDecision(decisionID: decisionID, answer: answer)
     }
 
+    public func answerDecision(decisionID: String, answers: [String: ThreadUserInputAnswer]) async throws {
+        try await ensureCutoverAllowed(operation: "answering decision")
+        try await underlying.answerDecision(decisionID: decisionID, answers: answers)
+    }
+
+    public func dismissDecisionQuestion(decisionID: String) async throws {
+        try await ensureCutoverAllowed(operation: "dismissing question")
+        try await underlying.dismissDecisionQuestion(decisionID: decisionID)
+    }
+
     public func snoozeInboxItem(itemID: String, durationLabel: String) async throws {
         try await ensureCutoverAllowed(operation: "snoozing inbox item")
         try await underlying.snoozeInboxItem(itemID: itemID, durationLabel: durationLabel)

@@ -280,7 +280,40 @@ public enum InboxDecisionAction: String, Sendable, Equatable {
     case approve
     /// RN "Allow session" (`ProviderApprovalDecision` `acceptForSession`, `PendingApprovalCard.tsx:48-52`).
     case approveForSession
+    /// RN `acceptAlways`, a choice some providers offer (`packages/contracts/src/providerPolicy.ts:50-56`).
+    case approveAlways
     case deny
+    /// RN `cancel` ("Cancel", "Not now"): closes the request without declining it (`providerPolicy.ts:50-56`, `:117-121`).
+    case cancel
+
+    /// True for the choices that let the request go ahead; those take the biometric gate.
+    public var isApproval: Bool {
+        switch self {
+        case .approve, .approveForSession, .approveAlways: return true
+        case .deny, .cancel: return false
+        }
+    }
+
+    /// The `decision` the host's `runtime-request.respond` command carries for this choice
+    /// (RN `respondToThreadApproval`, `packages/client-runtime/src/operations/commands.ts:927-938`).
+    public var providerDecision: ThreadApprovalDecision {
+        switch self {
+        case .approve: return .accept
+        case .approveForSession: return .acceptForSession
+        case .approveAlways: return .acceptAlways
+        case .deny: return .decline
+        case .cancel: return .cancel
+        }
+    }
+
+    /// The closed line a resolved request shows.
+    public var resolutionLabel: String {
+        switch self {
+        case .approve, .approveForSession, .approveAlways: return "Approved"
+        case .deny: return "Denied"
+        case .cancel: return "Cancelled"
+        }
+    }
 }
 
 public struct LibrarySectionSummary: Identifiable, Sendable, Equatable, Hashable {

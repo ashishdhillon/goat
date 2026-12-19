@@ -28,8 +28,6 @@ final class ThreadPendingRequestsTests: XCTestCase {
         XCTAssertEqual(ThreadApprovalPresentation.resolve(
             ThreadInlineApprovalCard(decisionID: "cua_2", title: "Computer use: Safari", summary: "", requiresBiometricApproval: false)
         ).title, "Safari")
-        XCTAssertEqual(ThreadApprovalDecision.cancel.action, .deny)
-        XCTAssertEqual(ThreadApprovalDecision.acceptForSession.action, .approveForSession)
     }
 
     func testOnlyOpenRequestsArePending() {

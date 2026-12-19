@@ -279,7 +279,7 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
             }
             let remaining = snapshot.inboxItems.filter { $0.id != decisionID }
             snapshot = copySnapshot(inboxItems: remaining)
-            markInlineApprovalResolved(decisionID: decisionID, label: action == .deny ? "Denied" : "Approved")
+            markInlineApprovalResolved(decisionID: decisionID, label: action.resolutionLabel)
         }
     }
 

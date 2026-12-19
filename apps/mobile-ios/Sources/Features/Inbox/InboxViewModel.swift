@@ -232,7 +232,7 @@ public final class InboxViewModel {
     ) async -> Bool {
         await performItemAction(itemID: item.id) {
             // Allow session approves too, so it takes the same biometric gate (s7 hook, approveForSession).
-            if action != .deny && item.requiresBiometricApproval {
+            if action.isApproval && item.requiresBiometricApproval {
                 let authOutcome = await authorizer.authorizeApproval(
                     reason: "Authenticate to approve: \(item.title)"
                 )

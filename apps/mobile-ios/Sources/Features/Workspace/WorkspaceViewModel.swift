@@ -415,7 +415,7 @@ public final class WorkspaceViewModel {
             return
         }
         // Allow session approves too, so it takes the same biometric gate (s7 hook, approveForSession).
-        if action != .deny && item.requiresBiometricApproval {
+        if action.isApproval && item.requiresBiometricApproval {
             let authOutcome = await biometricAuthorizer.authorizeApproval(
                 reason: "Authenticate to approve: \(item.title)"
             )

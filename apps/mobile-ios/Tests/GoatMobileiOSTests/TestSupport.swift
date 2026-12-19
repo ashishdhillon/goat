@@ -22,11 +22,11 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
         set { inner.simulateOfflineForThreadIDs = newValue }
     }
 
-    init(snapshot: WorkspaceSnapshot = TestGoatCoreClient.sampleSnapshot) {
+    init(snapshot: WorkspaceSnapshot = TestGoatCoreClient.sampleSnapshot, messagesByThreadID: [String: [ThreadMessageItem]]? = nil) {
         self.inner = PreviewGoatCoreClient(
             snapshot: snapshot,
             page2Threads: [],
-            messagesByThreadID: [
+            messagesByThreadID: messagesByThreadID ?? [
                 "thr-ios-scaffold": [
                     ThreadMessageItem(
                         id: "msg-1",
@@ -191,12 +191,33 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
     }
 
     func resolveDecision(decisionID: String, action: InboxDecisionAction) async throws {
+        lock.withLock { _resolvedDecisions.append(RecordedDecision(decisionID: decisionID, action: action)) }
         try await inner.resolveDecision(decisionID: decisionID, action: action)
     }
 
     func answerDecision(decisionID: String, answer: String) async throws {
         try await inner.answerDecision(decisionID: decisionID, answer: answer)
     }
+
+    func answerDecision(decisionID: String, answers: [String: ThreadUserInputAnswer]) async throws {
+        lock.withLock { _answeredDecisions.append(RecordedAnswers(decisionID: decisionID, answers: answers)) }
+        try await inner.answerDecision(decisionID: decisionID, answers: answers)
+    }
+
+    func dismissDecisionQuestion(decisionID: String) async throws {
+        lock.withLock { _dismissedDecisionIDs.append(decisionID) }
+        try await inner.dismissDecisionQuestion(decisionID: decisionID)
+    }
+
+    struct RecordedDecision: Equatable { let decisionID: String; let action: InboxDecisionAction }
+    struct RecordedAnswers: Equatable { let decisionID: String; let answers: [String: ThreadUserInputAnswer] }
+    private var _resolvedDecisions: [RecordedDecision] = []
+    private var _answeredDecisions: [RecordedAnswers] = []
+    private var _dismissedDecisionIDs: [String] = []
+    /// Every decision call the client received, in order.
+    var resolvedDecisions: [RecordedDecision] { lock.withLock { _resolvedDecisions } }
+    var answeredDecisions: [RecordedAnswers] { lock.withLock { _answeredDecisions } }
+    var dismissedDecisionIDs: [String] { lock.withLock { _dismissedDecisionIDs } }
 
     func snoozeInboxItem(itemID: String, durationLabel: String) async throws {
         try await inner.snoozeInboxItem(itemID: itemID, durationLabel: durationLabel)

@@ -430,6 +430,34 @@ public enum PreviewGoatCoreFixtures {
                         title: "Approve production signing verification",
                         summary: "Applies team U9ATA49N28 access group for si.goat.goat2.mobile.",
                         requiresBiometricApproval: true
+                    ),
+                    // Two questions, one of them multi-select, whose options send values apart from their labels.
+                    askRequest: ThreadAskRequestCard(
+                        decisionID: "dec-ask-3",
+                        questions: [
+                            ThreadUserInputQuestion(
+                                id: "scope",
+                                header: "Access group",
+                                question: "Which targets share the Keychain group?",
+                                options: [
+                                    ThreadUserInputOption(label: "App", value: "app", description: "si.goat.goat2.mobile"),
+                                    ThreadUserInputOption(label: "Widget", value: "widget", description: "Lock Screen widget extension"),
+                                    ThreadUserInputOption(label: "Share extension", value: "share"),
+                                ],
+                                multiSelect: true,
+                                allowCustomAnswer: false
+                            ),
+                            ThreadUserInputQuestion(
+                                id: "timing",
+                                header: "Rollout",
+                                question: "When should the new group ship?",
+                                options: [
+                                    ThreadUserInputOption(label: "Next TestFlight", value: "testflight"),
+                                    ThreadUserInputOption(label: "After review", value: "after-review"),
+                                ]
+                            ),
+                        ],
+                        dismissible: true
                     )
                 ),
             ],

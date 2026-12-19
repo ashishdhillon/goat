@@ -286,15 +286,18 @@ public enum ThreadFeedAnswerPhase: String, Sendable, Equatable, Hashable, Codabl
 public enum ThreadApprovalDecision: String, Sendable, Equatable, Hashable, Codable {
     case accept
     case acceptForSession
+    case acceptAlways
     case decline
     case cancel
 
-    /// The native decision call this choice sends.
+    /// The native decision call this choice sends; each provider decision keeps its own value.
     public var action: InboxDecisionAction {
         switch self {
         case .accept: return .approve
         case .acceptForSession: return .approveForSession
-        case .decline, .cancel: return .deny
+        case .acceptAlways: return .approveAlways
+        case .decline: return .deny
+        case .cancel: return .cancel
         }
     }
 }

@@ -399,13 +399,17 @@ public final class ThreadDetailViewModel {
     public var isModelPickerPresented: Bool = false
     public var stagedAttachments: [ComposerAttachmentItem] = []
     public var inlineAskDrafts: [String: String] = [:]
+    /// Drafts of the pending question cards: request id, then question id (RN parent drafts, kept while paging).
+    public var pendingQuestionDrafts: [String: [String: ThreadUserInputDraftAnswer]] = [:]
+    /// A failed answer or dismissal, shown as an alert over the pending cards (RN "Could not send answer").
+    public var pendingRequestError: ThreadPendingRequestError?
     public var scrollState: ThreadScrollAnchorState = ThreadScrollAnchorState()
 
     public private(set) var isSending: Bool = false
     public private(set) var isStoppingRun: Bool = false
     public private(set) var isStagingAttachments: Bool = false
     public private(set) var inFlightOutboxIDs: Set<String> = []
-    public private(set) var inFlightDecisionIDs: Set<String> = []
+    public internal(set) var inFlightDecisionIDs: Set<String> = []
     public private(set) var loadState: ThreadDetailLoadState = .idle
     public private(set) var composerConfig: ComposerConfiguration = ComposerConfiguration()
     public private(set) var outboxEntries: [OutboxMessageEntry] = []
@@ -1052,7 +1056,7 @@ public final class ThreadDetailViewModel {
     }
 
     public func resolveInlineApproval(decisionID: String, action: InboxDecisionAction) async {
-        guard !inFlightDecisionIDs.contains(decisionID) else { return }
+        guard !isDecisionBusy(decisionID) else { return }
         sendErrorMessage = nil
         // Fail closed if approval metadata is missing or already resolved.
         guard let matchingApproval = messages.compactMap(\.inlineApproval).first(where: { $0.decisionID == decisionID }),
@@ -1069,7 +1073,7 @@ public final class ThreadDetailViewModel {
             ThreadDecisionInFlightBridge.shared.end(decisionID, scopeKey: scopeKey)
         }
 
-        if action != .deny && matchingApproval.requiresBiometricApproval {
+        if action.isApproval && matchingApproval.requiresBiometricApproval {
             let outcome = await biometricAuthorizer.authorizeApproval(
                 reason: "Authenticate to approve: \(matchingApproval.title)"
             )
@@ -1101,7 +1105,7 @@ public final class ThreadDetailViewModel {
             try await client.resolveDecision(decisionID: decisionID, action: action)
             patchInlineApprovalResolution(
                 decisionID: decisionID,
-                label: action == .deny ? "Denied" : "Approved"
+                label: action.resolutionLabel
             )
             await refreshSilently()
         } catch {
@@ -1110,7 +1114,7 @@ public final class ThreadDetailViewModel {
     }
 
     public func answerInlineAsk(decisionID: String, answer: String) async {
-        guard !inFlightDecisionIDs.contains(decisionID) else { return }
+        guard !isDecisionBusy(decisionID) else { return }
         let trimmed = answer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         sendErrorMessage = nil
@@ -1492,7 +1496,7 @@ public final class ThreadDetailViewModel {
         )
     }
 
-    private func patchInlineAskAnswer(decisionID: String, answer: String) {
+    func patchInlineAskAnswer(decisionID: String, answer: String) {
         guard case .loaded(let existing) = loadState else { return }
         let updatedMessages = existing.messages.map { msg -> ThreadMessageItem in
             guard let ask = msg.askRequest, ask.decisionID == decisionID else { return msg }
@@ -1506,13 +1510,7 @@ public final class ThreadDetailViewModel {
                 toolCalls: msg.toolCalls,
                 diffPreview: msg.diffPreview,
                 inlineApproval: msg.inlineApproval,
-                askRequest: ThreadAskRequestCard(
-                    decisionID: ask.decisionID,
-                    question: ask.question,
-                    options: ask.options,
-                    allowCustomAnswer: ask.allowCustomAnswer,
-                    answeredText: answer
-                )
+                askRequest: ask.answered(answer)
             )
         }
         loadState = .loaded(

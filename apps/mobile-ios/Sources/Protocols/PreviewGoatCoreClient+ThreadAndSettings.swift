@@ -314,13 +314,7 @@ extension PreviewGoatCoreClient {
                     toolCalls: msg.toolCalls,
                     diffPreview: msg.diffPreview,
                     inlineApproval: msg.inlineApproval,
-                    askRequest: ThreadAskRequestCard(
-                        decisionID: ask.decisionID,
-                        question: ask.question,
-                        options: ask.options,
-                        allowCustomAnswer: ask.allowCustomAnswer,
-                        answeredText: answer
-                    )
+                    askRequest: ask.answered(answer)
                 )
             }
         }

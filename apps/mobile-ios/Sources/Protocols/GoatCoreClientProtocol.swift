@@ -22,6 +22,14 @@ public protocol GoatCoreClientProtocol: Sendable {
     // Priority Inbox
     func resolveDecision(decisionID: String, action: InboxDecisionAction) async throws
     func answerDecision(decisionID: String, answer: String) async throws
+    /// Answers every question of a request at once, keyed by question id (RN `respondToThreadUserInput`:
+    /// `runtime-request.respond` with `answers: Record<questionId, string | string[]>`,
+    /// `packages/client-runtime/src/operations/commands.ts:210-214` and `:941-954`). An optional question left
+    /// blank has no entry.
+    func answerDecision(decisionID: String, answers: [String: ThreadUserInputAnswer]) async throws
+    /// Closes a question without an answer (RN `dismissThreadUserInput`: `thread.user-input.dismiss`,
+    /// `packages/client-runtime/src/operations/commands.ts:216-218` and `:956-965`).
+    func dismissDecisionQuestion(decisionID: String) async throws
     func snoozeInboxItem(itemID: String, durationLabel: String) async throws
     func unsnoozeInboxItem(itemID: String) async throws
     func markInboxItemRead(itemID: String) async throws
@@ -86,6 +94,20 @@ public extension GoatCoreClientProtocol {
     /// Convenience overload matching M2-B signature when machine scope is implicit.
     func loadThreadDetail(threadID: String) async throws -> ThreadDetailSnapshot {
         try await loadThreadDetail(threadID: threadID, machineID: nil)
+    }
+
+    /// Default for clients that only bind the single-answer call. It forwards one typed answer or one single choice
+    /// to `answerDecision(decisionID:answer:)`, the one shape that call can carry. Several answers, a multi-select or
+    /// an empty set throw instead: joining them into one string would send the host an answer the user never gave.
+    func answerDecision(decisionID: String, answers: [String: ThreadUserInputAnswer]) async throws {
+        guard answers.count == 1, case .text(let answer)? = answers.values.first else {
+            throw GoatCoreError.coreBindingNotAttached(operation: "answerDecision(\(decisionID), \(answers.count) answers)")
+        }
+        try await answerDecision(decisionID: decisionID, answer: answer)
+    }
+
+    func dismissDecisionQuestion(decisionID: String) async throws {
+        throw GoatCoreError.coreBindingNotAttached(operation: "dismissDecisionQuestion(\(decisionID))")
     }
 }
 

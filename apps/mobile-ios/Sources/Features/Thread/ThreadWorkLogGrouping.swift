@@ -185,9 +185,21 @@ enum ThreadFeedRunFolds {
         var terminalByRun: [String: String] = [:]
         var runlessKey: String?
         func add(_ ref: ThreadFeedArtifactRef, to runID: String) {
-            let key = ref.artifactID ?? ref.id
-            guard !(byRun[runID] ?? []).contains(where: { ($0.artifactID ?? $0.id) == key }) else { return }
-            byRun[runID, default: []].append(ref)
+            // RN collectFeedTurnArtifacts (turnArtifactCards.logic.ts:57-69): one chip per artifact, the highest version wins
+            // and keeps the earlier title when it has none.
+            var list = byRun[runID] ?? []
+            if let artifactID = ref.artifactID, let index = list.firstIndex(where: { $0.artifactID == artifactID }) {
+                let old = list[index]
+                if (ref.version ?? 0) >= (old.version ?? 0) {
+                    list[index] = ThreadFeedArtifactRef(
+                        id: ref.id, artifactID: ref.artifactID, title: ref.title.isEmpty ? old.title : ref.title,
+                        version: ref.version, pendingSourceItemID: ref.pendingSourceItemID
+                    )
+                }
+            } else if !list.contains(where: { $0.artifactID == nil && $0.id == ref.id }) {
+                list.append(ref)
+            }
+            byRun[runID] = list
         }
         for entry in feed {
             if let user = entry.userMessage {

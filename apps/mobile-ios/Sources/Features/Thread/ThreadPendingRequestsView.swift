@@ -7,8 +7,6 @@ public struct ThreadPendingRequestsView: View {
     @State private var approvalIndex = 0
     @State private var questionIndex = 0
     @State private var questionCollapsed = false
-    /// The option chosen on each question, kept by request so paging away and back keeps it (RN parent drafts).
-    @State private var selections: [String: String] = [:]
 
     public init(viewModel: ThreadDetailViewModel) {
         self.viewModel = viewModel
@@ -24,7 +22,7 @@ public struct ThreadPendingRequestsView: View {
                         ThreadPendingPagerBar(label: "Pending approvals", index: $approvalIndex, count: approvals.count)
                         ThreadPendingApprovalCard(
                             approval: approval,
-                            isResponding: viewModel.inFlightDecisionIDs.contains(approval.decisionID),
+                            isResponding: viewModel.isDecisionBusy(approval.decisionID),
                             onRespond: { action in
                                 Task { await viewModel.resolveInlineApproval(decisionID: approval.decisionID, action: action) }
                             }
@@ -35,19 +33,19 @@ public struct ThreadPendingRequestsView: View {
                     VStack(spacing: 8) {
                         ThreadPendingPagerBar(label: "Pending questions", index: $questionIndex, count: questions.count)
                         ThreadPendingQuestionCard(
-                            question: question,
+                            request: question,
                             isCollapsed: $questionCollapsed,
-                            isResponding: viewModel.inFlightDecisionIDs.contains(question.decisionID),
-                            customAnswer: Binding(
-                                get: { viewModel.inlineAskDrafts[question.decisionID] ?? "" },
-                                set: { viewModel.inlineAskDrafts[question.decisionID] = $0 }
+                            isResponding: viewModel.isDecisionBusy(question.decisionID),
+                            // Drafts live on the view model by request, so paging away and back keeps them (RN parent drafts).
+                            drafts: Binding(
+                                get: { viewModel.pendingQuestionDrafts[question.decisionID] ?? [:] },
+                                set: { viewModel.pendingQuestionDrafts[question.decisionID] = $0 }
                             ),
-                            selectedOption: Binding(
-                                get: { selections[question.decisionID] },
-                                set: { selections[question.decisionID] = $0 }
-                            ),
-                            onSubmit: { answer in
-                                Task { await viewModel.answerInlineAsk(decisionID: question.decisionID, answer: answer) }
+                            onSubmit: { answers in
+                                Task { await viewModel.answerPendingQuestion(decisionID: question.decisionID, answers: answers) }
+                            },
+                            onDismiss: {
+                                Task { await viewModel.dismissPendingQuestion(decisionID: question.decisionID) }
                             }
                         )
                     }
@@ -59,6 +57,19 @@ public struct ThreadPendingRequestsView: View {
             // Requests that go away pull the pager back into range.
             .onChange(of: approvals.count) { _, count in approvalIndex = min(approvalIndex, max(0, count - 1)) }
             .onChange(of: questions.count) { _, count in questionIndex = min(questionIndex, max(0, count - 1)) }
+            // RN `Dialog.alert("Could not send answer", …)` (`use-selected-thread-requests.ts:476-483`).
+            .alert(
+                viewModel.pendingRequestError?.title ?? "",
+                isPresented: Binding(
+                    get: { viewModel.pendingRequestError != nil },
+                    set: { if !$0 { viewModel.pendingRequestError = nil } }
+                ),
+                presenting: viewModel.pendingRequestError
+            ) { _ in
+                Button("OK", role: .cancel) { viewModel.pendingRequestError = nil }
+            } message: { error in
+                Text(error.message)
+            }
         }
     }
 }
@@ -265,145 +276,6 @@ struct ThreadWrappingButtons<Content: View>: View {
             HStack(spacing: 8) { content() }
             VStack(alignment: .leading, spacing: 8) { content() }
         }
-    }
-}
-
-/// RN `PendingUserInputCard`: a collapsed "User input needed · 1 question" bar or the open card with the options,
-/// "Or type a custom answer" and "Submit answers". Choosing an option selects it; Submit answers sends.
-struct ThreadPendingQuestionCard: View {
-    @Environment(\.goatPalette) private var palette
-    let question: ThreadAskRequestCard
-    @Binding var isCollapsed: Bool
-    let isResponding: Bool
-    @Binding var customAnswer: String
-    @Binding var selectedOption: String?
-    let onSubmit: (String) -> Void
-
-    private var answer: String? {
-        let custom = customAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
-        return custom.isEmpty ? selectedOption : custom
-    }
-
-    var body: some View {
-        if isCollapsed {
-            Button { withAnimation(.snappy(duration: 0.22)) { isCollapsed = false } } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "questionmark.bubble").font(.system(size: 13))
-                    Text("User input needed").font(.caption.weight(.medium))
-                    Text("1 question").font(.caption).foregroundStyle(palette.foregroundMuted.color)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.up").font(.system(size: 12, weight: .semibold)).foregroundStyle(palette.iconMuted.color)
-                }
-                .foregroundStyle(ThreadRNFeedStyle.footerSecondaryInk(for: palette).color)
-                .padding(.leading, 16)
-                .padding(.trailing, 12)
-                .frame(minHeight: 40)
-                .background(Capsule().fill(ThreadRNFeedStyle.cardAlt(for: palette).color))
-                .overlay(Capsule().strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Expand user input, 1 question")
-        } else {
-            card
-        }
-    }
-
-    private var card: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Button { withAnimation(.snappy(duration: 0.22)) { isCollapsed = true } } label: {
-                HStack(alignment: .top, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label { Text("User input needed").font(.caption.weight(.medium)) } icon: {
-                            Image(systemName: "questionmark.bubble").font(.system(size: 13))
-                        }
-                        .foregroundStyle(ThreadRNFeedStyle.footerSecondaryInk(for: palette).color)
-                        Text("Fill in the pending answers").font(.title3.weight(.bold)).foregroundStyle(palette.foreground.color)
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(palette.iconMuted.color)
-                        .frame(width: 32, height: 32)
-                        .background(Circle().fill(palette.recessedTray.color))
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Collapse user input")
-
-            // The question and its options scroll inside a capped box so Submit stays in reach
-            // (RN `PendingUserInputCard.tsx:198-235`).
-            ThreadFeedScrollBox(maxHeight: 320) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(question.question).font(.subheadline).foregroundStyle(palette.foreground.color)
-                ForEach(question.options, id: \.self) { option in
-                    optionRow(option)
-                }
-                if question.allowCustomAnswer {
-                    TextField("Or type a custom answer", text: $customAnswer, axis: .vertical)
-                        .font(.subheadline)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 48)
-                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(ThreadRNFeedStyle.customAnswerInputBg(for: palette).color))
-                        .disabled(isResponding)
-                        // Typing an answer replaces the chosen option; choosing an option clears the typed one.
-                        .onChange(of: customAnswer) { _, typed in
-                            if !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { selectedOption = nil }
-                        }
-                }
-            }
-            }
-
-            let colors = answer == nil
-                ? ThreadMessageCardView.secondaryActionColors(palette: palette, isDisabled: isResponding)
-                : ThreadMessageCardView.primaryActionColors(palette: palette, isDisabled: isResponding)
-            Button { if let answer { onSubmit(answer) } } label: {
-                Text("Submit answers")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(colors.foreground.color)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(Capsule().fill(colors.background.color))
-            }
-            .buttonStyle(.plain)
-            .disabled(answer == nil || isResponding)
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(ThreadRNFeedStyle.cardAlt(for: palette).color))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth))
-    }
-
-    private func optionRow(_ option: String) -> some View {
-        let selected = selectedOption == option
-        return Button {
-            selectedOption = selected ? nil : option
-            if !selected { customAnswer = "" }
-        } label: {
-            HStack(spacing: 12) {
-                Text(option)
-                    .font(.subheadline.weight(selected ? .bold : .medium))
-                    .foregroundStyle(selected ? palette.foreground.color : ThreadRNFeedStyle.footerSecondaryInk(for: palette).color)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if selected {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 18)).foregroundStyle(palette.primary.color)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(minHeight: 48)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(selected ? palette.primary.color.opacity(0.1) : ThreadRNFeedStyle.customAnswerInputBg(for: palette).color)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(selected ? palette.primary.color : palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(isResponding)
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }
 
