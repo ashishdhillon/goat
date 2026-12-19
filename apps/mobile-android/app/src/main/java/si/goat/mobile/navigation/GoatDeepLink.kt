@@ -27,8 +27,11 @@ sealed interface GoatDeepLink {
     data class Route(val route: GoatRoute) : GoatDeepLink
 
     companion object {
-        /** Every scheme a GOAT build registers (packages/goat2-client/src/shared/mobileAppIdentity.ts:44-49). */
-        val schemes: Set<String> = setOf("goat2", "goat2-dev", "goat2-preview")
+        /**
+         * Every scheme a GOAT build registers (packages/goat2-client/src/shared/mobileAppIdentity.ts:44-49), plus the
+         * native preview and dev apps' own schemes, which their manifests also register beside RN's (pass-3 N1-07).
+         */
+        val schemes: Set<String> = setOf("goat2", "goat2-dev", "goat2-preview", "goat2-native", "goat2-native-dev")
 
         /** The routes the pairing form opens from (appLinking.ts:147-206). */
         internal val PAIRING_ROUTES = setOf(GoatRouteName.Pair, GoatRouteName.ConnectionsNew, GoatRouteName.SettingsEnvironmentNew)

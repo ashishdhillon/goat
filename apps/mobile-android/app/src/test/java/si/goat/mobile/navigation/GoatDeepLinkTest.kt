@@ -22,7 +22,9 @@ class GoatDeepLinkTest {
         assertEquals(GoatDeepLink.Tab(WorkspaceTab.LIBRARY), GoatDeepLink.parse("goat2-preview:///Library"))
         assertEquals(GoatDeepLink.Tab(WorkspaceTab.BOTS), GoatDeepLink.parse("goat2://bots?x=1"))
         assertNull(GoatDeepLink.parse("https://goat.si/inbox"))
-        assertNull(GoatDeepLink.parse("goat2-native://inbox"))
+        // The native preview and dev apps' manifest schemes parse too (pass-3 N1-07).
+        assertEquals(GoatDeepLink.Tab(WorkspaceTab.INBOX), GoatDeepLink.parse("goat2-native://inbox"))
+        assertEquals(GoatDeepLink.Tab(WorkspaceTab.LIBRARY), GoatDeepLink.parse("goat2-native-dev://library"))
     }
 
     @Test
