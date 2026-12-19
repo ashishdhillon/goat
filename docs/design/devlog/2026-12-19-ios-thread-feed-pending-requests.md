@@ -75,4 +75,27 @@ The `goat_call` path comparison skips RN's `resolveAgentSurfaceEntry` alias step
 - Round 1 (Terra xhigh, head `4be381c`): FAIL, one P0 (unregistered routes) and four P1. Fixed in `8bc707e` and `8ee5bf3`.
 - Round 2 (same reviewer, head `8ee5bf3`): FAIL, three P1 (cancel collapsed into decline, no artifact producer,
   first version kept). Fixed in `b29d5d3`. The multi-question gap was ruled by the coordinator (option a) and built here.
+- Fix confirmation (same reviewer, source only, head `0bbb168`): the three round-2 P1 closed at their sites; four new
+  findings, dispositioned as follows.
+  - Initial answers dropped (P1): fixed in `3212cc4`. `ThreadUserInputQuestion.initialAnswer`, seeded drafts, exact text kept,
+    an emptied field sends "" (RN `userInputDraft.ts:78-127`, `:208-220`).
+  - A lagging refresh reopened an answered request (P1): fixed in `3212cc4`. An answered or resolved decision stays
+    locked on every screen of the thread until a load drops it (RN `use-selected-thread-requests.ts:465-468`).
+  - Structured feeds bypass artifact projection: not a defect in this checkout. No structured feed producer exists yet
+    (the default client throws `coreBindingNotAttached`); `ThreadTurnArtifactProjection.savedArtifact(toolName:input:output:sourceItemID:)`
+    is the call the feed adapter makes to fill `ThreadFeedActivity.savedArtifact`. Listed as a hook.
+  - Question attachments: not carried. No RN question requires one (`OrchestrationV2UserInputQuestion` has no such field),
+    so text and option answers still complete every request. Listed as not carried yet.
+- Found in the evidence renders and fixed in `3212cc4`: a `live-html` fence with attributes (`title="…"`) fell back to code. The
+  route now reads the first word of the info string and passes `title=` to the card (RN `parseLiveVisualFenceMeta`,
+  `packages/goat2-client/src/liveVisualFence.ts:15-30`).
+- A tool output sent as JSON text with `isError: true` saved a pending chip; caught by its test on macbookpro2, fixed in `0bbb168`.
+
+## Verification
+
+- Head `fae6704` (pull request 1 at `791350e` merged in): `swift build --build-tests -Xswiftc -warnings-as-errors` exit 0;
+  `swift test -j 4` exit 0, XCTest 682 tests, 13 skipped (opt-in snapshot writers and two simulator-only accessibility
+  tests), 0 failures; Swift Testing 125 passed. The trunk merge after it changed nothing under `apps/mobile-ios`.
+- `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD` on the final head.
+- NOT RUN: simulator or device runs, live host transport (no native wire client exists), VoiceOver.
 
