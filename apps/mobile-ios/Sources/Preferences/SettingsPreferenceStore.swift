@@ -46,6 +46,10 @@ public final class SettingsPreferences {
     @ObservationIgnored private var storedObject: [String: Any]
     @ObservationIgnored private let storage: any SettingsPreferenceStorage
 
+    /// The app's one preference document (UserDefaults key goat.preferences). The root view reads appearance from it
+    /// and Settings writes it, so a change applies at once like RN's preferences atom.
+    public static let app = SettingsPreferences(storage: UserDefaultsPreferenceStorage())
+
     public init(storage: any SettingsPreferenceStorage) {
         self.storage = storage
         let object = Self.decodeObject(storage.loadData())
