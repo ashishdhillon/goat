@@ -15,6 +15,11 @@ public struct TerminalView: View {
     @State private var localGrid: TerminalDimensions?
     @State private var terminalVisible = false
 
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// RN follows the app's appearance (`ThreadTerminalRouteScreen.tsx` `getMobileTerminalTheme`).
+    private var theme: TerminalThemeSpec { .make(dark: colorScheme == .dark) }
+
     public init(viewModel: TerminalViewModel, attachOutput: (() -> Void)? = nil) {
         self.viewModel = viewModel
         self.attachOutput = attachOutput
@@ -22,8 +27,8 @@ public struct TerminalView: View {
 
     public var body: some View {
         content
-            .background(palette.terminalCanvas.color.ignoresSafeArea())
-            .tint(palette.terminalForeground.color)
+            .background(theme.backgroundColor.color.ignoresSafeArea())
+            .tint(theme.foregroundColor.color)
             .navigationTitle("Terminal")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -158,7 +163,8 @@ public struct TerminalView: View {
                     fontSize: viewModel.textSize, sharedGrid: session.dimensions,
                     readOnly: !viewModel.access.canOperate || viewModel.browseMode,
                     focusRequest: focusRequest,
-                    onInput: { text in Task { await viewModel.writeTerminal(text) } },
+                    theme: theme,
+                    onInput: { text in viewModel.enqueueInput { await viewModel.writeTerminal(text) } },
                     onResize: { localGrid = $0 }, onError: { viewModel.showOutputError($0) },
                     onCompositionHandler: { viewModel.flushComposition = $0 })
                     .id(session.sessionID)

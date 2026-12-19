@@ -143,6 +143,23 @@ public final class TerminalViewModel {
         catch { bannerMessage = error.localizedDescription }
     }
 
+    @ObservationIgnored private var inputTail: Task<Void, Never>?
+
+    /// Runs terminal writes one after another in the order they were asked for: keyboard text, toolbar keys and
+    /// compose share this queue (RN serializes toolbar actions, ThreadTerminalRouteScreen.tsx:739-742).
+    public func enqueueInput(_ work: @escaping @MainActor () async -> Void) {
+        let previous = inputTail
+        inputTail = Task { @MainActor in
+            await previous?.value
+            await work()
+        }
+    }
+
+    /// Waits until every queued write has run (tests).
+    func drainInput() async {
+        await inputTail?.value
+    }
+
     /// RN terminalInput.ts:52-74 applies a modifier to the next PTY write, including paste.
     @discardableResult
     public func writeTerminal(_ text: String) async -> Bool {

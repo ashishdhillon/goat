@@ -10,6 +10,7 @@ struct TerminalGhosttySurface: UIViewRepresentable {
     let sharedGrid: TerminalDimensions
     let readOnly: Bool
     let focusRequest: Double
+    let theme: TerminalThemeSpec
     let onInput: (String) -> Void
     let onResize: (TerminalDimensions) -> Void
     let onError: (String) -> Void
@@ -35,6 +36,11 @@ struct TerminalGhosttySurface: UIViewRepresentable {
         view.sharedGrid = [sharedGrid.cols, sharedGrid.rows]
         view.readOnly = readOnly
         view.focusRequest = focusRequest
+        view.appearanceScheme = theme.appearanceScheme
+        view.backgroundColorHex = theme.background
+        view.foregroundColorHex = theme.foreground
+        view.mutedForegroundColorHex = theme.mutedForeground
+        view.themeConfig = theme.ghosttyConfig
         view.onInput = { payload in if let data = payload["data"] as? String { onInput(data) } }
         view.onResize = { payload in
             guard let cols = payload["cols"] as? Int, let rows = payload["rows"] as? Int else { return }

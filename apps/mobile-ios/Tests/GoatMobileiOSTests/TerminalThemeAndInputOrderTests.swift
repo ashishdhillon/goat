@@ -1,0 +1,39 @@
+import XCTest
+@testable import GoatMobileiOSCore
+
+/// Terminal theme and input order against RN (`terminalTheme.ts`, `ThreadTerminalRouteScreen.tsx:739-742`).
+@MainActor
+final class TerminalThemeAndInputOrderTests: XCTestCase {
+    func testThemeFollowsTheAppAppearance() {
+        let light = TerminalThemeSpec.make(dark: false)
+        let dark = TerminalThemeSpec.make(dark: true)
+        XCTAssertEqual(light.background, "#f5f6f8")
+        XCTAssertEqual(light.foreground, "#15171b")
+        XCTAssertEqual(light.cursor, "#115ea6")
+        XCTAssertEqual(dark.background, "#101114")
+        XCTAssertEqual(dark.cursor, "#83c1ff")
+        XCTAssertEqual(light.appearanceScheme, "light")
+        XCTAssertEqual(light.palette.count, 16)
+    }
+
+    func testGhosttyConfigMatchesRNFormat() {
+        let lines = TerminalThemeSpec.make(dark: true).ghosttyConfig.split(separator: "\n").map(String.init)
+        XCTAssertEqual(Array(lines.prefix(4)), [
+            "background = #101114", "foreground = #f1f2f5", "cursor-color = #83c1ff", "cursor-text = #101114",
+        ])
+        XCTAssertEqual(lines[4], "palette = 0=#141415")
+        XCTAssertEqual(lines.count, 20)
+    }
+
+    func testQueuedInputRunsInOrderEvenWhenAnEarlierWriteIsSlow() async {
+        let model = TerminalViewModel(threadID: "t1", client: PreviewGoatCoreClient())
+        var order: [String] = []
+        model.enqueueInput {
+            try? await Task.sleep(nanoseconds: 50_000_000) // discipline-allow: test-fixed-sleep an in-process slow write, no child process or deadline
+            order.append("modifier")
+        }
+        model.enqueueInput { order.append("typed") }
+        await model.drainInput()
+        XCTAssertEqual(order, ["modifier", "typed"])
+    }
+}

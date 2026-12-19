@@ -351,8 +351,8 @@ public struct FilesScope: Sendable, Hashable {
         FilesScope(environmentId: environmentId, threadId: threadID)
     }
 
-    /// True when the scope names nothing beyond the thread.
-    public var isThreadOnly: Bool { projectId == nil && cwd == nil }
+    /// True when the scope is exactly one thread's workspace (a thread, and no project or folder).
+    public var isThreadOnly: Bool { threadId != nil && projectId == nil && cwd == nil }
 }
 
 public struct GoatFileContent: Sendable, Equatable {

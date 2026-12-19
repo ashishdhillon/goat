@@ -34,7 +34,8 @@ struct TerminalKeyBar: View {
 
     private func activate(_ key: String) {
         let composition = viewModel.flushComposition?() ?? ""
-        Task {
+        // One queue with the keyboard, so a modifier never lands behind later typing (RN ThreadTerminalRouteScreen.tsx:739-742).
+        viewModel.enqueueInput {
             if !composition.isEmpty {
                 guard await viewModel.writeTerminal(composition, applyingModifier: false) else { return }
             }
@@ -48,13 +49,13 @@ struct TerminalKeyBar: View {
                 await viewModel.clearScrollback()
             case "paste":
                 #if canImport(UIKit)
-                if let text = UIPasteboard.general.string { await viewModel.writeTerminal(terminalPlainPaste(text)) }
+                if let text = UIPasteboard.general.string { _ = await viewModel.writeTerminal(terminalPlainPaste(text)) }
                 #endif
             default:
                 let sequences = ["↑": "\u{1b}[A", "↓": "\u{1b}[B", "←": "\u{1b}[D", "→": "\u{1b}[C",
                                  "esc": "\u{1b}", "tab": "\t", "home": "\u{1b}[H", "end": "\u{1b}[F",
                                  "pgup": "\u{1b}[5~", "pgdn": "\u{1b}[6~"]
-                await viewModel.writeTerminal(sequences[key] ?? key)
+                _ = await viewModel.writeTerminal(sequences[key] ?? key)
             }
         }
     }
@@ -66,17 +67,29 @@ struct TerminalComposeView: View {
     @Environment(\.dismiss) private var dismiss
     @Bindable var viewModel: TerminalViewModel
     @State private var text = ""
+    /// RN disables both buttons while a send is in flight (TerminalComposeSheet.tsx:25-34,77-93).
+    @State private var sending = false
 
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Type or dictate multi-line input, then send as a single paste.")
                     .font(.caption).foregroundStyle(.secondary)
-                TextEditor(text: $text).frame(minHeight: 168).accessibilityLabel("Terminal input")
+                TextEditor(text: $text)
+                    .frame(minHeight: 168)
+                    .accessibilityLabel("Terminal input")
+                    .overlay(alignment: .topLeading) {
+                        if text.isEmpty {
+                            Text("Write a command or message…")
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 8).padding(.leading, 5)
+                                .allowsHitTesting(false)
+                        }
+                    }
                 HStack {
-                    Button("Paste") { send(false) }.disabled(text.isEmpty)
+                    Button("Paste") { send(false) }.disabled(text.isEmpty || sending)
                     Spacer()
-                    Button("Send & Enter") { send(true) }.disabled(text.isEmpty)
+                    Button("Send & Enter") { send(true) }.disabled(text.isEmpty || sending)
                 }
                 Spacer()
             }.padding().navigationTitle("Compose command")
@@ -84,8 +97,14 @@ struct TerminalComposeView: View {
     }
 
     private func send(_ enter: Bool) {
+        guard !sending else { return }
+        sending = true
         let payload = terminalBracketedPaste(text, sendEnter: enter)
-        Task { if await viewModel.writeTerminal(payload) { dismiss() } }
+        viewModel.enqueueInput {
+            let sent = await viewModel.writeTerminal(payload)
+            sending = false
+            if sent { dismiss() }
+        }
     }
 }
 

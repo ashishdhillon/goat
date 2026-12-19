@@ -184,7 +184,7 @@ public final class FilesBrowserViewModel {
         actionErrorMessage = nil
         do {
             let updated = try await client.setDirectoryExpanded(
-                threadID: threadID,
+                scope: scope,
                 dirPath: entry.path,
                 expanded: !entry.expanded
             )

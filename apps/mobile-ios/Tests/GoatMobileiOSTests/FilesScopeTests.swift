@@ -37,4 +37,28 @@ final class FilesScopeTests: XCTestCase {
         }
         XCTAssertEqual(route, .projectFiles(environmentId: "mac", projectId: "p1", cwd: "/repo", projectName: "goat"))
     }
+
+    func testEnvironmentOnlyScopeIsNotAThread() async {
+        let scope = FilesScope(environmentId: "mac")
+        XCTAssertFalse(scope.isThreadOnly)
+        do {
+            _ = try await UnconfiguredGoatCoreClient().searchFiles(scope: scope, query: "a", limit: 5)
+            XCTFail("an environment-only scope must not reach a thread call")
+        } catch {
+            XCTAssertEqual(error as? GoatCoreError, .coreBindingNotAttached(operation: "searchFiles(scope:)"))
+        }
+    }
+
+    func testProjectFolderExpansionUsesTheScopedCall() async {
+        let model = FilesBrowserViewModel(
+            context: GoatFilesContext(environmentId: "mac", projectId: "p1", cwd: "/repo"),
+            client: UnconfiguredGoatCoreClient()
+        )
+        let entry = FileTreeEntryItem(path: "src", name: "src", kind: .directory, depth: 0)
+        await model.toggleDirectory(entry)
+        XCTAssertEqual(
+            model.actionErrorMessage,
+            GoatCoreError.coreBindingNotAttached(operation: "setDirectoryExpanded(scope:)").localizedDescription
+        )
+    }
 }
