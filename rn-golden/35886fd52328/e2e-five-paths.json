@@ -1,0 +1,159 @@
+{
+  "schema": "goat.e2e-five-paths.v1",
+  "rnSha": "35886fd52328040b7a7b5bcd89ec75abc388f8bf",
+  "steps": [
+    {
+      "path": "P1",
+      "name": "Pairing",
+      "step": 1,
+      "do": "Fresh install, launch the app (not paired)",
+      "expect": "Bots tab shows 'Pair your GOAT machine' card with Scan QR code",
+      "rnSource": "apps/mobile/src/features/workspace/BotsTabScreen.tsx:915-948",
+      "rnCapture": "Home--bots-unpaired"
+    },
+    {
+      "path": "P1",
+      "name": "Pairing",
+      "step": 2,
+      "do": "Open the scratch host's pairing link (goat2-dev://pair?pen=…; native: same payload with the native scheme) on the device",
+      "expect": "Sheet 'Pair another machine' with card 'Pair with this machine?', 'Unverified machine · <node id>', Continue pairing / Cancel",
+      "rnSource": "apps/mobile/src/features/connection/IncomingPenLinkCard.tsx:49",
+      "rnCapture": "Pair--confirm-unverified-invite"
+    },
+    {
+      "path": "P1",
+      "name": "Pairing",
+      "step": 3,
+      "do": "Tap 'Continue pairing'",
+      "expect": "Card 'Verification code' with the 6-digit code, 'Enter 6-digit code to verify', Cancel; waits for the host",
+      "rnSource": "apps/mobile/src/features/connection/PairingViewCard.tsx:165-559",
+      "rnCapture": "Pair--verification-code-waiting-approval"
+    },
+    {
+      "path": "P1",
+      "name": "Pairing",
+      "step": 4,
+      "do": "Host accepts the pairing (scripts/mobile-paired-e2e.ts or scratch answer_phone_pairing); allow notifications if asked",
+      "expect": "Card 'Machine paired · Ready to connect' with Done",
+      "rnSource": "apps/mobile/src/features/connection/PairingViewCard.tsx:361-397",
+      "rnCapture": "Pair--machine-paired-ready"
+    },
+    {
+      "path": "P1",
+      "name": "Pairing",
+      "step": 5,
+      "do": "Tap Done",
+      "expect": "Bots tab, machine pill 'All machines · 1/1', GOAT card shows running/finished summary",
+      "rnSource": "apps/mobile/src/features/workspace/BotsTabScreen.tsx",
+      "rnCapture": "Home--bots-paired-default"
+    },
+    {
+      "path": "P2",
+      "name": "Thread list",
+      "step": 1,
+      "do": "Tap the Threads tab",
+      "expect": "Threads list: 'Priority (N)' section, rows with title, project 'goat-mobile-demo', status (Input, Approval, Working, Unread, age)",
+      "rnSource": "apps/mobile/src/features/home/HomeScreen.tsx:237",
+      "rnCapture": "Home--threads-paired-default"
+    },
+    {
+      "path": "P2",
+      "name": "Thread list",
+      "step": 2,
+      "do": "Tap the machine pill",
+      "expect": "Machines sheet: All / Needs you / Online / Offline chips, 'Demo Mac' row",
+      "rnSource": "apps/mobile/src/features/workspace (machines sheet)",
+      "rnCapture": "Home--machines-sheet-all"
+    },
+    {
+      "path": "P3",
+      "name": "Thread feed",
+      "step": 1,
+      "do": "Open 'Fix flaky pairing retry'",
+      "expect": "Header title + 'goat-mobile-demo · Demo Mac', user bubble, 'Worked for …' fold collapsed, markdown answer with bullet list and file link, composer 'Ask anything'",
+      "rnSource": "apps/mobile/src/features/threads/ThreadRouteScreen.tsx:137",
+      "rnCapture": "Thread--fix-seed-finished-collapsed"
+    },
+    {
+      "path": "P3",
+      "name": "Thread feed",
+      "step": 2,
+      "do": "Tap 'Worked for …'",
+      "expect": "Work log expands: thinking, 'Looking at…', 'Searched the web 1 time, changed 1 file, and ran 1 command'",
+      "rnSource": "apps/mobile/src/lib/threadActivity.ts:1232-1285",
+      "rnCapture": "Thread--fix-seed-worklog-expanded"
+    },
+    {
+      "path": "P4",
+      "name": "Send a message",
+      "step": 1,
+      "do": "In 'Fix flaky pairing retry', tap the composer and type 'Is the retry fix merged'",
+      "expect": "Text in composer, Send button replaces live voice",
+      "rnSource": "apps/mobile/src/features/threads/ThreadComposer.tsx:140",
+      "rnCapture": "Thread--e2e-send-01-text-typed"
+    },
+    {
+      "path": "P4",
+      "name": "Send a message",
+      "step": 2,
+      "do": "Tap Send",
+      "expect": "User bubble appended at the bottom of the feed with a time",
+      "rnSource": "apps/mobile/src/features/threads/ThreadComposer.tsx",
+      "rnCapture": "Thread--e2e-send-02-after-send"
+    },
+    {
+      "path": "P4",
+      "name": "Send a message",
+      "step": 3,
+      "do": "Wait for the turn",
+      "expect": "Reply 'Replay (dev) answered this prompt with its default turn.' under the bubble",
+      "rnSource": "apps/mobile/src/features/threads/ThreadRouteScreen.tsx",
+      "rnCapture": "Thread--e2e-send-03-reply-shown"
+    },
+    {
+      "path": "P5",
+      "name": "Inbox approval and question",
+      "step": 1,
+      "do": "Tap the Inbox tab",
+      "expect": "'Inbox 2', '2 need you', Grouped/Focus, chips All 2 / Approvals 1 / Questions 1, group 'Demo Mac' with the approval and the question",
+      "rnSource": "apps/mobile/src/features/workspace/InboxTabScreen.tsx:366",
+      "rnCapture": "Home--e2e-inbox-01-two-waiting"
+    },
+    {
+      "path": "P5",
+      "name": "Inbox approval and question",
+      "step": 2,
+      "do": "Tap Focus",
+      "expect": "Approval card 'Approval needed · App permission', command, Allow once / Allow session / Decline, Next / Open thread",
+      "rnSource": "apps/mobile/src/features/workspace/InboxTabScreen.tsx:92-219",
+      "rnCapture": "Home--e2e-inbox-02-focus-approval"
+    },
+    {
+      "path": "P5",
+      "name": "Inbox approval and question",
+      "step": 3,
+      "do": "Tap 'Allow once'",
+      "expect": "Approval resolves; count drops to 1 (RN note: with the Approvals filter active the list shows 'No matching requests' and no chip to clear it)",
+      "rnSource": "apps/mobile/src/features/workspace/InboxTabScreen.tsx:106",
+      "rnCapture": "Home--e2e-inbox-03-approval-allowed-next-question"
+    },
+    {
+      "path": "P5",
+      "name": "Inbox approval and question",
+      "step": 4,
+      "do": "Open the question thread 'Pick the release channel', choose 'Compact'",
+      "expect": "Question card 'User input needed · Fill in the pending answers', Compact selected, Submit answers enabled",
+      "rnSource": "apps/mobile/src/features/threads (user input card)",
+      "rnCapture": "Thread--e2e-question-01-option-selected"
+    },
+    {
+      "path": "P5",
+      "name": "Inbox approval and question",
+      "step": 5,
+      "do": "Tap 'Submit answers'",
+      "expect": "Card collapses to 'Which layout should be used?: Compact'; Inbox count 0",
+      "rnSource": "apps/mobile/src/features/threads (user input card)",
+      "rnCapture": "Thread--e2e-question-02-submitted"
+    }
+  ]
+}
