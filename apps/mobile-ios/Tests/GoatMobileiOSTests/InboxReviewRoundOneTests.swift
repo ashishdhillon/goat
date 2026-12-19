@@ -28,7 +28,7 @@ final class InboxReviewRoundOneTests: XCTestCase {
         let first = question("q1", questionID: "layout")
         let second = question("q2", questionID: "layout")
         model.questionSelections[InboxViewModel.draftKey(itemID: first.id, questionID: "layout")] = ["A"]
-        var sent: [String: [InboxUserInputAnswer]] = [:]
+        var sent: [String: [String: ThreadUserInputAnswer]] = [:]
         var routes = InboxRoutes.workspaceDefault(WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview))
         routes.answerUserInput = { itemID, answers in sent[itemID] = answers }
 
@@ -38,7 +38,7 @@ final class InboxReviewRoundOneTests: XCTestCase {
 
         let firstSent = await model.submitAnswers(item: first, routes: routes)
         XCTAssertTrue(firstSent)
-        XCTAssertEqual(sent["q1"]?.first?.selectedLabels, ["A"])
+        XCTAssertEqual(sent["q1"], ["layout": .text("A")])
         XCTAssertNil(model.questionSelections[InboxViewModel.draftKey(itemID: first.id, questionID: "layout")],
                      "A sent answer clears its draft")
     }

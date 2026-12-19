@@ -365,13 +365,8 @@ struct InboxExpandedBody: View {
     }
 
     private var hasAnswer: Bool {
-        for question in item.questions {
-            let key = InboxViewModel.draftKey(itemID: item.id, questionID: question.id)
-            if !(viewModel.questionSelections[key] ?? []).isEmpty { return true }
-            let custom = viewModel.customAnswers[key] ?? ""
-            if !custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
-        }
-        return false
+        // RN keeps Submit answers off until every question has an answer (answers === null).
+        inboxAnswerPayload(for: item, selections: viewModel.questionSelections, customAnswers: viewModel.customAnswers) != nil
     }
 
     private func waitingTitle(idle: String, busy: String = "Waiting for thread update…") -> String {

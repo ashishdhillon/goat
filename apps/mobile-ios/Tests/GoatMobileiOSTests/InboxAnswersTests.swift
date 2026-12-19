@@ -58,18 +58,21 @@ final class InboxAnswersTests: XCTestCase {
         XCTAssertNil(inboxAnswerPayload(for: ask, selections: [:], customAnswers: [:]))
     }
 
-    /// The app's routes send the answers to the client and clear the drafts once sent.
+    /// The app's routes send the answers to the client, the request leaves the queue, and the drafts clear.
     func testSubmitSendsAnswersThroughAnswerDecision() async throws {
-        let client = TestGoatCoreClient()
+        let client = TestGoatCoreClient(snapshot: PreviewGoatCoreFixtures.sampleSnapshot, messagesByThreadID: PreviewGoatCoreFixtures.sampleMessagesByThreadID)
         let workspace = WorkspaceViewModel(client: client, identity: .preview)
         let routes = InboxRoutes.workspaceDefault(workspace)
         XCTAssertNotNil(routes.answerUserInput)
-        let ask = item([question("one")])
+        let ask = try XCTUnwrap(PreviewGoatCoreFixtures.sampleSnapshot.inboxItems.first { $0.id == "dec-ask-2" })
+        let draft = InboxViewModel.draftKey(itemID: ask.id, questionID: "dec-ask-2")
         let model = InboxViewModel(scheduler: ManualInboxUndoScheduler())
-        model.questionSelections[key("one")] = ["A"]
+        model.questionSelections[draft] = ["Grouped by project"]
         let sent = await model.submitAnswers(item: ask, routes: routes)
-        XCTAssertTrue(sent)
-        XCTAssertEqual(client.answeredDecisions, [.init(decisionID: "ask-1", answers: ["one": .text("A")])])
-        XCTAssertNil(model.questionSelections[key("one")])
+        XCTAssertTrue(sent, model.itemErrors[ask.id] ?? "")
+        XCTAssertEqual(client.answeredDecisions, [.init(decisionID: "dec-ask-2", answers: ["dec-ask-2": .text("Grouped by project")])])
+        XCTAssertNil(model.questionSelections[draft])
+        let after = try await client.loadWorkspaceSnapshot()
+        XCTAssertFalse(after.inboxItems.contains { $0.id == "dec-ask-2" })
     }
 }
