@@ -130,6 +130,19 @@ struct UsageViewModelStateTests {
         #expect(vm.merged.totals.speedCost?.fast == 5)
         #expect(!model().showsCostBreakdown)
     }
+
+    @Test func fleetScopeShowsMachineRowsAndReadFailures() {
+        let environment = UsageEnvironmentRecord(id: "a", label: "Studio", enabled: true, connected: true)
+        let snapshot = UsageSnapshot(environments: [environment], peers: [.init(id: "b", name: "Laptop", viaEnvironmentID: "a", online: false)],
+            fleetLedgerStatus: .failed, fleetLedgerHost: "Studio",
+            fleetLedgerMachines: [.init(id: "b", name: "Laptop", status: .offline)])
+        let vm = model(snapshot: snapshot)
+        vm.selectTab(.usage)
+        #expect(vm.showsAllMachines)
+        vm.selectAllMachines()
+        #expect(vm.fleetLedgerNotice == "Couldn't read the other machines' usage. Try again.")
+        #expect(vm.snapshot.fleetLedgerMachines.first?.status.notice(name: "Laptop") == "Laptop didn't answer. It may be offline or asleep.")
+    }
 }
 
 private actor DelayedUsageService: UsageServiceProtocol {
