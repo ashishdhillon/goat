@@ -118,6 +118,18 @@ struct UsageViewModelStateTests {
         vm.selectAllMachines()
         #expect(!vm.showsLiveThreadSnapshots)
     }
+
+    @Test func costBreakdownOnlyAppearsWithPositiveCostAndMergesSources() {
+        let a = UsageEnvironmentRecord(id: "a", label: "A", enabled: true, connected: true,
+            totals: UsageTotals(costUsd: 2, categoryCost: .init(input: 1), speedCost: .init(fast: 2)))
+        let b = UsageEnvironmentRecord(id: "b", label: "B", enabled: true, connected: true,
+            totals: UsageTotals(costUsd: 3, categoryCost: .init(input: 2), speedCost: .init(fast: 3)))
+        let vm = model(snapshot: UsageSnapshot(environments: [a, b]))
+        #expect(vm.showsCostBreakdown)
+        #expect(vm.merged.totals.categoryCost.input == 3)
+        #expect(vm.merged.totals.speedCost.fast == 5)
+        #expect(!model().showsCostBreakdown)
+    }
 }
 
 private actor DelayedUsageService: UsageServiceProtocol {
