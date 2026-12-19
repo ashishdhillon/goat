@@ -107,7 +107,8 @@ pub(super) fn solo(v: &View) -> bool {
 }
 
 pub(super) fn unprotected_alone(v: &View) -> bool {
-    sole_owner(v)
+    !solo(v)
+        && sole_owner(v)
         && v.me == v.leader
         && v.hub.ready()
         && v.hub.grant.is_none()

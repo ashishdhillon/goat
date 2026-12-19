@@ -329,12 +329,23 @@ pub(crate) async fn issue_6394_voter_policy_demote_and_repromote(hosts: &BTreeMa
     assert_eq!(n.metrics_view().voters, ["first"]);
 
     // 6. P0-1 regression: start a write and seal OUT to online standby learners, then detach all
-    //    non-Hub transports before Clean is acknowledged. Sole voter `first` must still fence the
-    //    stale sealed OUT copy via an unprotected Dirty revision and commit writes + timer claims!
+    //    non-Hub transports before Clean is acknowledged. `transfer::begin(owner)` must settle
+    //    on its own so the online standby learner produces a protected non-empty replica set, and
+    //    after all standbys detach sole voter `first` must fence the stale OUT copy via an
+    //    unprotected Dirty revision and commit writes + timer claims!
     let _owner_lock = owner.bot_services().auto_hub.transitions.lock().await;
     let guard = transfer::begin(owner).await.unwrap();
     drop(guard);
-    let rev_before_seal = state(owner).await.unwrap().revision;
+    let before_seal = state(owner).await.unwrap();
+    assert!(
+        before_seal
+            .dirty
+            .as_ref()
+            .is_some_and(|d| !d.replicas.is_empty()),
+        "expected protected non-empty replica set before interrupt_seal, got {:?}",
+        before_seal.dirty
+    );
+    let rev_before_seal = before_seal.revision;
     transfer::interrupt_seal(owner).await;
 
     owner.control_plane().detach_transport();

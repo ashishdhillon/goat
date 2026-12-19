@@ -250,9 +250,11 @@ pub(super) struct WriteGuard {
 }
 
 pub(super) async fn begin(host: &Host) -> Outcome<WriteGuard> {
-    // A local-owner reservation never reads `online`; every other one picks its receivers by it.
+    // Settle whenever `reserve_write` reads `online` (non-local owners, or a sole voting owner
+    // whose learners transiently lag behind a recent Raft commit and would otherwise trigger
+    // `unprotected_alone`).
     if let Ok(v) = View::read(host).await
-        && !local_owner(&v)
+        && (!local_owner(&v) || unprotected_alone(&v))
     {
         settle(&v).await;
     }
