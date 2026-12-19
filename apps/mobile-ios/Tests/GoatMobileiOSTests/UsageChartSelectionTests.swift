@@ -4,6 +4,27 @@ import Testing
 
 @Suite
 struct UsageChartSelectionTests {
+    @Test func allColumnsAreGroupedFromTheNewestEnd() {
+        let columns = (0..<241).map { index in
+            UsageChartColumn(key: String(index), label: String(index), total: 1,
+                segments: [.init(provider: .codex, value: 1)])
+        }
+        let grouped = groupUsageChartColumns(columns)
+        #expect(grouped.count == 81)
+        #expect(grouped.first?.key == "0..0")
+        #expect(grouped.last?.key == "238..240")
+        #expect(grouped.last?.total == 3)
+        #expect(grouped.last?.segments.first?.value == 3)
+    }
+
+    @Test func hoursStartAtLocalMidnight() {
+        let zone = TimeZone(secondsFromGMT: 9 * 3600)!
+        let now = Date(timeIntervalSince1970: 1_797_694_440)
+        let hours = usageDayHours(now: now, timeZone: zone)
+        #expect(hours.count == 24)
+        #expect(formatUsageHour(hours[0], timeZone: zone) == "12 AM")
+        #expect(formatUsageHour(hours[13], timeZone: zone) == "1 PM")
+    }
     @Test func selectedColumnDrivesInspectionAndDimmedPeers() {
         let columns = [
             UsageChartColumn(key: "a", label: "First", total: 10, segments: [.init(provider: .codex, value: 10)]),
