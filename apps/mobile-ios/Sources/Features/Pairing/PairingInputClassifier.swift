@@ -12,7 +12,7 @@ public struct PenChannelMismatch: Sendable, Equatable {
 }
 
 public enum UnrecognizedPairingReason: String, Sendable, Equatable {
-    /// A \`goat2-approve:\` QR or an external approval deep link. Lane 12C's classifier decides what it is;
+    /// A `goat2-approve:` QR or an external approval deep link. Lane 12C's classifier decides what it is;
     /// pairing never extracts a link from it (RN qrApproval.ts:681-704 runs before every other step).
     case approvalQR
     case notGoatQR
@@ -56,8 +56,8 @@ public enum PairingInputClassifier {
         return penSchemes.contains(scheme)
     }
 
-    /// RN \`isBlockedExternalApprovalDeepLink\` shape (qrApproval.ts:42-43,363-377): any \`goat2-approve:\` URI or a
-    /// \`goat2*://approve|mesh-join|web-login\` deep link. Shape only; the payload is lane 12C's to parse.
+    /// RN `isBlockedExternalApprovalDeepLink` shape (qrApproval.ts:42-43,363-377): any `goat2-approve:` URI or a
+    /// `goat2*://approve|mesh-join|web-login` deep link. Shape only; the payload is lane 12C's to parse.
     public static func isApprovalShaped(_ raw: String) -> Bool {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.lowercased().hasPrefix("goat2-approve:") { return true }
@@ -204,8 +204,8 @@ public enum PairingAddress {
         return URLComponents(string: raw)
     }
 
-    /// First value of \`name\` in an application/x-www-form-urlencoded string, as \`URLSearchParams.get\` reads it
-    /// (\`+\` is a space).
+    /// First value of `name` in an application/x-www-form-urlencoded string, as `URLSearchParams.get` reads it
+    /// (`+` is a space).
     static func formValue(_ name: String, in encoded: String?) -> String? {
         guard let encoded, !encoded.isEmpty else { return nil }
         for pair in encoded.split(separator: "&", omittingEmptySubsequences: true) {

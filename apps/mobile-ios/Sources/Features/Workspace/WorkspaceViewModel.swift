@@ -96,6 +96,11 @@ public final class WorkspaceViewModel {
     public private(set) var hasPendingThreadsComposeRequest: Bool = false
     public private(set) var activePairingViewModel: PairingViewModel?
     public var isMachinePickerPresented: Bool = false
+    /// Pinned, recent and selected machines (`goat.fleet.ui.v1`). Bots, Inbox and Threads filter on
+    /// `fleetUI.selectedEnvironmentId` (nil = All machines).
+    public let fleetUI = FleetUIStore()
+    /// Set by the Library tab to `LibraryTabModel.chooseMachine`: a Library pick stays Library's own.
+    @ObservationIgnored public var onLibraryMachinePick: ((String) -> Void)?
     /// Top-left account avatar menu (RN `AccountMenuPopover`), opened from every tab header.
     public var isAccountMenuPresented: Bool = false
     public var accountMenuDestination: AccountMenuDestination?

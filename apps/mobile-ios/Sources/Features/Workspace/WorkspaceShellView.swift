@@ -8,7 +8,6 @@ public struct WorkspaceShellView: View {
     @Bindable public var viewModel: WorkspaceViewModel
     @Namespace private var museDockNamespace
     @State private var destinationAfterDismiss: AccountMenuDestination?
-    @State private var fleetUI = FleetUIStore()
     @State private var usesSplitLayout = false
     @State private var pairAfterMachinesDismiss = false
 
@@ -55,25 +54,30 @@ public struct WorkspaceShellView: View {
             }
         }) {
             // Machines sheet (lane S1b). Library lists no "All machines" row (LibraryTabScreen.tsx:711).
-            let allowAll = viewModel.selectedTab != .library
+            let surface = viewModel.selectedTab.machinePillSurface
+            let fleetUI = viewModel.fleetUI
             FleetSwitcherSheetView(
                 machines: FleetMachineSummary.fleet(
                     from: viewModel.snapshot?.machines ?? [],
                     threads: viewModel.snapshot?.threads ?? []
                 ),
-                selectedEnvironmentId: allowAll
+                selectedEnvironmentId: surface.allowsAllMachines
                     ? fleetUI.selectedEnvironmentId
                     : fleetUI.selectedEnvironmentId ?? viewModel.snapshot?.activeMachine?.id,
                 pinnedIds: fleetUI.pinnedIds,
                 recentIds: fleetUI.recentIds,
-                allowAllOption: allowAll,
+                allowAllOption: surface.allowsAllMachines,
                 onSelectMachine: { environmentID in
-                    fleetUI.select(environmentID)
-                    if let environmentID {
-                        Task { await viewModel.selectMachine(id: environmentID) }
+                    switch fleetUI.recordPick(environmentID, from: surface) {
+                    case .shared(let machineID):
+                        Task { await viewModel.selectMachine(id: machineID) }
+                    case .libraryOnly(let machineID):
+                        viewModel.onLibraryMachinePick?(machineID)
+                    case .allMachines, .ignored:
+                        break
                     }
                 },
-                onTogglePin: { fleetUI.togglePin($0) },
+                onTogglePin: { viewModel.fleetUI.togglePin($0) },
                 onPairMachine: { pairAfterMachinesDismiss = true }
             )
             .environment(\.goatPalette, palette)
