@@ -54,8 +54,8 @@ internal class FakeNativeClientBridge : NativeClientBridge {
     val queuedChanges = CopyOnWriteArrayList<NativeClientChange>()
 
     var wakeCallback: ((Long, Long) -> Unit)? = null
-    var inboundFrameListener: ((String, String, String) -> Unit)? = null
-    var socketCloseDetailListener: ((String, String, Int, String, String?) -> Unit)? = null
+    private var registeredInboundFrameListener: ((String, String, String) -> Unit)? = null
+    private var registeredSocketCloseDetailListener: ((String, String, Int, String, String?) -> Unit)? = null
     var pairPollResponses = ArrayDeque<PenPairingHttpResponse>()
     var rpcResponder: ((SentRpc) -> Pair<Boolean, String>)? = null
     var activeMarkdown: String? = null
@@ -85,11 +85,11 @@ internal class FakeNativeClientBridge : NativeClientBridge {
         if (pong != null) {
             sentRawTextFrames.add(socketId to pong)
         }
-        inboundFrameListener?.invoke(environmentId, socketId, rawJson)
+        registeredInboundFrameListener?.invoke(environmentId, socketId, rawJson)
     }
 
     fun emitCloseDetail(environmentId: String, socketId: String, code: Int, reason: String, refusalReason: String?) {
-        socketCloseDetailListener?.invoke(environmentId, socketId, code, reason, refusalReason)
+        registeredSocketCloseDetailListener?.invoke(environmentId, socketId, code, reason, refusalReason)
     }
 
     override fun subscribeWake(onWake: (Long, Long) -> Unit): Long {
@@ -360,12 +360,12 @@ internal class FakeNativeClientBridge : NativeClientBridge {
     override fun setInboundFrameListener(
         listener: ((environmentId: String, socketId: String, rawJson: String) -> Unit)?,
     ) {
-        inboundFrameListener = listener
+        registeredInboundFrameListener = listener
     }
 
     override fun setSocketCloseDetailListener(
         listener: ((environmentId: String, socketId: String, code: Int, reason: String, refusalReason: String?) -> Unit)?,
     ) {
-        socketCloseDetailListener = listener
+        registeredSocketCloseDetailListener = listener
     }
 }

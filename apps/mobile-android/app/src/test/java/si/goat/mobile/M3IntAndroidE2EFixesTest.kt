@@ -4,6 +4,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
 import org.json.JSONObject
@@ -28,6 +29,7 @@ import si.goat.mobile.core.PairingLinkParser
 import si.goat.mobile.core.PenChannel
 import si.goat.mobile.core.PenPairingHttpResponse
 import si.goat.mobile.core.ThreadMessageKind
+import si.goat.mobile.core.UniFFINativeClientBridge
 import si.goat.mobile.core.UniFFIPenSocketProxy
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
@@ -63,11 +65,16 @@ class M3IntAndroidE2EFixesTest {
         val app = RuntimeEnvironment.getApplication() as GoatNativeApplication
         val client = app.coreClient
         assertEquals(PenChannel.fromBuildConfig(), client.penChannel)
-        assertTrue(
-            "Expected startup status log line in $logs",
-            logs.any { it.contains("Active core client: UnboundGoatCoreClient") && it.contains("reason=") },
-        )
-        assertTrue(app.lastCoreStartupStatus.contains("Active core client:"))
+        if (!UniFFINativeClientBridge.isAvailable()) {
+            assertTrue(
+                "Expected startup status log line in $logs",
+                logs.any { it.contains("Active core client: UnboundGoatCoreClient") && it.contains("reason=") },
+            )
+            assertTrue(app.lastCoreStartupStatus.contains("Active core client:"))
+        } else {
+            assertTrue(client is CutoverGatedGoatCoreClient)
+            assertEquals("available", UniFFINativeClientBridge.availabilityDiagnostic())
+        }
     }
 
     @Test
@@ -325,6 +332,7 @@ class M3IntAndroidE2EFixesTest {
                 ),
             )
             advanceTimeBy(3_000L)
+            runCurrent()
             assertEquals(opensBefore + 1, bridge.openedManagedSockets.size)
         }
 
