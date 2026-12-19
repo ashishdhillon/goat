@@ -191,7 +191,8 @@ public struct ThreadDetailView: View {
     private var feedBody: some View {
         switch viewModel.loadState {
         case .idle, .loading:
-            GoatLoadingSkeletonView(label: "Loading conversation", rowCount: 3)
+            // RN ThreadFeed.tsx:737-753.
+            ThreadFeedPlaceholderView(title: ThreadFeedPlaceholderView.syncing.title, detail: ThreadFeedPlaceholderView.syncing.detail, loading: true)
         case .failed(let message):
             GoatErrorStateView(
                 title: "Could not load thread",
@@ -199,12 +200,9 @@ public struct ThreadDetailView: View {
                 onRetry: { Task { await viewModel.load() } }
             )
         case .loaded(let detail):
-            if detail.messages.isEmpty {
-                GoatEmptyStateView(
-                    symbolName: "bubble.left.and.bubble.right",
-                    title: "Start the conversation",
-                    subtitle: "Type a message, @mention an agent, or run a /slash command below."
-                )
+            // RN ThreadFeed.tsx:965-984: an empty, ready thread with no work running shows RN's placeholder.
+            if let placeholder = ThreadFeedPlaceholderView.loadedContent(for: detail) {
+                ThreadFeedPlaceholderView(title: placeholder.title, detail: placeholder.detail)
             } else {
                 // Feed hook (lane s7 owns ThreadFeedScrollView).
                 ThreadFeedScrollView(viewModel: viewModel, detail: detail, scrolledRowID: $scrolledMessageID)

@@ -127,6 +127,19 @@ final class Wave11BDevicePreviewViewModelTests: XCTestCase {
         XCTAssertTrue(keys.contains(DevicePreviewFixtures.emulatorKey))
     }
 
+    func testStreamInputGateFullScreenVersusEmbedded() async {
+        let (model, client) = await makeLoaded()
+        await streamLive(model, client, key: DevicePreviewFixtures.simKey)
+        model.showControls()
+        XCTAssertFalse(model.acceptsStreamInput(isEmbedded: false), "full screen: the dim layer over the stream takes the touch")
+        XCTAssertTrue(model.acceptsStreamInput(isEmbedded: true), "embedded: the controls sit beside the stream")
+        model.hideControls()
+        XCTAssertTrue(model.acceptsStreamInput(isEmbedded: false))
+        await client.emit(.inputConnected(false), deviceKey: DevicePreviewFixtures.simKey)
+        await waitUntil("input lost") { !model.inputConnected }
+        XCTAssertFalse(model.acceptsStreamInput(isEmbedded: true), "no input without the stream's input channel")
+    }
+
     func testInputDisconnectShowsControlsAndClearsQueue() async {
         let (model, client) = await makeLoaded()
         await streamLive(model, client, key: DevicePreviewFixtures.simKey)

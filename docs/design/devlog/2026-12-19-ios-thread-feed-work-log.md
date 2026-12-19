@@ -18,15 +18,17 @@ Paths are under `apps/mobile/src/` unless they start with `packages/`.
 ### 1. What forms a group (`lib/threadActivityGroups.ts:57-161`)
 
 - Adjacent activity entries join one group. Any non-activity entry (a user or assistant message, an html render, a
-  sent message, an MCP app) closes the open group (`:127-132`). Empty messages are skipped (`:45-51`, `:123-125`).
+  sent message, an MCP app) closes the open group (`:127-132`). A message with no text and no attachments is
+  skipped; an attachment-only message stays (`:45-51`, `:123-125`).
 - A new group starts when the run changes, when the attempt changes (non-subagent items), when an item switches
   between subagent and non-subagent, or when two subagents belong to different provider turns (`:139-152`).
 - Standalone items always sit in a group of their own: an answered question, a context compaction, a handoff, a
   notification, and every prominent item (`:134-157`). Prominent means fork, thread created, a warning or error
   system notice, human handoff, proposed plan, secret request, a running screen cell (`lib/threadActivity.ts:345-355`),
   and a failed provider error (`:596`).
-- A successful delegate spawn (`task.create`, `thread.start`, `t3_thread_start`) whose child shows up as a subagent in
-  the same run is dropped, so the subagent row stands for it (`:92-121`).
+- A delegate spawn (`task.create`, `thread.start`, `t3_thread_start`) that is running or completed, did not fail, and
+  whose child shows up as a subagent in the same run is dropped, so the subagent row stands for it (`:92-121`). A
+  declined or stopped spawn stays.
 
 ### 2. Which rows show (`lib/threadActivity.ts:651-662`, `:1572-1576`)
 

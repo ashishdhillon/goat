@@ -67,7 +67,8 @@ public struct ThreadWorkActivityRowView: View {
     public let isCopied: Bool
     public let onToggle: () -> Void
     public let onCopied: () -> Void
-    public let onOpenThread: (String) -> Void
+    /// Opens a child agent's thread; nil when no thread screen can open, and the row is then a plain work row.
+    public let onOpenThread: ((String) -> Void)?
 
     public init(
         row: ThreadWorkActivityRow,
@@ -75,7 +76,7 @@ public struct ThreadWorkActivityRowView: View {
         isCopied: Bool,
         onToggle: @escaping () -> Void,
         onCopied: @escaping () -> Void,
-        onOpenThread: @escaping (String) -> Void
+        onOpenThread: ((String) -> Void)?
     ) {
         self.row = row
         self.isExpanded = isExpanded
@@ -86,6 +87,8 @@ public struct ThreadWorkActivityRowView: View {
     }
 
     private var activity: ThreadFeedActivity { row.activity }
+    /// The child thread this row opens, when a thread screen can open it.
+    private var openableChild: String? { onOpenThread == nil ? nil : activity.notifiedChildThreadID }
     private var iconColor: Color { ThreadRNFeedStyle.footerIconSubtle(for: palette).color }
 
     public var body: some View {
@@ -144,7 +147,7 @@ public struct ThreadWorkActivityRowView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityHint(accessibilityHint)
-        .accessibilityAddTraits(activity.canExpand || activity.notifiedChildThreadID != nil ? .isButton : [])
+        .accessibilityAddTraits(activity.canExpand || openableChild != nil ? .isButton : [])
         .accessibilityAction(named: "Copy") { copy() }
     }
 
@@ -182,13 +185,13 @@ public struct ThreadWorkActivityRowView: View {
     }
 
     private var accessibilityHint: String {
-        if activity.notifiedChildThreadID != nil { return "Opens this agent's thread. Long press to copy." }
+        if openableChild != nil { return "Opens this agent's thread. Long press to copy." }
         if activity.canExpand { return "Double tap to \(isExpanded ? "hide" : "show") full details. Long press to copy." }
         return "Long press to copy."
     }
 
     private func tap() {
-        if let child = activity.notifiedChildThreadID {
+        if let child = openableChild, let onOpenThread {
             onOpenThread(child)
             return
         }

@@ -4,7 +4,8 @@ import SwiftUI
 /// headers and rows, subagents, the thinking row) in one bottom-anchored scroll view.
 ///
 /// Navigation the feed starts goes through the caller's closures when given, otherwise through the app's
-/// `GoatNavigator` (RN routes `Thread`, `ThreadReview`, `ArtifactViewer`).
+/// `GoatNavigator` when it can open the destination (RN routes `Thread`, `ThreadReview`, `ArtifactViewer`). A control whose
+/// destination cannot open is drawn without its tap, never as a button that does nothing.
 public struct ThreadFeedScrollView: View {
     @Environment(\.goatPalette) private var palette
     @Environment(GoatNavigator.self) private var navigator: GoatNavigator?
@@ -37,23 +38,16 @@ public struct ThreadFeedScrollView: View {
 
     private var environmentID: String { viewModel.machineID ?? "" }
 
-    /// A tapped thread link or child agent opens that thread (RN `useOpenLinkedThread`, U3-19). The navigator refuses
-    /// routes no screen draws (and asserts in Debug), so each entry point checks `canOpen` first.
+    /// A tapped thread link or child agent opens that thread (RN `useOpenLinkedThread`, U3-19).
     private var openThread: (@MainActor @Sendable (String) -> Void)? {
-        if let onOpenThread { return onOpenThread }
-        guard let navigator, navigator.canOpen(.thread) else { return nil }
-        let environmentID = environmentID
-        return { threadID in
-            _ = navigator.navigate(.thread(.existing(GoatThreadRef(environmentId: environmentID, threadId: threadID))))
-        }
+        ThreadFeedNavigation.openThread(caller: onOpenThread, navigator: navigator, environmentID: environmentID)
     }
 
-    /// The diff stat pushes the thread's review (RN `TurnDiffStat` → `ThreadReview`, U3-23).
     private var openTurnDiff: ((ThreadFeedCheckpoint) -> Void)? {
-        if let onOpenTurnDiff { return onOpenTurnDiff }
-        guard let navigator, navigator.canOpen(.threadReview) else { return nil }
-        let ref = GoatThreadRef(environmentId: environmentID, threadId: viewModel.threadID)
-        return { _ in _ = navigator.navigate(.threadReview(ref)) }
+        ThreadFeedNavigation.openTurnDiff(
+            caller: onOpenTurnDiff, navigator: navigator,
+            thread: GoatThreadRef(environmentId: environmentID, threadId: viewModel.threadID)
+        )
     }
 
     /// A chip pushes the artifact viewer (RN `TurnArtifactChip.tsx:22`, U3-30); without a viewer no chip shows.
@@ -72,6 +66,10 @@ public struct ThreadFeedScrollView: View {
 
     public var body: some View {
         let openThread = openThread
+        let openTurnDiff = openTurnDiff
+        let openArtifact = openArtifact
+        // Rows take a plain closure; nil keeps child rows from drawing a tap that opens nothing.
+        let rowOpenThread: ((String) -> Void)? = openThread == nil ? nil : { threadID in openThread?(threadID) }
         let resolved = ThreadFeedSourceResolver.resolve(
             feed: detail.feed,
             messages: detail.messages,
@@ -85,7 +83,7 @@ public struct ThreadFeedScrollView: View {
                         row: row,
                         viewModel: viewModel,
                         disclose: disclose,
-                        onOpenThread: { threadID in openThread?(threadID) },
+                        onOpenThread: rowOpenThread,
                         onOpenTurnDiff: openTurnDiff,
                         onOpenArtifact: openArtifact
                     )
@@ -139,12 +137,38 @@ public struct ThreadFeedScrollView: View {
 }
 
 
+/// Where the feed's links go. Each returns nil when neither the caller nor the app's navigator can open the
+/// destination, and the control is then drawn without a tap.
+enum ThreadFeedNavigation {
+    /// A child agent's row opens its thread (RN `thread-work-log.tsx:1297-1309`, `thread-subagent-group.tsx:94-235`).
+    @MainActor
+    static func openThread(
+        caller: (@MainActor @Sendable (String) -> Void)?, navigator: GoatNavigator?, environmentID: String
+    ) -> (@MainActor @Sendable (String) -> Void)? {
+        if let caller { return caller }
+        guard let navigator, navigator.canOpen(.thread) else { return nil }
+        return { threadID in
+            _ = navigator.navigate(.thread(.existing(GoatThreadRef(environmentId: environmentID, threadId: threadID))))
+        }
+    }
+
+    /// The diff stat pushes the thread's review (RN `TurnDiffStat.tsx:17-20`, `ThreadFeed.tsx:159-168`, U3-23).
+    @MainActor
+    static func openTurnDiff(
+        caller: ((ThreadFeedCheckpoint) -> Void)?, navigator: GoatNavigator?, thread: GoatThreadRef
+    ) -> ((ThreadFeedCheckpoint) -> Void)? {
+        if let caller { return caller }
+        guard let navigator, navigator.canOpen(.threadReview) else { return nil }
+        return { _ in _ = navigator.navigate(.threadReview(thread)) }
+    }
+}
+
 /// One feed row (RN `renderFeedEntry`, `features/threads/thread-feed/renderFeedEntry.tsx:34-345`).
 public struct ThreadFeedRowView: View {
     public let row: ThreadFeedRow
     @Bindable public var viewModel: ThreadDetailViewModel
     public let disclose: (() -> Void) -> Void
-    public let onOpenThread: (String) -> Void
+    public let onOpenThread: ((String) -> Void)?
     public let onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)?
     public let onOpenArtifact: ((GoatTurnArtifactItem) -> Void)?
 
@@ -152,7 +176,7 @@ public struct ThreadFeedRowView: View {
         row: ThreadFeedRow,
         viewModel: ThreadDetailViewModel,
         disclose: @escaping (() -> Void) -> Void,
-        onOpenThread: @escaping (String) -> Void,
+        onOpenThread: ((String) -> Void)?,
         onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)?,
         onOpenArtifact: ((GoatTurnArtifactItem) -> Void)? = nil
     ) {
@@ -195,6 +219,8 @@ public struct ThreadFeedRowView: View {
             )
         case .thinking(_, let label):
             ThreadThinkingRowView(label: label)
+        case .item(let item):
+            ThreadFeedRetainedItemView(item: item)
         }
     }
 
@@ -241,6 +267,7 @@ public struct ThreadFeedRowView: View {
                     set: { viewModel.inlineAskDrafts[askDecisionID] = $0 }
                 ),
                 showsAssistantMeta: model.showsAssistantMeta,
+                canReadResponse: model.canReadResponse,
                 onResolveApproval: { decisionID, action in
                     Task { await viewModel.resolveInlineApproval(decisionID: decisionID, action: action) }
                 },

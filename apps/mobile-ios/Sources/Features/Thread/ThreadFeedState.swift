@@ -129,6 +129,7 @@ public enum ThreadFeedSourceResolver {
         switch entry {
         case .message(let message): return message.updatedAt
         case .activity(let activity): return activity.createdAt
+        case .item(let item): return item.createdAt
         }
     }
 }

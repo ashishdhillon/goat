@@ -62,6 +62,9 @@ public struct ThreadFeedMessageRow: Identifiable, Sendable, Equatable {
     public var checkpoint: ThreadFeedCheckpoint?
     /// The turn's saved artifacts, set on the row that shows the turn's meta (RN `TurnArtifactCards` by run).
     public var artifacts: [ThreadFeedArtifactRef] = []
+    /// RN `canReadResponse` (`thread-feed/assistantReader.ts:6-19`): a settled assistant reply of at least 800
+    /// UTF-16 units in a run that did not fail.
+    public var canReadResponse: Bool = false
 
     public var id: String { message.id }
 }
@@ -73,6 +76,8 @@ public enum ThreadFeedRow: Identifiable, Sendable, Equatable {
     case workLog(ThreadWorkLogRowsModel)
     case subagents(ThreadSubagentGroupModel)
     case thinking(id: String, label: String)
+    /// An HTML render, a sent message or an MCP app (RN `renderFeedEntry.tsx:115-224`).
+    case item(ThreadFeedRetainedItem)
 
     public var id: String {
         switch self {
@@ -82,6 +87,7 @@ public enum ThreadFeedRow: Identifiable, Sendable, Equatable {
         case .workLog(let row): return row.id
         case .subagents(let row): return row.id
         case .thinking(let id, _): return id
+        case .item(let item): return item.id
         }
     }
 
@@ -179,12 +185,17 @@ public enum ThreadFeedPresenter {
                 let unsettled = message.item.role != .user && activeRunID != nil && message.runID == activeRunID
                 let showsMeta = message.item.role != .user && terminalIDs.contains(message.id)
                     && !unsettled && !message.item.isStreaming
-                result.append(.message(ThreadFeedMessageRow(
+                var messageRow = ThreadFeedMessageRow(
                     message: message,
                     showsAssistantMeta: showsMeta,
                     checkpoint: message.checkpoint,
                     artifacts: showsMeta ? (artifactsByMessage[message.id] ?? []) : []
-                )))
+                )
+                if message.item.role == .assistant, !message.item.isStreaming, let runID = message.runID,
+                   !failedRunIDs.contains(runID), message.item.body.utf16.count >= 800 {
+                    messageRow.canReadResponse = true
+                }
+                result.append(.message(messageRow))
             case .group(let group):
                 if let runID = group.runID, failedRunIDs.contains(runID) {
                     // A failed run's groups split into one row per item (`:1319-1341`).
@@ -206,6 +217,8 @@ public enum ThreadFeedPresenter {
                     isWorking: isWorking,
                     activeTail: isActiveTailGroup
                 )
+            case .item(let item):
+                result.append(.item(item))
             }
         }
         if let trailing = liveFold.end() { result.append(trailing) }
