@@ -4,6 +4,16 @@ import Testing
 
 @Suite
 struct UsageChartSelectionTests {
+    @Test func lineBandsStackEachProviderWithinEachColumn() {
+        let columns = [
+            UsageChartColumn(key: "a", label: "A", total: 5, segments: [.init(provider: .codex, value: 2), .init(provider: .claude, value: 3)]),
+            UsageChartColumn(key: "b", label: "B", total: 4, segments: [.init(provider: .claude, value: 4)]),
+        ]
+        let bands = usageProviderBands(columns)
+        #expect(bands.map(\.provider) == [.codex, .claude])
+        #expect(bands[1].points.map(\.bottom) == [2, 0])
+        #expect(bands[1].points.map(\.top) == [5, 4])
+    }
     @Test func allColumnsAreGroupedFromTheNewestEnd() {
         let columns = (0..<241).map { index in
             UsageChartColumn(key: String(index), label: String(index), total: 1,
