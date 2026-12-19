@@ -9,6 +9,8 @@ struct InboxFocusView: View {
     let total: Int
     let machineLabel: String
     let queue: [InboxDecisionItem]
+    /// Ids of the requests the filters show; Next skips the rest.
+    var shownIDs: Set<String> = []
     let routes: InboxRoutes
     let client: any GoatCoreClientProtocol
     let onRefresh: @MainActor () async -> Void
@@ -64,7 +66,7 @@ struct InboxFocusView: View {
                 if showsNext {
                     // RN secondary Buttons (InboxTabScreen.tsx:1208-1222).
                     GoatCardActionButton("Next", isDisabled: viewModel.inFlightItemIDs.contains(item.id)) {
-                        viewModel.advanceFocus(in: queue)
+                        viewModel.advanceFocus(in: queue, matching: { shownIDs.isEmpty || shownIDs.contains($0.id) })
                     }
                 }
                 GoatCardActionButton("Open thread", action: onOpenThread)

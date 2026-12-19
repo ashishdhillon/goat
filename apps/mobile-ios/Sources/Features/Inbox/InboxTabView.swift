@@ -105,8 +105,8 @@ public struct InboxTabView: View {
                                     .stroke(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
                             }
                         } else if viewModel.viewMode == .focus {
-                            if let focus = viewModel.focusedItem(in: items),
-                               filtered.contains(where: { $0.id == focus.item.id }) {
+                            let shown = Set(filtered.map(\.id))
+                            if let focus = viewModel.focusedItem(in: items, matching: { shown.contains($0.id) }) {
                             InboxFocusView(
                                 viewModel: viewModel,
                                 item: focus.item,
@@ -114,6 +114,7 @@ public struct InboxTabView: View {
                                 total: focus.total,
                                 machineLabel: inboxMachineKey(for: focus.item, machines: machines).label,
                                 queue: items,
+                                shownIDs: shown,
                                 routes: routes,
                                 client: workspace.client,
                                 onRefresh: { await workspace.refresh() },
@@ -143,10 +144,10 @@ public struct InboxTabView: View {
         // InboxTabScreen.tsx:337,392-404), so a tab switch or a screen pushed on top unmounts it and flushes
         // every staged decision (:507-525). Tabs stay mounted here, so the flush follows visibility.
         .onChange(of: isOnScreen) { _, visible in
-            if !visible { Task { await viewModel.flushStaged() } }
+            if !visible { Task { await viewModel.inboxHidden() } }
         }
         .onDisappear {
-            Task { await viewModel.flushStaged() }
+            Task { await viewModel.inboxHidden() }
         }
     }
 

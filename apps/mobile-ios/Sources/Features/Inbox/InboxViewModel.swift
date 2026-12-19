@@ -12,7 +12,15 @@ public final class InboxViewModel {
     public var kindFilter: InboxKindFilter = .all
     public var selectedMachineID: String?
     public var focusIndex: Int = 0
-    public var expandedItemID: String?
+    /// The one open row. A secret form that closes drops what was typed into it: RN unmounts the card with the
+    /// row (InboxTabScreen.tsx:1359-1586), and SecretRequestCard keeps its fields in component state.
+    public var expandedItemID: String? {
+        didSet {
+            if let previous = oldValue, previous != expandedItemID {
+                clearSecretDrafts(itemID: previous)
+            }
+        }
+    }
     public var decisionOptionIDs: [String: String] = [:]
     public var questionSelections: [String: Set<String>] = [:]
     public var customAnswers: [String: String] = [:]
@@ -86,16 +94,42 @@ public final class InboxViewModel {
     /// The Focus item walks the whole queue, and its position and total count the whole queue, not the filtered
     /// rows (RN `current`, `position` and `queue.length`, InboxTabScreen.tsx:1086-1088,1209-1215). The view shows it
     /// only when it matches the filters (`currentMatchesFilters`, :773-778).
-    public func focusedItem(in queue: [InboxDecisionItem]) -> (item: InboxDecisionItem, position: Int, total: Int)? {
+    /// The first request at or after the focus position that the filters show, so Focus never goes blank while
+    /// filtered requests remain. Position and total count the whole queue.
+    public func focusedItem(
+        in queue: [InboxDecisionItem],
+        matching shows: (InboxDecisionItem) -> Bool = { _ in true }
+    ) -> (item: InboxDecisionItem, position: Int, total: Int)? {
         guard !queue.isEmpty else { return nil }
-        let index = focusIndex % queue.count
-        return (queue[index], index + 1, queue.count)
+        for offset in 0..<queue.count {
+            let index = (focusIndex + offset) % queue.count
+            if shows(queue[index]) {
+                return (queue[index], index + 1, queue.count)
+            }
+        }
+        return nil
     }
 
-    /// RN `skip`: Next moves to the following request in the queue.
-    public func advanceFocus(in queue: [InboxDecisionItem]) {
+    /// RN `skip`: Next moves past the request on screen to the following one the filters show.
+    public func advanceFocus(
+        in queue: [InboxDecisionItem],
+        matching shows: (InboxDecisionItem) -> Bool = { _ in true }
+    ) {
         guard !queue.isEmpty else { return }
-        focusIndex = (focusIndex + 1) % queue.count
+        let current = focusedItem(in: queue, matching: shows)?.position ?? focusIndex + 1
+        let previousID = focusedItem(in: queue, matching: shows)?.item.id
+        focusIndex = current % queue.count
+        if let previousID { clearSecretDrafts(itemID: previousID) }
+    }
+
+    /// RN unmounts the inbox body when it is hidden (InboxTabScreen.tsx:392-404): staged decisions commit and
+    /// anything typed into a secret form is dropped.
+    public func inboxHidden() async {
+        for itemID in Set(secretValues.keys).union(secretUsernames.keys).union(secretPasswords.keys)
+            .union(secretAuthenticators.keys).union(secretCardFields.keys) {
+            clearSecretDrafts(itemID: itemID)
+        }
+        await flushStaged()
     }
 
     /// Question drafts belong to one request (RN keeps drafts for the current request, PendingUserInputBody.tsx:123-125),
@@ -113,11 +147,25 @@ public final class InboxViewModel {
         case .login:
             return filled(secretUsernames[item.id]) && filled(secretPasswords[item.id])
         case .card:
-            let card = secretCardFields[item.id] ?? [:]
-            return ["number", "expiryMonth", "expiryYear", "cvc"].allSatisfy { filled(card[$0]) }
+            return Self.cardIsValid(secretCardFields[item.id] ?? [:])
         default:
             return filled(secretValues[item.id])
         }
+    }
+
+    /// RN `normalizeCardDetails` (packages/contracts/src/secretRequest.ts:16-27): 12-19 digits once spaces and
+    /// dashes are removed, month 1-12, a 2- or 4-digit year, a 3- or 4-digit CVC and a name.
+    public static func cardIsValid(_ card: [String: String]) -> Bool {
+        func matches(_ value: String?, _ pattern: String) -> Bool {
+            guard let value else { return false }
+            return value.range(of: pattern, options: .regularExpression) != nil
+        }
+        let number = (card["number"] ?? "").replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "-", with: "")
+        return matches(number, "^[0-9]{12,19}$")
+            && matches(card["expiryMonth"], "^(0?[1-9]|1[0-2])$")
+            && matches(card["expiryYear"], "^([0-9]{2}|[0-9]{4})$")
+            && matches(card["cvc"], "^[0-9]{3,4}$")
+            && matches(card["name"], "\\S")
     }
 
     public func clearFilters() {
