@@ -1,12 +1,14 @@
 package si.goat.mobile
 
 import si.goat.mobile.core.FfiBoundaryMetricsSnapshot
+import si.goat.mobile.core.NativeActivityItemRecord
 import si.goat.mobile.core.NativeChangeBatch
 import si.goat.mobile.core.NativeClientBridge
 import si.goat.mobile.core.NativeClientChange
 import si.goat.mobile.core.NativeClientSurface
 import si.goat.mobile.core.NativeLifecycleReport
 import si.goat.mobile.core.NativeOutboxEntryRecord
+import si.goat.mobile.core.NativeOutboxKind
 import si.goat.mobile.core.NativeQuiesceReport
 import si.goat.mobile.core.NativeRpcOutboundFrame
 import si.goat.mobile.core.NativeShellCardRecord
@@ -43,9 +45,11 @@ internal class FakeNativeClientBridge : NativeClientBridge {
 
     val sentRpcs = CopyOnWriteArrayList<SentRpc>()
     val sentSubscriptions = CopyOnWriteArrayList<SentSubscription>()
+    val sentRawTextFrames = CopyOnWriteArrayList<Pair<String, String>>()
     val openedManagedSockets = CopyOnWriteArrayList<Pair<String, PenOpenSocketRequest>>()
     val activeSurfaces = CopyOnWriteArrayList<NativeClientSurface>()
     val shellCards = CopyOnWriteArrayList<NativeShellCardRecord>()
+    val activityItems = CopyOnWriteArrayList<NativeActivityItemRecord>()
     val outbox = CopyOnWriteArrayList<NativeOutboxEntryRecord>()
     val queuedChanges = CopyOnWriteArrayList<NativeClientChange>()
 
@@ -177,6 +181,10 @@ internal class FakeNativeClientBridge : NativeClientBridge {
         )
     }
 
+    override fun sendRawTextFrame(socketId: String, payloadJson: String) {
+        sentRawTextFrames.add(socketId to payloadJson)
+    }
+
     override fun ingestRawFrame(
         environmentId: String,
         socketId: String,
@@ -219,6 +227,9 @@ internal class FakeNativeClientBridge : NativeClientBridge {
     override fun queryShellCards(environmentId: String?, limit: Int): List<NativeShellCardRecord> =
         shellCards.filter { environmentId == null || it.environmentId == environmentId }.take(limit)
 
+    override fun listActivityItems(nowMs: Long): List<NativeActivityItemRecord> =
+        activityItems.toList()
+
     override fun clearVolatileCache() {
         shellCards.clear()
     }
@@ -230,6 +241,7 @@ internal class FakeNativeClientBridge : NativeClientBridge {
         threadId: String,
         payloadJson: String,
         nowMs: Long,
+        kind: NativeOutboxKind,
     ): Boolean {
         outbox.add(
             NativeOutboxEntryRecord(
@@ -239,6 +251,7 @@ internal class FakeNativeClientBridge : NativeClientBridge {
                 threadId = threadId,
                 payloadJson = payloadJson,
                 status = OutboxStatus.QUEUED,
+                kind = kind,
             ),
         )
         return true

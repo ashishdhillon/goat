@@ -178,7 +178,7 @@ internal class LiveGoatCoreClientPairing(
             try {
                 onPairingState(PairingState.Submitting("Confirm code ${opened.code} on your Mac"))
                 val requestBody = JSONObject().apply {
-                    put("name", android.os.Build.MODEL?.takeIf { it.isNotBlank() } ?: "GOAT Android")
+                    put("name", sanitizeDeviceName(android.os.Build.MODEL))
                     put("platform", "android")
                     put("appVersion", BuildConfig.VERSION_NAME)
                 }.toString()
@@ -291,6 +291,14 @@ internal class LiveGoatCoreClientPairing(
         secretStore?.putString(KEY_PAIRED_HOSTS, arr.toString())
     }
 
+    private fun sanitizeDeviceName(raw: String?): String {
+        val cleaned = raw.orEmpty()
+            .filter { ch -> ch.code in 0x20..0x7E || ch.code >= 0xA0 }
+            .trim()
+            .take(64)
+        return cleaned.ifEmpty { "GOAT Android" }
+    }
+
     private fun sanitizePairingError(error: Throwable, fallback: String): String {
         val raw = error.message?.trim().orEmpty()
         if (raw.isEmpty() || raw.length > 160 || raw.contains("noiseKey", ignoreCase = true)) {
@@ -306,7 +314,8 @@ internal class LiveGoatCoreClientPairing(
         const val KEY_PAIRED_HOSTS: String = "goat.native.paired-hosts.v1"
         private const val PAIR_DIAL_TIMEOUT_MS: Long = 30_000L
         private const val PAIR_REQUEST_TIMEOUT_MS: Long = 30_000L
-        private const val PAIR_POLL_TIMEOUT_MS: Long = 30_000L
+        // Must exceed the host's 25s GET /api/pen/pair/result long-poll hold.
+        private const val PAIR_POLL_TIMEOUT_MS: Long = 35_000L
         private const val MAX_PAIR_POLLS: Int = 6
     }
 }

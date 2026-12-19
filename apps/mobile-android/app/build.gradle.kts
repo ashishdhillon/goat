@@ -81,11 +81,13 @@ android {
         }
     }
 
+    val hasSharedPenCoreModule = rootProject.findProject(":goat-pen-core") != null
+
     sourceSets {
         getByName("main") {
-            // Gate standalone UniFFI sources on `!includeSharedNativeLibs` so `:app` and
+            // Gate standalone UniFFI sources on `:goat-pen-core` absence so `:app` and
             // `:goat-pen-core` never compile duplicate `expo.modules.goatpenrs.core.*` classes.
-            if (!includeSharedNativeLibs) {
+            if (!hasSharedPenCoreModule) {
                 if (hasStandaloneUniFfiBindings) {
                     java.srcDir(configuredBindingsDir!!)
                 }
@@ -272,7 +274,7 @@ val verifyGoatNativeFfiArtifacts = tasks.register("verifyGoatNativeFfiArtifacts"
     }
 }
 
-if (requireNativeFfi && !includeSharedNativeLibs) {
+if (requireNativeFfi && rootProject.findProject(":goat-pen-core") == null) {
     tasks.matching { it.name.startsWith("assemble") || it.name.startsWith("bundle") }
         .configureEach { dependsOn(verifyGoatNativeFfiArtifacts) }
 }

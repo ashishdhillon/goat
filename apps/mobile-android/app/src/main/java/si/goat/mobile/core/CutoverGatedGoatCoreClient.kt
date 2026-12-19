@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import si.goat.mobile.CutoverMigrationState
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Fail-closed cutover gate wrapping the live [GoatCoreClient] (1:1 mirror of iOS
@@ -28,7 +29,7 @@ class CutoverGatedGoatCoreClient(
     override val penChannel: PenChannel,
     private val cutoverState: StateFlow<CutoverMigrationState>,
     private val underlyingProvider: () -> GoatCoreClient,
-    scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : GoatCoreClient {
 
@@ -123,8 +124,8 @@ class CutoverGatedGoatCoreClient(
             initialValue = gatedPreferences.value,
         )
 
-    private val emptyThreadFlow = MutableStateFlow<ThreadDetailSnapshot?>(null)
-    private val emptyDeltaFlow = MutableStateFlow("")
+    private val observedThreadFlows = ConcurrentHashMap<String, StateFlow<ThreadDetailSnapshot?>>()
+    private val observedDeltaFlows = ConcurrentHashMap<String, StateFlow<String>>()
 
     private suspend fun resolveActiveClientOffMain(): GoatCoreClient? {
         if (!isCutoverAllowed()) return null
@@ -133,10 +134,38 @@ class CutoverGatedGoatCoreClient(
     }
 
     override fun observeThread(threadId: String): StateFlow<ThreadDetailSnapshot?> =
-        if (isCutoverAllowed()) resolvedUnderlying?.observeThread(threadId) ?: emptyThreadFlow else emptyThreadFlow
+        observedThreadFlows.computeIfAbsent(threadId) { id ->
+            cutoverState
+                .flatMapLatest { state ->
+                    if (isCutoverAllowed(state)) {
+                        resolveActiveClientOffMain()?.observeThread(id) ?: flowOf(null)
+                    } else {
+                        flowOf(null)
+                    }
+                }
+                .stateIn(
+                    scope = scope,
+                    started = SharingStarted.WhileSubscribed(5_000L),
+                    initialValue = null,
+                )
+        }
 
     override fun observeStreamingDelta(threadId: String): StateFlow<String> =
-        if (isCutoverAllowed()) resolvedUnderlying?.observeStreamingDelta(threadId) ?: emptyDeltaFlow else emptyDeltaFlow
+        observedDeltaFlows.computeIfAbsent(threadId) { id ->
+            cutoverState
+                .flatMapLatest { state ->
+                    if (isCutoverAllowed(state)) {
+                        resolveActiveClientOffMain()?.observeStreamingDelta(id) ?: flowOf("")
+                    } else {
+                        flowOf("")
+                    }
+                }
+                .stateIn(
+                    scope = scope,
+                    started = SharingStarted.WhileSubscribed(5_000L),
+                    initialValue = "",
+                )
+        }
 
     private suspend inline fun gatedAction(block: (GoatCoreClient) -> CoreActionResult): CoreActionResult {
         val client = resolveActiveClientOffMain() ?: return CoreActionResult.Unavailable(gateReason())

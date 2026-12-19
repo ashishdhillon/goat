@@ -152,6 +152,11 @@ data class NativeShellCardRecord(
     val sortTsMs: Long,
 )
 
+enum class NativeOutboxKind {
+    THREAD_MESSAGE,
+    OFFLINE_APPROVAL,
+}
+
 data class NativeOutboxEntryRecord(
     val entryId: String,
     val clientRequestId: String,
@@ -159,7 +164,19 @@ data class NativeOutboxEntryRecord(
     val threadId: String,
     val payloadJson: String,
     val status: OutboxStatus,
+    val kind: NativeOutboxKind = NativeOutboxKind.THREAD_MESSAGE,
     val lastError: String? = null,
+)
+
+data class NativeActivityItemRecord(
+    val environmentId: String,
+    val itemId: String,
+    val title: String,
+    val bucket: InboxBucket,
+    val kind: InboxItemKind,
+    val requiresAction: Boolean,
+    val isUnread: Boolean,
+    val lastActivityAtMs: Long,
 )
 
 interface NativeClientBridge {
@@ -211,6 +228,8 @@ interface NativeClientBridge {
         sendViaPen: Boolean = true,
     ): NativeRpcOutboundFrame
 
+    fun sendRawTextFrame(socketId: String, payloadJson: String)
+
     fun ingestRawFrame(
         environmentId: String,
         socketId: String,
@@ -238,8 +257,10 @@ interface NativeClientBridge {
 
     fun pairClose(pairingId: String)
 
-    // Hot-shell & Workspace projections (Path 2)
+    // Hot-shell, Workspace & Priority Inbox projections (Paths 2 & 5)
     fun queryShellCards(environmentId: String? = null, limit: Int = 100): List<NativeShellCardRecord>
+
+    fun listActivityItems(nowMs: Long): List<NativeActivityItemRecord>
 
     fun clearVolatileCache()
 
@@ -251,6 +272,7 @@ interface NativeClientBridge {
         threadId: String,
         payloadJson: String,
         nowMs: Long,
+        kind: NativeOutboxKind = NativeOutboxKind.THREAD_MESSAGE,
     ): Boolean
 
     fun takeReadyOutboxEntries(

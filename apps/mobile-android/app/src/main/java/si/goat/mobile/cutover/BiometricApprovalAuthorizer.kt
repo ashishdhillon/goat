@@ -1,5 +1,6 @@
 package si.goat.mobile.cutover
 
+import android.os.Build
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
@@ -44,8 +45,14 @@ class AndroidBiometricApprovalAuthorizer(
         val activity = activityRef.get()
             ?: return BiometricAuthorizationResult.Unavailable("Activity is no longer available for biometric confirmation.")
 
-        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
-            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        // BIOMETRIC_STRONG | DEVICE_CREDENTIAL throws IllegalArgumentException on Android API 24-29.
+        val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        } else {
+            BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        }
         val canAuth = BiometricManager.from(activity).canAuthenticate(authenticators)
         if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
             return BiometricAuthorizationResult.Unavailable(

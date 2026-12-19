@@ -7,7 +7,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import org.json.JSONArray
 import org.json.JSONObject
 import si.goat.mobile.cutover.SecureSecretStore
 import si.goat.mobile.lifecycle.GoatLifecycleParticipant
@@ -36,7 +35,9 @@ class LiveGoatCoreClient(
 
     private val threadFlows = ConcurrentHashMap<String, MutableStateFlow<ThreadDetailSnapshot?>>()
     private val streamingDeltaFlows = ConcurrentHashMap<String, MutableStateFlow<String>>()
-    private val subscribedThreads = ConcurrentHashMap.newKeySet<String>()
+
+    @Volatile
+    private var lastForegroundSurface: NativeClientSurface = NativeClientSurface.Workspace
 
     private val _workspace = MutableStateFlow(
         WorkspaceSnapshot(
@@ -78,6 +79,7 @@ class LiveGoatCoreClient(
     private val devSurfaces = LiveGoatCoreClientDevSurfaces(
         performRpc = { envId, method, params, cid -> runtime.performCanonicalRpc(envId, method, params, cid) },
         subscribeTopic = { scopeId, envId, topic, params -> runtime.subscribeOnHost(scopeId, envId, topic, params) },
+        sendFireAndForget = { envId, frame -> runtime.sendFireAndForgetFrame(envId, frame) },
     )
 
     init {
@@ -124,21 +126,10 @@ class LiveGoatCoreClient(
             MutableStateFlow(runtime.defaultThreadSnapshot(scoped.compositeId))
         }
         if (scoped.environmentId.isNotEmpty() && scoped.threadId.isNotEmpty()) {
-            runCatching {
-                bridge.setActiveSurface(
-                    NativeClientSurface.Thread(scoped.environmentId, scoped.threadId),
-                    clockMs(),
-                )
-            }
-            if (subscribedThreads.add(scoped.compositeId)) {
-                runtime.subscribeOnHost(
-                    scopeId = "thread:${scoped.compositeId}",
-                    environmentId = scoped.environmentId,
-                    topic = TOPIC_SUBSCRIBE_THREAD,
-                    params = JSONObject().apply { put("threadId", scoped.threadId) },
-                )
-                runtime.scope.launch { runtime.loadThreadPage(scoped.compositeId) }
-            }
+            val surface = NativeClientSurface.Thread(scoped.environmentId, scoped.threadId)
+            lastForegroundSurface = surface
+            runCatching { bridge.setActiveSurface(surface, clockMs()) }
+            runtime.ensureThreadSubscribed(scoped)
         }
         return flow.asStateFlow()
     }
@@ -207,14 +198,16 @@ class LiveGoatCoreClient(
     override suspend fun launchBotQuickPrompt(botId: String, prompt: String): Pair<CoreActionResult, String?> {
         if (prompt.isBlank()) return CoreActionResult.Rejected("Enter a prompt to launch this bot.") to null
         val params = JSONObject().apply {
+            put("kind", "bot")
             put("botId", botId)
-            put("prompt", prompt.trim())
+            put("text", prompt.trim())
         }
         return startThreadRpc(params)
     }
 
     override suspend fun createThread(title: String?, botId: String?): Pair<CoreActionResult, String?> {
         val params = JSONObject().apply {
+            put("kind", if (!botId.isNullOrBlank()) "bot" else "user")
             if (!title.isNullOrBlank()) put("title", title.trim())
             if (!botId.isNullOrBlank()) put("botId", botId)
         }
@@ -246,30 +239,43 @@ class LiveGoatCoreClient(
 
     override suspend fun respondToInboxItem(itemId: String, approve: Boolean): CoreActionResult {
         val scoped = _workspace.value.inboxItems.firstOrNull { it.id == itemId }?.threadId?.let(runtime::resolveScopedThreadId)
-        val params = JSONObject().apply {
-            put("requestId", itemId)
-            if (scoped != null && scoped.threadId.isNotEmpty()) put("threadId", scoped.threadId)
-            put("decision", if (approve) "approve" else "deny")
+            ?: return CoreActionResult.Rejected("Cannot resolve approval: thread context is unavailable.")
+        if (scoped.threadId.isEmpty()) {
+            return CoreActionResult.Rejected("Cannot resolve approval: thread ID is empty.")
         }
-        return resolveRequestOrQueue(scoped?.environmentId?.ifBlank { null }, scoped?.threadId ?: itemId, params)
+        val params = JSONObject().apply {
+            put("threadId", scoped.threadId)
+            put("requestId", itemId)
+            put("outcome", if (approve) "accept" else "decline")
+        }
+        return resolveRequestOrQueue(scoped.environmentId.ifBlank { null }, scoped.threadId, params)
     }
 
     override suspend fun answerInboxQuestion(itemId: String, answer: String): CoreActionResult {
         if (answer.isBlank()) return CoreActionResult.Rejected("Enter an answer before submitting.")
         val scoped = _workspace.value.inboxItems.firstOrNull { it.id == itemId }?.threadId?.let(runtime::resolveScopedThreadId)
-        val params = JSONObject().apply {
-            put("requestId", itemId)
-            if (scoped != null && scoped.threadId.isNotEmpty()) put("threadId", scoped.threadId)
-            put("answer", answer.trim())
+            ?: return CoreActionResult.Rejected("Cannot answer question: thread context is unavailable.")
+        if (scoped.threadId.isEmpty()) {
+            return CoreActionResult.Rejected("Cannot answer question: thread ID is empty.")
         }
-        return resolveRequestOrQueue(scoped?.environmentId?.ifBlank { null }, scoped?.threadId ?: itemId, params)
+        val params = JSONObject().apply {
+            put("threadId", scoped.threadId)
+            put("requestId", itemId)
+            put("outcome", "answered")
+            put("text", answer.trim())
+        }
+        return resolveRequestOrQueue(scoped.environmentId.ifBlank { null }, scoped.threadId, params)
     }
 
     override suspend fun snoozeInboxItem(itemId: String, durationLabel: String): CoreActionResult {
         val scoped = _workspace.value.inboxItems.firstOrNull { it.id == itemId }?.threadId?.let(runtime::resolveScopedThreadId)
+        val rawThreadId = scoped?.threadId?.takeIf { it.isNotEmpty() } ?: itemId
+        val snoozedUntil = LiveGoatCoreClientProjections.formatRfc3339Utc(
+            clockMs() + LiveGoatCoreClientProjections.parseSnoozeDurationMs(durationLabel),
+        )
         val params = JSONObject().apply {
-            put("threadId", scoped?.threadId ?: itemId)
-            put("duration", durationLabel)
+            put("threadId", rawThreadId)
+            put("snoozedUntil", snoozedUntil)
         }
         return rpcToAction(scoped?.environmentId?.ifBlank { null }, METHOD_SNOOZE_THREAD, params)
     }
@@ -277,14 +283,17 @@ class LiveGoatCoreClient(
     override suspend fun unsnoozeInboxItem(itemId: String): CoreActionResult {
         val scoped = _workspace.value.inboxItems.firstOrNull { it.id == itemId }?.threadId?.let(runtime::resolveScopedThreadId)
         return rpcToAction(scoped?.environmentId?.ifBlank { null }, METHOD_UNSNOOZE_THREAD, JSONObject().apply {
-            put("threadId", scoped?.threadId ?: itemId)
+            put("threadId", scoped?.threadId?.takeIf { it.isNotEmpty() } ?: itemId)
         })
     }
 
     override suspend fun markInboxItemRead(itemId: String): CoreActionResult {
         val scoped = _workspace.value.inboxItems.firstOrNull { it.id == itemId }?.threadId?.let(runtime::resolveScopedThreadId)
+        val rawThreadId = scoped?.threadId?.takeIf { it.isNotEmpty() } ?: itemId
+        val seqKey = scoped?.compositeId ?: HostScopedThreadId.format(runtime.activeEnvironmentId, rawThreadId)
         return rpcToAction(scoped?.environmentId?.ifBlank { null }, METHOD_MARK_READ, JSONObject().apply {
-            put("threadId", scoped?.threadId ?: itemId)
+            put("threadId", rawThreadId)
+            put("seq", runtime.latestSeqForThread(seqKey))
         })
     }
 
@@ -317,12 +326,17 @@ class LiveGoatCoreClient(
         val payload = JSONObject().apply {
             put("threadId", scoped.threadId)
             put("text", text.trim())
-            put("model", selection.modelId)
-            put("effort", selection.effort.lowercase())
-            put("mode", selection.mode.lowercase())
-            if (attachments.isNotEmpty()) put("attachments", JSONArray(attachments.map { it.name }))
+            put("mode", LiveGoatCoreClientProjections.mapComposerModeToInputMode(selection.mode))
         }
-        bridge.enqueueOutboxMessage(entryId, clientRequestId, envId, scoped.threadId, payload.toString(), clockMs())
+        bridge.enqueueOutboxMessage(
+            entryId = entryId,
+            clientRequestId = clientRequestId,
+            environmentId = envId,
+            threadId = scoped.threadId,
+            payloadJson = payload.toString(),
+            nowMs = clockMs(),
+            kind = NativeOutboxKind.THREAD_MESSAGE,
+        )
         runtime.refreshOutboxSnapshots()
 
         val attached = runtime.resolveAttachedSocket(envId)
@@ -348,7 +362,7 @@ class LiveGoatCoreClient(
         val params = JSONObject().apply {
             put("threadId", scoped.threadId)
             put("requestId", approvalId)
-            put("decision", if (approve) "approve" else "deny")
+            put("outcome", if (approve) "accept" else "decline")
         }
         return resolveRequestOrQueue(scoped.environmentId.ifBlank { null }, scoped.threadId, params)
     }
@@ -359,7 +373,8 @@ class LiveGoatCoreClient(
         val params = JSONObject().apply {
             put("threadId", scoped.threadId)
             put("requestId", askId)
-            put("answer", answer.trim())
+            put("outcome", "answered")
+            put("text", answer.trim())
         }
         return resolveRequestOrQueue(scoped.environmentId.ifBlank { null }, scoped.threadId, params)
     }
@@ -381,7 +396,7 @@ class LiveGoatCoreClient(
         if (runtime.isConnected(envId)) {
             val params = JSONObject().apply {
                 put("threadId", scoped.threadId)
-                put("entryId", outboxId)
+                put("inputId", outboxId)
             }
             runtime.performCanonicalRpc(envId, METHOD_CANCEL_QUEUED, params, UUID.randomUUID().toString())
         }
@@ -464,7 +479,7 @@ class LiveGoatCoreClient(
     override fun didBecomeActive() {
         runCatching {
             bridge.resumeWrites(clockMs())
-            bridge.setActiveSurface(NativeClientSurface.Workspace, clockMs())
+            bridge.setActiveSurface(lastForegroundSurface, clockMs())
         }
         runtime.scheduleDrain()
     }
@@ -515,6 +530,7 @@ class LiveGoatCoreClient(
                     put("params", params)
                 }.toString(),
                 nowMs = clockMs(),
+                kind = NativeOutboxKind.OFFLINE_APPROVAL,
             )
             return CoreActionResult.QueuedOffline(outboxId, "Queued offline approval; will deliver on reconnect.")
         }

@@ -1,9 +1,9 @@
 package si.goat.mobile.core
 
+import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
-import java.util.Base64
 
 /**
  * Decoded GOAT 2 Pen pairing QR payload (v1 relay-only or v2 relay + direct LAN/Tailscale hints),
@@ -239,11 +239,7 @@ object PairingLinkParser {
         nowEpochSeconds: Long,
     ): PairingParseResult? {
         if (!Regex("^[A-Za-z0-9_-]+$").matches(penParam)) return null
-        val bytes = try {
-            Base64.getUrlDecoder().decode(penParam)
-        } catch (_: IllegalArgumentException) {
-            return null
-        }
+        val bytes = decodeBase64Url(penParam) ?: return null
         if (bytes.size < QR_MIN_BYTES) return null
         if (bytes.size > QR_V2_MAX_BYTES) {
             return PairingParseResult.Invalid("Pairing QR exceeds maximum 293-byte v2 payload size.")
@@ -296,7 +292,8 @@ object PairingLinkParser {
             if (origin in relays) {
                 return PairingParseResult.Invalid("Pairing QR lists duplicate relay origin.")
             }
-            if (allowedOrigins.isNotEmpty() && origin !in allowedOrigins) {
+            // Fail closed: empty allowlist rejects every relay (matches packages/pen-protocol pairing.ts:329).
+            if (origin !in allowedOrigins) {
                 return PairingParseResult.Invalid("Pairing QR relay '$origin' is not on the allowlist.")
             }
             relays.add(origin)
@@ -348,14 +345,13 @@ object PairingLinkParser {
             return PairingParseResult.Invalid("Pairing QR has expired. Generate a fresh code on your Mac.")
         }
 
-        val encoder = Base64.getUrlEncoder().withoutPadding()
         return PairingParseResult.Valid(
             ParsedPairingPayload.PenQr(
                 DecodedPenPairQr(
                     version = version,
                     nodeId = nodeId,
-                    serverNoisePubB64 = encoder.encodeToString(serverNoisePub),
-                    inviteSecretB64 = encoder.encodeToString(secret),
+                    serverNoisePubB64 = encodeBase64Url(serverNoisePub),
+                    inviteSecretB64 = encodeBase64Url(secret),
                     expiresAtSeconds = expiresAt,
                     relays = relays,
                     direct = direct,
@@ -419,7 +415,51 @@ object PairingLinkParser {
             val b = octets[1]
             return a == 10 || (a == 172 && (b and 0xF0) == 16) || (a == 192 && b == 168) || (a == 100 && (b and 0xC0) == 64)
         }
-        return clean.startsWith("fc") || clean.startsWith("fd")
+        return clean.contains(':') && (clean.startsWith("fc") || clean.startsWith("fd"))
+    }
+
+    /** Pure-Kotlin RFC 4648 unpadded base64url encoder (safe on minSdk 24 without API 26 java.util.Base64). */
+    fun encodeBase64Url(bytes: ByteArray): String {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        val sb = StringBuilder((bytes.size * 4 + 2) / 3)
+        var i = 0
+        while (i < bytes.size) {
+            val b0 = bytes[i++].toInt() and 0xFF
+            val has1 = i < bytes.size
+            val b1 = if (has1) bytes[i++].toInt() and 0xFF else 0
+            val has2 = i < bytes.size
+            val b2 = if (has2) bytes[i++].toInt() and 0xFF else 0
+            sb.append(alphabet[(b0 ushr 2) and 0x3F])
+            sb.append(alphabet[((b0 and 0x03) shl 4) or ((b1 ushr 4) and 0x0F)])
+            if (has1) sb.append(alphabet[((b1 and 0x0F) shl 2) or ((b2 ushr 6) and 0x03)])
+            if (has2) sb.append(alphabet[b2 and 0x3F])
+        }
+        return sb.toString()
+    }
+
+    /** Pure-Kotlin RFC 4648 unpadded base64url decoder (safe on minSdk 24). */
+    fun decodeBase64Url(input: String): ByteArray? {
+        if (input.isEmpty() || input.length % 4 == 1) return null
+        val out = ByteArrayOutputStream((input.length * 3) / 4)
+        var buffer = 0
+        var bits = 0
+        for (ch in input) {
+            val v = when (ch) {
+                in 'A'..'Z' -> ch.code - 'A'.code
+                in 'a'..'z' -> ch.code - 'a'.code + 26
+                in '0'..'9' -> ch.code - '0'.code + 52
+                '-' -> 62
+                '_' -> 63
+                else -> return null
+            }
+            buffer = (buffer shl 6) or v
+            bits += 6
+            if (bits >= 8) {
+                bits -= 8
+                out.write((buffer ushr bits) and 0xFF)
+            }
+        }
+        return out.toByteArray()
     }
 
     private fun isDirectIpBytesAllowed(ip: ByteArray): Boolean {

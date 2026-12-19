@@ -1,7 +1,9 @@
 package si.goat.mobile.core
 
+import android.os.Build
 import si.goat.mobile.core.UniFFINativeClientParsers.buildFfiClientSurface
 import si.goat.mobile.core.UniFFINativeClientParsers.extractMarkdownText
+import si.goat.mobile.core.UniFFINativeClientParsers.parseActivityItem
 import si.goat.mobile.core.UniFFINativeClientParsers.parseClientChange
 import si.goat.mobile.core.UniFFINativeClientParsers.parseLifecycleReport
 import si.goat.mobile.core.UniFFINativeClientParsers.parseOutboxEntry
@@ -33,6 +35,7 @@ class UniFFINativeClientBridge private constructor(
     private val penTransportHandle: Any by lazy { invokeInstance(handle, "penTransport")!! }
     private val rpcHandle: Any by lazy { invokeInstance(handle, "rpc")!! }
     private val shellCacheHandle: Any by lazy { invokeInstance(handle, "shellCache")!! }
+    private val threadSessionHandle: Any by lazy { invokeInstance(handle, "threadSession")!! }
     private val composerOutboxHandle: Any by lazy { invokeInstance(handle, "composerOutbox")!! }
 
     override fun subscribeWake(onWake: (revision: Long, pendingChanges: Long) -> Unit): Long {
@@ -40,12 +43,20 @@ class UniFFINativeClientBridge private constructor(
         val proxy = Proxy.newProxyInstance(
             listenerInterface.classLoader,
             arrayOf(listenerInterface),
-        ) { _, method, args ->
-            if (method.name == "onNativeChangesAvailable" && !args.isNullOrEmpty() && args[0] != null) {
-                val signal = args[0]!!
-                onWake(readLong(signal, "revision"), readLong(signal, "pendingChanges"))
+        ) { proxyInstance, method, args ->
+            when (method.name) {
+                "equals" -> proxyInstance === args?.firstOrNull()
+                "hashCode" -> System.identityHashCode(proxyInstance)
+                "toString" -> "UniFFINativeClientWakeListenerProxy@${System.identityHashCode(proxyInstance)}"
+                "onNativeChangesAvailable" -> {
+                    if (!args.isNullOrEmpty() && args[0] != null) {
+                        val signal = args[0]!!
+                        onWake(readLong(signal, "revision"), readLong(signal, "pendingChanges"))
+                    }
+                    Unit
+                }
+                else -> Unit
             }
-            Unit
         }
         return UniFFIReflectionSupport.toLongOrNull(invokeInstance(handle, "subscribeWake", proxy)) ?: 0L
     }
@@ -181,6 +192,10 @@ class UniFFINativeClientBridge private constructor(
         return outbound
     }
 
+    override fun sendRawTextFrame(socketId: String, payloadJson: String) {
+        invokeInstance(penTransportHandle, "sendText", socketId, payloadJson)
+    }
+
     override fun ingestRawFrame(
         environmentId: String,
         socketId: String,
@@ -293,6 +308,24 @@ class UniFFINativeClientBridge private constructor(
             }
         }.getOrDefault(emptyList())
 
+    override fun listActivityItems(nowMs: Long): List<NativeActivityItemRecord> =
+        runCatching {
+            val allTab = enumConstant("$PKG.FfiActivityTab", "ALL")
+            val filter = constructRecord(
+                Class.forName("$PKG.FfiActivityFilter"),
+                allTab,
+                false,
+                true,
+                false,
+                false,
+                null,
+            )
+            (invokeInstance(threadSessionHandle, "listActivityItems", filter, nowMs) as? List<*>)
+                ?.filterNotNull()
+                ?.map(::parseActivityItem)
+                ?: emptyList()
+        }.getOrDefault(emptyList())
+
     override fun clearVolatileCache() {
         runCatching {
             val generation = UniFFIReflectionSupport.toLongOrNull(
@@ -310,15 +343,20 @@ class UniFFINativeClientBridge private constructor(
         threadId: String,
         payloadJson: String,
         nowMs: Long,
+        kind: NativeOutboxKind,
     ): Boolean {
-        val kind = enumConstant("$PKG.FfiOutboxEntryKind", "THREAD_MESSAGE")
+        val kindName = when (kind) {
+            NativeOutboxKind.THREAD_MESSAGE -> "THREAD_MESSAGE"
+            NativeOutboxKind.OFFLINE_APPROVAL -> "OFFLINE_APPROVAL"
+        }
+        val ffiKind = enumConstant("$PKG.FfiOutboxEntryKind", kindName)
         val request = constructRecord(
             Class.forName("$PKG.FfiOutboxEnqueueRequest"),
             entryId,
             clientRequestId,
             environmentId,
             threadId,
-            kind,
+            ffiKind,
             payloadJson,
             emptyList<String>(),
             null,
@@ -428,8 +466,12 @@ class UniFFINativeClientBridge private constructor(
         private const val HANDLE_CLASS: String = "$PKG.NativeClientHandle"
         private const val PAIRING_SERVICE_CLASS: String = "$PKG.PenPairingService"
 
-        fun isAvailable(): Boolean =
-            loadClassOrNull(HANDLE_CLASS) != null && loadClassOrNull(TOP_LEVEL_CLASS) != null
+        fun isAvailable(): Boolean {
+            // Host JVM Robolectric cannot load Android ELF `.so` libraries even when UniFFI
+            // Kotlin bindings are on the classpath; report unavailable honestly under Robolectric.
+            if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) return false
+            return loadClassOrNull(HANDLE_CLASS) != null && loadClassOrNull(TOP_LEVEL_CLASS) != null
+        }
 
         fun open(
             conversationsDbPath: String,

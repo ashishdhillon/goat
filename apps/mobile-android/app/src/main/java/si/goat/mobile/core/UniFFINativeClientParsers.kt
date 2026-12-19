@@ -145,6 +145,12 @@ internal object UniFFINativeClientParsers {
             "FAILED_PERMANENT" -> OutboxStatus.FAILED
             else -> OutboxStatus.QUEUED
         }
+        val kindName = readProperty(raw, "kind")?.toString().orEmpty().uppercase()
+        val kind = if (kindName == "OFFLINE_APPROVAL") {
+            NativeOutboxKind.OFFLINE_APPROVAL
+        } else {
+            NativeOutboxKind.THREAD_MESSAGE
+        }
         return NativeOutboxEntryRecord(
             entryId = readString(raw, "entryId"),
             clientRequestId = readString(raw, "clientRequestId"),
@@ -152,7 +158,42 @@ internal object UniFFINativeClientParsers {
             threadId = readString(raw, "scopeId"),
             payloadJson = readString(raw, "payloadJson"),
             status = status,
+            kind = kind,
             lastError = readNullableString(raw, "lastError"),
+        )
+    }
+
+    fun parseActivityItem(raw: Any): NativeActivityItemRecord {
+        val key = readProperty(raw, "key")
+        val envId = key?.let { readString(it, "environmentId") }.orEmpty()
+        val itemId = key?.let { readString(it, "itemId") }.orEmpty()
+        val bucketName = readProperty(raw, "bucket")?.toString().orEmpty().uppercase()
+        val bucket = when (bucketName) {
+            "NEEDS_YOU" -> InboxBucket.NEEDS_YOU
+            "RUNNING" -> InboxBucket.RUNNING
+            "SNOOZED" -> InboxBucket.SNOOZED
+            else -> InboxBucket.UNREAD_DONE
+        }
+        val reasons = (readProperty(raw, "needsYouReasons") as? List<*>)
+            ?.map { it.toString().uppercase() }
+            .orEmpty()
+        val kind = when {
+            "PENDING_APPROVAL" in reasons -> InboxItemKind.APPROVAL
+            "PENDING_USER_INPUT" in reasons -> InboxItemKind.QUESTION
+            "ACTIONABLE_PROPOSED_PLAN" in reasons -> InboxItemKind.DECISION
+            "RUN_FAILED" in reasons || "RUNTIME_ERROR" in reasons -> InboxItemKind.FAILURE
+            bucket == InboxBucket.RUNNING -> InboxItemKind.RUN_ACTIVE
+            else -> InboxItemKind.RUN_DONE
+        }
+        return NativeActivityItemRecord(
+            environmentId = envId,
+            itemId = itemId,
+            title = readString(raw, "title", "Attention needed"),
+            bucket = bucket,
+            kind = kind,
+            requiresAction = bucket == InboxBucket.NEEDS_YOU,
+            isUnread = readBoolean(raw, "isUnread", false),
+            lastActivityAtMs = readLong(raw, "lastActivityAtMs", 0L),
         )
     }
 
@@ -185,15 +226,28 @@ internal object UniFFINativeClientParsers {
         for (block in blocks) {
             val nodes = readProperty(block, "nodes") as? List<*> ?: continue
             for (node in nodes.filterNotNull()) {
-                val text = readNullableString(node, "text")
-                    ?: readNullableString(node, "code")
-                    ?: readNullableString(node, "raw")
-                if (!text.isNullOrEmpty()) {
+                val nodeKind = readProperty(node, "kind") ?: continue
+                val extracted = extractMarkdownNodeKindText(nodeKind)
+                if (!extracted.isNullOrEmpty()) {
                     if (sb.isNotEmpty()) sb.append('\n')
-                    sb.append(text)
+                    sb.append(extracted)
                 }
             }
         }
         return sb.toString().ifEmpty { null }
+    }
+
+    private fun extractMarkdownNodeKindText(nodeKind: Any): String? {
+        // FfiMarkdownNodeKind: Paragraph(text: FfiMarkdownRichText), Heading(..., text: FfiMarkdownRichText),
+        // CodeBlock(..., code: String), ThematicBreak, Table, etc.
+        val textField = readProperty(nodeKind, "text")
+        val richText = when (textField) {
+            is String -> textField
+            null -> null
+            else -> readNullableString(textField, "text")
+        }
+        if (!richText.isNullOrEmpty()) return richText
+        return readNullableString(nodeKind, "code")
+            ?: readNullableString(nodeKind, "raw")
     }
 }

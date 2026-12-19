@@ -57,11 +57,38 @@ internal class LiveGoatCoreClientRuntime(
     var activeEnvironmentId: String? = null
 
     private val attachedSockets = ConcurrentHashMap<String, AttachedSocket>()
+    private val subscribedThreads = ConcurrentHashMap.newKeySet<String>()
+    private val latestSeqByThread = ConcurrentHashMap<String, Long>()
     private val rpcLock = Any()
     private val pendingRpcs = LinkedHashMap<String, PendingRpc>()
     private val earlyRpcResponses = LinkedHashMap<String, CoreValueResult<String>>()
 
     fun isConnected(environmentId: String): Boolean = attachedSockets.containsKey(environmentId)
+
+    fun latestSeqForThread(scopedThreadId: String): Long =
+        latestSeqByThread[scopedThreadId]?.coerceAtLeast(1L) ?: 1L
+
+    fun ensureThreadSubscribed(scoped: HostScopedThreadId) {
+        if (scoped.environmentId.isEmpty() || scoped.threadId.isEmpty()) return
+        if (!attachedSockets.containsKey(scoped.environmentId)) return
+        if (subscribedThreads.add(scoped.compositeId)) {
+            subscribeOnHost(
+                scopeId = "thread:${scoped.compositeId}",
+                environmentId = scoped.environmentId,
+                topic = LiveGoatCoreClient.TOPIC_SUBSCRIBE_THREAD,
+                params = JSONObject().apply { put("threadId", scoped.threadId) },
+            )
+            scope.launch { loadThreadPage(scoped.compositeId) }
+        }
+    }
+
+    fun sendFireAndForgetFrame(explicitEnvironmentId: String?, frame: JSONObject): Boolean {
+        val attached = resolveAttachedSocket(explicitEnvironmentId) ?: return false
+        return runCatching {
+            bridge.sendRawTextFrame(attached.socketId, frame.toString())
+            true
+        }.getOrDefault(false)
+    }
 
     fun resolveAttachedSocket(explicitEnvironmentId: String?): AttachedSocket? {
         if (!explicitEnvironmentId.isNullOrBlank()) {
@@ -144,8 +171,12 @@ internal class LiveGoatCoreClientRuntime(
             NativeChangeKind.VISIBLE_THREAD_DELTA -> handleVisibleThreadDelta(change)
             NativeChangeKind.INBOX_SUMMARY_UPDATED -> {
                 workspaceFlow.update { it.copy(needsYouCount = change.needsYouCount) }
+                refreshInboxItems()
             }
-            NativeChangeKind.WORKSPACE_INVALIDATED -> paintHotShellFromCache()
+            NativeChangeKind.WORKSPACE_INVALIDATED -> {
+                paintHotShellFromCache()
+                refreshInboxItems()
+            }
             NativeChangeKind.OUTBOX_DELIVERED -> {
                 if (change.clientRequestId.isNotBlank()) {
                     bridge.ackOutboxDelivered(change.clientRequestId, clockMs())
@@ -194,6 +225,10 @@ internal class LiveGoatCoreClientRuntime(
                 it.socketId == change.socketId || it.attachmentEpoch <= change.attachmentEpoch
             }
             if (removed != null) attachedSockets.remove(envId, removed)
+            // Clear thread subscription state for this host so reconnect re-subscribes cleanly.
+            subscribedThreads.removeAll { key ->
+                HostScopedThreadId.parse(key, activeEnvironmentId.orEmpty()).environmentId == envId
+            }
             failPendingRpcsForEnvironment(envId, "Host connection closed (${change.closeCode ?: 1006}).")
             if (change.closeCode == WS_CLOSE_REVOKED) {
                 val envName = hostLookup(envId)?.label ?: envId
@@ -223,8 +258,16 @@ internal class LiveGoatCoreClientRuntime(
         subscribeOnHost("ws:inbox:${attached.environmentId}", attached.environmentId, LiveGoatCoreClient.TOPIC_SUBSCRIBE_INBOX, null)
         subscribeOnHost("ws:fleet:${attached.environmentId}", attached.environmentId, LiveGoatCoreClient.TOPIC_SUBSCRIBE_FLEET, null)
         subscribeOnHost("ws:status:${attached.environmentId}", attached.environmentId, LiveGoatCoreClient.TOPIC_SUBSCRIBE_HOST_STATUS, null)
+        // Re-subscribe any already-observed threads belonging to this host after reconnect.
+        for (scopedKey in threadFlows.keys) {
+            val parsed = HostScopedThreadId.parse(scopedKey, activeEnvironmentId.orEmpty())
+            if (parsed.environmentId == attached.environmentId && parsed.threadId.isNotEmpty()) {
+                ensureThreadSubscribed(parsed)
+            }
+        }
         scope.launch {
             refreshBotsForEnvironment(attached.environmentId)
+            refreshInboxItems()
             bridge.onOutboxSocketReconnected(attached.environmentId, attached.attachmentEpoch, clockMs())
             dispatchReadyOutbox(attached, targetClientRequestId = null, targetEntryId = null)
         }
@@ -289,16 +332,32 @@ internal class LiveGoatCoreClientRuntime(
 
     fun paintHotShellFromCache() {
         val cards = bridge.queryShellCards(environmentId = null, limit = 100)
-        if (cards.isEmpty()) return
+        if (cards.isNotEmpty()) {
+            val hostsMap = workspaceFlow.value.hosts.associateBy { it.id }
+            val projected = LiveGoatCoreClientProjections.projectShellCards(cards, hostsMap, clockMs())
+            workspaceFlow.update { current ->
+                current.copy(
+                    threads = projected,
+                    cacheSummary = current.cacheSummary.copy(
+                        cachedThreadsCount = projected.size,
+                        durableMetadataPreserved = true,
+                    ),
+                )
+            }
+        }
+        refreshInboxItems()
+    }
+
+    fun refreshInboxItems() {
+        val activity = bridge.listActivityItems(clockMs())
+        if (activity.isEmpty()) return
         val hostsMap = workspaceFlow.value.hosts.associateBy { it.id }
-        val projected = LiveGoatCoreClientProjections.projectShellCards(cards, hostsMap, clockMs())
+        val projected = LiveGoatCoreClientProjections.projectActivityItems(activity, hostsMap, clockMs())
+        val needsYou = projected.count { it.requiresAction }
         workspaceFlow.update { current ->
             current.copy(
-                threads = projected,
-                cacheSummary = current.cacheSummary.copy(
-                    cachedThreadsCount = projected.size,
-                    durableMetadataPreserved = true,
-                ),
+                inboxItems = projected,
+                needsYouCount = maxOf(current.needsYouCount, needsYou),
             )
         }
     }
@@ -401,11 +460,15 @@ internal class LiveGoatCoreClientRuntime(
         val scoped = resolveScopedThreadId(scopedThreadId)
         val params = JSONObject().apply {
             put("threadId", scoped.threadId)
+            put("before", MAX_SAFE_WIRE_INTEGER)
             put("limit", 50)
         }
         val res = performCanonicalRpc(scoped.environmentId.ifBlank { null }, LiveGoatCoreClient.METHOD_READ_PAGE, params, null)
         if (res is CoreValueResult.Success) {
-            val items = LiveGoatCoreClientProjections.parseThreadPageItems(res.value)
+            val page = LiveGoatCoreClientProjections.parseThreadPage(res.value)
+            if (page.maxSeq > 0L) {
+                latestSeqByThread[scoped.compositeId] = page.maxSeq
+            }
             val outbox = LiveGoatCoreClientProjections.projectOutboxItems(
                 bridge.listOutboxEntries(scoped.environmentId.ifBlank { null }),
                 scoped.environmentId,
@@ -415,7 +478,7 @@ internal class LiveGoatCoreClientRuntime(
                 MutableStateFlow(defaultThreadSnapshot(scoped.compositeId))
             }.update { current ->
                 (current ?: defaultThreadSnapshot(scoped.compositeId)).copy(
-                    items = items,
+                    items = page.items,
                     outbox = outbox,
                     isOffline = !attachedSockets.containsKey(scoped.environmentId),
                 )
@@ -513,6 +576,7 @@ internal class LiveGoatCoreClientRuntime(
 
     companion object {
         private const val WS_CLOSE_REVOKED: Int = 4401
+        private const val MAX_SAFE_WIRE_INTEGER: Long = 9_007_199_254_740_991L
         private const val DEFAULT_RPC_TIMEOUT_MS: Long = 15_000L
         private const val MAX_DRAIN_BATCHES_PER_PASS: Int = 64
         private const val MAX_EARLY_RPC_RESPONSES: Int = 128

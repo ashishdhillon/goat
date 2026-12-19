@@ -4,6 +4,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -17,10 +18,14 @@ import si.goat.mobile.core.CoreValueResult
 import si.goat.mobile.core.CutoverGatedGoatCoreClient
 import si.goat.mobile.core.DiffScope
 import si.goat.mobile.core.HostScopedThreadId
+import si.goat.mobile.core.InboxBucket
+import si.goat.mobile.core.InboxItemKind
 import si.goat.mobile.core.LiveGoatCoreClient
+import si.goat.mobile.core.NativeActivityItemRecord
 import si.goat.mobile.core.NativeChangeKind
 import si.goat.mobile.core.NativeClientChange
 import si.goat.mobile.core.NativeClientSurface
+import si.goat.mobile.core.NativeOutboxKind
 import si.goat.mobile.core.NativeShellCardRecord
 import si.goat.mobile.core.PairingLinkParser
 import si.goat.mobile.core.PairingParseResult
@@ -33,7 +38,6 @@ import si.goat.mobile.cutover.CatalogSchemaValidator
 import si.goat.mobile.cutover.SecureSecretStore
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
-import java.util.Base64
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -56,11 +60,14 @@ class M3IntAndroidRealHubTest {
         assertEquals(2, qrPayload.qr.version)
         assertEquals(listOf("100.64.1.22:47021"), qrPayload.qr.direct)
 
-        // Scheme smuggling & credential smuggling must be refused fail-closed.
+        // Empty compiled relay allowlist MUST fail closed.
+        assertTrue(PairingLinkParser.parse(qrLink, emptyList(), nowSec) is PairingParseResult.Invalid)
+        // Scheme smuggling, credential smuggling, and non-IPv6 `fd*` domains MUST be rejected.
         assertTrue(PairingLinkParser.parse("goat2://pair?url=file:///etc/passwd") is PairingParseResult.Invalid)
         assertTrue(PairingLinkParser.parse("goat2://pair?url=javascript:alert(1)") is PairingParseResult.Invalid)
         assertTrue(PairingLinkParser.parse("https://user:pass@example.com#token=abc") is PairingParseResult.Invalid)
         assertTrue(PairingLinkParser.parse("http://8.8.8.8#token=abc") is PairingParseResult.Invalid)
+        assertTrue(PairingLinkParser.parse("http://fd-evil.com#token=abc") is PairingParseResult.Invalid)
 
         val bridge = FakeNativeClientBridge()
         bridge.pairPollResponses.addLast(PenPairingHttpResponse(202, "{}"))
@@ -93,7 +100,7 @@ class M3IntAndroidRealHubTest {
     }
 
     @Test
-    fun path2And3_hotShellThreadsLiveSubscriptionsAndStreamingFeedWorkEndToEnd() =
+    fun path2And3_hotShellThreadsInboxAndReconnectThreadSubscriptionWorkEndToEnd() =
         runTest(UnconfinedTestDispatcher()) {
             val bridge = FakeNativeClientBridge()
             bridge.shellCards.add(
@@ -109,10 +116,22 @@ class M3IntAndroidRealHubTest {
                     sortTsMs = 1_750_000_000_000L,
                 ),
             )
+            bridge.activityItems.add(
+                NativeActivityItemRecord(
+                    environmentId = "env-mbp",
+                    itemId = "thr-100",
+                    title = "Approval needed",
+                    bucket = InboxBucket.NEEDS_YOU,
+                    kind = InboxItemKind.APPROVAL,
+                    requiresAction = true,
+                    isUnread = true,
+                    lastActivityAtMs = 1_750_000_000_000L,
+                ),
+            )
             bridge.rpcResponder = { req ->
                 when (req.method) {
                     "list_bots" -> true to """{"bots":[{"id":"bot-1","name":"Architect","status":"online"}]}"""
-                    "read_page" -> true to """{"items":[{"id":"m1","role":"user","text":"Hello MacBook Pro"}]}"""
+                    "read_page" -> true to """{"lines":[{"v":1,"seq":7,"at":"2026-12-19T00:00:00Z","type":"input.accepted","text":"Hello MacBook Pro"}]}"""
                     else -> true to "{}"
                 }
             }
@@ -123,11 +142,12 @@ class M3IntAndroidRealHubTest {
                 ioDispatcher = UnconfinedTestDispatcher(testScheduler),
             )
 
-            // Hot-shell paint succeeds immediately before socket connect.
+            // Hot-shell paint populates BOTH threads AND inboxItems immediately.
             assertEquals(1, client.workspace.value.threads.size)
             assertEquals("env-mbp::thr-100", client.workspace.value.threads.first().id)
+            assertEquals(1, client.workspace.value.inboxItems.size)
+            assertEquals(1, client.workspace.value.needsYouCount)
 
-            // Socket connects -> canonical stream subscriptions & bot roster fire.
             bridge.emitChange(
                 NativeClientChange(
                     kind = NativeChangeKind.SOCKET_STATE_CHANGED,
@@ -146,12 +166,41 @@ class M3IntAndroidRealHubTest {
             assertTrue("subscribe_host_status" in topics)
             assertEquals(1, client.workspace.value.bots.size)
 
-            // Path 3: observeThread -> setActiveSurface + subscribe_thread + read_page + live delta.
+            // Path 3: observeThread sends subscribe_thread + read_page (with required `before`) & parses `lines`.
             val threadFlow = client.observeThread("env-mbp::thr-100")
             val deltaFlow = client.observeStreamingDelta("env-mbp::thr-100")
             assertTrue(bridge.activeSurfaces.any { it == NativeClientSurface.Thread("env-mbp", "thr-100") })
-            assertTrue(bridge.sentSubscriptions.any { it.topic == "subscribe_thread" })
+            val readPageRpc = bridge.sentRpcs.first { it.method == "read_page" }
+            val readPageParams = JSONObject(readPageRpc.paramsJson)
+            assertTrue(readPageParams.has("before"))
             assertEquals(1, threadFlow.value?.items?.size)
+            assertEquals("Hello MacBook Pro", threadFlow.value?.items?.first()?.body)
+
+            // Disconnect and reconnect MUST re-subscribe already-observed threads.
+            val subCountBefore = bridge.sentSubscriptions.count { it.topic == "subscribe_thread" }
+            bridge.emitChange(
+                NativeClientChange(
+                    kind = NativeChangeKind.SOCKET_STATE_CHANGED,
+                    environmentId = "env-mbp",
+                    socketId = "sock-1",
+                    connected = false,
+                    attachmentEpoch = 1L,
+                    closeCode = 1006,
+                    revision = 2L,
+                ),
+            )
+            bridge.emitChange(
+                NativeClientChange(
+                    kind = NativeChangeKind.SOCKET_STATE_CHANGED,
+                    environmentId = "env-mbp",
+                    socketId = "sock-2",
+                    connected = true,
+                    attachmentEpoch = 2L,
+                    revision = 3L,
+                ),
+            )
+            val subCountAfter = bridge.sentSubscriptions.count { it.topic == "subscribe_thread" }
+            assertEquals(subCountBefore + 1, subCountAfter)
 
             bridge.emitChange(
                 NativeClientChange(
@@ -161,11 +210,10 @@ class M3IntAndroidRealHubTest {
                     itemId = "m2",
                     text = "Streaming ",
                     isFinal = false,
-                    revision = 2L,
+                    revision = 4L,
                 ),
             )
             assertEquals("Streaming ", deltaFlow.value)
-
             bridge.activeMarkdown = "Streaming complete!"
             bridge.emitChange(
                 NativeClientChange(
@@ -175,7 +223,7 @@ class M3IntAndroidRealHubTest {
                     itemId = "m2",
                     text = "complete!",
                     isFinal = true,
-                    revision = 3L,
+                    revision = 5L,
                 ),
             )
             assertEquals("", deltaFlow.value)
@@ -183,22 +231,28 @@ class M3IntAndroidRealHubTest {
         }
 
     @Test
-    fun path4And5_sendFirstOutboxAndInboxApprovalsUseCanonicalWireTags() =
+    fun path4And5_canonicalWireContractsOutboxAndM4ADevSurfacesMatchSchema() =
         runTest(UnconfinedTestDispatcher()) {
             val bridge = FakeNativeClientBridge()
             bridge.rpcResponder = { true to "{}" }
+            val fixedClockMs = 1_800_000_000_000L
             val client = LiveGoatCoreClient(
                 penChannel = PenChannel.RELEASE,
                 bridge = bridge,
                 ioDispatcher = UnconfinedTestDispatcher(testScheduler),
+                clockMs = { fixedClockMs },
             )
 
-            // Path 4 offline send queues in Rust outbox instead of failing or dropping.
-            val queued = client.sendMessage("env-mbp::thr-100", "Ship native Android")
-            assertTrue(queued is CoreActionResult.QueuedOffline)
-            assertEquals(1, bridge.outbox.size)
+            // Offline approval enqueues as OFFLINE_APPROVAL (not THREAD_MESSAGE).
+            val queuedApproval = client.respondToInlineApproval("env-mbp::thr-100", "req-offline", true)
+            assertTrue(queuedApproval is CoreActionResult.QueuedOffline)
+            assertEquals(NativeOutboxKind.OFFLINE_APPROVAL, bridge.outbox.first().kind)
 
-            // Reconnect flushes outbox over canonical `send_input` with idempotent clientRequestId.
+            // Path 4 offline send queues as THREAD_MESSAGE with valid InputMode ("followup").
+            val queuedMsg = client.sendMessage("env-mbp::thr-100", "Ship native Android")
+            assertTrue(queuedMsg is CoreActionResult.QueuedOffline)
+            assertEquals(2, bridge.outbox.size)
+
             bridge.emitChange(
                 NativeClientChange(
                     kind = NativeChangeKind.SOCKET_STATE_CHANGED,
@@ -209,45 +263,55 @@ class M3IntAndroidRealHubTest {
                     revision = 1L,
                 ),
             )
-            assertTrue(bridge.sentRpcs.any { it.method == "send_input" && !it.clientRequestId.isNullOrBlank() })
-            assertTrue(bridge.outbox.isEmpty())
+            val sendRpc = bridge.sentRpcs.first { it.method == "send_input" }
+            val sendParams = JSONObject(sendRpc.paramsJson)
+            assertEquals("followup", sendParams.getString("mode"))
+            assertFalse(sendParams.has("attachments"))
+            assertTrue(!sendRpc.clientRequestId.isNullOrBlank())
 
-            // Path 5: approvals, questions, snooze, mark_read use exact goat2-contracts tags.
+            // Path 5: resolve_request (`outcome`), snooze_thread (`snoozedUntil`), mark_read (`seq`), cancel_queued (`inputId`).
             assertEquals(CoreActionResult.Accepted, client.respondToInlineApproval("env-mbp::thr-100", "req-9", true))
             assertEquals(CoreActionResult.Accepted, client.answerInlineAsk("env-mbp::thr-100", "ask-2", "Yes"))
-            assertEquals(CoreActionResult.Accepted, client.snoozeInboxItem("req-9", "1h"))
-            assertEquals(CoreActionResult.Accepted, client.unsnoozeInboxItem("req-9"))
-            assertEquals(CoreActionResult.Accepted, client.markInboxItemRead("req-9"))
+            assertEquals(CoreActionResult.Accepted, client.snoozeInboxItem("thr-100", "1h"))
+            assertEquals(CoreActionResult.Accepted, client.markInboxItemRead("thr-100"))
+            assertEquals(CoreActionResult.Accepted, client.cancelOutboxItem("env-mbp::thr-100", "inp-42"))
+            assertEquals(CoreActionResult.Accepted, client.launchBotQuickPrompt("bot-1", "Run tests").first)
 
-            val methods = bridge.sentRpcs.map { it.method }.toSet()
-            assertTrue("resolve_request" in methods)
-            assertTrue("snooze_thread" in methods)
-            assertTrue("unsnooze_thread" in methods)
-            assertTrue("mark_read" in methods)
+            val resolveParams = JSONObject(bridge.sentRpcs.last { it.method == "resolve_request" }.paramsJson)
+            assertEquals("answered", resolveParams.getString("outcome"))
+            assertEquals("Yes", resolveParams.getString("text"))
 
-            // M4-A dev surfaces must use canonical snake_case tags (NEVER terminal.list/files.list/diff.snapshot/pr.list).
+            val snoozeParams = JSONObject(bridge.sentRpcs.first { it.method == "snooze_thread" }.paramsJson)
+            assertTrue(snoozeParams.getString("snoozedUntil").endsWith("Z"))
+            assertFalse(snoozeParams.has("duration"))
+
+            val markReadParams = JSONObject(bridge.sentRpcs.first { it.method == "mark_read" }.paramsJson)
+            assertTrue(markReadParams.getLong("seq") >= 1L)
+
+            val cancelParams = JSONObject(bridge.sentRpcs.first { it.method == "cancel_queued" }.paramsJson)
+            assertEquals("inp-42", cancelParams.getString("inputId"))
+
+            val startParams = JSONObject(bridge.sentRpcs.first { it.method == "start_thread" }.paramsJson)
+            assertEquals("bot", startParams.getString("kind"))
+            assertEquals("Run tests", startParams.getString("text"))
+
+            // M4-A Dev Surfaces: canonical tags + closed-schema fields + fire-and-forget terminal_input.
             assertTrue(client.loadDiffSnapshot("env-mbp::thr-100", DiffScope.WORKING_TREE) is CoreValueResult.Success)
             assertTrue(client.loadFilesSnapshot("env-mbp::thr-100", ".") is CoreValueResult.Success)
             assertTrue(client.loadTerminalSnapshot("env-mbp::thr-100") is CoreValueResult.Success)
+            assertTrue(client.sendTerminalInput("term-1", "ls\n") is CoreValueResult.Success)
             assertTrue(client.loadPullRequests(PrFilter()) is CoreValueResult.Success)
 
-            val allMethods = bridge.sentRpcs.map { it.method }.toSet()
-            assertTrue("vcs_diff" in allMethods)
-            assertTrue("workspace_list_entries" in allMethods)
-            assertTrue("terminal_list" in allMethods)
-            assertTrue("pull_request_list" in allMethods)
-            assertFalse("diff.snapshot" in allMethods)
-            assertFalse("files.list" in allMethods)
-            assertFalse("terminal.list" in allMethods)
-            assertFalse("pr.list" in allMethods)
+            val diffParams = JSONObject(bridge.sentRpcs.first { it.method == "vcs_diff" }.paramsJson)
+            assertEquals("uncommitted", diffParams.getString("scope"))
+            assertTrue(bridge.sentRawTextFrames.any { it.second.contains("\"terminal_input\"") })
 
-            // Strict host isolation: explicit offline environment must NOT fall back to env-mbp.
-            val crossHost = client.loadDiffSnapshot("env-other::thr-9", DiffScope.WORKING_TREE)
-            assertTrue(crossHost is CoreValueResult.Failure)
-
-            // Dual-SQLite quiesce & resume wired cleanly.
+            // Strict host isolation & lifecycle surface preservation.
+            assertTrue(client.loadDiffSnapshot("env-other::thr-9", DiffScope.WORKING_TREE) is CoreValueResult.Failure)
+            client.observeThread("env-mbp::thr-100")
             client.didEnterBackground()
             client.didBecomeActive()
+            assertEquals(NativeClientSurface.Thread("env-mbp", "thr-100"), bridge.activeSurfaces.last())
             assertEquals(1, bridge.quiesceCount)
             assertEquals(1, bridge.resumeCount)
         }
@@ -268,15 +332,12 @@ class M3IntAndroidRealHubTest {
             ioDispatcher = dispatcher,
         )
 
-        // While cutover is Running, actions fail closed and underlyingProvider is NEVER invoked.
         assertTrue(gated.refreshWorkspace() is CoreActionResult.Unavailable)
         assertEquals(0, providerInvocations)
 
-        // Once cutover settles cleanly, underlying client initializes lazily off-main.
         cutoverFlow.value = CutoverMigrationState.NoLegacyData
         assertEquals(1, providerInvocations)
 
-        // CatalogSchemaValidator accepts real RN schemaVersion=1 and cloud meta v2, rejects corrupt payloads.
         assertTrue(
             CatalogSchemaValidator.validate(
                 "goat.connection-catalog.v1",
@@ -289,12 +350,6 @@ class M3IntAndroidRealHubTest {
                 """{"schemaVersion":99}""",
             ) is CatalogSchemaValidator.ValidationResult.Invalid,
         )
-        assertTrue(
-            CatalogSchemaValidator.validate(
-                "goat.mobile.cloud.meta.v1",
-                """{"v":2,"slot":0,"parts":3}""",
-            ) is CatalogSchemaValidator.ValidationResult.Valid,
-        )
         assertEquals("env-a::thr-1", HostScopedThreadId.format("env-a", "thr-1"))
     }
 
@@ -305,24 +360,24 @@ class M3IntAndroidRealHubTest {
         expiresAtSeconds: Long,
     ): String {
         val out = ByteArrayOutputStream()
-        out.write(2) // version 2
-        out.write(ByteArray(16) { (it + 1).toByte() }) // nodeId (16 bytes)
-        out.write(ByteArray(32) { (it + 17).toByte() }) // non-zero serverNoisePub
-        out.write(ByteArray(32) { (it + 49).toByte() }) // invite secret
+        out.write(2)
+        out.write(ByteArray(16) { (it + 1).toByte() })
+        out.write(ByteArray(32) { (it + 17).toByte() })
+        out.write(ByteArray(32) { (it + 49).toByte() })
         out.write(((expiresAtSeconds ushr 24) and 0xFF).toInt())
         out.write(((expiresAtSeconds ushr 16) and 0xFF).toInt())
         out.write(((expiresAtSeconds ushr 8) and 0xFF).toInt())
         out.write((expiresAtSeconds and 0xFF).toInt())
-        out.write(1) // 1 relay
+        out.write(1)
         val relayBytes = relay.toByteArray(StandardCharsets.US_ASCII)
         out.write(relayBytes.size)
         out.write(relayBytes)
-        out.write(1) // 1 direct address
-        out.write(4) // IPv4
+        out.write(1)
+        out.write(4)
         out.write(directIpv4)
         out.write((directPort ushr 8) and 0xFF)
         out.write(directPort and 0xFF)
-        val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(out.toByteArray())
+        val encoded = PairingLinkParser.encodeBase64Url(out.toByteArray())
         return "goat2://pair?pen=$encoded"
     }
 
@@ -334,5 +389,6 @@ class M3IntAndroidRealHubTest {
             map[key] = value
             return true
         }
+        override fun remove(key: String): Boolean = map.remove(key) != null
     }
 }

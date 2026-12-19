@@ -2,10 +2,20 @@ package si.goat.mobile.core
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+internal data class ParsedThreadPage(
+    val items: List<ThreadFeedItem>,
+    val maxSeq: Long,
+)
 
 /**
- * Pure JSON & Rust-DTO projection helpers translating `M1-INT` shell cards, `goat2-contracts`
- * HostFrame RPC responses, and Rust `ComposerOutboxHandle` entries into Android UI models.
+ * Pure JSON & Rust-DTO projection helpers translating `M1-INT` shell cards, `ThreadSessionHandle`
+ * activity items, `goat2-contracts` HostFrame RPC responses (`Page.lines` / `LogLine`), and Rust
+ * `ComposerOutboxHandle` entries into Android UI models.
  */
 internal object LiveGoatCoreClientProjections {
 
@@ -34,31 +44,67 @@ internal object LiveGoatCoreClientProjections {
             )
         }
 
-    fun parseThreadPageItems(rawJson: String): List<ThreadFeedItem> {
-        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
-        val array = root.optJSONArray("items")
+    fun projectActivityItems(
+        records: List<NativeActivityItemRecord>,
+        hostsById: Map<String, HostConnectionSummary>,
+        nowMs: Long = System.currentTimeMillis(),
+    ): List<InboxItem> = records
+        .sortedByDescending { it.lastActivityAtMs }
+        .map { rec ->
+            val envName = hostsById[rec.environmentId]?.name ?: rec.environmentId.ifBlank { "Host" }
+            val scopedThreadId = HostScopedThreadId.format(rec.environmentId, rec.itemId)
+            InboxItem(
+                id = rec.itemId,
+                threadId = scopedThreadId,
+                title = rec.title.ifBlank { "Attention needed" },
+                summary = if (rec.requiresAction) "Action required on $envName" else envName,
+                environmentName = envName,
+                kind = rec.kind,
+                createdRelativeLabel = formatRelativeTime(rec.lastActivityAtMs, nowMs),
+                requiresAction = rec.requiresAction,
+                bucket = rec.bucket,
+                isRead = !rec.isUnread,
+            )
+        }
+
+    fun parseThreadPage(rawJson: String): ParsedThreadPage {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull()
+            ?: return ParsedThreadPage(emptyList(), 0L)
+        // HostFrame::Page returns `lines: Vec<LogLine>`; also accept legacy `items`/`messages`.
+        val array = root.optJSONArray("lines")
+            ?: root.optJSONArray("items")
+            ?: root.optJSONObject("page")?.optJSONArray("lines")
             ?: root.optJSONObject("page")?.optJSONArray("items")
             ?: root.optJSONArray("messages")
-            ?: return emptyList()
+            ?: return ParsedThreadPage(emptyList(), 0L)
         val result = ArrayList<ThreadFeedItem>(array.length())
+        var maxSeq = 0L
         for (i in 0 until array.length()) {
             val obj = array.optJSONObject(i) ?: continue
-            result.add(parseFeedItem(obj, i))
+            val seq = obj.optLong("seq", 0L)
+            if (seq > maxSeq) maxSeq = seq
+            parseFeedItem(obj, i)?.let(result::add)
         }
-        return result
+        return ParsedThreadPage(items = result, maxSeq = maxSeq)
     }
 
-    private fun parseFeedItem(obj: JSONObject, index: Int): ThreadFeedItem {
+    private fun parseFeedItem(obj: JSONObject, index: Int): ThreadFeedItem? {
+        val seq = obj.optLong("seq", 0L)
         val id = obj.optString("id", "").ifBlank {
-            obj.optString("itemId", "item-$index")
+            obj.optString("itemId", "").ifBlank {
+                obj.optString("requestId", "").ifBlank {
+                    if (seq > 0L) "seq-$seq" else "item-$index"
+                }
+            }
         }
-        val rawKind = (obj.optString("kind", "").ifBlank { obj.optString("type", "") })
+        val rawKind = (obj.optString("type", "").ifBlank { obj.optString("kind", "") })
             .ifBlank { obj.optString("role", "assistant") }
             .lowercase()
         val kind = when {
-            rawKind.contains("user") -> ThreadMessageKind.USER
+            rawKind.contains("input") || rawKind.contains("user") -> ThreadMessageKind.USER
             rawKind.contains("tool") -> ThreadMessageKind.TOOL
-            rawKind.contains("approval") || rawKind.contains("permission") -> ThreadMessageKind.APPROVAL
+            rawKind.contains("approval") || rawKind.contains("permission") || rawKind == "request.opened" ->
+                ThreadMessageKind.APPROVAL
             rawKind.contains("ask") || rawKind.contains("question") -> ThreadMessageKind.ASK
             rawKind.contains("diff") -> ThreadMessageKind.DIFF
             rawKind.contains("system") -> ThreadMessageKind.SYSTEM
@@ -73,7 +119,9 @@ internal object LiveGoatCoreClientProjections {
             }
         }
         val body = obj.optString("text", "").ifBlank {
-            obj.optString("body", "").ifBlank { obj.optString("content", "") }
+            obj.optString("body", "").ifBlank {
+                obj.optString("content", "").ifBlank { obj.optString("summary", "") }
+            }
         }
         val tsMs = obj.optLong("createdAtMs", obj.optLong("updatedAtMs", 0L))
         val timestampLabel = obj.optString("timestampLabel", "").ifBlank {
@@ -99,9 +147,9 @@ internal object LiveGoatCoreClientProjections {
         }
 
         val approval = if (kind == ThreadMessageKind.APPROVAL) {
-            val decision = when (obj.optString("decision", "").lowercase()) {
-                "approve", "approved" -> InlineDecisionState.APPROVED
-                "deny", "denied", "reject" -> InlineDecisionState.DENIED
+            val decision = when (obj.optString("outcome", obj.optString("decision", "")).lowercase()) {
+                "accept", "approve", "approved" -> InlineDecisionState.APPROVED
+                "decline", "deny", "denied", "reject" -> InlineDecisionState.DENIED
                 else -> InlineDecisionState.PENDING
             }
             InlineApprovalPayload(
@@ -116,19 +164,10 @@ internal object LiveGoatCoreClientProjections {
         }
 
         val ask = if (kind == ThreadMessageKind.ASK) {
-            val optionsArr = obj.optJSONArray("options")
-            val options = buildList {
-                if (optionsArr != null) {
-                    for (j in 0 until optionsArr.length()) {
-                        val opt = optionsArr.optString(j, "").trim()
-                        if (opt.isNotEmpty()) add(opt)
-                    }
-                }
-            }
             InlineAskPayload(
                 askId = obj.optString("requestId", id),
                 question = obj.optString("question", body),
-                options = options,
+                options = parseStringList(obj.optJSONArray("options")),
                 selectedAnswer = obj.optString("answer", "").ifBlank { null },
             )
         } else {
@@ -148,10 +187,7 @@ internal object LiveGoatCoreClientProjections {
         )
     }
 
-    fun parseBotsList(
-        rawJson: String,
-        environmentName: String,
-    ): List<BotSummary> {
+    fun parseBotsList(rawJson: String, environmentName: String): List<BotSummary> {
         val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
         val botsArr = root.optJSONArray("bots")
             ?: root.optJSONObject("result")?.optJSONArray("bots")
@@ -186,71 +222,16 @@ internal object LiveGoatCoreClientProjections {
         }
     }
 
-    fun parseInboxItems(
-        rawJson: String,
-        environmentId: String,
-        environmentName: String,
-    ): List<InboxItem> {
-        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
-        val arr = root.optJSONArray("items")
-            ?: root.optJSONArray("entries")
-            ?: return emptyList()
-        return buildList {
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val id = obj.optString("requestId", "").ifBlank {
-                    obj.optString("id", "inbox-$i")
-                }
-                val rawThreadId = obj.optString("threadId", id)
-                val scopedThreadId = HostScopedThreadId.format(environmentId, rawThreadId)
-                val kindStr = obj.optString("kind", obj.optString("type", "")).lowercase()
-                val kind = when {
-                    kindStr.contains("approval") -> InboxItemKind.APPROVAL
-                    kindStr.contains("decision") -> InboxItemKind.DECISION
-                    kindStr.contains("question") || kindStr.contains("ask") -> InboxItemKind.QUESTION
-                    kindStr.contains("fail") || kindStr.contains("error") -> InboxItemKind.FAILURE
-                    kindStr.contains("run") -> InboxItemKind.RUN_ACTIVE
-                    kindStr.contains("mention") -> InboxItemKind.MENTION
-                    else -> InboxItemKind.RUN_DONE
-                }
-                val requiresAction = obj.optBoolean(
-                    "requiresAction",
-                    kind == InboxItemKind.APPROVAL || kind == InboxItemKind.DECISION || kind == InboxItemKind.QUESTION,
-                )
-                val bucket = when {
-                    obj.has("snoozedUntilMs") && !obj.isNull("snoozedUntilMs") -> InboxBucket.SNOOZED
-                    requiresAction -> InboxBucket.NEEDS_YOU
-                    kind == InboxItemKind.RUN_ACTIVE -> InboxBucket.RUNNING
-                    else -> InboxBucket.UNREAD_DONE
-                }
-                val options = parseStringList(obj.optJSONArray("options"))
-                add(
-                    InboxItem(
-                        id = id,
-                        threadId = scopedThreadId,
-                        title = obj.optString("title", "Attention needed"),
-                        summary = obj.optString("summary", obj.optString("body", "")),
-                        environmentName = environmentName,
-                        kind = kind,
-                        createdRelativeLabel = formatRelativeTime(obj.optLong("updatedAtMs", System.currentTimeMillis())),
-                        requiresAction = requiresAction,
-                        bucket = bucket,
-                        isRead = obj.optBoolean("isRead", false),
-                        questionPrompt = obj.optString("question", "").ifBlank { null },
-                        answerOptions = options,
-                        commandPreview = obj.optString("command", "").ifBlank { null },
-                    ),
-                )
-            }
-        }
-    }
-
     fun projectOutboxItems(
         entries: List<NativeOutboxEntryRecord>,
         environmentId: String,
         rawThreadId: String,
     ): List<OutboxMessageItem> = entries
-        .filter { it.environmentId == environmentId && it.threadId == rawThreadId }
+        .filter {
+            it.kind == NativeOutboxKind.THREAD_MESSAGE &&
+                it.environmentId == environmentId &&
+                it.threadId == rawThreadId
+        }
         .map { entry ->
             val payload = runCatching { JSONObject(entry.payloadJson) }.getOrNull()
             val text = payload?.optString("text", "") ?: ""
@@ -264,6 +245,32 @@ internal object LiveGoatCoreClientProjections {
                 createdRelativeLabel = "now",
             )
         }
+
+    fun mapComposerModeToInputMode(rawMode: String): String = when (rawMode.trim().lowercase()) {
+        "steer" -> "steer"
+        "collect" -> "collect"
+        "interrupt" -> "interrupt"
+        else -> "followup"
+    }
+
+    fun parseSnoozeDurationMs(label: String): Long {
+        val clean = label.trim().lowercase()
+        val num = Regex("\\d+").find(clean)?.value?.toLongOrNull() ?: 1L
+        return when {
+            clean.contains("min") || clean.endsWith("m") -> num.coerceIn(1L, 1440L) * 60_000L
+            clean.contains("day") || clean.endsWith("d") -> num.coerceIn(1L, 30L) * 86_400_000L
+            clean.contains("tomorrow") -> 86_400_000L
+            else -> num.coerceIn(1L, 168L) * 3_600_000L
+        }
+    }
+
+    /** API-24-safe RFC 3339 UTC formatter matching `ClientFrame::SnoozeThread.snoozed_until`. */
+    fun formatRfc3339Utc(epochMs: Long): String {
+        val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        return fmt.format(Date(epochMs))
+    }
 
     fun parseStringList(arr: JSONArray?): List<String> {
         if (arr == null) return emptyList()
