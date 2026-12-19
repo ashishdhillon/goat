@@ -20,6 +20,8 @@ final class S8cNewTaskDestinationTests: XCTestCase {
         input.currentProject = nil
         XCTAssertEqual(newTaskDestinationRoute(input), route(other))
         input.filteredScope = [a, b]
+        input.lastProject = nil
+        XCTAssertEqual(newTaskDestinationRoute(input), route(b))
         input.lastProject = ra
         XCTAssertEqual(newTaskDestinationRoute(input), route(b))
         input.filteredScope = nil
