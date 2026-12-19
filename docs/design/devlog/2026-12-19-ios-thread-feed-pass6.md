@@ -28,4 +28,14 @@ merged). RN reference: `origin/goat2` `apps/mobile/src/**`.
 
 ## Verification
 
-Filled in at READY.
+- Red first: `ThreadMediaPass6Tests` did not compile against the trunk (no `.pdf`, `.audio`, `ThreadFeedLinkTarget`, actions or
+  caption); two existing tests that encoded the old actions ("Copy URL" on a Mermaid export, "Copy relative path" only) now
+  assert RN's list.
+- `swift build --build-tests -Xswiftc -warnings-as-errors` exit 0.
+- `swift test -j 4 --skip ThreadsViewModelTests` exit 0: XCTest 1291 tests, 28 skipped, 0 failures; Swift Testing 178 passed.
+  `ThreadsViewModelTests` crashes the test process with signal 11 in `testConfirmedDeleteRetiresThatThreadsUndo`, the same on the
+  trunk base `e535fb231f` without this branch: a Threads tab test, not touched here.
+- `xcodebuild -scheme GoatMobileiOS -destination 'generic/platform=iOS Simulator' SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build`: BUILD
+  SUCCEEDED.
+- `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD`: 0 findings.
+- NOT RUN: simulator or device runs (share sheet, file screen navigation from the viewer), VoiceOver, live client bindings.
