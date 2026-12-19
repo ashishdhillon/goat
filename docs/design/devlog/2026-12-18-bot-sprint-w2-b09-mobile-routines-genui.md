@@ -185,6 +185,20 @@ transaction the store re-reads the routine, changes only the digest, the signatu
 `updatedAt`, and returns the stored row. Red-first: `a_scheduler_write_during_the_gateway_sync_survives_the_rotation`
 (a write through a second SQLite connection during the sync) lost `runCount` on `df1dcebbd2`.
 
+Astra round 9 on `f43e4ae780`: PASS, 0 P0/P1 (two-connection WAL probes kept a consumed capture, a running
+status, the run count and the binding; rollback, busy refusal and retry confirmed; no inverse lock order). P3 left
+as fix-forward: when the store's maintenance counter is due, its passive checkpoint runs inside the rotation's
+transaction, reports locked and is skipped. `be50e22954` after the review only satisfies `clippy -D warnings`
+(`result_large_err` allowances with reasons as elsewhere in the crate, a test type alias, no needless borrow, and
+`settle` returning early with `?`, same behavior).
+
+Verification on the merged head: Rust `goat2-contracts` (185 lib tests, generated 7/7), `goat2-host-ports` 415,
+`goat2-host-ws` 546 (1 ignored), `goat2-host-core` 657 of 658 with 1 ignored after three load-timeout tests
+(`external_mcp_session_tests`, `owner_context_mentions_tests`, unrelated to this lane) passed when run alone;
+`goat2-host` `phone_ws` 25, `mcp_schedule` 14, `admission` 24; `clippy --all-targets -D warnings` on the five
+touched crates and `cargo fmt --check` clean. TypeScript: contracts 1,102, client-runtime 5,160, `@goat2/client`
+2,635; typecheck mobile, client, client-runtime and contracts.
+
 ## Simulator evidence
 
 `NEEDS_LOCAL_SIMULATOR_PROOF`. Xcode 27 and `GOAT Dev iPhone` are present on the lane machine, but
