@@ -38,11 +38,12 @@ final class ParityPassSixTests: XCTestCase {
         XCTAssertFalse(viewModel.botUnavailable)
     }
 
-    /// P6G3-02: the Decisions screen prints "Checking this decision before you answer." above the card, so the card
-    /// body prints it only in an Inbox row (DecisionsRouteScreen.tsx:160-164).
+    /// P6G3-02: the Decisions screen prints "Checking this decision before you answer." above the card, so its card
+    /// body does not print it again (DecisionsRouteScreen.tsx:160-164). Inbox rows and Focus keep theirs.
     func testPausedLineIsPrintedOnceOnDecisions() {
         XCTAssertTrue(inboxBodyShowsPausedLine(presentation: .row))
-        XCTAssertFalse(inboxBodyShowsPausedLine(presentation: .focus))
+        XCTAssertTrue(inboxBodyShowsPausedLine(presentation: .focus))
+        XCTAssertFalse(inboxBodyShowsPausedLine(presentation: .decisions))
     }
 
     /// P6G3-01: in split view RN keeps the Decisions row above an empty thread list too (ThreadNavigationSidebar.tsx

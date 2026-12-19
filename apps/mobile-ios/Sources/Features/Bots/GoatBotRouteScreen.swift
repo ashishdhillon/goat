@@ -17,22 +17,34 @@ final class GoatBotRouteState {
 public struct GoatBotRouteScreen: View {
     @State private var viewModel: GoatBotFullViewModel
     @State private var state: GoatBotRouteState
-    private let botID: String?
     private let attached: Bool
+    private let workspace: WorkspaceViewModel
 
     public init(route: GoatRoute, workspace: WorkspaceViewModel) {
+        var botID: String?
         if case .goatBot(let botId, _) = route {
             botID = botId
-        } else {
-            botID = nil
         }
         let state = GoatBotRouteState()
         _state = State(initialValue: state)
         attached = Self.isAttached(workspace.client)
-        _viewModel = State(initialValue: GoatBotFullViewModel(
+        self.workspace = workspace
+        let model = GoatBotFullViewModel(
             service: Self.service(for: workspace.client),
             navigation: Self.navigation(workspace: workspace, state: state, openURL: Self.openExternal)
-        ))
+        )
+        model.requestedBotID = botID
+        model.triggerSources = Self.triggerSources(workspace.snapshot)
+        _viewModel = State(initialValue: model)
+    }
+
+    /// What the composer's @ can mention: the workspace's machines and its threads in list order.
+    static func triggerSources(_ snapshot: WorkspaceSnapshot?) -> GoatBotTriggerSources? {
+        guard let snapshot else { return nil }
+        return GoatBotTriggerSources(
+            machines: snapshot.machines.map { GoatBotTriggerMachine(id: $0.id, label: $0.name) },
+            threads: snapshot.threads.map { GoatBotTriggerThread(id: $0.id, title: $0.title, machine: $0.machineName) }
+        )
     }
 
     static func service(for client: any GoatCoreClientProtocol) -> any GoatBotFullServicing {
@@ -76,16 +88,20 @@ public struct GoatBotRouteScreen: View {
         if attached {
             chat
         } else {
+            // P6G3-06: the route keeps RN's "GOAT Bot" title (Stack.tsx:815-819) over the notice.
             GoatUnattachedStateView(state: .goatBot)
+                .navigationTitle("GOAT Bot")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
         }
     }
 
     private var chat: some View {
         @Bindable var state = state
         return GoatBotChatView(viewModel: viewModel)
-            .onChange(of: viewModel.bots.map(\.id)) { _, ids in
-                guard let botID, ids.contains(botID), viewModel.bot?.id != botID else { return }
-                viewModel.open(botID: botID)
+            .onChange(of: workspace.snapshot) { _, snapshot in
+                viewModel.triggerSources = Self.triggerSources(snapshot)
             }
             .sheet(isPresented: $state.isHomePresented) {
                 NavigationStack {
