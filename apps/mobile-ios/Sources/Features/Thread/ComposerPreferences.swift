@@ -1,10 +1,7 @@
 import Foundation
 
 /// Return-key behaviour of the composer. RN `composerEnterBehavior.ts:1-3`: `send` (default) or `newline`.
-public enum ComposerEnterBehavior: String, Sendable, Equatable, Codable {
-    case send
-    case newline
-
+extension ComposerEnterBehavior {
     public static let `default`: Self = .send
 }
 

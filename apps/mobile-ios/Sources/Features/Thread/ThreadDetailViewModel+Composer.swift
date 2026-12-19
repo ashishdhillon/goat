@@ -41,7 +41,7 @@ extension ThreadDetailViewModel {
             deliveryDeferred: ComposerSendPresentation.deliveryDeferred(
                 phase: connection.phase,
                 queueCount: runState.queueCount,
-                attachmentUploading: false
+                attachmentUploading: isStagingAttachments
             )
         )
     }

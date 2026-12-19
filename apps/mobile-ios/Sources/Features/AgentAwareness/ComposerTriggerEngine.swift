@@ -279,7 +279,7 @@ private func encodeURILike(_ value: String) -> String {
     }
     return out.replacingOccurrences(of: "(", with: "%28").replacingOccurrences(of: ")", with: "%29").replacingOccurrences(of: "&", with: "%26").replacingOccurrences(of: "#", with: "%23").replacingOccurrences(of: "?", with: "%3F").replacingOccurrences(of: "\\", with: "%5C")
 }
-private func percentDecode(_ value: String) -> String { value.removingPercentEncoding ?? value }
+private func triggerPercentDecode(_ value: String) -> String { value.removingPercentEncoding ?? value }
 private func isWindowsDrive(_ value: String) -> Bool { regexTest(#"^[A-Za-z]:([/\\]|$)"#, value) }
 private func isWindowsAbsolute(_ value: String) -> Bool { value.hasPrefix("\\\\") || isWindowsDrive(value) }
 private func hasExternalScheme(_ path: String) -> Bool {
@@ -310,7 +310,7 @@ private func parsesFileLink(_ href: String) -> Bool {
     if normalized.isEmpty || normalized.hasPrefix("#") || normalized.hasPrefix("//") { return false }
     let hash = normalized.firstIndex(of: "#").map { normalized[..<$0] } ?? Substring(normalized)
     let pathPart = hash.firstIndex(of: "?").map { hash[..<$0] } ?? hash
-    let path = percentDecode(String(pathPart).trimmingCharacters(in: .whitespacesAndNewlines))
+    let path = triggerPercentDecode(String(pathPart).trimmingCharacters(in: .whitespacesAndNewlines))
     if path.isEmpty || hasExternalScheme(path) { return false }
     let position = splitPosition(path)
     if regexTest(#"(?:^|[\\/])(?:\.{3,}|…)(?:[\\/]|$)"#, position) { return false }

@@ -3,19 +3,23 @@ import Foundation
 /// Composer `/` suggestions from `ComposerSlashCommandCatalog` (TICKET-09). `@` and `$` sources belong to lane 12B,
 /// so a mention token lists nothing here (no fixture rows ship).
 extension ThreadDetailViewModel {
-    /// Active `@mention` or `/slash` token at the end of the composer draft.
+    /// Active `@mention` or `/slash` token at the end of the composer draft. A `/` word triggers anywhere (RN
+    /// `/model` and `/status` work mid-message), but a query holding another `/` is a file path and never does.
     public var activeAutocompleteToken: (trigger: ComposerAutocompleteTrigger, query: String)? {
-        guard let lastWord = draftText.split(whereSeparator: { $0.isWhitespace }).last else {
-            return nil
+        guard let last = draftText.last, !last.isWhitespace else { return nil }
+        var start = draftText.endIndex
+        while start > draftText.startIndex {
+            let previous = draftText.index(before: start)
+            if draftText[previous].isWhitespace { break }
+            start = previous
         }
-        guard !draftText.hasSuffix(" "), !draftText.hasSuffix("\n") else {
-            return nil
-        }
+        let lastWord = draftText[start...]
         if lastWord.hasPrefix("@") {
             return (.mention, String(lastWord.dropFirst()))
         }
         if lastWord.hasPrefix("/") {
-            return (.slash, String(lastWord.dropFirst()))
+            let query = String(lastWord.dropFirst())
+            if !query.contains("/") { return (.slash, query) }
         }
         return nil
     }

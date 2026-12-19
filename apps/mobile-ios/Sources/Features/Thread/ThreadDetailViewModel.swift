@@ -2,19 +2,11 @@ import Foundation
 import Observation
 import UniformTypeIdentifiers
 
-/// Dedicated observable box isolating streaming text mutations to the leaf streaming view.
-@Observable
-@MainActor
-public final class ThreadStreamingTailStore {
-    public var messageID: String?
-    public var text: String = ""
-
-    public init() {}
-}
-
 @Observable
 @MainActor
 public final class ThreadDetailViewModel {
+    nonisolated static let appStagingDirectoryName = "t3-composer-attachments"
+
     public let threadID: String
     public let machineID: String?
     public let client: any GoatCoreClientProtocol
@@ -33,12 +25,14 @@ public final class ThreadDetailViewModel {
     public var inlineAskDrafts: [String: String] = [:]
     public var scrollState: ThreadScrollAnchorState = ThreadScrollAnchorState()
 
-    public private(set) var isSending: Bool = false
-    public private(set) var isStoppingRun: Bool = false
-    public private(set) var inFlightOutboxIDs: Set<String> = []
-    public private(set) var loadState: ThreadDetailLoadState = .idle
-    public private(set) var composerConfig: ComposerConfiguration = ComposerConfiguration()
-    public private(set) var outboxEntries: [OutboxMessageEntry] = []
+    public internal(set) var isSending: Bool = false
+    public internal(set) var isStoppingRun: Bool = false
+    public internal(set) var isStagingAttachments: Bool = false
+    public internal(set) var inFlightOutboxIDs: Set<String> = []
+    public internal(set) var inFlightDecisionIDs: Set<String> = []
+    public internal(set) var loadState: ThreadDetailLoadState = .idle
+    public internal(set) var composerConfig: ComposerConfiguration = ComposerConfiguration()
+    public internal(set) var outboxEntries: [OutboxMessageEntry] = []
     public let preferences: ComposerPreferences
     /// Per environment + thread draft persistence (P5B2-01); nil keeps the draft in memory only.
     public let draftStore: ComposerDraftStore?
@@ -56,11 +50,21 @@ public final class ThreadDetailViewModel {
     public internal(set) var liveReconnectStartedAt: Date?
     private var configWriteChain: Task<Void, Never>?
     /// The last configuration the host confirmed (load or a successful write); failed writes roll back to it.
-    private var confirmedComposerConfig: ComposerConfiguration = ComposerConfiguration()
-    private var hasAppliedDetail = false
+    var confirmedComposerConfig: ComposerConfiguration = ComposerConfiguration()
+    var hasAppliedDetail = false
     private var configWriteGeneration: UInt64 = 0
 
-    private var loadGeneration: UInt64 = 0
+    /// Explicit `load()` / `stopActiveRun()` generation is isolated from `silentRefreshGeneration`
+    /// so confirming a send never cancels an active explicit `load()` and strands `loadState = .loading`.
+    var explicitLoadGeneration: UInt64 = 0
+    var silentRefreshGeneration: UInt64 = 0
+    var detachedCountedMessageIDs: Set<String> = []
+    var ownedStagedFileURLsByID: [String: URL] = [:]
+    var pendingOptimisticMessages: [ThreadMessageItem] = []
+    var recentlyConfirmedMessages: [ThreadMessageItem] = []
+    var activeStagingOperationCount: Int = 0
+    var pendingStagingTasks: [Task<Void, Never>] = []
+    var pendingCleanupTasks: [UUID: Task<Void, Never>] = [:]
 
     public init(
         threadID: String,
@@ -88,7 +92,6 @@ public final class ThreadDetailViewModel {
         "\(machineID ?? "default")::\(threadID)"
     }
 
-    /// Switches composer pill corner radius (`27pt` compact / `31pt` multiline) as draft text wraps.
     public var streamingTailMessageID: String? {
         streamingTail.messageID
     }
@@ -134,26 +137,48 @@ public final class ThreadDetailViewModel {
         isDetailLoaded
             && (!draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !stagedAttachments.isEmpty)
             && !isSending
+            && !isStagingAttachments
     }
 
     public func load() async {
-        loadGeneration &+= 1
-        let gen = loadGeneration
+        explicitLoadGeneration &+= 1
+        silentRefreshGeneration &+= 1
+        let gen = explicitLoadGeneration
         loadState = .loading
         do {
             let detail = try await client.loadThreadDetail(threadID: threadID, machineID: machineID)
-            guard gen == loadGeneration else { return }
+            guard gen == explicitLoadGeneration else { return }
             applyLoadedDetail(detail)
         } catch {
-            guard gen == loadGeneration else { return }
+            guard gen == explicitLoadGeneration else { return }
             loadState = .failed(error.localizedDescription)
+        }
+    }
+
+    /// Refreshes thread state in place without resetting `loadState` to `.loading` or tearing down the feed
+    /// on transient errors (Audit-N2 P0-5, `RENDER-STABILITY-01`).
+    public func refreshSilently() async {
+        silentRefreshGeneration &+= 1
+        let explicitGen = explicitLoadGeneration
+        let silentGen = silentRefreshGeneration
+        do {
+            let detail = try await client.loadThreadDetail(threadID: threadID, machineID: machineID)
+            guard explicitGen == explicitLoadGeneration, silentGen == silentRefreshGeneration else { return }
+            applyLoadedDetail(detail)
+        } catch {
+            guard explicitGen == explicitLoadGeneration, silentGen == silentRefreshGeneration else { return }
+            if case .loaded = loadState {
+                sendErrorMessage = "Saved, but failed to refresh thread: \(error.localizedDescription)"
+            } else {
+                loadState = .failed(error.localizedDescription)
+            }
         }
     }
 
     /// Sends the draft. While a turn runs the tap steers or queues per the follow-up preference and the
     /// long-press alternate picks the other (RN `use-thread-composer-state.ts:815-867`).
     public func sendDraft(action: ComposerSendAction = .primary) async {
-        guard !isSending else { return }
+        guard !isSending, !isStagingAttachments else { return }
         guard case .loaded(let loadedDetail) = loadState else {
             sendErrorMessage = "Cannot send while thread is not loaded."
             return
@@ -180,6 +205,22 @@ public final class ThreadDetailViewModel {
         stagedAttachments = []
         defer { isSending = false }
 
+        // Optimistic user message ensures the utterance never vanishes during network latency (Audit-N2 P1-4).
+        let optimisticID = "optimistic-\(UUID().uuidString)"
+        let attachmentSuffix = attachmentsSnapshot.isEmpty
+            ? ""
+            : "\n\nAttachments: " + attachmentsSnapshot.map(\.fileName).joined(separator: ", ")
+        let optimisticMessage = ThreadMessageItem(
+            id: optimisticID,
+            role: .user,
+            authorLabel: "You",
+            body: trimmed + attachmentSuffix,
+            timestampLabel: "Sending…",
+            isStreaming: false
+        )
+        pendingOptimisticMessages.append(optimisticMessage)
+        upsertMessage(optimisticMessage, countAsUnread: false)
+
         do {
             let result = try await client.dispatchMessage(
                 threadID: threadID,
@@ -188,9 +229,17 @@ public final class ThreadDetailViewModel {
                 configuration: composerConfig,
                 dispatchMode: dispatchMode
             )
+            let appended = result.message
             runState = result.runState
-            appendMessage(result.message)
+            // Bump ONLY silentRefreshGeneration (never explicitLoadGeneration, so concurrent load() finishes cleanly).
+            silentRefreshGeneration &+= 1
+            pendingOptimisticMessages.removeAll { $0.id == optimisticID }
+            recordRecentlyConfirmed(appended)
+            replaceOptimisticMessage(optimisticID: optimisticID, with: appended)
+            deleteOwnedStagedFiles(for: attachmentsSnapshot)
         } catch GoatCoreError.environmentOffline {
+            pendingOptimisticMessages.removeAll { $0.id == optimisticID }
+            removeMessage(id: optimisticID)
             do {
                 let queued = try await client.queueOutboxMessage(
                     threadID: threadID,
@@ -203,12 +252,14 @@ public final class ThreadDetailViewModel {
                 restoreFailedDraft(rawDraft: rawDraft, attachments: attachmentsSnapshot, error: error)
             }
         } catch {
+            pendingOptimisticMessages.removeAll { $0.id == optimisticID }
+            removeMessage(id: optimisticID)
             restoreFailedDraft(rawDraft: rawDraft, attachments: attachmentsSnapshot, error: error)
         }
     }
 
     public func queueCurrentDraftToOutbox() async {
-        guard !isSending else { return }
+        guard !isSending, !isStagingAttachments else { return }
         guard case .loaded(let loadedDetail) = loadState else {
             sendErrorMessage = "Cannot queue while thread is not loaded."
             return
@@ -224,7 +275,7 @@ public final class ThreadDetailViewModel {
         await enqueueSnapshotToOutbox(rawDraft: rawDraft, trimmed: trimmed, attachments: attachmentsSnapshot)
     }
 
-    private func enqueueSnapshotToOutbox(
+    func enqueueSnapshotToOutbox(
         rawDraft: String,
         trimmed: String,
         attachments: [ComposerAttachmentItem]
@@ -254,10 +305,15 @@ public final class ThreadDetailViewModel {
         sendErrorMessage = nil
         defer { inFlightOutboxIDs.remove(id) }
 
+        let attachmentsSnapshot = outboxEntries.first(where: { $0.id == id })?.attachments ?? []
+
         do {
             let sent = try await client.retryOutboxMessage(entryID: id)
+            silentRefreshGeneration &+= 1
+            recordRecentlyConfirmed(sent)
             outboxEntries.removeAll { $0.id == id }
-            appendMessage(sent)
+            upsertMessage(sent, countAsUnread: false)
+            deleteOwnedStagedFiles(for: attachmentsSnapshot)
         } catch {
             sendErrorMessage = error.localizedDescription
         }
@@ -269,9 +325,12 @@ public final class ThreadDetailViewModel {
         sendErrorMessage = nil
         defer { inFlightOutboxIDs.remove(id) }
 
+        let attachmentsSnapshot = outboxEntries.first(where: { $0.id == id })?.attachments ?? []
+
         do {
             try await client.cancelOutboxMessage(entryID: id)
             outboxEntries.removeAll { $0.id == id }
+            deleteOwnedStagedFiles(for: attachmentsSnapshot)
         } catch {
             sendErrorMessage = error.localizedDescription
         }
@@ -280,12 +339,13 @@ public final class ThreadDetailViewModel {
     public func stopActiveRun() async {
         guard !isStoppingRun else { return }
         isStoppingRun = true
-        loadGeneration &+= 1
-        let gen = loadGeneration
+        explicitLoadGeneration &+= 1
+        silentRefreshGeneration &+= 1
+        let gen = explicitLoadGeneration
         defer { isStoppingRun = false }
         do {
             let detail = try await client.stopThreadRun(threadID: threadID)
-            guard gen == loadGeneration else { return }
+            guard gen == explicitLoadGeneration else { return }
             applyLoadedDetail(detail)
         } catch {
             sendErrorMessage = error.localizedDescription
@@ -312,264 +372,5 @@ public final class ThreadDetailViewModel {
         }
         configWriteChain = write
         await write.value
-    }
-
-    public func addStagedAttachment(_ attachment: ComposerAttachmentItem) {
-        guard !stagedAttachments.contains(where: { $0.id == attachment.id }) else { return }
-        stagedAttachments.append(attachment)
-    }
-
-    /// Validates readability and copies picked files into app-owned staging while security-scoped access
-    /// is active so attachment bytes stay readable after file picker dismissal and across offline outbox retry.
-    public func stageImportedFileURLs(_ urls: [URL], stagingDirectory: URL? = nil) {
-        sendErrorMessage = nil
-        let targetDir: URL
-        if let stagingDirectory {
-            targetDir = stagingDirectory
-        } else {
-            let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-                ?? FileManager.default.temporaryDirectory
-            targetDir = base.appendingPathComponent("t3-composer-attachments", isDirectory: true)
-        }
-
-        do {
-            try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
-        } catch {
-            sendErrorMessage = "Could not prepare attachment staging folder: \(error.localizedDescription)"
-            return
-        }
-
-        for url in urls {
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer {
-                if didAccess {
-                    url.stopAccessingSecurityScopedResource()
-                }
-            }
-            guard url.isFileURL else {
-                sendErrorMessage = "Only local files can be attached."
-                continue
-            }
-            guard FileManager.default.fileExists(atPath: url.path),
-                  FileManager.default.isReadableFile(atPath: url.path) else {
-                sendErrorMessage = "Selected file '\(url.lastPathComponent)' could not be read."
-                continue
-            }
-            let values: URLResourceValues
-            do {
-                values = try url.resourceValues(forKeys: [.isRegularFileKey, .contentTypeKey])
-            } catch {
-                sendErrorMessage = "Could not inspect '\(url.lastPathComponent)': \(error.localizedDescription)"
-                continue
-            }
-            guard values.isRegularFile == true else {
-                sendErrorMessage = "Folders cannot be attached directly."
-                continue
-            }
-
-            let sanitizedName = url.lastPathComponent.replacingOccurrences(of: "/", with: "_")
-            let stagedURL = targetDir.appendingPathComponent("\(UUID().uuidString.prefix(8))-\(sanitizedName)")
-            do {
-                let data = try Data(contentsOf: url)
-                try data.write(to: stagedURL, options: .atomic)
-                let mimeType = values.contentType?.preferredMIMEType ?? "application/octet-stream"
-                let item = ComposerAttachmentItem(
-                    id: "att-\(stagedURL.lastPathComponent)",
-                    fileName: sanitizedName,
-                    mimeType: mimeType,
-                    sizeLabel: StorageCacheBreakdown.formatBytes(Int64(data.count)),
-                    localURI: stagedURL.absoluteString
-                )
-                addStagedAttachment(item)
-            } catch {
-                sendErrorMessage = "Could not copy '\(sanitizedName)' into staging: \(error.localizedDescription)"
-            }
-        }
-    }
-
-    public func removeStagedAttachment(id: String) {
-        stagedAttachments.removeAll { $0.id == id }
-    }
-
-    public func resolveInlineApproval(decisionID: String, action: InboxDecisionAction) async {
-        sendErrorMessage = nil
-        // Fail closed if approval metadata is missing or already resolved.
-        guard let matchingApproval = messages.compactMap(\.inlineApproval).first(where: { $0.decisionID == decisionID }),
-              matchingApproval.resolutionLabel == nil else {
-            sendErrorMessage = "Cannot resolve unknown or already-resolved approval \(decisionID)."
-            return
-        }
-        if action == .approve && matchingApproval.requiresBiometricApproval {
-            let outcome = await biometricAuthorizer.authorizeApproval(
-                reason: "Authenticate to approve: \(matchingApproval.title)"
-            )
-            switch outcome {
-            case .authorized:
-                break
-            case .cancelled:
-                sendErrorMessage = "Biometric approval cancelled."
-                return
-            case .denied(let reason), .unavailable(let reason):
-                sendErrorMessage = reason
-                return
-            }
-            // Revalidate against live thread detail after biometric prompt before dispatching.
-            do {
-                let liveDetail = try await client.loadThreadDetail(threadID: threadID, machineID: machineID)
-                guard let current = liveDetail.messages.compactMap(\.inlineApproval).first(where: { $0.decisionID == decisionID }),
-                      current == matchingApproval,
-                      current.resolutionLabel == nil else {
-                    sendErrorMessage = "Approval \(decisionID) changed or was already resolved before authorization completed."
-                    return
-                }
-            } catch {
-                sendErrorMessage = error.localizedDescription
-                return
-            }
-        }
-        do {
-            try await client.resolveDecision(decisionID: decisionID, action: action)
-            await load()
-        } catch {
-            sendErrorMessage = error.localizedDescription
-        }
-    }
-
-    public func answerInlineAsk(decisionID: String, answer: String) async {
-        let trimmed = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        sendErrorMessage = nil
-        do {
-            try await client.answerDecision(decisionID: decisionID, answer: trimmed)
-            inlineAskDrafts.removeValue(forKey: decisionID)
-            await load()
-        } catch {
-            sendErrorMessage = error.localizedDescription
-        }
-    }
-
-    // MARK: - Leaf Streaming & Scroll Anchor Control
-
-    public func appendStreamingChunk(_ chunk: String, for messageID: String) {
-        if streamingTail.messageID != messageID {
-            streamingTail.messageID = messageID
-            streamingTail.text = chunk
-        } else {
-            streamingTail.text += chunk
-        }
-        if !scrollState.isPinnedToBottom {
-            scrollState.unreadWhileDetachedCount += 1
-        }
-    }
-
-    public func finalizeStreamingTail() {
-        if let activeID = streamingTail.messageID,
-           !streamingTail.text.isEmpty,
-           case .loaded(let existing) = loadState {
-            let committedText = streamingTail.text
-            let updatedMessages = existing.messages.map { msg -> ThreadMessageItem in
-                guard msg.id == activeID else { return msg }
-                return ThreadMessageItem(
-                    id: msg.id,
-                    role: msg.role,
-                    authorLabel: msg.authorLabel,
-                    body: committedText,
-                    timestampLabel: msg.timestampLabel,
-                    isStreaming: false,
-                    toolCalls: msg.toolCalls,
-                    diffPreview: msg.diffPreview,
-                    inlineApproval: msg.inlineApproval,
-                    askRequest: msg.askRequest
-                )
-            }
-            loadState = .loaded(
-                existing.replacing(
-                    messages: updatedMessages,
-                    activeModelLabel: existing.activeModelLabel,
-                    composerConfig: composerConfig,
-                    outboxEntries: outboxEntries,
-                    isStreamingActive: false,
-                    runState: nil
-                )
-            )
-        }
-        streamingTail.messageID = nil
-        streamingTail.text = ""
-    }
-
-    public func updateScrollPinnedToBottom(_ isPinned: Bool) {
-        scrollState.isPinnedToBottom = isPinned
-        if isPinned {
-            scrollState.unreadWhileDetachedCount = 0
-        }
-    }
-
-    public func updateScrollDragging(_ isDragging: Bool) {
-        scrollState.isUserDragging = isDragging
-    }
-
-    public func markJumpedToBottom() {
-        scrollState.isPinnedToBottom = true
-        scrollState.unreadWhileDetachedCount = 0
-    }
-
-    func applyLoadedDetail(_ detail: ThreadDetailSnapshot) {
-        loadState = .loaded(detail)
-        composerConfig = detail.composerConfig
-        confirmedComposerConfig = detail.composerConfig
-        outboxEntries = detail.outboxEntries
-        runState = detail.runState
-        liveReconnectStartedAt = ComposerConnectionNotice.liveReconnectStart(
-            previous: hasAppliedDetail ? connection.phase : nil,
-            next: detail.connection.phase,
-            previousStart: liveReconnectStartedAt,
-            now: Date()
-        )
-        connection = detail.connection
-        hasAppliedDetail = true
-        if let streaming = detail.messages.last(where: \.isStreaming) {
-            streamingTail.messageID = streaming.id
-            streamingTail.text = streaming.body
-        } else {
-            streamingTail.messageID = nil
-            streamingTail.text = ""
-        }
-    }
-
-    private func appendMessage(_ message: ThreadMessageItem) {
-        if case .loaded(let existing) = loadState {
-            let updated = existing.replacing(
-                messages: existing.messages + [message],
-                activeModelLabel: composerConfig.modelLabel,
-                composerConfig: composerConfig,
-                outboxEntries: outboxEntries,
-                isStreamingActive: runState.phase == .running || existing.isStreamingActive,
-                runState: runState
-            )
-            loadState = .loaded(updated)
-            if !scrollState.isPinnedToBottom {
-                scrollState.unreadWhileDetachedCount += 1
-            }
-        }
-    }
-
-    private func restoreFailedDraft(
-        rawDraft: String,
-        attachments: [ComposerAttachmentItem],
-        error: any Error
-    ) {
-        sendErrorMessage = error.localizedDescription
-        if draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            draftText = rawDraft
-        } else {
-            draftText = "\(rawDraft)\n\(draftText)"
-        }
-        if stagedAttachments.isEmpty {
-            stagedAttachments = attachments
-        } else {
-            for att in attachments where !stagedAttachments.contains(where: { $0.id == att.id }) {
-                stagedAttachments.insert(att, at: 0)
-            }
-        }
     }
 }
