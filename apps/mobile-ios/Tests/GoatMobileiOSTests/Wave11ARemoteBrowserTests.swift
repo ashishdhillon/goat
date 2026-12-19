@@ -27,6 +27,7 @@ final class Wave11ARemoteBrowserTests: XCTestCase {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if await condition() { return }
+            // discipline-allow: test-fixed-sleep bounded poll of the condition until the deadline; fails the test on timeout; no child process
             try await Task.sleep(nanoseconds: 5_000_000)
         }
         XCTFail("Timed out waiting for \(message)")
