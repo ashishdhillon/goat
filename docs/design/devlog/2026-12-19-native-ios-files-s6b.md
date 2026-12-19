@@ -27,3 +27,24 @@ Rebuild the native Files tree and first file-viewer slice against RN behavior. B
   whose navigation and egress lockdown is deferred to the follow-up slice. Image full-screen presentation is not implemented; busy-state tests and live visual parity also still need verification. Treat this work as incomplete until resolved.
 
 - File operations still expose thread ID only; machine/project/cwd scoping needs live-binding verification.
+
+## State at the first pull request (2026-12-19)
+
+Branch `goat2_nt_ios_s6b_files_terminal`, which also carries #6524 (thread chrome) because #6524 has not reached
+the trunk yet.
+
+- Files scope: `GoatFilesContext.fromRouteParams` applies RN's `environmentId ?? machineId` and treats a blank
+  param as absent (`ThreadFilesRouteScreen.tsx:87-90,285-289`), so a machine-only link opens that machine's files
+  and never a thread's. A `ProjectFiles` link keeps the project id from its path over a query `projectId`.
+  Tests: `FilesScopeTests` (machine fallback, blank params, machine-only threadless scope, link precedence).
+- Folder expansion and search use the scoped client calls; an environment-only scope never reaches a thread call.
+- Headless snapshots: tree (iPhone and iPad), Source and Markdown, Light and Dark, inspected.
+- Open: the Markdown preview keeps single newlines inside a paragraph as line breaks. RN's `FileMarkdownPreview`
+  does not pass `preserveSoftBreaks`, so RN joins them with a space. The parser
+  (`Features/Thread/ThreadDetailState.swift:1315`) and renderer belong to the feed lane; the file preview needs an
+  option there.
+- Deferred by coordinator ruling to the second pull request: audio, video, web and HTML, PDF, delimited tables,
+  zip, media actions and the iPad file navigator.
+
+NOT RUN: live-host file access, permissions and reconnect (the app root still uses `UnconfiguredGoatCoreClient`).
+
