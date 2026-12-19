@@ -145,9 +145,6 @@ public final class UsageViewModel {
         selectedDayKey = selectedDayKey == key ? nil : key
     }
 
-    /// Dragging the chart must not move the readout. `UsageDailyChart.tsx` has no scrub gesture.
-    public func dragAcrossChart(to _: String) {}
-
     public func toggleEnvironment(_ id: String) {
         scopeIsFleet = false
         selectedEnvironmentIDs = toggleUsageEnvironment(

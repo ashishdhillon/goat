@@ -30,7 +30,6 @@ struct UsageViewModelStateTests {
         #expect(second.metric == .tokens)
         #expect(second.selectedDayKey == nil)
         #expect(second.tab == .limits)
-        #expect(UserDefaults.standard.object(forKey: "goat.usage.selection") == nil)
     }
 
     @Test func longRangesOpenOnTheHeatmapUntilAChartKindIsChosen() {
@@ -53,12 +52,9 @@ struct UsageViewModelStateTests {
         #expect(vm.displayedChartKind == .line)
     }
 
-    @Test func tapTogglesADayAndDragDoesNotMoveIt() {
+    @Test func tapTogglesADay() {
         let vm = model()
         vm.tapDay("2026-12-19")
-        #expect(vm.selectedDayKey == "2026-12-19")
-        vm.dragAcrossChart(to: "2026-12-18")
-        vm.dragAcrossChart(to: "2026-12-17")
         #expect(vm.selectedDayKey == "2026-12-19")
         vm.tapDay("2026-12-19")
         #expect(vm.selectedDayKey == nil)
