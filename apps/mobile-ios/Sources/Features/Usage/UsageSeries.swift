@@ -16,7 +16,7 @@ func mergeUsage(_ environments: [UsageEnvironmentRecord]) -> UsageMergedSeries {
     var modelMap: [String: UsageModelRow] = [:]
     var dailyMap: [String: UsageBucket] = [:]
     var hourlyMap: [String: UsageBucket] = [:]
-    let sources = environments.filter(\.canReadDiagnostics)
+    let sources = environments.filter { $0.canReadDiagnostics && $0.contractMismatch == nil }
     var weightedUnpriced = 0.0
     for environment in sources {
         totals.totalTokens += environment.totals.totalTokens

@@ -387,6 +387,13 @@ public enum UsageTokensPhase: Sendable, Equatable {
 
 /// `UsageRouteScreen.tsx:809-827`, without the live progress atom the client does not expose.
 public func usageEnvironmentSubtitle(_ environment: UsageEnvironmentRecord, refreshing: Bool = false) -> String {
+    switch environment.contractMismatch {
+    case .serverBehind:
+        return "\(environment.label) runs an older server version and is excluded from totals."
+    case .clientBehind:
+        return "This client is older than the server on \(environment.label); its usage is excluded from totals."
+    case nil: break
+    }
     if let error = environment.error?.trimmingCharacters(in: .whitespacesAndNewlines), !error.isEmpty {
         return environment.hasSavedTotals ? "\(error) Showing saved totals." : error
     }
