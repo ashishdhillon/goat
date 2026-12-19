@@ -127,6 +127,24 @@ sealed interface NewTaskEntry {
 }
 
 /**
+ * The Threads list's filters New thread starts from (RN threadListFilters, AdaptiveWorkspaceLayout.tsx:515-534): the
+ * list's machine (by its name, as the native list filters) and, when the list shows one project, that project's scope.
+ */
+data class NewTaskListFilters(val machineName: String? = null, val projectScopeKey: String? = null)
+
+/**
+ * RN `newTaskFilteredProject` (new-task-project-selection.ts:231-251): the live copy of the filtered project, the
+ * remembered one if it is a copy, else the one on the list's machine or a connected one.
+ */
+fun newTaskFilteredProject(catalog: NewTaskCatalog, scopeKey: String, listEnvironmentId: String?): NewTaskProjectRef? {
+    val live = catalog.projects.filter { it.scopeKey == scopeKey && !it.isArchived }
+    if (live.isEmpty()) return null
+    val connected = catalog.connectedEnvironments.mapTo(HashSet()) { it.environmentId }
+    val last = live.firstOrNull { it.ref == catalog.lastProject }
+    return (last ?: projectScopeSelectionTarget(live, listEnvironmentId, connected)).ref
+}
+
+/**
  * RN `handleStartNewTask` (AdaptiveWorkspaceLayout.tsx:504-548) with `newTaskDestination` and
  * `newTaskNoProjectDefault` (new-task-project-selection.ts:253-305). The current thread's project wins,
  * then the thread list's filtered project, then the last project; with none, an empty catalog starts a
@@ -138,14 +156,18 @@ fun resolveNewTaskEntry(
     currentThread: GoatThreadRef? = null,
     filteredProject: NewTaskProjectRef? = null,
     listEnvironmentId: String? = null,
+    filters: NewTaskListFilters = NewTaskListFilters(),
 ): NewTaskEntry {
+    val listEnvironment = listEnvironmentId
+        ?: filters.machineName?.let { name -> catalog.environments.firstOrNull { it.label == name }?.environmentId }
+    val filtered = filteredProject ?: filters.projectScopeKey?.let { newTaskFilteredProject(catalog, it, listEnvironment) }
     val connectedIds = catalog.connectedEnvironments.mapTo(HashSet()) { it.environmentId }
     val current = currentThread?.let { catalog.threadProjects[it.threadId] }
     val last = catalog.project(catalog.lastProject)
     val matched = if (!catalog.useLastProject) {
         null
     } else {
-        catalog.project(current) ?: catalog.project(filteredProject) ?: last?.takeIf { !it.isArchived }
+        catalog.project(current) ?: catalog.project(filtered) ?: last?.takeIf { !it.isArchived }
     }
     if (matched != null) {
         val project = projectScopeSelectionTarget(projectScopeOf(catalog, matched), matched.environmentId, connectedIds)
@@ -157,7 +179,7 @@ fun resolveNewTaskEntry(
     val environment = if (hasProjects) {
         null
     } else {
-        catalog.connectedEnvironments.firstOrNull { it.environmentId == listEnvironmentId }?.environmentId
+        catalog.connectedEnvironments.firstOrNull { it.environmentId == listEnvironment }?.environmentId
             ?: catalog.connectedEnvironments.firstOrNull()?.environmentId
     }
     return if (environment != null) {
@@ -176,11 +198,10 @@ fun resolveNewTaskEntry(
  */
 fun GoatNavigator.startNewTask(
     catalog: NewTaskCatalog,
+    filters: NewTaskListFilters = NewTaskListFilters(),
     currentThread: GoatThreadRef? = (topRoute as? GoatRoute.Thread)?.threadRef,
-    filteredProject: NewTaskProjectRef? = null,
-    listEnvironmentId: String? = null,
     requestId: String = UUID.randomUUID().toString(),
-): Boolean = when (val entry = resolveNewTaskEntry(catalog, requestId, currentThread, filteredProject, listEnvironmentId)) {
+): Boolean = when (val entry = resolveNewTaskEntry(catalog, requestId, currentThread, filters = filters)) {
     is NewTaskEntry.Draft -> selectDetail(GoatRoute.Thread(GoatThreadTarget.Draft(entry.draft)))
     NewTaskEntry.ChooseProject -> navigate(GoatRoute.NewTaskProject(defaultMachine = true))
 }

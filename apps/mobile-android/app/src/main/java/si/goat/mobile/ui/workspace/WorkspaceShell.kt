@@ -49,6 +49,8 @@ import si.goat.mobile.core.CoreActionResult
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.core.LibrarySectionId
 import si.goat.mobile.core.WorkspaceSnapshot
+import si.goat.mobile.features.newtask.NewTaskListFilters
+import si.goat.mobile.features.newtask.startNewTask
 import si.goat.mobile.navigation.GoatDestinationRegistry
 import si.goat.mobile.navigation.GoatNavigationHost
 import si.goat.mobile.navigation.GoatNavigationState
@@ -233,22 +235,10 @@ fun GoatWorkspaceApp(
             }
             openThreadDispatch.value = openThread
 
+            // Lane A9 hook (lane A1 owns this file): New thread opens the draft, or Choose project when no project
+            // can be chosen, and never creates a host thread first (RN AdaptiveWorkspaceLayout.tsx:504-566).
             val createNewThread: () -> Unit = {
-                scope.launch {
-                    val (result, createdId) = coreClient.createThread()
-                    when (result) {
-                        CoreActionResult.Accepted -> {
-                            if (!createdId.isNullOrBlank()) {
-                                openThread(createdId)
-                            } else {
-                                workspaceNotice = "Could not create thread: host returned no thread ID."
-                            }
-                        }
-                        is CoreActionResult.QueuedOffline -> workspaceNotice = result.message
-                        is CoreActionResult.Unavailable -> workspaceNotice = result.reason
-                        is CoreActionResult.Rejected -> workspaceNotice = result.message
-                    }
-                }
+                navigator.startNewTask(coreClient.newTaskCatalog.value, NewTaskListFilters(machineName = threadsState.selectedMachine))
             }
 
             val handleLibrarySection: (LibrarySectionId?) -> Unit = { section ->
