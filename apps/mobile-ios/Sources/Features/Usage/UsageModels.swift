@@ -55,6 +55,27 @@ public struct UsageBucket: Sendable, Equatable, Identifiable {
     }
 }
 
+public struct UsageCategoryCost: Sendable, Equatable {
+    public var input: Double, cacheRead: Double, cacheWrite: Double, output: Double, unsplit: Double
+    public init(input: Double = 0, cacheRead: Double = 0, cacheWrite: Double = 0, output: Double = 0, unsplit: Double = 0) {
+        self.input = input
+        self.cacheRead = cacheRead
+        self.cacheWrite = cacheWrite
+        self.output = output
+        self.unsplit = unsplit
+    }
+}
+
+public struct UsageSpeedCost: Sendable, Equatable {
+    public var standard: Double, fast: Double, ultrafast: Double, premium: Double
+    public init(standard: Double = 0, fast: Double = 0, ultrafast: Double = 0, premium: Double = 0) {
+        self.standard = standard
+        self.fast = fast
+        self.ultrafast = ultrafast
+        self.premium = premium
+    }
+}
+
 /// Totals section. `UsageRouteSections.tsx:422-486`.
 public struct UsageTotals: Sendable, Equatable {
     public var totalTokens: Int
@@ -67,6 +88,8 @@ public struct UsageTotals: Sendable, Equatable {
     public var reasoningTokens: Int
     public var cacheSavingsUsd: Double
     public var unpricedShare: Double
+    public var categoryCost: UsageCategoryCost?
+    public var speedCost: UsageSpeedCost?
 
     public init(
         totalTokens: Int = 0,
@@ -78,7 +101,9 @@ public struct UsageTotals: Sendable, Equatable {
         outputTokens: Int = 0,
         reasoningTokens: Int = 0,
         cacheSavingsUsd: Double = 0,
-        unpricedShare: Double = 0
+        unpricedShare: Double = 0,
+        categoryCost: UsageCategoryCost? = nil,
+        speedCost: UsageSpeedCost? = nil
     ) {
         self.totalTokens = totalTokens
         self.costUsd = costUsd
@@ -90,6 +115,8 @@ public struct UsageTotals: Sendable, Equatable {
         self.reasoningTokens = reasoningTokens
         self.cacheSavingsUsd = cacheSavingsUsd
         self.unpricedShare = unpricedShare
+        self.categoryCost = categoryCost
+        self.speedCost = speedCost
     }
 
     public static let zero = UsageTotals()

@@ -48,7 +48,9 @@ public struct PreviewUsageService: UsageServiceProtocol {
                 outputTokens: 300_000,
                 reasoningTokens: 40_000,
                 cacheSavingsUsd: 3.2,
-                unpricedShare: 0.04
+                unpricedShare: 0.04,
+                categoryCost: UsageCategoryCost(input: 3, cacheRead: 1, cacheWrite: 0.5, output: 6),
+                speedCost: UsageSpeedCost(standard: 8, fast: 2.5, premium: 0.5)
             ),
             providers: [codex, claude],
             models: [
@@ -69,7 +71,8 @@ public struct PreviewUsageService: UsageServiceProtocol {
         )
         return UsageSnapshot(
             environments: [environment, UsageEnvironmentRecord(
-                id: "laptop", label: "Laptop", enabled: true, connected: true
+                id: "laptop", label: "Laptop", enabled: true, connected: true,
+                totals: UsageTotals(categoryCost: .init(), speedCost: .init())
             )],
             fleetMachines: [
                 UsageFleetMachine(id: "studio", name: "Mac Studio", online: true, runningCount: 1, statusLabel: "Connected"),

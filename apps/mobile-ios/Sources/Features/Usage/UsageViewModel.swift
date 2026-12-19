@@ -89,6 +89,7 @@ public final class UsageViewModel {
 
     public var mergedTokens: Int { merged.totals.totalTokens }
     public var mergedCostUsd: Double { merged.totals.costUsd }
+    public var showsCostBreakdown: Bool { mergedCostUsd > 0 }
 
     public var tokensPhase: UsageTokensPhase {
         makeTokensPhase(snapshot: snapshot, selected: selectedEnvironments, isLoading: isLoading, loadError: loadError)

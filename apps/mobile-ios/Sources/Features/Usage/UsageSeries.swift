@@ -51,6 +51,20 @@ func mergeUsage(_ environments: [UsageEnvironmentRecord]) -> UsageMergedSeries {
             hourlyMap[bucket.key] = add(hourlyMap[bucket.key], bucket)
         }
     }
+    let sources = environments.filter(\.canReadDiagnostics)
+    if !sources.isEmpty && sources.allSatisfy({ $0.totals.categoryCost != nil }) {
+        totals.categoryCost = sources.compactMap(\.totals.categoryCost).reduce(UsageCategoryCost()) { result, value in
+            UsageCategoryCost(input: result.input + value.input, cacheRead: result.cacheRead + value.cacheRead,
+                              cacheWrite: result.cacheWrite + value.cacheWrite, output: result.output + value.output,
+                              unsplit: result.unsplit + value.unsplit)
+        }
+    }
+    if !sources.isEmpty && sources.allSatisfy({ $0.totals.speedCost != nil }) {
+        totals.speedCost = sources.compactMap(\.totals.speedCost).reduce(UsageSpeedCost()) { result, value in
+            UsageSpeedCost(standard: result.standard + value.standard, fast: result.fast + value.fast,
+                           ultrafast: result.ultrafast + value.ultrafast, premium: result.premium + value.premium)
+        }
+    }
     let daily = dailyMap.values.sorted { $0.key < $1.key }
     let hourly = hourlyMap.values.sorted { $0.key < $1.key }
     return UsageMergedSeries(

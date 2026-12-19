@@ -100,7 +100,37 @@ struct UsageTokensPane: View {
         }
         UsageProvidersSection(viewModel: viewModel)
         UsageTotalsSection(viewModel: viewModel)
+        UsageCostSection(viewModel: viewModel)
         UsageModelsSection(viewModel: viewModel)
+    }
+}
+
+struct UsageCostSection: View {
+    var viewModel: UsageViewModel
+
+    var body: some View {
+        let totals = viewModel.merged.totals
+        if viewModel.showsCostBreakdown && (totals.categoryCost != nil || totals.speedCost != nil) {
+            Section("Cost") {
+                if let category = totals.categoryCost {
+                    costRows("By type", [("Input", category.input), ("Cache read", category.cacheRead),
+                                         ("Cache write", category.cacheWrite), ("Output", category.output),
+                                         ("Other", category.unsplit >= 0.005 ? category.unsplit : 0)])
+                }
+                if let speed = totals.speedCost {
+                    costRows("By speed", [("Standard", speed.standard), ("Fast", speed.fast), ("Ultrafast", speed.ultrafast)])
+                }
+            }
+        }
+    }
+
+    private func costRows(_ title: String, _ rows: [(String, Double)]) -> some View {
+        VStack(alignment: .leading) {
+            Text(title).font(GoatTokens.Typography.caption)
+            ForEach(rows, id: \.0) { name, amount in
+                HStack { Text(name); Spacer(); Text(UsageFormatting.formatUsd(amount)).monospacedDigit() }
+            }
+        }
     }
 }
 
