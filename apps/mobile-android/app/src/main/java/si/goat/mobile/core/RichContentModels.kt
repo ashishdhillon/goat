@@ -166,10 +166,12 @@ data class MessageAttachmentRef(
 
 /**
  * An MCP app the host resolved from the stored tool call (RN `mcpAppFromToolItem`, McpAppFullscreenScreen.tsx):
- * the server name the header shows, the frame URL of its HTML resource and the iframe `allow` list.
+ * the server name the header shows, the frame URL of its HTML resource, the iframe `allow` list and the
+ * https frame domains its CSP declares (RN `app.csp?.frameDomains`, McpAppWebView.tsx:752).
  */
 data class McpAppDocument(
     val server: String,
     val frameUrl: String,
     val allow: String,
+    val frameDomains: List<String> = emptyList(),
 )

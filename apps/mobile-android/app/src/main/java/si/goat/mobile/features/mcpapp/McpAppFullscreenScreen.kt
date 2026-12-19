@@ -397,7 +397,7 @@ private fun McpAppActiveSessionBody(
             McpAppWebViewHost(
                 document = document,
                 secret = secret,
-                frameDomains = emptyList(),
+                frameDomains = document.frameDomains,
                 controller = webViewController,
                 onRelayEvent = { event ->
                     when (event) {
