@@ -212,7 +212,7 @@ public struct ThreadReviewCommentSheet: View {
                                 .fixedSize(horizontal: true, vertical: false)
                                 .padding(.trailing, 12)
                         }
-                        .frame(minWidth: 280, minHeight: Self.previewRowHeight, alignment: .leading)
+                        .frame(minWidth: 340, maxWidth: .infinity, minHeight: Self.previewRowHeight, alignment: .leading)
                         .background(rowSurfaceColor(for: line.change))
                     }
                 }
