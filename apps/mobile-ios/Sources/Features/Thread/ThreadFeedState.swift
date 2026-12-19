@@ -32,6 +32,7 @@ public enum ThreadFeedSourceResolver {
                 item: latest,
                 runID: message.runID,
                 intent: message.intent,
+                phase: message.phase,
                 createdAt: message.createdAt,
                 updatedAt: message.updatedAt,
                 checkpoint: message.checkpoint

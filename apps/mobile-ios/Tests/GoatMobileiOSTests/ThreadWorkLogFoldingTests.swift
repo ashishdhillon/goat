@@ -187,6 +187,21 @@ final class ThreadWorkLogFoldingTests: XCTestCase {
         XCTAssertTrue(ThreadFeedRunFolds.isSubstantiveReply("Steps:\n1. Build"))
     }
 
+    func testMergingTheLatestMessageKeepsItsRunPhaseAndCheckpoint() {
+        let checkpoint = ThreadFeedCheckpoint(runID: "r1", fileCount: 1, additions: 2, deletions: 1)
+        let streaming = ThreadMessageItem(id: "a", role: .assistant, authorLabel: "GOAT", body: "Done.", timestampLabel: "9:42", isStreaming: true)
+        let committed = ThreadMessageItem(id: "a", role: .assistant, authorLabel: "GOAT", body: "Done.", timestampLabel: "9:42", isStreaming: false)
+        let feed = ThreadFeedSource(entries: [
+            .message(ThreadFeedMessage(item: streaming, runID: "r1", phase: .finalAnswer, createdAt: at(1), checkpoint: checkpoint)),
+        ])
+        let merged = ThreadFeedSourceResolver.merge(feed, messages: [committed])
+        guard case .message(let message) = merged.entries.first else { return XCTFail("message missing") }
+        XCTAssertEqual(message.item, committed)
+        XCTAssertEqual(message.runID, "r1")
+        XCTAssertEqual(message.phase, .finalAnswer)
+        XCTAssertEqual(message.checkpoint, checkpoint)
+    }
+
     func testOpeningAGroupListsItsItemsBelowTheHeader() {
         let entries = [user("u1", run: "r1", at: 0), tool("a", run: "r1", at: 1), tool("b", run: "r1", at: 2), reply("final", run: "r1", at: 3)]
         let open = rows(entries, run: settled("r1", start: 0, end: 3), disclosure: ThreadFeedDisclosure(expandedRunIDs: ["r1"], expandedWorkGroupIDs: ["work-group:a"]))
