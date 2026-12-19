@@ -334,12 +334,13 @@ private func utcWeekday(_ ms: Double) -> Int {
 
 /// Days from `sinceDay` through `untilDay`, inclusive. `usageFormat.ts` `enumerateDays`.
 public func enumerateUsageDays(sinceDay: String, untilDay: String) -> [String] {
-    guard let start = parseUsageDay(sinceDay), let end = parseUsageDay(untilDay), end >= start else { return [] }
+    // `!(end < start)`, not `end >= start`: see the Date note in ThreadsViewModel+Actions.swift (snooze).
+    guard let start = parseUsageDay(sinceDay), let end = parseUsageDay(untilDay), !(end < start) else { return [] }
     var utc = Calendar(identifier: .gregorian)
     utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
     var days: [String] = []
     var cursor = start
-    while cursor <= end {
+    while !(end < cursor) {
         days.append(usageDayKey(cursor, timeZone: utc.timeZone))
         guard let next = utc.date(byAdding: .day, value: 1, to: cursor) else { break }
         cursor = next
