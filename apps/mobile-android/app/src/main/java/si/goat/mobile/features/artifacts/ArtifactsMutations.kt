@@ -124,11 +124,7 @@ internal suspend fun ArtifactsController.runDelete(state: ArtifactViewerState, o
         is HostCallResult.Success -> {
             cache.remove(state.artifact.artifactId)
             ArtifactNoticeStore.setNotice("Artifact deleted")
-            // RN bumps readSeq before this check (ArtifactsBrowser.tsx:524-527). When another artifact was
-            // opened meanwhile, that bump drops the new artifact's text read and leaves it loading, so the
-            // bump only happens while the deleted artifact is still the one shown.
-            if (seq != currentOpenSeq()) return
-            bumpReadSeq()
+            val stale = seq != currentOpenSeq()
             mutableState.update { prev ->
                 val nextList = when (val currentList = prev.list) {
                     is ArtifactListState.Ready -> currentList.copy(
@@ -136,7 +132,8 @@ internal suspend fun ArtifactsController.runDelete(state: ArtifactViewerState, o
                     )
                     else -> currentList
                 }
-                prev.copy(
+                // The deleted artifact leaves the list even when another one was opened meanwhile.
+                if (stale) prev.copy(list = nextList) else prev.copy(
                     actionBusy = false,
                     list = nextList,
                     sheet = null,
@@ -144,6 +141,11 @@ internal suspend fun ArtifactsController.runDelete(state: ArtifactViewerState, o
                     viewer = null,
                 )
             }
+            // RN bumps readSeq before its open check (ArtifactsBrowser.tsx:524-527). When another artifact was
+            // opened meanwhile, that bump drops the new artifact's text read and leaves it loading, so the
+            // bump only happens while the deleted artifact is still the one shown.
+            if (stale) return
+            bumpReadSeq()
             onDeleted()
         }
         is HostCallResult.Failure -> {

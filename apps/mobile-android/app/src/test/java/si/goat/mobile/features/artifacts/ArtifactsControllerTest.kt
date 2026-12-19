@@ -229,6 +229,7 @@ class ArtifactsControllerTest {
         val deleteAnswer = CompletableDeferred<HostCallResult<ArtifactDeleted>>()
         val secondText = CompletableDeferred<HostCallResult<ArtifactText>>()
         val host = FakeHost().apply {
+            listHandler = { HostCallResult.Success(ArtifactListRead(listOf(r1, r2), complete = true)) }
             getHandler = { _, id -> HostCallResult.Success(if (id == "art_1") d1 else d2) }
             readTextHandler = { _, id, ver ->
                 if (id == "art_1") {
@@ -247,6 +248,8 @@ class ArtifactsControllerTest {
             dispatcher = dispatcher,
             clock = { 200L },
         )
+        controller.loadList(connected = true)
+        advanceUntilIdle()
         controller.openArtifact(r1, connected = true)
         advanceUntilIdle()
         var deleted = false
@@ -265,6 +268,10 @@ class ArtifactsControllerTest {
         assertEquals(ArtifactTextState.Ready("live art_2 v2", ArtifactSource.Live), viewer?.text)
         assertFalse(deleted)
         assertEquals("Artifact deleted", ArtifactNoticeStore.message.value)
+        // art_2's actions stay usable and the deleted art_1 leaves the list.
+        assertFalse(controller.uiState.value.actionBusy)
+        val list = controller.uiState.value.list as ArtifactListState.Ready
+        assertEquals(listOf("art_2"), list.records.map { it.artifactId })
     }
 
     @Test

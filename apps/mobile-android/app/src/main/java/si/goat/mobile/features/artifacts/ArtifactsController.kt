@@ -125,7 +125,10 @@ class ArtifactsController(
         openSeq += 1
         readSeq += 1
         selectedVersion = null
-        mutableState.update { it.copy(viewer = null, sheet = null, renameOpen = false, confirmDelete = false) }
+        // An action still in flight belongs to the closed artifact; its late answer no longer touches this state.
+        mutableState.update {
+            it.copy(viewer = null, sheet = null, renameOpen = false, confirmDelete = false, actionBusy = false, actionError = null)
+        }
         onBack?.invoke()
     }
 
@@ -340,6 +343,8 @@ class ArtifactsController(
         initialVersion: Int?,
     ) {
         val seq = ++openSeq
+        // Actions on the artifact shown before belong to it: the newly opened one starts idle.
+        mutableState.update { it.copy(actionBusy = false, actionError = null) }
         val cached = cache.readDetail(artifact.artifactId)
         val wanted = if (selectedVersion?.first == artifact.artifactId) {
             selectedVersion?.second
