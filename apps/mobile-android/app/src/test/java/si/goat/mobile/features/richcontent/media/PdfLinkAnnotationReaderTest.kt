@@ -250,15 +250,18 @@ class PdfLinkAnnotationReaderTest {
             ioDispatcher = dispatcher,
             extractFallbackLinks = { bytes ->
                 fallbackCalls.incrementAndGet()
-                extractPdfPageLinks(bytes)
+                scanPdfPageLinks(bytes)
             },
         )
 
         var extracted: List<PdfPageLink> = emptyList()
+        var incomplete = true
         holder.runWithSession(pdf) { session ->
             extracted = session.withPage(0) { page -> page.extractLinks() }.orEmpty()
+            incomplete = session.linksIncomplete
         }
         assertEquals(1, fallbackCalls.get())
+        assertEquals(false, incomplete)
         assertEquals(1, extracted.size)
         assertEquals("https://example.com/fallback", extracted[0].uri)
         assertEquals(PdfPageRect(50f, 50f, 250f, 100f), extracted[0].bounds.single())
@@ -373,6 +376,28 @@ class PdfLinkAnnotationReaderTest {
         val bytes = PdfParseBudget(maxValues = 100, maxTokenBytes = 4)
         val parsedBytes = runCatching { PdfByteCursor("(hello)".toByteArray(), budget = bytes).readValue() }
         assertTrue(parsedBytes.exceptionOrNull() is PdfBudgetExceeded)
+    }
+
+    @Test
+    fun scanPdfPageLinks_saysWhenItCouldNotReadTheWholeFile() {
+        val plain = buildClassicPdf(
+            listOf(
+                1 to "<< /Type /Catalog /Pages 2 0 R >>",
+                2 to "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                3 to "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] >>",
+            ),
+            rootObjNum = 1,
+        )
+        // A readable file without links is complete: no notice.
+        assertTrue(scanPdfPageLinks(plain).complete)
+        // Encrypted, over the scan cap, or with an object stream in a filter the reader does not decode.
+        assertEquals(false, scanPdfPageLinks(buildClassicPdf(listOf(1 to "<< /Type /Catalog /Pages 2 0 R >>"), 1, "/Encrypt 9 0 R")).complete)
+        assertEquals(false, scanPdfPageLinks(plain, maxScanBytes = plain.size - 1).complete)
+        val lzw = plain.toString(Charsets.ISO_8859_1).replace(
+            "trailer",
+            "6 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Filter /LZWDecode /Length 8 >>\nstream\n12345678\nendstream\nendobj\ntrailer",
+        ).toByteArray(Charsets.ISO_8859_1)
+        assertEquals(false, scanPdfPageLinks(lzw).complete)
     }
 
     private fun buildClassicPdf(

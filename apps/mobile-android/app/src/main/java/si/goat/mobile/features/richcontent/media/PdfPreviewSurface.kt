@@ -42,6 +42,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -362,17 +364,38 @@ internal fun PdfPagesBody(
         }
         else -> {
             val activeSession = session!!
-            PdfZoomablePageList(
-                session = activeSession,
-                sourceUri = sourceUri,
-                initialPage = initialPage,
-                onRenderError = {
-                    renderError = PDF_RENDER_ERROR_COPY
-                    closeSignal?.complete(Unit)
-                },
-                modifier = modifier,
-                onOpenUrl = onOpenUrl,
-            )
+            Column(modifier) {
+                if (activeSession.linksIncomplete) PdfLinksUnavailableNotice()
+                PdfZoomablePageList(
+                    session = activeSession,
+                    sourceUri = sourceUri,
+                    initialPage = initialPage,
+                    onRenderError = {
+                        renderError = PDF_RENDER_ERROR_COPY
+                        closeSignal?.complete(Unit)
+                    },
+                    modifier = Modifier.weight(1f),
+                    onOpenUrl = onOpenUrl,
+                )
+            }
         }
     }
+}
+
+/** Below API 35 the link reader can miss links (large, encrypted or unusually packed files); this says so. */
+internal const val PDF_LINKS_UNAVAILABLE_COPY = "Links in this PDF can't be opened here. Use Save or share to open it in another app."
+
+@Composable
+private fun PdfLinksUnavailableNotice() {
+    val colors = GoatTheme.colors
+    Text(
+        text = PDF_LINKS_UNAVAILABLE_COPY,
+        style = MaterialTheme.typography.bodySmall,
+        color = colors.foregroundMuted,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.groupedCard)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+    )
 }

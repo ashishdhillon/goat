@@ -346,6 +346,8 @@ internal class PdfSession(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val fallbackLinksByPage: Map<Int, List<PdfPageLink>> = emptyMap(),
     private val useFallbackLinks: Boolean = false,
+    /** The fallback link reader could not read the whole file (below API 35), so some links may be missing. */
+    val linksIncomplete: Boolean = false,
 ) {
     val pageCount: Int = engine.pageCount
     private val mutex = Mutex()
@@ -398,7 +400,7 @@ internal class PdfSessionHolder(
     private val openDescriptor: (PdfTempFile) -> PdfDescriptor,
     private val openEngine: (PdfDescriptor) -> PdfEngine,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val extractFallbackLinks: ((ByteArray) -> Map<Int, List<PdfPageLink>>)? = null,
+    private val extractFallbackLinks: ((ByteArray) -> PdfLinkScan)? = null,
 ) {
     suspend fun runWithSession(
         bytes: ByteArray,
@@ -422,10 +424,10 @@ internal class PdfSessionHolder(
                 engine = createdEngine
                 ensureActive()
                 if (createdEngine.pageCount > 0) {
-                    val fallbackLinks = if (extractFallbackLinks != null) {
-                        runCatching { extractFallbackLinks.invoke(bytes) }.getOrDefault(emptyMap())
+                    val fallbackScan = if (extractFallbackLinks != null) {
+                        runCatching { extractFallbackLinks.invoke(bytes) }.getOrDefault(PdfLinkScan(emptyMap(), complete = false))
                     } else {
-                        emptyMap()
+                        PdfLinkScan(emptyMap(), complete = true)
                     }
                     ensureActive()
                     session = PdfSession(
@@ -433,8 +435,9 @@ internal class PdfSessionHolder(
                         descriptor = createdDescriptor,
                         engine = createdEngine,
                         ioDispatcher = ioDispatcher,
-                        fallbackLinksByPage = fallbackLinks,
+                        fallbackLinksByPage = fallbackScan.linksByPage,
                         useFallbackLinks = extractFallbackLinks != null,
+                        linksIncomplete = !fallbackScan.complete,
                     )
                 }
             }
@@ -545,7 +548,7 @@ internal fun createAndroidPdfSessionHolder(
     },
     ioDispatcher = ioDispatcher,
     extractFallbackLinks = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-        { bytes -> extractPdfPageLinks(bytes) }
+        { bytes -> scanPdfPageLinks(bytes) }
     } else {
         null
     },

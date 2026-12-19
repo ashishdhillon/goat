@@ -4,39 +4,6 @@ import java.io.ByteArrayOutputStream
 import java.util.zip.DataFormatException
 import java.util.zip.Inflater
 
-/** Maximum PDF payload size scanned for fallback link annotations below API 35 (20 MiB). */
-internal const val PDF_LINK_SCAN_MAX_BYTES: Int = 20 * 1024 * 1024
-
-/** Maximum total indirect objects indexed across classic objects and `/ObjStm` streams. */
-internal const val PDF_LINK_MAX_OBJECTS: Int = 20_000
-
-/** Maximum `/Type /ObjStm` streams decoded per document. */
-internal const val PDF_LINK_MAX_OBJECT_STREAMS: Int = 256
-
-/** Maximum compressed byte length accepted for a single `/ObjStm` stream (2 MiB). */
-internal const val PDF_LINK_MAX_STREAM_COMPRESSED_BYTES: Int = 2 * 1024 * 1024
-
-/** Maximum inflated byte length accepted for a single `/ObjStm` stream (2 MiB). */
-internal const val PDF_LINK_MAX_STREAM_INFLATED_BYTES: Int = 2 * 1024 * 1024
-
-/** Maximum total inflated bytes decoded across all `/ObjStm` streams in a document (8 MiB). */
-internal const val PDF_LINK_MAX_TOTAL_INFLATED_BYTES: Int = 8 * 1024 * 1024
-
-/** Maximum recursion depth for PDF values, indirect reference resolution, and page-tree walks. */
-internal const val PDF_LINK_MAX_DEPTH: Int = 32
-
-/** Maximum pages visited in a PDF page tree. */
-internal const val PDF_LINK_MAX_PAGES: Int = 2_000
-
-/** Maximum link annotations emitted per page. */
-internal const val PDF_LINK_MAX_LINKS_PER_PAGE: Int = 500
-
-/** Maximum decoded byte length of a single PDF string, name, or atom token (16 KiB). */
-internal const val PDF_LINK_MAX_TOKEN_BYTES: Int = 16 * 1024
-
-/** Maximum entries parsed from a single PDF array or dictionary. */
-internal const val PDF_LINK_MAX_COLLECTION_ITEMS: Int = 4_096
-
 private const val PDF_HEADER_SEARCH_WINDOW: Int = 1024
 private const val INFLATE_CHUNK_BYTES: Int = 4096
 private val PDF_HEADER_MAGIC = "%PDF-".toByteArray(Charsets.ISO_8859_1)
@@ -78,23 +45,42 @@ private data class PdfBox(
  * - Strictly enforces input size, object count, stream compressed/inflated byte budgets, recursion
  *   depth, page count, and per-page link count caps.
  * - Never throws: any parse or decompression error returns `emptyMap()`.
+ *
+ * [scanPdfPageLinks] also says whether the scan covered the whole document, so the preview can tell the
+ * person when links may be missing.
  */
 internal fun extractPdfPageLinks(
     bytes: ByteArray,
     maxScanBytes: Int = PDF_LINK_SCAN_MAX_BYTES,
     budget: PdfParseBudget = PdfParseBudget(),
-): Map<Int, List<PdfPageLink>> {
-    return runCatching { extractPdfPageLinksOrThrow(bytes, maxScanBytes, budget) }.getOrDefault(emptyMap())
-}
+): Map<Int, List<PdfPageLink>> = scanPdfPageLinks(bytes, maxScanBytes, budget).linksByPage
+
+/**
+ * The links found and whether every part of the document was read. [complete] is false for a file over the
+ * scan cap, an encrypted file, an object stream with a filter or size the reader does not handle, a document
+ * past its parse budget, or one the reader could not follow; a complete scan with no links means none exist.
+ */
+internal data class PdfLinkScan(
+    val linksByPage: Map<Int, List<PdfPageLink>>,
+    val complete: Boolean,
+)
+
+private val INCOMPLETE_LINK_SCAN = PdfLinkScan(emptyMap(), complete = false)
+
+internal fun scanPdfPageLinks(
+    bytes: ByteArray,
+    maxScanBytes: Int = PDF_LINK_SCAN_MAX_BYTES,
+    budget: PdfParseBudget = PdfParseBudget(),
+): PdfLinkScan = runCatching { extractPdfPageLinksOrThrow(bytes, maxScanBytes, budget) }.getOrDefault(INCOMPLETE_LINK_SCAN)
 
 private fun extractPdfPageLinksOrThrow(
     bytes: ByteArray,
     maxScanBytes: Int,
     budget: PdfParseBudget,
-): Map<Int, List<PdfPageLink>> {
-    if (bytes.isEmpty() || bytes.size > maxScanBytes) return emptyMap()
+): PdfLinkScan {
+    if (bytes.isEmpty() || bytes.size > maxScanBytes) return INCOMPLETE_LINK_SCAN
     val headerOffset = findMagicOffset(bytes, PDF_HEADER_MAGIC, 0, minOf(bytes.size, PDF_HEADER_SEARCH_WINDOW))
-    if (headerOffset < 0) return emptyMap()
+    if (headerOffset < 0) return INCOMPLETE_LINK_SCAN
 
     val objects = HashMap<Int, IndexedPdfObj>()
     val rawObjStreams = ArrayList<RawObjectStream>()
@@ -111,7 +97,7 @@ private fun extractPdfPageLinksOrThrow(
             cursor.pos += "trailer".length
             val trailerDict = cursor.readValue(depth = 0) as? PdfObj.Dict
             if (trailerDict != null) {
-                if (hasNonNullEntry(trailerDict, "Encrypt")) return emptyMap()
+                if (hasNonNullEntry(trailerDict, "Encrypt")) return INCOMPLETE_LINK_SCAN
                 (trailerDict["Root"] as? PdfObj.Ref)?.let { rootRef = it }
             }
             continue
@@ -123,7 +109,7 @@ private fun extractPdfPageLinksOrThrow(
             val objValue = cursor.readValue(depth = 0)
             val dict = objValue as? PdfObj.Dict
             if (dict != null && dict.name("Type") == "XRef") {
-                if (hasNonNullEntry(dict, "Encrypt")) return emptyMap()
+                if (hasNonNullEntry(dict, "Encrypt")) return INCOMPLETE_LINK_SCAN
                 (dict["Root"] as? PdfObj.Ref)?.let { rootRef = it }
             }
 
@@ -163,10 +149,10 @@ private fun extractPdfPageLinksOrThrow(
         if (cursor.pos <= stepStart) cursor.pos = stepStart + 1
     }
 
-    decodeObjectStreams(bytes, rawObjStreams, objects, budget)
+    val streamsComplete = decodeObjectStreams(bytes, rawObjStreams, objects, budget)
 
-    val catalog = findCatalogDict(rootRef, objects) ?: return emptyMap()
-    val pagesRoot = catalog["Pages"] ?: return emptyMap()
+    val catalog = findCatalogDict(rootRef, objects) ?: return INCOMPLETE_LINK_SCAN
+    val pagesRoot = catalog["Pages"] ?: return INCOMPLETE_LINK_SCAN
 
     val linksByPage = LinkedHashMap<Int, List<PdfPageLink>>()
     val visitedNodes = HashSet<Int>()
@@ -218,7 +204,7 @@ private fun extractPdfPageLinksOrThrow(
         depth = 0,
     )
 
-    return linksByPage
+    return PdfLinkScan(linksByPage, complete = streamsComplete)
 }
 
 private fun consumeStreamBody(
@@ -273,34 +259,45 @@ private fun decodeObjectStreams(
     rawObjStreams: List<RawObjectStream>,
     objects: HashMap<Int, IndexedPdfObj>,
     budget: PdfParseBudget,
-) {
+): Boolean {
+    // False once any object stream is skipped, since its objects may hold links.
+    var complete = true
     var totalInflatedBytes = 0
     for (stream in rawObjStreams) {
         val remainingBudget = PDF_LINK_MAX_TOTAL_INFLATED_BYTES - totalInflatedBytes
-        if (remainingBudget <= 0) break
+        if (remainingBudget <= 0) {
+            complete = false
+            break
+        }
 
         val rawSliceEnd = resolveBoundedStreamEnd(stream, objects)
         val compressedLen = rawSliceEnd - stream.dataStart
-        if (compressedLen <= 0 || compressedLen > PDF_LINK_MAX_STREAM_COMPRESSED_BYTES) continue
-
-        if (hasUnsupportedPredictor(stream.dict, objects)) continue
-        val filterKind = resolveObjStmFilterKind(stream.dict, objects) ?: continue
+        val filterKind = resolveObjStmFilterKind(stream.dict, objects)
+        if (compressedLen <= 0 || compressedLen > PDF_LINK_MAX_STREAM_COMPRESSED_BYTES ||
+            hasUnsupportedPredictor(stream.dict, objects) || filterKind == null
+        ) {
+            complete = false
+            continue
+        }
         val maxOutputBytes = minOf(PDF_LINK_MAX_STREAM_INFLATED_BYTES, remainingBudget)
 
-        val decoded: ByteArray = when (filterKind) {
-            ObjStmFilterKind.NONE -> {
-                if (compressedLen > maxOutputBytes) continue
-                bytes.copyOfRange(stream.dataStart, rawSliceEnd)
-            }
-            ObjStmFilterKind.FLATE -> {
-                inflateBounded(bytes, stream.dataStart, compressedLen, maxOutputBytes) ?: continue
-            }
+        val decoded: ByteArray? = when (filterKind) {
+            ObjStmFilterKind.NONE ->
+                if (compressedLen > maxOutputBytes) null else bytes.copyOfRange(stream.dataStart, rawSliceEnd)
+            ObjStmFilterKind.FLATE -> inflateBounded(bytes, stream.dataStart, compressedLen, maxOutputBytes)
+        }
+        if (decoded == null) {
+            complete = false
+            continue
         }
         totalInflatedBytes += decoded.size
 
-        val count = resolveObj(stream.dict["N"], objects)?.asLongOrNull()?.toInt() ?: continue
-        val first = resolveObj(stream.dict["First"], objects)?.asLongOrNull()?.toInt() ?: continue
-        if (count <= 0 || first < 0 || first > decoded.size) continue
+        val count = resolveObj(stream.dict["N"], objects)?.asLongOrNull()?.toInt()
+        val first = resolveObj(stream.dict["First"], objects)?.asLongOrNull()?.toInt()
+        if (count == null || first == null || count <= 0 || first < 0 || first > decoded.size) {
+            complete = false
+            continue
+        }
 
         val boundedCount = minOf(count, PDF_LINK_MAX_OBJECTS)
         val headerCursor = PdfByteCursor(decoded, pos = 0, end = first, budget = budget)
@@ -320,12 +317,16 @@ private fun decodeObjectStreams(
         for ((objNum, relOffset) in entries) {
             val existing = objects[objNum]
             if (existing != null && existing.seq > stream.seq) continue
-            if (existing == null && objects.size >= PDF_LINK_MAX_OBJECTS) break
+            if (existing == null && objects.size >= PDF_LINK_MAX_OBJECTS) {
+                complete = false
+                break
+            }
             val itemCursor = PdfByteCursor(decoded, pos = first + relOffset, end = decoded.size, budget = budget)
             val parsed = itemCursor.readValue(depth = 0) ?: continue
             objects[objNum] = IndexedPdfObj(seq = stream.seq, value = parsed)
         }
     }
+    return complete
 }
 
 private enum class ObjStmFilterKind { NONE, FLATE }
