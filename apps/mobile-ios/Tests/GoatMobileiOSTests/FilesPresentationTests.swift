@@ -11,11 +11,45 @@ final class FilesPresentationTests: XCTestCase {
         let image = FilePresentation(path: "assets/photo.png", line: nil)
         XCTAssertEqual(image.mode, .preview)
         XCTAssertFalse(image.hasModeSwitch)
-        for path in ["main.swift", "movie.mp4", "index.html", "file.pdf", "table.csv", "archive.zip"] {
+        for path in ["main.swift", "movie.mp4", "index.html", "file.pdf", "table.csv", "archive.zip", "image.SVG"] {
             let file = FilePresentation(path: path, line: nil)
             XCTAssertEqual(file.mode, .source, path)
             XCTAssertFalse(file.hasModeSwitch, path)
         }
+    }
+
+    @MainActor
+    func testImagePresentationRequiresLoadedImageAndCanClose() {
+        let model = FileScreenViewModel(threadID: nil, client: PreviewGoatCoreClient(), path: "a.png", line: nil)
+        model.openImage()
+        XCTAssertFalse(model.imagePresented)
+        model.state = .image(Data([1]))
+        model.openImage()
+        XCTAssertTrue(model.imagePresented)
+        model.closeImage()
+        XCTAssertFalse(model.imagePresented)
+    }
+
+    @MainActor
+    func testFolderCreationBusyBlocksSecondRequestAndErrorDoesNotDismiss() async {
+        let model = FilesBrowserViewModel(client: PreviewGoatCoreClient())
+        var continuation: CheckedContinuation<Void, any Error>?
+        let first = Task { @MainActor in
+            await model.createFolder("new") { _ in
+                try await withCheckedThrowingContinuation { continuation = $0 }
+            }
+        }
+        while continuation == nil { await Task.yield() }
+        XCTAssertTrue(model.isCreatingFolder)
+        var secondCalled = false
+        let second = await model.createFolder("other") { _ in secondCalled = true }
+        XCTAssertFalse(second)
+        XCTAssertFalse(secondCalled)
+        continuation?.resume(throwing: GoatCoreError.rpcFailure(message: "failed"))
+        let created = await first.value
+        XCTAssertFalse(created) // The sheet only dismisses after a true result.
+        XCTAssertFalse(model.isCreatingFolder)
+        XCTAssertEqual(model.folderError, "The folder could not be created.")
     }
     @MainActor
     func testCreateNestedFolderSelectsAndExpandsParents() async {

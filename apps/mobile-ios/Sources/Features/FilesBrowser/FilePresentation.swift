@@ -14,7 +14,8 @@ struct FilePresentation: Equatable {
     init(path: String, line: Int?) {
         let ext = (path as NSString).pathExtension.lowercased()
         isMarkdown = ["md", "mdx", "markdown", "mdown", "mkd"].contains(ext)
-        isImage = ["avif", "bmp", "gif", "ico", "heic", "heif", "jpeg", "jpg", "png", "svg", "tif", "tiff", "webp"].contains(ext)
+        // RN sends SVG to its web viewer (ThreadFilesRouteScreen.tsx:188-189), deferred to PR 2.
+        isImage = ["avif", "bmp", "gif", "ico", "heic", "heif", "jpeg", "jpg", "png", "tif", "tiff", "webp"].contains(ext)
         self.line = line.flatMap { $0 > 0 ? $0 : nil }
         mode = isImage || (isMarkdown && self.line == nil) ? .preview : .source
     }

@@ -305,6 +305,12 @@ public final class FilesBrowserViewModel {
 
     /// RN `useWorkspaceNewFolder.tsx:61-77`: refresh, open ancestors, then select.
     public func createFolder(_ rawPath: String) async -> Bool {
+        await createFolder(rawPath) { [client, threadID] path in
+            try await client.createDirectory(threadID: threadID, path: path)
+        }
+    }
+
+    func createFolder(_ rawPath: String, operation: (String) async throws -> Void) async -> Bool {
         guard !isCreatingFolder else { return false }
         guard let path = NewFolderPath.normalize(rawPath) else {
             folderError = "Enter a valid folder path."
@@ -314,9 +320,10 @@ public final class FilesBrowserViewModel {
         folderError = nil
         defer { isCreatingFolder = false }
         do {
-            try await client.createDirectory(threadID: threadID, path: path)
+            try await operation(path)
         } catch {
-            folderError = error.localizedDescription
+            // RN `newFolder.ts:5-38` uses this fallback when no structured refusal reason is available.
+            folderError = "The folder could not be created."
             return false
         }
         selectedDirectoryPath = path

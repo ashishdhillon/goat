@@ -55,6 +55,11 @@ struct FileScreen: View {
             }
         }
         .task { if case .loading = viewModel.state { await viewModel.load() } }
+        #if os(iOS)
+        .fullScreenCover(isPresented: $viewModel.imagePresented) { fullScreenImage }
+        #else
+        .sheet(isPresented: $viewModel.imagePresented) { fullScreenImage }
+        #endif
     }
 
     @ViewBuilder private var content: some View {
@@ -83,13 +88,20 @@ struct FileScreen: View {
     private func imageContent(_ data: Data) -> some View {
         #if canImport(UIKit)
         if let image = UIImage(data: data) {
-            Image(uiImage: image).resizable().scaledToFit()
+            Button { viewModel.openImage() } label: { Image(uiImage: image).resizable().scaledToFit() }
+                .buttonStyle(.plain).accessibilityLabel("Open full-screen preview of \((viewModel.path as NSString).lastPathComponent)")
         } else { imageFailure }
         #elseif canImport(AppKit)
         if let image = NSImage(data: data) {
-            Image(nsImage: image).resizable().scaledToFit()
+            Button { viewModel.openImage() } label: { Image(nsImage: image).resizable().scaledToFit() }
+                .buttonStyle(.plain).accessibilityLabel("Open full-screen preview of \((viewModel.path as NSString).lastPathComponent)")
         } else { imageFailure }
         #endif
+    }
+
+    /// RN `FilePreviewModal.tsx:130-205` presents the native image viewer and closes on request.
+    private var fullScreenImage: some View {
+        FullScreenFileImage(state: viewModel.state, close: { viewModel.closeImage() }, retry: { Task { await viewModel.load() } })
     }
 
     private var imageFailure: some View {

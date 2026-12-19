@@ -15,6 +15,14 @@ final class FileScreenViewModel {
     var wordWrap = false
     var selectingText = false
     var imageRevision = 0
+    var imagePresented = false
+
+    /// RN `WorkspaceFileImagePreview.tsx:43-57,80`: only a rendered image opens the viewer.
+    func openImage() {
+        if case .image = state { imagePresented = true }
+    }
+
+    func closeImage() { imagePresented = false }
 
     init(threadID: String?, client: any GoatCoreClientProtocol, path: String, line: Int?) {
         self.threadID = threadID
