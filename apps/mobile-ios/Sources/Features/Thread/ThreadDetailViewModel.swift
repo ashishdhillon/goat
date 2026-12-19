@@ -1093,34 +1093,8 @@ public final class ThreadDetailViewModel {
             ThreadDecisionInFlightBridge.shared.end(decisionID, scopeKey: scopeKey)
         }
 
-        if action.isApproval && matchingApproval.requiresBiometricApproval {
-            let outcome = await biometricAuthorizer.authorizeApproval(
-                reason: "Authenticate to approve: \(matchingApproval.title)"
-            )
-            switch outcome {
-            case .authorized:
-                break
-            case .cancelled:
-                sendErrorMessage = "Biometric approval cancelled."
-                return
-            case .denied(let reason), .unavailable(let reason):
-                sendErrorMessage = reason
-                return
-            }
-            // Revalidate against live thread detail after biometric prompt before dispatching.
-            do {
-                let liveDetail = try await client.loadThreadDetail(threadID: threadID, machineID: machineID)
-                guard let current = liveDetail.messages.compactMap(\.inlineApproval).first(where: { $0.decisionID == decisionID }),
-                      current == matchingApproval,
-                      current.resolutionLabel == nil else {
-                    sendErrorMessage = "Approval \(decisionID) changed or was already resolved before authorization completed."
-                    return
-                }
-            } catch {
-                sendErrorMessage = error.localizedDescription
-                return
-            }
-        }
+        // No biometric prompt here: RN's pending approval card sends the decision directly
+        // (use-selected-thread-requests.ts:335-362); RN uses biometrics only in the QR approval sheet.
         do {
             try await client.resolveDecision(decisionID: decisionID, action: action)
             ThreadDecisionInFlightBridge.shared.markAwaitingResolution(decisionID, scopeKey: scopeKey)

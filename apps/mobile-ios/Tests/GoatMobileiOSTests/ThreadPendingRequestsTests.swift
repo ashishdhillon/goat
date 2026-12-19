@@ -58,23 +58,18 @@ final class ThreadPendingRequestsTests: XCTestCase {
     }
 
     @MainActor
-    func testAllowSessionNeedsBiometricsAndResolvesTheApproval() async {
-        let denied = ThreadDetailViewModel(
+    /// RN's pending approval card asks for no biometric confirmation (use-selected-thread-requests.ts:335-362; biometrics
+    /// appear only in features/qr-approval), so a thread approval resolves even when a biometric check would fail.
+    func testAllowSessionResolvesWithoutABiometricPrompt() async {
+        let model = ThreadDetailViewModel(
             threadID: "thr-keychain", machineID: "mac-studio", client: PreviewGoatCoreClient(),
             biometricAuthorizer: PendingTestAuthorizer(outcome: .denied("Biometric check failed"))
         )
-        await denied.load()
-        await denied.resolveInlineApproval(decisionID: "dec-1", action: .approveForSession)
-        XCTAssertNil(denied.messages.first?.inlineApproval?.resolutionLabel, "Allow session must pass the same biometric gate as Allow once")
-
-        let authorized = ThreadDetailViewModel(
-            threadID: "thr-keychain", machineID: "mac-studio", client: PreviewGoatCoreClient(),
-            biometricAuthorizer: PendingTestAuthorizer(outcome: .authorized)
-        )
-        await authorized.load()
-        await authorized.resolveInlineApproval(decisionID: "dec-1", action: .approveForSession)
-        XCTAssertEqual(authorized.messages.first?.inlineApproval?.resolutionLabel, "Approved")
-        XCTAssertTrue(ThreadPendingRequests.approvals(in: authorized.messages).isEmpty)
+        await model.load()
+        XCTAssertEqual(model.messages.first?.inlineApproval?.requiresBiometricApproval, true, "the fixture still marks it")
+        await model.resolveInlineApproval(decisionID: "dec-1", action: .approveForSession)
+        XCTAssertEqual(model.messages.first?.inlineApproval?.resolutionLabel, "Approved")
+        XCTAssertTrue(ThreadPendingRequests.approvals(in: model.messages).isEmpty)
     }
 
     @MainActor

@@ -229,14 +229,14 @@ final class ThreadPendingQuestionsTests: XCTestCase {
     }
 
     @MainActor
-    func testAllowAlwaysTakesTheBiometricGate() async {
+    func testAllowAlwaysResolvesWithoutABiometricPrompt() async {
         let approval = ThreadInlineApprovalCard(
             decisionID: "dec-1", title: "Run a command", summary: "swift test", requiresBiometricApproval: true,
             options: [ThreadApprovalOption(decision: .acceptAlways, label: "Always allow")]
         )
         let (viewModel, client) = await loadedViewModel(approval: approval, authorizer: .denied("no face"))
         await viewModel.resolveInlineApproval(decisionID: "dec-1", action: ThreadApprovalDecision.acceptAlways.action)
-        XCTAssertTrue(client.resolvedDecisions.isEmpty)
-        XCTAssertNil(viewModel.messages.first?.inlineApproval?.resolutionLabel)
+        XCTAssertEqual(client.resolvedDecisions, [TestGoatCoreClient.RecordedDecision(decisionID: "dec-1", action: .approveAlways)])
+        XCTAssertEqual(viewModel.messages.first?.inlineApproval?.resolutionLabel, "Approved")
     }
 }
