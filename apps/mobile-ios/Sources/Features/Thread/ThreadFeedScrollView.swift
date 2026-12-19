@@ -300,6 +300,9 @@ public struct ThreadFeedRowView: View {
                         )
                     },
                     threadId: viewModel.threadID,
+                    resolveOutput: { [client = viewModel.client, threadID = viewModel.threadID] itemID in
+                        try? await client.loadKeptItemOutput(threadID: threadID, itemID: itemID)
+                    },
                     onOpen: onOpenArtifact
                 )
             }

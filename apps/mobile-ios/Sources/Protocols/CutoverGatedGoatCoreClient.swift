@@ -97,6 +97,11 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         try await underlying.dismissDecisionQuestion(decisionID: decisionID)
     }
 
+    public func loadKeptItemOutput(threadID: String, itemID: String) async throws -> String {
+        try await ensureCutoverAllowed(operation: "loading kept item")
+        return try await underlying.loadKeptItemOutput(threadID: threadID, itemID: itemID)
+    }
+
     public func snoozeInboxItem(itemID: String, durationLabel: String) async throws {
         try await ensureCutoverAllowed(operation: "snoozing inbox item")
         try await underlying.snoozeInboxItem(itemID: itemID, durationLabel: durationLabel)
