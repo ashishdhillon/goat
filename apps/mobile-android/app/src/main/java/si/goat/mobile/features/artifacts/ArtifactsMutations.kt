@@ -6,7 +6,16 @@ import si.goat.mobile.core.HostCallResult
 /**
  * Mutation flows for [ArtifactsController] (pin, rename, star, delete, restore), mirroring RN
  * `ScopedArtifacts` (ArtifactsBrowser.tsx:406-524).
+ *
+ * The on-screen action state (busy, error, the rename field, the shown version) belongs to the artifact that
+ * was open when an action started. Opening another artifact starts it idle, so a late answer for the earlier
+ * one only updates data (cache, list record) and leaves the current artifact's action state alone. RN changes
+ * that state without checking (ArtifactsBrowser.tsx:457-524).
  */
+private inline fun ArtifactsController.updateActionState(owner: Int, crossinline change: (ArtifactsUiState) -> ArtifactsUiState) {
+    if (owner == currentOpenSeq()) mutableState.update { change(it) }
+}
+
 internal suspend fun ArtifactsController.runTogglePin(
     state: ArtifactViewerState,
     version: Int,
@@ -71,9 +80,10 @@ internal suspend fun ArtifactsController.runTogglePin(
 
 internal suspend fun ArtifactsController.runRename(state: ArtifactViewerState, title: String) {
     mutableState.update { it.copy(actionBusy = true, actionError = null) }
+    val owner = currentOpenSeq()
     val result = host.renameArtifact(environmentId, state.artifact.artifactId, title)
     if (stopOnDenial(result)) return
-    mutableState.update { it.copy(actionBusy = false) }
+    updateActionState(owner) { it.copy(actionBusy = false) }
     when (result) {
         is HostCallResult.Success -> {
             cache.writeDetail(result.value, now = nowMs())
@@ -86,11 +96,12 @@ internal suspend fun ArtifactsController.runRename(state: ArtifactViewerState, t
                         v
                     }
                 }
-                prev.copy(viewer = nextViewer, renameOpen = false)
+                prev.copy(viewer = nextViewer)
             }
+            updateActionState(owner) { it.copy(renameOpen = false) }
         }
         is HostCallResult.Failure -> {
-            mutableState.update {
+            updateActionState(owner) {
                 it.copy(actionError = result.error.displayMessage ?: "Could not rename artifact.")
             }
         }
@@ -99,16 +110,17 @@ internal suspend fun ArtifactsController.runRename(state: ArtifactViewerState, t
 
 internal suspend fun ArtifactsController.runStar(state: ArtifactViewerState) {
     mutableState.update { it.copy(actionBusy = true, actionError = null) }
+    val owner = currentOpenSeq()
     val result = host.setArtifactStarred(environmentId, state.artifact.artifactId, !state.artifact.starred)
     if (stopOnDenial(result)) return
-    mutableState.update { it.copy(actionBusy = false) }
+    updateActionState(owner) { it.copy(actionBusy = false) }
     when (result) {
         is HostCallResult.Success -> {
             cache.writeDetail(result.value, now = nowMs())
             updateRecord(result.value.artifact)
         }
         is HostCallResult.Failure -> {
-            mutableState.update {
+            updateActionState(owner) {
                 it.copy(actionError = result.error.displayMessage ?: "Could not change the star.")
             }
         }
@@ -166,6 +178,7 @@ internal suspend fun ArtifactsController.runRestore(
     connected: Boolean,
 ) {
     mutableState.update { it.copy(actionBusy = true, actionError = null) }
+    val owner = currentOpenSeq()
     val result = host.restoreArtifactVersion(
         environmentId = environmentId,
         artifactId = state.artifact.artifactId,
@@ -173,7 +186,7 @@ internal suspend fun ArtifactsController.runRestore(
         expectedVersion = state.artifact.latestVersion,
     )
     if (stopOnDenial(result)) return
-    mutableState.update { it.copy(actionBusy = false) }
+    updateActionState(owner) { it.copy(actionBusy = false) }
     when (result) {
         is HostCallResult.Success -> {
             updateRecord(result.value.artifact)
@@ -182,6 +195,8 @@ internal suspend fun ArtifactsController.runRestore(
             when (detailResult) {
                 is HostCallResult.Success -> {
                     cache.writeDetail(detailResult.value, now = nowMs())
+                    // The restored version is shown only while its artifact is still the open one.
+                    if (owner != currentOpenSeq()) return
                     showVersionInternal(
                         artifact = result.value.artifact,
                         detail = detailResult.value,
@@ -190,7 +205,7 @@ internal suspend fun ArtifactsController.runRestore(
                     )
                 }
                 is HostCallResult.Failure -> {
-                    mutableState.update {
+                    updateActionState(owner) {
                         it.copy(actionError = detailResult.error.displayMessage ?: "Could not load versions.")
                     }
                 }
@@ -202,7 +217,7 @@ internal suspend fun ArtifactsController.runRestore(
             } else {
                 result.error.displayMessage ?: "Could not restore this version."
             }
-            mutableState.update { it.copy(actionError = message) }
+            updateActionState(owner) { it.copy(actionError = message) }
         }
     }
 }

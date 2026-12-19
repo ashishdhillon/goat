@@ -275,6 +275,58 @@ class ArtifactsControllerTest {
     }
 
     @Test
+    fun lateRenameAnswerForAnEarlierArtifactLeavesTheCurrentArtifactsRenameAlone() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val cache = createArtifactCache(MemoryKv(), "env-1")
+        val r1 = record("art_1", "First")
+        val r2 = record("art_2", "Second")
+        val d1 = ArtifactDetail(r1, listOf(version("art_1", 2), version("art_1", 1)))
+        val d2 = ArtifactDetail(r2, listOf(version("art_2", 2)))
+        val firstRename = CompletableDeferred<HostCallResult<ArtifactDetail>>()
+        val secondRename = CompletableDeferred<HostCallResult<ArtifactDetail>>()
+        val host = FakeHost().apply {
+            getHandler = { _, id -> HostCallResult.Success(if (id == "art_1") d1 else d2) }
+            readTextHandler = { _, id, ver ->
+                HostCallResult.Success(ArtifactText(if (id == "art_1") r1 else r2, version(id, ver), "live $id"))
+            }
+            renameHandler = { _, id, _ -> if (id == "art_1") firstRename.await() else secondRename.await() }
+        }
+        val controller = ArtifactsController(
+            host = host,
+            environmentId = "env-1",
+            cache = cache,
+            scope = this,
+            dispatcher = dispatcher,
+            clock = { 200L },
+        )
+        controller.openArtifact(r1, connected = true)
+        advanceUntilIdle()
+        controller.openRename()
+        controller.setRenameValue("First renamed")
+        controller.performRename()
+        advanceUntilIdle()
+        controller.openArtifact(r2, connected = true)
+        advanceUntilIdle()
+        controller.openRename()
+        controller.setRenameValue("Second renamed")
+        controller.performRename()
+        advanceUntilIdle()
+
+        // art_1's answer arrives first, as a failure: art_2's rename stays busy and open, with no error.
+        firstRename.complete(HostCallResult.Failure(HostCallError(code = "conflict", message = "First failed.")))
+        advanceUntilIdle()
+        assertTrue(controller.uiState.value.actionBusy)
+        assertTrue(controller.uiState.value.renameOpen)
+        assertNull(controller.uiState.value.actionError)
+
+        secondRename.complete(HostCallResult.Success(d2.copy(artifact = r2.copy(title = "Second renamed"))))
+        advanceUntilIdle()
+        assertFalse(controller.uiState.value.actionBusy)
+        assertFalse(controller.uiState.value.renameOpen)
+        assertEquals("Second renamed", controller.uiState.value.viewer?.artifact?.title)
+    }
+
+    @Test
     fun stopOnDenial_clearsCacheAndDropsViewer() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         var cleared = false
