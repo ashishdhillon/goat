@@ -85,6 +85,12 @@ public final class ArtifactViewerModel {
         return versions.first(where: { $0.version == version })
     }
     public var writable: Bool { connected && detailSource == .live }
+
+    /// RN offers Retry on a connected machine (`ArtifactViewerScreen.tsx:117`, `ArtifactsBrowser.tsx:862-871`), where
+    /// loading again can work. A core client without artifact calls can never load, so no Retry is offered.
+    public func offersRetry(connected: Bool) -> Bool {
+        connected && !(client is UnattachedArtifactsClient)
+    }
     public var mode: ArtifactViewerMode { ArtifactsModel.viewerMode(for: artifact?.kind ?? "") }
 
     public var currentPinToggle: ArtifactPinToggle? {

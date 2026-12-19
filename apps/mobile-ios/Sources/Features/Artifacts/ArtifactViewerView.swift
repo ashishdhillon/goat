@@ -87,7 +87,7 @@ public struct ArtifactViewerView: View {
             Text(model.gateStatus == .failed ? "Could not load artifacts" : "Opening artifact...")
                 .foregroundStyle(palette.foreground.color)
         }
-        if model.gateStatus == .failed, connected {
+        if model.gateStatus == .failed, model.offersRetry(connected: connected) {
             LibraryCapsuleButton("Retry") {
                 Task { await model.start(connected: connected, connecting: connecting) }
             }
@@ -100,7 +100,7 @@ public struct ArtifactViewerView: View {
             title: connected ? "Could not load artifacts" : "Connect to \(model.route.machineLabel) to browse artifacts",
             message: connected ? "Try again in a moment." : "Artifacts you open while connected stay readable here offline."
         ) {
-            if connected {
+            if model.offersRetry(connected: connected) {
                 LibraryCapsuleButton("Retry", accessibilityLabel: "Retry loading artifacts", isPrimary: true) {
                     Task { await model.start(connected: connected, connecting: connecting) }
                 }

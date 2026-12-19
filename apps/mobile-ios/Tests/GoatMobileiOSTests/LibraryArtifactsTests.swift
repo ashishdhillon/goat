@@ -244,6 +244,21 @@ final class ArtifactViewerModelTests: XCTestCase {
         XCTAssertEqual(model.closedMessage, "")
     }
 
+    func testViewerOffersRetryOnlyWhenTheClientCanLoad() async {
+        let unattached = ArtifactViewerModel(route: route(), client: UnattachedArtifactsClient())
+        await unattached.start(connected: true, connecting: false)
+        XCTAssertEqual(unattached.gateStatus, .failed, "The unattached client cannot fetch the artifact")
+        XCTAssertFalse(unattached.offersRetry(connected: true), "Retry would call the same client and can never load")
+
+        let failing = FailingArtifactsClient()
+        failing.getError = .host(message: "Store is busy")
+        let attached = ArtifactViewerModel(route: route(), client: failing)
+        await attached.start(connected: true, connecting: false)
+        XCTAssertEqual(attached.gateStatus, .failed)
+        XCTAssertTrue(attached.offersRetry(connected: true), "A working client that failed once is retried, as RN does")
+        XCTAssertFalse(attached.offersRetry(connected: false), "RN shows Retry only on a connected machine")
+    }
+
     func testOfflineTextIsUnavailableWithRNWords() async {
         let client = PreviewLibraryClient()
         let record = try? await client.getArtifact(machineID: "mac-studio", artifactID: "art_latency").artifact

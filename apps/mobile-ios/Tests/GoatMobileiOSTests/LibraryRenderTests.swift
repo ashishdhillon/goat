@@ -99,6 +99,11 @@ final class LibraryRenderTests: XCTestCase {
         let markdown = try await viewer("art_latency")
         let code = try await viewer("art_backoff")
         let chart = try await viewer("art_tokens")
+        let unattachedViewer = ArtifactViewerModel(
+            route: ArtifactViewerRoute(machineID: mac.id, machineLabel: mac.name, artifactID: "art_latency"),
+            client: UnattachedArtifactsClient()
+        )
+        await unattachedViewer.start(connected: true, connecting: false)
         func viewerShot(_ model: ArtifactViewerModel) -> AnyView {
             AnyView(NavigationStack { ArtifactViewerView(model: model, connected: true, connecting: false, onDeleted: {}) })
         }
@@ -129,6 +134,7 @@ final class LibraryRenderTests: XCTestCase {
             Shot(name: "viewer-markdown", height: 844, view: viewerShot(markdown)),
             Shot(name: "viewer-source", height: 844, view: viewerShot(code)),
             Shot(name: "viewer-chart", height: 844, view: viewerShot(chart)),
+            Shot(name: "viewer-unattached", height: 360, view: viewerShot(unattachedViewer)),
             Shot(name: "sheet-share", height: 420, view: sheetShot(markdown, .share)),
             Shot(name: "sheet-versions", height: 420, view: sheetShot(markdown, .versions)),
             Shot(name: "sheet-more", height: 420, view: sheetShot(markdown, .more)),
