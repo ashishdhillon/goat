@@ -1,0 +1,35 @@
+import Foundation
+import XCTest
+@testable import GoatMobileiOSCore
+
+/// Parity pass 4: Inbox actions whose host call does not exist yet are not shown (P4S3-06..08).
+@MainActor
+final class InboxUnavailableActionsTests: XCTestCase {
+    private var routes: InboxRoutes {
+        InboxRoutes.workspaceDefault(WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview))
+    }
+
+    private func source(_ name: String) throws -> String {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/Features/Inbox/" + name)
+        return try String(contentsOf: url, encoding: .utf8)
+    }
+
+    /// P4S3-06: no per-question answer call yet, so no option rows, custom answer or Submit answers.
+    func testQuestionAnswerControlsNeedTheAnswerCall() async throws {
+        XCTAssertNil(routes.answerUserInput)
+        let body = try source("InboxRowBodies.swift")
+        XCTAssertTrue(body.contains("let canAnswer = routes.answerUserInput != nil"))
+        let model = InboxViewModel(scheduler: ManualInboxUndoScheduler())
+        let question = InboxDecisionItem(
+            id: "q1", threadID: "t", kind: .userInput, title: "Pick", summary: "", sourceLabel: "m", ageLabel: "now",
+            requiresBiometricApproval: false, machineID: "m",
+            questions: [InboxQuestion(id: "a", header: "H", question: "Q", options: [InboxQuestionOption(label: "A")])]
+        )
+        model.questionSelections[InboxViewModel.draftKey(itemID: "q1", questionID: "a")] = ["A"]
+        let sent = await model.submitAnswers(item: question, routes: routes)
+        XCTAssertFalse(sent)
+        XCTAssertNil(model.itemErrors["q1"], "Nothing to send is not an error the person caused")
+    }
+}

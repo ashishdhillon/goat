@@ -165,7 +165,9 @@ struct InboxExpandedBody: View {
     }
 
     private var questionBody: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        // The options, custom answer and Submit answers appear only when the answer call exists (P4S3-06).
+        let canAnswer = routes.answerUserInput != nil
+        return VStack(alignment: .leading, spacing: 12) {
             ForEach(item.questions) { question in
                 VStack(alignment: .leading, spacing: 8) {
                     if let header = question.header, !header.isEmpty {
@@ -176,20 +178,23 @@ struct InboxExpandedBody: View {
                     Text(question.question)
                         .font(.system(size: 14))
                         .foregroundStyle(palette.foreground.color)
-                    ForEach(question.options, id: \.label) { option in
-                        questionOption(question: question, option: option)
-                    }
-                    if question.allowsCustomAnswer {
-                        InboxCustomAnswerField(
-                            placeholder: "Or type a custom answer",
-                            text: customBinding(question.id)
-                        )
+                    if canAnswer {
+                        ForEach(question.options, id: \.label) { option in
+                            questionOption(question: question, option: option)
+                        }
+                        if question.allowsCustomAnswer {
+                            InboxCustomAnswerField(
+                                placeholder: "Or type a custom answer",
+                                text: customBinding(question.id)
+                            )
+                        }
                     }
                 }
             }
-            let ready = hasAnswer
-            InboxSubmitPill(title: waitingTitle(idle: "Submit answers"), isEnabled: ready) {
-                Task { _ = await viewModel.submitAnswers(item: item, routes: routes) }
+            if canAnswer {
+                InboxSubmitPill(title: waitingTitle(idle: "Submit answers"), isEnabled: hasAnswer) {
+                    Task { _ = await viewModel.submitAnswers(item: item, routes: routes) }
+                }
             }
         }
     }

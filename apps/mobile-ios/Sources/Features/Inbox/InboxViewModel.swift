@@ -256,8 +256,9 @@ public final class InboxViewModel {
             itemErrors[item.id] = "Choose or type an answer before submitting."
             return false
         }
+        guard let answerUserInput = routes.answerUserInput else { return false }
         let sent = await perform(itemID: item.id) {
-            try await routes.answerUserInput(item.id, answers)
+            try await answerUserInput(item.id, answers)
         }
         if sent {
             for question in item.questions {

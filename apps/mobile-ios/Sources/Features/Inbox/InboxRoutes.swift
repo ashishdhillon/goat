@@ -54,7 +54,9 @@ public struct InboxRoutes {
     public var openAddEnvironment: (@MainActor () -> Void)?
     public var openThread: @MainActor (String, String?) -> Void
     public var machineFilterID: @MainActor () -> String?
-    public var answerUserInput: @MainActor (String, [InboxUserInputAnswer]) async throws -> Void
+    /// Nil until the client can send per-question answers (RN InboxTabScreen.tsx:1192,1541; lane S7's
+    /// answerDecision(decisionID:answers:)). The answer controls are shown only when it is set.
+    public var answerUserInput: (@MainActor (String, [InboxUserInputAnswer]) async throws -> Void)?
     public var answerSecretRequest: @MainActor (String, InboxSecretSubmission) async throws -> Void
     public var respondHandoff: @MainActor (String, InboxHandoffResponse) async throws -> Void
 
@@ -64,7 +66,7 @@ public struct InboxRoutes {
         openAddEnvironment: (@MainActor () -> Void)?,
         openThread: @escaping @MainActor (String, String?) -> Void,
         machineFilterID: @escaping @MainActor () -> String?,
-        answerUserInput: @escaping @MainActor (String, [InboxUserInputAnswer]) async throws -> Void,
+        answerUserInput: (@MainActor (String, [InboxUserInputAnswer]) async throws -> Void)?,
         answerSecretRequest: @escaping @MainActor (String, InboxSecretSubmission) async throws -> Void,
         respondHandoff: @escaping @MainActor (String, InboxHandoffResponse) async throws -> Void
     ) {
@@ -105,9 +107,7 @@ public struct InboxRoutes {
                 workspace.openThread(id: threadID, machineID: machineID)
             },
             machineFilterID: { nil },
-            answerUserInput: { itemID, _ in
-                throw GoatCoreError.coreBindingNotAttached(operation: "answerUserInput(\(itemID))")
-            },
+            answerUserInput: nil,
             answerSecretRequest: { itemID, _ in
                 throw GoatCoreError.coreBindingNotAttached(operation: "answerSecretRequest(\(itemID))")
             },
