@@ -142,6 +142,32 @@ final class ThreadWorkLogFoldingTests: XCTestCase {
         XCTAssertEqual(grouped.map(\.id), ["photo"])
     }
 
+    func testALongSettledReplyOffersRead() {
+        func answer(_ id: String, run: String, length: Int) -> ThreadFeedSourceEntry {
+            .message(ThreadFeedMessage(
+                item: ThreadMessageItem(id: id, role: .assistant, authorLabel: "GOAT", body: String(repeating: "a", count: length),
+                                        timestampLabel: "9:42", isStreaming: false),
+                runID: run, createdAt: at(2)
+            ))
+        }
+        func canRead(_ entries: [ThreadFeedSourceEntry], run: ThreadFeedRun) -> [String: Bool] {
+            Dictionary(uniqueKeysWithValues: rows(entries, run: run).compactMap { row -> (String, Bool)? in
+                if case .message(let m) = row { return (m.id, m.canReadResponse) }
+                return nil
+            })
+        }
+        let long = canRead([user("u1", run: "r1", at: 0), answer("long", run: "r1", length: 800)], run: settled("r1", start: 0, end: 2))
+        XCTAssertEqual(long["long"], true, "RN reads a reply of 800 or more characters (assistantReader.ts:6-19)")
+        XCTAssertEqual(long["u1"], false)
+        let short = canRead([user("u1", run: "r1", at: 0), answer("short", run: "r1", length: 799)], run: settled("r1", start: 0, end: 2))
+        XCTAssertEqual(short["short"], false)
+        let failed = canRead(
+            [user("u1", run: "r1", at: 0), answer("long", run: "r1", length: 900)],
+            run: settled("r1", start: 0, end: 2, status: .failed)
+        )
+        XCTAssertEqual(failed["long"], false, "a failed run offers no reader")
+    }
+
     // MARK: - 1. Grouping
 
     func testAdjacentItemsGroupAndRunAttemptProminentAndMessagesSplitThem() {

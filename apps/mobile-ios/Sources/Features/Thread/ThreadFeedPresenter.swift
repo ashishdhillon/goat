@@ -60,6 +60,9 @@ public struct ThreadFeedMessageRow: Identifiable, Sendable, Equatable {
     /// Copy, fork, read-aloud and time sit only under a settled turn's last reply (`renderMessageEntry.tsx:85-93`).
     public let showsAssistantMeta: Bool
     public var checkpoint: ThreadFeedCheckpoint?
+    /// RN `canReadResponse` (`thread-feed/assistantReader.ts:6-19`): a settled assistant reply of at least 800
+    /// UTF-16 units in a run that did not fail.
+    public var canReadResponse: Bool = false
 
     public var id: String { message.id }
 }
@@ -177,12 +180,17 @@ public enum ThreadFeedPresenter {
             switch entry {
             case .message(let message):
                 let unsettled = message.item.role != .user && activeRunID != nil && message.runID == activeRunID
-                result.append(.message(ThreadFeedMessageRow(
+                var messageRow = ThreadFeedMessageRow(
                     message: message,
                     showsAssistantMeta: message.item.role != .user && terminalIDs.contains(message.id)
                         && !unsettled && !message.item.isStreaming,
                     checkpoint: message.checkpoint
-                )))
+                )
+                if message.item.role == .assistant, !message.item.isStreaming, let runID = message.runID,
+                   !failedRunIDs.contains(runID), message.item.body.utf16.count >= 800 {
+                    messageRow.canReadResponse = true
+                }
+                result.append(.message(messageRow))
             case .group(let group):
                 if let runID = group.runID, failedRunIDs.contains(runID) {
                     // A failed run's groups split into one row per item (`:1319-1341`).

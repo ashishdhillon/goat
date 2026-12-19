@@ -234,6 +234,7 @@ public struct ThreadFeedRowView: View {
                     set: { viewModel.inlineAskDrafts[askDecisionID] = $0 }
                 ),
                 showsAssistantMeta: model.showsAssistantMeta,
+                canReadResponse: model.canReadResponse,
                 onResolveApproval: { decisionID, action in
                     Task { await viewModel.resolveInlineApproval(decisionID: decisionID, action: action) }
                 },

@@ -51,94 +51,6 @@ public struct UserBubbleShrinkWrapLayout: Layout {
     }
 }
 
-/// Quiet 1:1 RN `FeedMessageFooter` (`height: 30pt`): `13pt` icon-only actions (Copy) +
-/// `12pt` medium `tabular-nums` timestamp in secondary ink, trailing for user and leading for assistant.
-private struct ThreadMessageFooterView: View {
-    @Environment(\.goatPalette) private var palette
-    @Environment(\.goatHaptics) private var haptics
-    let alignment: HorizontalAlignment
-    let copyText: String
-    let timestampLabel: String
-    @State private var didCopy: Bool = false
-
-    private var hasCopyableText: Bool {
-        !copyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var hasTimestamp: Bool {
-        !timestampLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    var body: some View {
-        if hasCopyableText || hasTimestamp {
-            let iconColor = ThreadRNFeedStyle.footerIconSubtle(for: palette).color
-            let metaColor = ThreadRNFeedStyle.footerSecondaryInk(for: palette).color
-
-            HStack(spacing: 4) {
-                if alignment == .trailing {
-                    Spacer(minLength: 0)
-                }
-
-                // RN user row reads time, then copy (`thread-feed/renderMessageEntry.tsx:527-583`).
-                if alignment == .trailing, hasTimestamp {
-                    timestamp(metaColor)
-                }
-
-                if hasCopyableText {
-                    Button {
-                        copyToClipboard(copyText)
-                        // RN copies with a selection haptic (`CopyTextButton.tsx:6`, U3-38).
-                        haptics?.selectionTick()
-                        didCopy = true
-                    } label: {
-                        Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: ThreadRNFeedStyle.messageFooterIconSize, weight: .regular))
-                            .foregroundStyle(iconColor)
-                            .frame(width: 28, height: ThreadRNFeedStyle.messageFooterHeight)
-                            .contentShape(Rectangle().inset(by: -7))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(didCopy ? "Copied message" : "Copy message")
-                }
-
-                if alignment == .leading, hasTimestamp {
-                    timestamp(metaColor)
-                }
-
-                if alignment == .leading {
-                    Spacer(minLength: 0)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: ThreadRNFeedStyle.messageFooterHeight)
-            .task(id: didCopy) {
-                guard didCopy else { return }
-                try? await Task.sleep(for: .seconds(1.2))
-                if !Task.isCancelled {
-                    didCopy = false
-                }
-            }
-        }
-    }
-
-    private func timestamp(_ color: Color) -> some View {
-        Text(timestampLabel)
-            .font(ThreadRNFeedStyle.footerTimestampFont)
-            .foregroundStyle(color)
-            .goatTabularDigits()
-            .lineLimit(1)
-    }
-
-    private func copyToClipboard(_ value: String) {
-        #if canImport(UIKit)
-        UIPasteboard.general.string = value
-        #elseif canImport(AppKit)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(value, forType: .string)
-        #endif
-    }
-}
-
 /// Dedicated lightweight leaf view isolating streaming token text updates from ancestor feed layout.
 /// Consumes incrementally parsed blocks from `ThreadStreamingTailStore` so completed prefix blocks
 /// are never reparsed on `@MainActor` (`RENDER-STABILITY-01`, Audit-N2 P0-2).
@@ -190,6 +102,8 @@ public struct ThreadMessageCardView: View {
     public let isDecisionInFlight: Bool
     /// Copy and time sit only under a settled turn's last reply (RN `renderMessageEntry.tsx:85-93`, `:650-683`).
     public let showsAssistantMeta: Bool
+    /// A long settled reply also offers Read (RN `canReadResponse`, `thread-feed/assistantReader.ts:6-19`).
+    public let canReadResponse: Bool
     public let onResolveApproval: (String, InboxDecisionAction) -> Void
     public let onAnswerAsk: (String, String) -> Void
 
@@ -199,6 +113,7 @@ public struct ThreadMessageCardView: View {
         askDraftText: Binding<String>,
         isDecisionInFlight: Bool = false,
         showsAssistantMeta: Bool = true,
+        canReadResponse: Bool = false,
         onResolveApproval: @escaping (String, InboxDecisionAction) -> Void,
         onAnswerAsk: @escaping (String, String) -> Void
     ) {
@@ -207,6 +122,7 @@ public struct ThreadMessageCardView: View {
         self._askDraftText = askDraftText
         self.isDecisionInFlight = isDecisionInFlight
         self.showsAssistantMeta = showsAssistantMeta
+        self.canReadResponse = canReadResponse
         self.onResolveApproval = onResolveApproval
         self.onAnswerAsk = onAnswerAsk
     }
@@ -264,7 +180,8 @@ public struct ThreadMessageCardView: View {
                 ThreadMessageFooterView(
                     alignment: .leading,
                     copyText: message.body,
-                    timestampLabel: message.timestampLabel
+                    timestampLabel: message.timestampLabel,
+                    readText: canReadResponse ? message.body : nil
                 )
             }
         }
