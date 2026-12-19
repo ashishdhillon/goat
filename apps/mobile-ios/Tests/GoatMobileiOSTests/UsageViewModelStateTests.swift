@@ -8,6 +8,20 @@ struct UsageViewModelStateTests {
     private let now = Date(timeIntervalSince1970: 1_797_694_440)
     private var zone: TimeZone { TimeZone(secondsFromGMT: 0)! }
 
+    @Test func periodOnlyModelRequiresMatchingFilterAndNoDailyModelBuckets() {
+        let identity = UsageModelIdentity(provider: .codex, model: "gpt")
+        let modelRow = UsageModelRow(id: "codex:gpt", provider: .codex, model: "gpt", totalTokens: 12, costUsd: nil)
+        var environment = UsageEnvironmentRecord(id: "a", label: "A", enabled: true, connected: true,
+            totals: UsageTotals(totalTokens: 12), models: [modelRow],
+            modelChartData: .init(filter: [identity], buckets: [], periodModels: [identity]))
+        #expect(model(snapshot: .init(environments: [environment])).periodOnlyModel == modelRow)
+        environment.modelChartData?.buckets = [identity]
+        #expect(model(snapshot: .init(environments: [environment])).periodOnlyModel == nil)
+        environment.modelChartData?.buckets = []
+        environment.modelChartData?.filter = nil
+        #expect(model(snapshot: .init(environments: [environment])).periodOnlyModel == nil)
+    }
+
     @Test func chatGPTUsageFollowsEnvironmentSelection() {
         let a = UsageEnvironmentRecord(id: "a", label: "A", enabled: true, connected: true,
                                        chatGPTUsageAccounts: ["Codex on A"])

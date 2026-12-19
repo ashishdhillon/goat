@@ -141,6 +141,27 @@ public struct UsageModelRow: Sendable, Equatable, Identifiable {
     }
 }
 
+/// Model-filter and bucket identities from a usage summary.
+public struct UsageModelIdentity: Sendable, Equatable {
+    public var provider: UsageProviderKind?
+    public var model: String
+    public init(provider: UsageProviderKind? = nil, model: String) {
+        self.provider = provider
+        self.model = model
+    }
+}
+
+public struct UsageModelChartData: Sendable, Equatable {
+    public var filter: [UsageModelIdentity]?
+    public var buckets: [UsageModelIdentity]
+    public var periodModels: [UsageModelIdentity]
+    public init(filter: [UsageModelIdentity]? = nil, buckets: [UsageModelIdentity] = [], periodModels: [UsageModelIdentity] = []) {
+        self.filter = filter
+        self.buckets = buckets
+        self.periodModels = periodModels
+    }
+}
+
 public struct UsageLimitWindow: Sendable, Equatable, Identifiable {
     public var id: String
     public var label: String
@@ -261,6 +282,7 @@ public struct UsageEnvironmentRecord: Sendable, Equatable, Identifiable {
     public var models: [UsageModelRow]
     public var limits: [UsageLimitAccount]
     public var chatGPTUsageAccounts: [String]
+    public var modelChartData: UsageModelChartData?
 
     public init(
         id: String,
@@ -279,7 +301,8 @@ public struct UsageEnvironmentRecord: Sendable, Equatable, Identifiable {
         providers: [UsageProviderAmount] = [],
         models: [UsageModelRow] = [],
         limits: [UsageLimitAccount] = [],
-        chatGPTUsageAccounts: [String] = []
+        chatGPTUsageAccounts: [String] = [],
+        modelChartData: UsageModelChartData? = nil
     ) {
         self.id = id
         self.label = label
@@ -298,6 +321,7 @@ public struct UsageEnvironmentRecord: Sendable, Equatable, Identifiable {
         self.models = models
         self.limits = limits
         self.chatGPTUsageAccounts = chatGPTUsageAccounts
+        self.modelChartData = modelChartData
     }
 
     public var fleetEnvironment: FleetTabEnvironment {

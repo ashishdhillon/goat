@@ -94,6 +94,22 @@ public final class UsageViewModel {
         var seen = Set<String>()
         return selectedEnvironments.flatMap(\.chatGPTUsageAccounts).filter { seen.insert($0).inserted }
     }
+    /// `UsageRouteScreen.tsx:189-216`.
+    public var periodOnlyModel: UsageModelRow? {
+        let series = merged
+        guard !scopeIsFleet, series.models.count == 1,
+              series.totals.totalTokens > 0 || series.totals.costUsd > 0,
+              let model = series.models.first else { return nil }
+        let summaries = selectedEnvironments.compactMap(\.modelChartData)
+        let matches: (UsageModelIdentity) -> Bool = { $0.model == model.model && $0.provider == model.provider }
+        guard summaries.allSatisfy({ summary in
+            if summary.buckets.isEmpty && summary.periodModels.isEmpty { return true }
+            guard let filter = summary.filter, filter.count == 1, let entry = filter.first else { return false }
+            return entry.model == model.model && (entry.provider == nil || entry.provider == model.provider)
+        }), summaries.allSatisfy({ !$0.buckets.contains(where: matches) }),
+            summaries.contains(where: { $0.periodModels.contains(where: matches) }) else { return nil }
+        return model
+    }
     public var showsCostBreakdown: Bool { mergedCostUsd > 0 }
 
     public var tokensPhase: UsageTokensPhase {

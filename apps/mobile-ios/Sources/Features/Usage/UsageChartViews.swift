@@ -23,6 +23,7 @@ struct UsageChartCard: View {
                         .foregroundStyle(palette.foregroundMuted.color)
                 }
                 Spacer()
+                if viewModel.periodOnlyModel == nil {
                 Picker("Chart", selection: Binding(
                     get: { viewModel.displayedChartKind },
                     set: { viewModel.selectChartKind($0) }
@@ -34,9 +35,19 @@ struct UsageChartCard: View {
                 .pickerStyle(.segmented)
                 .frame(maxWidth: viewModel.chartKindOptions.count > 2 ? 210 : 140)
                 .accessibilityLabel("Chart")
+                }
             }
 
-            if viewModel.displayedChartKind == .heatmap, let heatmap = series.heatmap {
+            if let model = viewModel.periodOnlyModel {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("\(model.model), \(viewModel.range == .all ? "All" : viewModel.range.rawValue)")
+                    Text("\(UsageFormatting.formatTokens(viewModel.mergedTokens)) tokens · \(model.costUsd == nil ? "Unpriced" : UsageFormatting.formatUsd(viewModel.mergedCostUsd))")
+                        .font(GoatTokens.Typography.sectionTitle)
+                    Text("Daily usage by model isn't available yet. This shows the total for the period.")
+                        .font(GoatTokens.Typography.caption)
+                        .foregroundStyle(palette.foregroundMuted.color)
+                }
+            } else if viewModel.displayedChartKind == .heatmap, let heatmap = series.heatmap {
                 UsageHeatmapGrid(heatmap: heatmap, metric: viewModel.metric, selectedDayKey: viewModel.selectedDayKey) { key in
                     viewModel.tapDay(key)
                 }
