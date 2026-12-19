@@ -6,17 +6,9 @@ import XCTest
 /// Review round 1 fixes for the Bots pin store and roster refresh.
 @MainActor
 final class BotsPinStoreRoundTripTests: XCTestCase {
-    private var suiteNames: [String] = []
-
-    override func tearDown() {
-        for name in suiteNames { UserDefaults().removePersistentDomain(forName: name) }
-        suiteNames = []
-        super.tearDown()
-    }
-
     private func isolatedDefaults() -> UserDefaults {
         let name = "BotsPinStoreRoundTripTests." + UUID().uuidString
-        suiteNames.append(name)
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
         return UserDefaults(suiteName: name)!
     }
 
