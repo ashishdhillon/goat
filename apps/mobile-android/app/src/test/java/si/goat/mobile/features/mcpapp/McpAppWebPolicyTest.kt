@@ -15,10 +15,10 @@ class McpAppWebPolicyTest {
 
     @Test
     fun navigationPolicyAllowsOuterDocumentAndExactMintedAppUrl() {
-        assertTrue(shouldAllowMcpAppNavigation("about:blank", appUri, frameDomains, isTopFrame = true))
-        assertTrue(shouldAllowMcpAppNavigation("about:blank#section", appUri, frameDomains, isTopFrame = true))
-        assertTrue(shouldAllowMcpAppNavigation(appUri, appUri, frameDomains, isTopFrame = true))
-        assertTrue(shouldAllowMcpAppNavigation("$appUri#view", appUri, frameDomains, isTopFrame = false))
+        assertTrue(shouldAllowMcpAppNavigation("about:blank", appUri, frameDomains))
+        assertTrue(shouldAllowMcpAppNavigation("about:blank#section", appUri, frameDomains))
+        assertTrue(shouldAllowMcpAppNavigation(appUri, appUri, frameDomains))
+        assertTrue(shouldAllowMcpAppNavigation("$appUri#view", appUri, frameDomains))
     }
 
     @Test
@@ -29,7 +29,6 @@ class McpAppWebPolicyTest {
                 url = "https://assets.example.com:443/app/index.html?v=1#hash",
                 appUri = httpsApp,
                 frameDomains = emptyList(),
-                isTopFrame = false,
             ),
         )
         assertFalse(
@@ -37,19 +36,17 @@ class McpAppWebPolicyTest {
                 url = "https://assets.example.com:8443/app/index.html?v=1",
                 appUri = httpsApp,
                 frameDomains = emptyList(),
-                isTopFrame = false,
             ),
         )
     }
 
     @Test
-    fun navigationPolicyAllowsCspHttpsFrameDomainsInSubframesOnly() {
+    fun navigationPolicyAllowsCspHttpsFrameDomainsLikeRnAndroid() {
         assertTrue(
             shouldAllowMcpAppNavigation(
                 url = "https://embed.trusted.example/widget",
                 appUri = appUri,
                 frameDomains = frameDomains,
-                isTopFrame = false,
             ),
         )
         assertTrue(
@@ -57,7 +54,6 @@ class McpAppWebPolicyTest {
                 url = "https://sub.cdn.example/frame",
                 appUri = appUri,
                 frameDomains = frameDomains,
-                isTopFrame = false,
             ),
         )
         assertTrue(
@@ -65,7 +61,6 @@ class McpAppWebPolicyTest {
                 url = "https://deep.sub.cdn.example:443/frame",
                 appUri = appUri,
                 frameDomains = frameDomains,
-                isTopFrame = false,
             ),
         )
         assertTrue(
@@ -73,16 +68,15 @@ class McpAppWebPolicyTest {
                 url = "https://charts.example:8443/view",
                 appUri = appUri,
                 frameDomains = frameDomains,
-                isTopFrame = false,
             ),
         )
-        // Top-frame navigation to a subframe domain is blocked on native Android.
-        assertFalse(
+        // RN allows CSP-declared https frame domains on Android whatever the WebView reports as the frame
+        // (McpAppWebView.tsx:136-140, `isTopFrame === false || platformOs === "android"`).
+        assertTrue(
             shouldAllowMcpAppNavigation(
                 url = "https://embed.trusted.example/widget",
                 appUri = appUri,
                 frameDomains = frameDomains,
-                isTopFrame = true,
             ),
         )
     }
@@ -119,10 +113,11 @@ class McpAppWebPolicyTest {
             "https://embed.trusted.example/newline\n" to false,
         )
 
-        for ((url, isTopFrame) in blockedCases) {
+        // The second value records how the request was reported; on Android the gate does not depend on it.
+        for ((url, _) in blockedCases) {
             assertFalse(
-                "Expected block for url=$url (isTopFrame=$isTopFrame)",
-                shouldAllowMcpAppNavigation(url, appUri, frameDomains, isTopFrame),
+                "Expected block for url=$url",
+                shouldAllowMcpAppNavigation(url, appUri, frameDomains),
             )
         }
     }

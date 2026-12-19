@@ -209,12 +209,10 @@ internal fun McpAppWebViewHost(
                         request: WebResourceRequest?,
                     ): Boolean {
                         val url = request?.url?.toString().orEmpty()
-                        val isTopFrame = request?.isForMainFrame ?: true
                         return !shouldAllowMcpAppNavigation(
                             url = url,
                             appUri = document.frameUrl,
                             frameDomains = frameDomains,
-                            isTopFrame = isTopFrame,
                         )
                     }
 

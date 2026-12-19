@@ -166,13 +166,14 @@ private fun matchesHttpsFrameDomain(
 /**
  * Fail-closed navigation gate for the MCP app WebView (`McpAppWebView.tsx:120-144`).
  * Allows only `about:blank`, the exact minted MCP app URL (ignoring `#fragment`), and
- * CSP-declared `https:` `frameDomains` inside subframes.
+ * CSP-declared `https:` `frameDomains`. RN allows those on Android whether or not the request is
+ * reported as the top frame (`isTopFrame === false || platformOs === "android"`, McpAppWebView.tsx:136-140),
+ * since Android reports nested iframe loads that way; the outer document's iframe sandbox still applies.
  */
 fun shouldAllowMcpAppNavigation(
     url: String,
     appUri: String,
     frameDomains: List<String> = emptyList(),
-    isTopFrame: Boolean = true,
 ): Boolean {
     if (url.isEmpty()) return false
     if (withoutFragment(url) == "about:blank") return true
@@ -181,7 +182,7 @@ fun shouldAllowMcpAppNavigation(
     if (target.normalizedHrefWithoutFragment == initial.normalizedHrefWithoutFragment) {
         return true
     }
-    if (!isTopFrame && matchesHttpsFrameDomain(target, frameDomains)) {
+    if (matchesHttpsFrameDomain(target, frameDomains)) {
         return true
     }
     return false
