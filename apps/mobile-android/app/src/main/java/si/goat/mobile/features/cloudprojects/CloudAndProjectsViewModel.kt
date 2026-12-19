@@ -33,7 +33,12 @@ class CloudAndProjectsViewModel(
     private var qrClock: Job? = null
     private fun isCurrent(qr: QrApprovalUiState) = _uiState.value.qr.payload === qr.payload
     private val signing = QrApprovalSigning(repository, signer, nowMs, generateGrantId, ::isCurrent)
-    private val projectOps = ProjectManagementCoordinator(repository, draftCleaner)
+    private val projects = ProjectOverviewController(
+        repository = repository,
+        projectOps = ProjectManagementCoordinator(repository, draftCleaner),
+        readState = { _uiState.value },
+        update = ::update,
+    )
     private var signInGeneration = 0L
 
     /** apps/mobile/src/features/connection/MobileAccountSignInCard.tsx:388-411,498-506. */
@@ -120,107 +125,45 @@ class CloudAndProjectsViewModel(
         }
     }
 
-    fun loadProjects() {
-        viewModelScope.launch {
-            repository.projects().onSuccess { groups -> update { copy(projects = groups) } }
-        }
-    }
+    fun loadProjects() { viewModelScope.launch { projects.loadProjects() } }
 
-    private var removalGeneration = 0L
+    /** Settings scope filter actions (SettingsEnvironmentFilterHeader.tsx:128-229). */
+    fun setOverviewEnvironments(environments: List<OverviewEnvironment>) = projects.setEnvironments(environments)
+
+    fun selectAllOverviewEnvironments() = projects.selectAllEnvironments()
+
+    fun toggleOverviewEnvironment(environmentId: String) = projects.toggleEnvironment(environmentId)
+
+    fun selectOverviewProject(projectKey: String?) = projects.selectProject(projectKey)
 
     /** apps/mobile/src/features/settings/SettingsProjectOverviewRouteScreen.tsx:242-284. */
-    fun requestRemoval(groupId: String, checkout: CheckoutKey? = null) {
+    fun requestRemoval(
+        groupId: String,
+        checkout: CheckoutKey? = null,
+        scopedMembers: List<ProjectCheckout>? = null,
+    ) {
         if (_uiState.value.removing) return
-        val generation = ++removalGeneration
-        viewModelScope.launch {
-            if (generation != removalGeneration || _uiState.value.removing) return@launch
-            val group = _uiState.value.projects.firstOrNull { it.id == groupId } ?: return@launch
-            val members = if (checkout == null) group.members else group.members.filter { it.key == checkout }
-            if (members.isEmpty()) return@launch
-            projectOps.refuseOperateAlert(members)?.let { refused ->
-                update { copy(pendingRemoval = null, removing = false, alert = refused) }
-                return@launch
-            }
-            update { copy(pendingRemoval = null) }
-            val threads = repository.projectThreads(group.id, members.map { it.key }.toSet())
-            if (generation != removalGeneration || _uiState.value.removing) return@launch
-            val loaded = threads.getOrElse { error ->
-                update { copy(pendingRemoval = null, alert = ProjectAlert("Failed to remove project", messageOf(error))) }
-                return@launch
-            }
-            val plan = ProjectRemovalPlanner.plan(group, members, loaded.first, loaded.second)
-            update { copy(pendingRemoval = plan, alert = null) }
-        }
+        val generation = projects.nextRemovalGeneration()
+        viewModelScope.launch { projects.requestRemoval(generation, groupId, checkout, scopedMembers) }
     }
 
-    fun confirmRemoval() {
-        viewModelScope.launch {
-            val plan = _uiState.value.pendingRemoval ?: return@launch
-            if (_uiState.value.removing) return@launch
-            update { copy(removing = true) }
-            val outcome = projectOps.removeMembers(plan.members)
-            applyProjectOutcome(outcome, clearRemoval = true)
-        }
-    }
+    fun confirmRemoval() { viewModelScope.launch { projects.confirmRemoval() } }
 
-    fun cancelRemoval() {
-        if (_uiState.value.removing) return
-        removalGeneration++
-        update { copy(pendingRemoval = null) }
-    }
+    fun cancelRemoval() = projects.cancelRemoval()
 
     fun renameProject(groupId: String, newName: String) {
-        viewModelScope.launch {
-            if (_uiState.value.savingProjectGroupId != null) return@launch
-            val group = _uiState.value.projects.firstOrNull { it.id == groupId } ?: return@launch
-            update { copy(savingProjectGroupId = groupId) }
-            try {
-                projectOps.renameGroup(group, newName)?.let { applyProjectOutcome(it) }
-            } finally {
-                update { copy(savingProjectGroupId = null) }
-            }
-        }
+        viewModelScope.launch { projects.renameProject(groupId, newName) }
     }
 
     fun organizeProject(groupId: String, pinned: Boolean? = null, archived: Boolean? = null) {
-        viewModelScope.launch {
-            if (_uiState.value.organizingProjectGroupId != null) return@launch
-            val group = _uiState.value.projects.firstOrNull { it.id == groupId } ?: return@launch
-            update { copy(organizingProjectGroupId = groupId) }
-            try {
-                applyProjectOutcome(projectOps.organizeGroup(group, pinned = pinned, archived = archived))
-            } finally {
-                update { copy(organizingProjectGroupId = null) }
-            }
-        }
+        viewModelScope.launch { projects.organizeProject(groupId, pinned, archived) }
     }
 
     fun setProjectActionsEnabled(environmentId: String, projectId: String, enabled: Boolean) {
-        viewModelScope.launch {
-            if (_uiState.value.updatingActionsCheckout != null) return@launch
-            update { copy(updatingActionsCheckout = CheckoutKey(environmentId, projectId)) }
-            try {
-                applyProjectOutcome(projectOps.setActionsEnabled(environmentId, projectId, enabled))
-            } finally {
-                update { copy(updatingActionsCheckout = null) }
-            }
-        }
+        viewModelScope.launch { projects.setActionsEnabled(environmentId, projectId, enabled) }
     }
 
-    private fun applyProjectOutcome(outcome: ProjectMutationOutcome, clearRemoval: Boolean = false) {
-        update {
-            copy(
-                removing = if (clearRemoval) false else removing,
-                pendingRemoval = if (clearRemoval) null else pendingRemoval,
-                projects = outcome.projects ?: projects,
-                alert = outcome.alert ?: alert,
-            )
-        }
-    }
-
-    fun dismissAlert() {
-        viewModelScope.launch { update { copy(alert = null) } }
-    }
+    fun dismissAlert() = update { copy(alert = null) }
 
     fun scanQr(raw: String) {
         viewModelScope.launch {
@@ -568,9 +511,6 @@ class CloudAndProjectsViewModel(
         val code = (error as? ApprovalSigningException)?.code
         return QrVerification.userMessage(code, error.message)
     }
-
-    private fun messageOf(error: Throwable): String =
-        error.message?.takeIf { it.isNotBlank() } ?: "An error occurred."
 
     private fun update(block: CloudProjectsUiState.() -> CloudProjectsUiState) {
         _uiState.update { it.block() }

@@ -12,6 +12,8 @@ data class CloudProjectsUiState(
     val retryingCloudRun: Boolean = false,
     val cloudRetryError: String? = null,
     val projects: List<ProjectGroup> = emptyList(),
+    val overviewFilter: ProjectOverviewFilterState = ProjectOverviewFilterState(),
+    val projectRemovedSignal: Long = 0L,
     val pendingRemoval: ProjectRemovalPlan? = null,
     val removing: Boolean = false,
     val savingProjectGroupId: String? = null,

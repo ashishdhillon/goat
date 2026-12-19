@@ -92,7 +92,7 @@ class Wave12GN4BindingTest {
     }
 
     @Test
-    fun workspaceRegistryRegistersExistingWave12GRoutesAndKeepsUnportedRoutesClosed() {
+    fun workspaceRegistryRegistersEveryWave12GRoute() {
         val navigator = workspaceNavigator()
 
         assertTrue(navigator.canOpen(GoatRouteName.SettingsDecisionInbox))
@@ -101,15 +101,16 @@ class Wave12GN4BindingTest {
         assertTrue(navigator.canOpen(GoatRouteName.ThreadBackgroundWork))
         assertTrue(navigator.canOpen(GoatRouteName.SettingsProjectOverview))
 
-        val unregistered = listOf(
+        // RN Stack.tsx:840-868: the whole Add Project flow is ported and registered (U7-25).
+        val addProject = listOf(
             GoatRouteName.AddProject,
             GoatRouteName.AddProjectRepository,
             GoatRouteName.AddProjectDestination,
             GoatRouteName.AddProjectLocal,
             GoatRouteName.AddProjectNew,
         )
-        unregistered.forEach { name ->
-            assertFalse("${name.rnName} must stay unregistered until its screen exists", navigator.canOpen(name))
+        addProject.forEach { name ->
+            assertTrue("${name.rnName} must be registered", navigator.canOpen(name))
         }
 
         val decisionInbox = checkNotNull(GoatRoute.settingsPageRoute(GoatRouteName.SettingsDecisionInbox))
