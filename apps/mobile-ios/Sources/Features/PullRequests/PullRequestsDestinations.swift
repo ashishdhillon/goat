@@ -126,3 +126,54 @@ private struct PullRequestsRouteHolderView: View {
         PullRequestsView(viewModel: viewModel)
     }
 }
+
+/// Parses a GitHub, GitLab, or Forgejo/Gitea pull/merge request URL into a `.pullRequest(...)` route
+/// (RN `useOpenPullRequest.ts`, `pullRequestNavigation.ts`) so Thread Chrome and Threads lanes can open
+/// PR links in one line when `navigator.canOpen(.pullRequest)` is true.
+public enum PullRequestLinkParser {
+    public static func route(
+        fromURL rawURL: String,
+        environmentId: String,
+        projectId: String,
+        threadId: String? = nil
+    ) -> GoatRoute? {
+        guard let url = URL(string: rawURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let host = url.host, !host.isEmpty else {
+            return nil
+        }
+        let segments = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+        // GitHub / Forgejo: /<owner>/<repo>/pull/<number> or /pulls/<number>
+        if segments.count >= 4,
+           (segments[2] == "pull" || segments[2] == "pulls"),
+           let number = Int(segments[3]), number > 0 {
+            let repo = "\(segments[0])/\(segments[1])"
+            return .pullRequest(
+                environmentId: environmentId,
+                projectId: projectId,
+                repository: repo,
+                number: number,
+                host: host,
+                threadId: threadId,
+                navigationUrl: rawURL
+            )
+        }
+        // GitLab: /<group...>/<repo>/-/merge_requests/<number>
+        if let dashIdx = segments.firstIndex(of: "-"),
+           dashIdx >= 2,
+           segments.count > dashIdx + 2,
+           segments[dashIdx + 1] == "merge_requests",
+           let number = Int(segments[dashIdx + 2]), number > 0 {
+            let repo = segments[0..<dashIdx].joined(separator: "/")
+            return .pullRequest(
+                environmentId: environmentId,
+                projectId: projectId,
+                repository: repo,
+                number: number,
+                host: host,
+                threadId: threadId,
+                navigationUrl: rawURL
+            )
+        }
+        return nil
+    }
+}

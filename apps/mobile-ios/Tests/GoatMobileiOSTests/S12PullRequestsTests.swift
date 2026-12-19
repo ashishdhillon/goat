@@ -226,6 +226,42 @@ final class S12PullRequestsTests: XCTestCase {
             token: token
         )
         XCTAssertEqual(applied, "cc @mina ")
+
+        let ghRoute = PullRequestLinkParser.route(
+            fromURL: "https://github.com/goat-si/goat/pull/6574#timeline",
+            environmentId: "mac-studio",
+            projectId: "proj-goat",
+            threadId: "thr-1"
+        )
+        XCTAssertEqual(
+            ghRoute,
+            .pullRequest(
+                environmentId: "mac-studio",
+                projectId: "proj-goat",
+                repository: "goat-si/goat",
+                number: 6574,
+                host: "github.com",
+                threadId: "thr-1",
+                navigationUrl: "https://github.com/goat-si/goat/pull/6574#timeline"
+            )
+        )
+        let glRoute = PullRequestLinkParser.route(
+            fromURL: "https://gitlab.com/team/sub/repo/-/merge_requests/99",
+            environmentId: "mac-studio",
+            projectId: "proj-gl"
+        )
+        XCTAssertEqual(
+            glRoute,
+            .pullRequest(
+                environmentId: "mac-studio",
+                projectId: "proj-gl",
+                repository: "team/sub/repo",
+                number: 99,
+                host: "gitlab.com",
+                threadId: nil,
+                navigationUrl: "https://gitlab.com/team/sub/repo/-/merge_requests/99"
+            )
+        )
     }
 
     // MARK: - Anti-Fabrication Source Guard (TICKET-19, U5-23, U5-24, U5-27)

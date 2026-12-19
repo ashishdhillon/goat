@@ -76,10 +76,10 @@ public final class MemoryPullRequestStorage: PullRequestPreferencesStorage {
 @Observable
 @MainActor
 public final class PullRequestPreferencesStore {
-    public static let maxSavedViews = 50
-    public static let maxViewNameLength = 80
-    public static let maxViewFieldLength = 200
-    public static let maxSelectedLabels = 10
+    public nonisolated static let maxSavedViews = 50
+    public nonisolated static let maxViewNameLength = 80
+    public nonisolated static let maxViewFieldLength = 200
+    public nonisolated static let maxSelectedLabels = 10
 
     private static let filtersKey = "goat.pr.pullRequestListFilters"
     private static let savedViewsKey = "goat.pr.pullRequestSavedViews"

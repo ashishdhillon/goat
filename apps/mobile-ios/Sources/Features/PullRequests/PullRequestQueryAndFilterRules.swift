@@ -59,7 +59,7 @@ public enum PullRequestFilterRules {
                 case "approved": result.review = .approved
                 case "changes_requested", "changes-requested": result.review = .changesRequested
                 case "required", "review-required": result.review = .reviewRequired
-                case "none": result.review = .none
+                case "none": result.review = PullRequestReviewFilter.none
                 default: words.append(token)
                 }
             } else if lower.hasPrefix("status:") || lower.hasPrefix("checks:") {
