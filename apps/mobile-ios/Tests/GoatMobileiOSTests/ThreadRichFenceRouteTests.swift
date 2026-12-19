@@ -14,6 +14,19 @@ final class ThreadRichFenceRouteTests: XCTestCase {
         XCTAssertEqual(ThreadRichFenceRoute.route(language: nil, isClosed: true), .code)
     }
 
+    func testTheInfoStringAfterTheLanguageDoesNotChangeTheRoute() {
+        XCTAssertEqual(ThreadRichFenceRoute.route(language: #"live-html title="Build matrix""#, isClosed: true), .liveHtml)
+        XCTAssertEqual(ThreadRichFenceRoute.route(language: "live-html wide compact", isClosed: true), .liveHtml)
+        XCTAssertEqual(ThreadRichFenceRoute.route(language: "mermaid  ", isClosed: true), .mermaid)
+        XCTAssertEqual(ThreadRichFenceRoute.route(language: "html title=x", isClosed: true), .code)
+        XCTAssertEqual(ThreadRichFenceRoute.fenceTitle(#"live-html mode=wide title="Build matrix""#), "Build matrix")
+        XCTAssertEqual(ThreadRichFenceRoute.fenceTitle("live-html title='Plan B'"), "Plan B")
+        XCTAssertEqual(ThreadRichFenceRoute.fenceTitle("live-html title=Matrix wide"), "Matrix")
+        XCTAssertNil(ThreadRichFenceRoute.fenceTitle(#"live-html title="  ""#))
+        XCTAssertNil(ThreadRichFenceRoute.fenceTitle("live-html"))
+        XCTAssertEqual(ThreadRichFenceRoute.fenceLanguage("swift   "), "swift")
+    }
+
     func testOpenFenceDetection() {
         let tick = "\u{60}\u{60}\u{60}"
         XCTAssertTrue(ThreadRichFenceRoute.endsInsideOpenFence("Intro\n\(tick)mermaid\ngraph TD\nA-->B"))

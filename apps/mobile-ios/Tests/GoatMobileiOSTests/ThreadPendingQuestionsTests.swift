@@ -97,6 +97,50 @@ final class ThreadPendingQuestionsTests: XCTestCase {
     // MARK: Submit and dismiss
 
     @MainActor
+    func testALaggingRefreshKeepsTheAnsweredRequestLockedOnEveryScreen() async throws {
+        let (viewModel, client) = await loadedViewModel(request: request())
+        guard case .loaded(let before) = viewModel.loadState else { return XCTFail("thread did not load") }
+        client.frozenThreadDetail = before
+        let answers: [String: ThreadUserInputAnswer] = ["scope": .choices(["app"]), "timing": .text("testflight")]
+        let sent = await viewModel.answerPendingQuestion(decisionID: "dec-q", answers: answers)
+        XCTAssertTrue(sent)
+        XCTAssertEqual(ThreadPendingRequests.questions(in: viewModel.messages).map(\.decisionID), ["dec-q"], "the lagging update still lists it")
+        XCTAssertTrue(viewModel.isDecisionBusy("dec-q"))
+        let second = await viewModel.answerPendingQuestion(decisionID: "dec-q", answers: answers)
+        XCTAssertFalse(second)
+
+        let otherScreen = ThreadDetailViewModel(threadID: "thr-keychain", machineID: nil, client: client)
+        await otherScreen.load()
+        XCTAssertTrue(otherScreen.isDecisionBusy("dec-q"), "another screen on the same thread sees the lock")
+        let third = await otherScreen.answerPendingQuestion(decisionID: "dec-q", answers: answers)
+        XCTAssertFalse(third)
+        XCTAssertEqual(client.answeredDecisions.count, 1)
+
+        client.frozenThreadDetail = nil
+        await viewModel.refreshSilently()
+        XCTAssertTrue(ThreadPendingRequests.questions(in: viewModel.messages).isEmpty)
+        XCTAssertFalse(otherScreen.isDecisionBusy("dec-q"), "the update that drops the request releases the lock")
+    }
+
+    func testAnInitialAnswerSeedsTheFieldAndIsSentExactlyAsEdited() {
+        let message = ThreadUserInputQuestion(
+            id: "msg", header: "Commit", question: "Edit the message",
+            options: [ThreadUserInputOption(label: "Use as is", value: "as-is")], initialAnswer: "  Proposed message\n"
+        )
+        let seeded = ThreadUserInputDraft.seeded([message, timing], drafts: [:])
+        XCTAssertEqual(seeded["msg"]?.customAnswer, "  Proposed message\n")
+        XCTAssertNil(seeded["timing"], "a question without an initial answer starts empty")
+        XCTAssertEqual(ThreadUserInputDraft.answer(for: message, draft: seeded["msg"]), .text("  Proposed message\n"), "whitespace is kept")
+        let cleared = ThreadUserInputDraft.settingCustomAnswer("", for: message, draft: seeded["msg"])
+        XCTAssertEqual(ThreadUserInputDraft.answer(for: message, draft: cleared), .text(""), "an emptied field still answers")
+        let picked = ThreadUserInputDraft.toggling("as-is", in: message, draft: cleared)
+        XCTAssertEqual(ThreadUserInputDraft.answer(for: message, draft: picked), .text("as-is"))
+        let typedAfterPick = ThreadUserInputDraft.settingCustomAnswer("", for: message, draft: picked)
+        XCTAssertEqual(typedAfterPick.selectedOptionValues, [], "editing the field of a seeded question drops the picked option")
+        XCTAssertEqual(ThreadUserInputDraft.seeded([message], drafts: ["msg": cleared])["msg"], cleared, "a draft already typed is kept")
+    }
+
+    @MainActor
     func testSubmitSendsEveryAnswerInOneCallAndClosesTheRequest() async {
         let (viewModel, client) = await loadedViewModel(request: request())
         let answers: [String: ThreadUserInputAnswer] = ["scope": .choices(["app", "widget"]), "timing": .text("testflight")]

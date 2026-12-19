@@ -6,6 +6,7 @@ import SwiftUI
 /// it, "Dismiss without answering". Choosing an option only selects it; Submit answers sends every answer at once.
 struct ThreadPendingQuestionCard: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(\.threadFeedStaticRendering) private var staticRendering
     let request: ThreadAskRequestCard
     @Binding var isCollapsed: Bool
     let isResponding: Bool
@@ -118,12 +119,22 @@ struct ThreadPendingQuestionCard: View {
                 optionRow(option, question: question, disabled: disabled)
             }
             if question.allowCustomAnswer {
-                TextField("Or type a custom answer", text: customAnswerBinding(question), axis: .vertical)
-                    .font(.subheadline)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 48)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(ThreadRNFeedStyle.customAnswerInputBg(for: palette).color))
-                    .disabled(disabled)
+                Group {
+                    if staticRendering {
+                        // Headless evidence renders cannot draw a text field; show its placeholder or text instead.
+                        let typed = drafts[question.id]?.customAnswer ?? ""
+                        Text(typed.isEmpty ? "Or type a custom answer" : typed)
+                            .foregroundStyle(typed.isEmpty ? palette.foregroundMuted.color : palette.foreground.color)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        TextField("Or type a custom answer", text: customAnswerBinding(question), axis: .vertical)
+                    }
+                }
+                .font(.subheadline)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 48)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(ThreadRNFeedStyle.customAnswerInputBg(for: palette).color))
+                .disabled(disabled)
             }
         }
         .padding(.top, 4)

@@ -15,6 +15,14 @@ extension ThreadDetailViewModel {
     public func isDecisionBusy(_ decisionID: String) -> Bool {
         inFlightDecisionIDs.contains(decisionID)
             || ThreadDecisionInFlightBridge.shared.isDecisionInFlight(decisionID, scopeKey: loadTaskKey)
+            || ThreadDecisionInFlightBridge.shared.isAwaitingResolution(decisionID, scopeKey: loadTaskKey)
+    }
+
+    /// Unlocks answered requests once a loaded thread no longer lists them as open.
+    func releaseResolvedDecisions() {
+        let open = Set(ThreadPendingRequests.approvals(in: messages).map(\.decisionID))
+            .union(ThreadPendingRequests.questions(in: messages).map(\.decisionID))
+        ThreadDecisionInFlightBridge.shared.releaseResolved(scopeKey: loadTaskKey, stillOpen: open)
     }
 
     private func openQuestion(_ decisionID: String) -> ThreadAskRequestCard? {
@@ -68,6 +76,7 @@ extension ThreadDetailViewModel {
             pendingRequestError = failed(error)
             return false
         }
+        ThreadDecisionInFlightBridge.shared.markAwaitingResolution(decisionID, scopeKey: scopeKey)
         await refreshSilently()
         return true
     }

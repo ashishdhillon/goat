@@ -10,13 +10,29 @@ public enum ThreadRichFenceRoute: Equatable, Sendable {
     case code
 
     public static func route(language: String?, isClosed: Bool) -> ThreadRichFenceRoute {
-        guard let language, let kind = RichBlockDetector.classifyFenceLanguage(language) else { return .code }
+        guard let language = fenceLanguage(language), let kind = RichBlockDetector.classifyFenceLanguage(language) else { return .code }
         switch kind {
         case .chartJson: return .chart
         case .liveHtml: return .liveHtml
         case .mermaid: return isClosed ? .mermaid : .code
         case .html, .svg: return .code
         }
+    }
+
+    /// The fence's language: the first word of its info string (`live-html title="Plan"` is `live-html`).
+    public static func fenceLanguage(_ info: String?) -> String? {
+        info?.split(whereSeparator: { $0.isWhitespace }).first.map(String.init)
+    }
+
+    /// The `title=` a `live-html` fence names after its language, quoted or bare, trimmed; blank is none
+    /// (RN `parseLiveVisualFenceMeta`, `packages/goat2-client/src/liveVisualFence.ts:15-30`).
+    public static func fenceTitle(_ info: String?) -> String? {
+        guard let info,
+              let regex = try? NSRegularExpression(pattern: #"(?:^|\s)title=(?:"([^"]*)"|'([^']*)'|(\S+))"#, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: info, range: NSRange(info.startIndex..., in: info)) else { return nil }
+        let title = (1...3).lazy.compactMap { Range(match.range(at: $0), in: info).map { String(info[$0]) } }.first?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return title?.isEmpty == false ? title : nil
     }
 
     /// True when the markdown ends inside a fence that has not closed yet.
@@ -51,11 +67,11 @@ struct ThreadFencedBlockView: View {
         case .chart:
             NativeChartCardView(rawJSON: code, isFinal: isClosed)
         case .liveHtml:
-            LiveHtmlWebView(fragment: code, isFinal: isClosed)
+            LiveHtmlWebView(fragment: code, isFinal: isClosed, title: ThreadRichFenceRoute.fenceTitle(language))
         case .mermaid:
             MermaidDiagramView(source: code)
         case .code:
-            ThreadCodeBlockView(language: language, code: code, insideBorderedSurface: insideBorderedSurface)
+            ThreadCodeBlockView(language: ThreadRichFenceRoute.fenceLanguage(language), code: code, insideBorderedSurface: insideBorderedSurface)
         }
     }
 }

@@ -236,7 +236,15 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
     }
 
     func loadThreadDetail(threadID: String, machineID: String?) async throws -> ThreadDetailSnapshot {
-        try await inner.loadThreadDetail(threadID: threadID, machineID: machineID)
+        if let frozen = frozenThreadDetail { return frozen }
+        return try await inner.loadThreadDetail(threadID: threadID, machineID: machineID)
+    }
+
+    private var _frozenThreadDetail: ThreadDetailSnapshot?
+    /// When set, every thread load returns this snapshot, as a host whose update lags behind an accepted answer would.
+    var frozenThreadDetail: ThreadDetailSnapshot? {
+        get { lock.withLock { _frozenThreadDetail } }
+        set { lock.withLock { _frozenThreadDetail = newValue } }
     }
 
     func sendMessage(

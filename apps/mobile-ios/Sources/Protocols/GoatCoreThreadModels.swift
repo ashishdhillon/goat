@@ -117,6 +117,9 @@ public struct ThreadUserInputQuestion: Identifiable, Sendable, Equatable, Hashab
     public let allowCustomAnswer: Bool
     /// False lets the request go without this answer; nil and true need one (RN `required`).
     public let required: Bool
+    /// Text the answer field starts with (RN `initialAnswer`): the user edits it, and what is sent keeps its exact
+    /// whitespace, an emptied field included.
+    public let initialAnswer: String?
 
     public init(
         id: String,
@@ -125,7 +128,8 @@ public struct ThreadUserInputQuestion: Identifiable, Sendable, Equatable, Hashab
         options: [ThreadUserInputOption],
         multiSelect: Bool = false,
         allowCustomAnswer: Bool = true,
-        required: Bool = true
+        required: Bool = true,
+        initialAnswer: String? = nil
     ) {
         self.id = id
         self.header = header
@@ -134,6 +138,7 @@ public struct ThreadUserInputQuestion: Identifiable, Sendable, Equatable, Hashab
         self.multiSelect = multiSelect
         self.allowCustomAnswer = allowCustomAnswer
         self.required = required
+        self.initialAnswer = initialAnswer
     }
 }
 

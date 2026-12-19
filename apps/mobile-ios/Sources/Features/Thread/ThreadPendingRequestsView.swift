@@ -38,7 +38,9 @@ public struct ThreadPendingRequestsView: View {
                             isResponding: viewModel.isDecisionBusy(question.decisionID),
                             // Drafts live on the view model by request, so paging away and back keeps them (RN parent drafts).
                             drafts: Binding(
-                                get: { viewModel.pendingQuestionDrafts[question.decisionID] ?? [:] },
+                                get: {
+                                    ThreadUserInputDraft.seeded(question.questions, drafts: viewModel.pendingQuestionDrafts[question.decisionID] ?? [:])
+                                },
                                 set: { viewModel.pendingQuestionDrafts[question.decisionID] = $0 }
                             ),
                             onSubmit: { answers in

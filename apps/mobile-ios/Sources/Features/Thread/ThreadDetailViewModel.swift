@@ -36,6 +36,26 @@ internal final class ThreadDecisionInFlightBridge {
             activeScopesByDecisionID[decisionID] = scopes
         }
     }
+
+    /// Decisions the host took but whose thread update has not arrived yet, by scope. They stay locked so a lagging
+    /// refresh that still lists the request cannot reopen it for a second submit (RN keeps the request in flight until
+    /// the projection drops it, `use-selected-thread-requests.ts:465-468`).
+    private(set) var awaitingDecisionIDsByScope: [String: Set<String>] = [:]
+
+    func markAwaitingResolution(_ decisionID: String, scopeKey: String) {
+        awaitingDecisionIDsByScope[scopeKey, default: []].insert(decisionID)
+    }
+
+    func isAwaitingResolution(_ decisionID: String, scopeKey: String) -> Bool {
+        awaitingDecisionIDsByScope[scopeKey]?.contains(decisionID) == true
+    }
+
+    /// Releases every awaited decision the thread no longer lists as open.
+    func releaseResolved(scopeKey: String, stillOpen: Set<String>) {
+        guard let awaiting = awaitingDecisionIDsByScope[scopeKey] else { return }
+        let remaining = awaiting.intersection(stillOpen)
+        awaitingDecisionIDsByScope[scopeKey] = remaining.isEmpty ? nil : remaining
+    }
 }
 
 /// Dedicated observable box isolating streaming text mutations and O(1)-amortized incremental
@@ -1103,6 +1123,7 @@ public final class ThreadDetailViewModel {
         }
         do {
             try await client.resolveDecision(decisionID: decisionID, action: action)
+            ThreadDecisionInFlightBridge.shared.markAwaitingResolution(decisionID, scopeKey: scopeKey)
             patchInlineApprovalResolution(
                 decisionID: decisionID,
                 label: action.resolutionLabel
@@ -1368,6 +1389,7 @@ public final class ThreadDetailViewModel {
             feed: detail.feed
         )
         loadState = .loaded(normalizedDetail)
+        releaseResolvedDecisions()
         composerConfig = detail.composerConfig
         outboxEntries = detail.outboxEntries
         if let streaming = merged.last(where: \.isStreaming) {

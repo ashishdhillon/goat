@@ -34,12 +34,20 @@ public enum ThreadUserInputDraft {
     }
 
     /// The answer to submit for one question, or nil while it is unanswered (`:78-106`).
+    /// A question with an initial answer sends the field exactly as edited, an emptied field as "".
     public static func answer(for question: ThreadUserInputQuestion, draft: ThreadUserInputDraftAnswer?) -> ThreadUserInputAnswer? {
-        let custom = question.allowCustomAnswer ? draft.flatMap { trimmed($0.customAnswer) } : nil
-        if let custom { return .text(custom) }
+        let custom: String?
+        if !question.allowCustomAnswer {
+            custom = nil
+        } else if question.initialAnswer != nil {
+            custom = draft?.customAnswer
+        } else {
+            custom = draft.flatMap { trimmed($0.customAnswer) }
+        }
+        if let custom, !custom.isEmpty { return .text(custom) }
         let selections = normalizedSelections(question, draft?.selectedOptionValues ?? [])
-        if question.multiSelect { return selections.isEmpty ? nil : .choices(selections) }
-        return selections.first.map(ThreadUserInputAnswer.text)
+        if question.multiSelect { return selections.isEmpty ? custom.map(ThreadUserInputAnswer.text) : .choices(selections) }
+        return selections.first.map(ThreadUserInputAnswer.text) ?? custom.map(ThreadUserInputAnswer.text)
     }
 
     /// Typed text clears the picked options; a question that takes only offered options keeps its draft (`:109-127`).
@@ -47,8 +55,21 @@ public enum ThreadUserInputDraft {
         _ text: String, for question: ThreadUserInputQuestion, draft: ThreadUserInputDraftAnswer?
     ) -> ThreadUserInputDraftAnswer {
         guard question.allowCustomAnswer else { return draft ?? ThreadUserInputDraftAnswer() }
-        let kept = trimmed(text) == nil ? normalizedSelections(question, draft?.selectedOptionValues ?? []) : []
+        let kept = question.initialAnswer == nil && trimmed(text) == nil
+            ? normalizedSelections(question, draft?.selectedOptionValues ?? []) : []
         return ThreadUserInputDraftAnswer(selectedOptionValues: kept, customAnswer: text)
+    }
+
+    /// Drafts with each untouched question that takes typed text filled with its initial answer
+    /// (RN `seedUserInputDraftAnswers`, `userInputDraft.ts:208-220`; `use-selected-thread-requests.ts:245-257`).
+    public static func seeded(
+        _ questions: [ThreadUserInputQuestion], drafts: [String: ThreadUserInputDraftAnswer]
+    ) -> [String: ThreadUserInputDraftAnswer] {
+        var result = drafts
+        for question in questions where question.allowCustomAnswer && result[question.id] == nil {
+            if let initial = question.initialAnswer { result[question.id] = ThreadUserInputDraftAnswer(customAnswer: initial) }
+        }
+        return result
     }
 
     /// Typed text hides the option ticks (`:129-145`).
