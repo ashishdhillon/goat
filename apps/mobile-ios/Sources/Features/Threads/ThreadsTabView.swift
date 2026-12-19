@@ -188,6 +188,13 @@ public struct ThreadsTabView: View {
                 )
             } else {
                 List {
+                    // RN DecisionInboxRow heads the split-view thread sidebar (ThreadNavigationSidebar.tsx:775).
+                    if workspace.navigator.usesColumns {
+                        DecisionInboxRow(workspace: workspace)
+                            .listRowInsets(EdgeInsets())
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                    }
                     if resolved.isEmpty {
                         Text("No matches on the first page. Load older threads to search further back.")
                             .font(GoatTokens.Typography.caption)
