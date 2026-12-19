@@ -52,3 +52,13 @@ NOT RUN: interactive simulator capture (evidence is headless renders from the iO
   roster retry and unavailable notices stand alone (no header that opened an empty Home, no composer); P6G3-05 a named
   bot never falls back to another; P6G3-06 the unattached GoatBot route keeps its "GOAT Bot" title.
 - Missing client call still open: the run reply read (`channelEnvironment.getInput`, `MobileRoutineRunStrip.tsx:103-110`).
+
+## Parity pass 7 (branch `goat2_nt_ios_s2_goat_bot_p7`)
+
+- P7T1a-04: GOAT Bot artifact rows open the registered artifact viewer on the artifact's machine (RN
+  `GoatBotNativeFeed.tsx:690-698`); nothing opens when that machine is not in the workspace (RN environmentId null).
+- P7T1a-05: the Home sheet's Channels action shows only while `SettingsChannels` can open (RN `MobileBotWork.tsx:722`).
+- P7T1a-08: Pair a machine in the decision history pushes Add Environment with `intent: hub` (RN
+  `SettingsDecisionInboxRouteScreen.tsx:87`).
+- P7T1a-13: a member with no session thread opens GoatBot with the roster's machine, and the screen opens the bot on
+  that machine when two machines list the same id (RN `BotsTabScreen.tsx:500-510`).

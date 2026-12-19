@@ -28,6 +28,10 @@ final class GoatBotEvidenceSnapshotTests: XCTestCase {
         await viewModel.loadTask?.value
         await viewModel.homeTask?.value
         viewModel.toggleRunPanel(routineID: "rt-brief", firingID: "f5")
+        // The app's own navigation, so controls show or hide the way they do in the app (Channels: P7T1a-05).
+        let app = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
+        GoatAppDestinations.register(into: app.navigator.registry, workspace: app)
+        viewModel.navigation = GoatBotRouteScreen.navigation(workspace: app, state: GoatBotRouteState(), openURL: { _ in })
 
         let failing = ScriptedGoatBotService()
         await failing.setError("listBots", GoatBotServiceError.failed("Computer offline"))
