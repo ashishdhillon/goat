@@ -84,6 +84,8 @@ public final class ThreadsViewModel {
     @ObservationIgnored private var terminalGeneration: UInt64 = 0
     /// Per-thread action generation: a newer action on a thread retires its undo (RN `ThreadUndo.invalidate`).
     @ObservationIgnored var actionGenerations: [String: UInt64] = [:]
+    /// Global claim: only the most recently started thread action may show the undo notice (RN `claim.isCurrent`).
+    @ObservationIgnored var lastActionSequence: UInt64 = 0
 
     public init(
         preferences: ThreadListPreferencesStore? = nil,
@@ -259,7 +261,7 @@ public final class ThreadsViewModel {
         guard !loadingOlder, let cursor = olderCursor ?? snapshot.nextThreadsCursor else { return }
         loadingOlder = true
         let generation = olderGeneration
-        defer { loadingOlder = false }
+        defer { if generation == olderGeneration { loadingOlder = false } }
         do {
             let page = try await client.searchThreads(query: ThreadSearchQuery(
                 query: "", machineID: nil, runState: nil, runStates: nil, ownedAgentsOnly: false,
@@ -348,8 +350,8 @@ public final class ThreadsViewModel {
 
     // MARK: Undo notice
 
-    func showUndo(_ notice: ThreadsUndoNotice, generation: UInt64) {
-        guard actionGenerations[notice.threadID, default: 0] == generation else { return }
+    func showUndo(_ notice: ThreadsUndoNotice, generation: UInt64, sequence: UInt64) {
+        guard actionGenerations[notice.threadID, default: 0] == generation, sequence == lastActionSequence else { return }
         undoNotice = notice
         let id = notice.id
         Task { @MainActor [weak self] in

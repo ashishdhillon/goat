@@ -145,12 +145,9 @@ public struct ThreadsTabView: View {
                             .listRowBackground(palette.screen.color)
                     }
                     if viewModel.hasOlderThreads(snapshot: snapshot) && !viewModel.isSearchPresented {
-                        // Older threads load as the end scrolls into view; native has no settled page count.
-                        ProgressView()
-                            .frame(maxWidth: .infinity)
+                        olderThreadsRow(snapshot)
                             .listRowSeparator(.hidden)
                             .listRowBackground(palette.screen.color)
-                            .task { await viewModel.loadOlderThreads(snapshot: snapshot, client: workspace.client) }
                     }
                 }
                 .listStyle(.plain)
@@ -170,6 +167,19 @@ public struct ThreadsTabView: View {
             }
         } else {
             emptyState
+        }
+    }
+
+    /// Older threads load as the end scrolls into view (native has no settled page count); a failed page shows
+    /// RN's "Load failed · Retry" (`thread-list-v2-group-rows.tsx:140-142`).
+    @ViewBuilder
+    private func olderThreadsRow(_ snapshot: WorkspaceSnapshot) -> some View {
+        if viewModel.olderLoadFailed {
+            ThreadListRetryRow { Task { await viewModel.loadOlderThreads(snapshot: snapshot, client: workspace.client) } }
+        } else {
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .task { await viewModel.loadOlderThreads(snapshot: snapshot, client: workspace.client) }
         }
     }
 

@@ -114,6 +114,30 @@ final class ThreadsViewModelTests: XCTestCase {
         XCTAssertNil(vm.undoNotice, "Undo must not reverse a settle after a newer pin")
     }
 
+    func testAnEarlierActionFinishingLateCannotReplaceANewerUndo() {
+        let vm = F.viewModel()
+        let first = vm.beginAction(on: "a", .settle)
+        let firstSequence = vm.lastActionSequence
+        let second = vm.beginAction(on: "b", .unpin)
+        vm.showUndo(ThreadsUndoNotice(kind: .unpinned, threadID: "b", restorePin: true, restoreSnooze: nil),
+                    generation: second, sequence: vm.lastActionSequence)
+        vm.showUndo(ThreadsUndoNotice(kind: .settled, threadID: "a", restorePin: false, restoreSnooze: nil),
+                    generation: first, sequence: firstSequence)
+        XCTAssertEqual(vm.undoNotice?.threadID, "b")
+    }
+
+    func testConfirmedDeleteRetiresThatThreadsUndo() async throws {
+        let client = PreviewGoatCoreClient()
+        let vm = F.viewModel()
+        let target = try await row("thr-page2-push", client: client, vm: vm)
+        await vm.perform(.settle, on: target, client: client, destinations: destinations, refresh: {})
+        XCTAssertNotNil(vm.undoNotice)
+        await vm.perform(.delete, on: target, client: client, destinations: destinations, refresh: {})
+        XCTAssertNotNil(vm.undoNotice, "opening the confirmation changes nothing yet")
+        await vm.confirmDelete(client: client, refresh: {})
+        XCTAssertNil(vm.undoNotice)
+    }
+
     func testAFailedLifecycleRefreshKeepsTheLastKnownState() async throws {
         let client = PreviewGoatCoreClient()
         let vm = F.viewModel()

@@ -119,6 +119,29 @@ struct ThreadListShowMoreRow: View {
     }
 }
 
+/// RN's failed page button: "Load failed · Retry" in the dashed show-more style.
+struct ThreadListRetryRow: View {
+    @Environment(\.goatPalette) private var palette
+    let onRetry: () -> Void
+
+    var body: some View {
+        Button(action: onRetry) {
+            Text("Load failed · Retry")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(palette.foregroundMuted.color)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(palette.border.color, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+    }
+}
+
 /// RN `EmptyState` variant plain: title, detail and an optional action.
 struct ThreadsMessageView: View {
     @Environment(\.goatPalette) private var palette
