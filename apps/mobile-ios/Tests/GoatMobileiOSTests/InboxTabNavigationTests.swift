@@ -1,0 +1,41 @@
+import Foundation
+import SwiftUI
+import XCTest
+@testable import GoatMobileiOSCore
+
+/// The Inbox tab opens its RN destinations through the app navigator once their screens are registered.
+@MainActor
+final class InboxTabNavigationTests: XCTestCase {
+    private func workspace(registering names: [GoatRouteName]) -> WorkspaceViewModel {
+        let registry = GoatDestinationRegistry()
+        for name in names {
+            registry.register(name) { _ in Text(name.rawValue) }
+        }
+        let navigator = GoatNavigator(registry: registry, effects: .none, onUnregisteredRoute: { _ in
+            XCTFail("Inbox must not ask the navigator for an unregistered route")
+        })
+        return WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview, navigator: navigator)
+    }
+
+    /// U1-31 / InboxTabScreen.tsx:384-387: the clock pushes Decision inbox as a card over the tab.
+    func testClockPushesDecisionInboxWhenRegistered() throws {
+        let workspace = workspace(registering: [.settingsDecisionInbox])
+        InboxRoutes.workspaceDefault(workspace).openDecisionInbox?()
+        XCTAssertEqual(workspace.navigator.path, [try XCTUnwrap(GoatRoute.settingsPageRoute(.settingsDecisionInbox))])
+        XCTAssertFalse(workspace.navigator.isSettingsOpen, "RN navigates to the page, it does not open the Settings tab")
+    }
+
+    func testClockIsInertUntilDecisionInboxIsRegistered() {
+        let workspace = workspace(registering: [])
+        InboxRoutes.workspaceDefault(workspace).openDecisionInbox?()
+        XCTAssertTrue(workspace.navigator.path.isEmpty)
+    }
+
+    /// InboxTabScreen.tsx:917: with no machine the pill opens Add Environment under Settings.
+    func testAddEnvironmentOpensSettingsPageWhenRegistered() throws {
+        let workspace = workspace(registering: [.settingsEnvironmentNew])
+        InboxRoutes.workspaceDefault(workspace).openAddEnvironment?()
+        XCTAssertTrue(workspace.navigator.isSettingsOpen)
+        XCTAssertEqual(workspace.navigator.path, [try XCTUnwrap(GoatRoute.settingsPageRoute(.settingsEnvironmentNew))])
+    }
+}

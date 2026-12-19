@@ -78,13 +78,29 @@ public struct InboxRoutes {
         self.respondHandoff = respondHandoff
     }
 
-    /// Maps only destinations that already exist on this trunk. Decision inbox stays nil until that screen lands.
+    /// Routes through the app navigator; a route opens only once its screen is registered (`GoatNavigator.canOpen`):
+    /// - clock: RN `navigation.navigate("SettingsDecisionInbox")` (InboxTabScreen.tsx:384-387), a card push.
+    /// - Add Environment: RN `openSettings(navigation, "SettingsEnvironmentNew")` (InboxTabScreen.tsx:917,1609);
+    ///   the trunk pairing sheet stays the stand-in until that page is registered.
+    /// - The machine pill keeps the trunk's Machines sheet flag until the fleet sheet replaces it.
     @MainActor
     public static func workspaceDefault(_ workspace: WorkspaceViewModel) -> InboxRoutes {
-        InboxRoutes(
-            openDecisionInbox: nil,
+        let navigator = workspace.navigator
+        return InboxRoutes(
+            openDecisionInbox: {
+                guard navigator.canOpen(.settingsDecisionInbox),
+                      let route = GoatRoute.settingsPageRoute(.settingsDecisionInbox) else { return }
+                navigator.navigate(route)
+            },
             openMachines: { workspace.isMachinePickerPresented = true },
-            openAddEnvironment: { workspace.presentPairing() },
+            openAddEnvironment: {
+                if navigator.canOpen(.settingsEnvironmentNew),
+                   let route = GoatRoute.settingsPageRoute(.settingsEnvironmentNew) {
+                    navigator.openSettings(route)
+                } else {
+                    workspace.presentPairing()
+                }
+            },
             openThread: { threadID, machineID in
                 workspace.openThread(id: threadID, machineID: machineID)
             },
