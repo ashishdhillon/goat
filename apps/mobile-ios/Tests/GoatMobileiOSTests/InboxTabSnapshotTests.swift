@@ -97,6 +97,16 @@ final class InboxTabSnapshotTests: XCTestCase {
                 let file = directory.appendingPathComponent("inbox-\(name)-\(theme).png")
                 try render(view, size: CGSize(width: 390, height: 844), scheme: scheme, to: file)
             }
+            // The Decisions route (RN DecisionsRouteScreen): the queue on the preview workspace, and the not-attached
+            // notice on the app's default client.
+            for (name, workspace) in [("decisions", loaded), ("decisions-unattached", failed)] {
+                let view = DecisionsRouteScreen(workspace: workspace)
+                    .environment(\.goatPalette, palette)
+                    .environment(\.colorScheme, scheme)
+                    .frame(width: 390, height: 844)
+                try render(view, size: CGSize(width: 390, height: 844), scheme: scheme,
+                           to: directory.appendingPathComponent("inbox-\(name)-\(theme).png"))
+            }
         }
         #else
         _ = directory
