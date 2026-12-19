@@ -90,6 +90,19 @@ final class GoatBotComposerTriggerTests: XCTestCase {
         XCTAssertFalse(viewModel.composerSuggestions.isEmpty)
     }
 
+    /// Review round 2 (P2): backspacing inside a dismissed trigger reopens the menu (RN minLength,
+    /// GoatBotComposer.tsx:184-189).
+    func testBackspacingInsideADismissedTriggerReopensTheMenu() async {
+        let viewModel = await GoatBotFullTestHarness.loaded(ScriptedGoatBotService())
+        viewModel.triggerSources = sources
+        viewModel.composerText = "@lap"
+        viewModel.dismissSuggestions()
+        viewModel.composerText = "@lapt"
+        XCTAssertTrue(viewModel.composerSuggestions.isEmpty, "Typing on keeps it closed")
+        viewModel.composerText = "@la"
+        XCTAssertFalse(viewModel.composerSuggestions.isEmpty)
+    }
+
     /// Sending exactly "/clear" resets the session and sends nothing (GoatBotComposerPane.tsx:432-444).
     func testTypedClearResetsInsteadOfSending() async {
         let service = ScriptedGoatBotService()
