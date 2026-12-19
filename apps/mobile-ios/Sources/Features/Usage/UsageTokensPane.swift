@@ -11,6 +11,25 @@ struct UsageTokensPane: View {
                     .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
                     .listRowBackground(Color.clear)
             }
+            if viewModel.allMachinesSelected {
+                if let notice = viewModel.fleetLedgerNotice {
+                    Section { Text(notice) }
+                }
+                if !viewModel.snapshot.fleetLedgerMachines.isEmpty {
+                    Section("By machine") {
+                        ForEach(viewModel.snapshot.fleetLedgerMachines) { machine in
+                            VStack(alignment: .leading) {
+                                Text(machine.name)
+                                if let totals = machine.totals {
+                                    Text(viewModel.metric == .tokens ? UsageFormatting.formatTokens(totals.totalTokens) : UsageFormatting.formatUsd(totals.costUsd))
+                                } else if let notice = machine.status.notice(name: machine.name) {
+                                    Text(notice).font(GoatTokens.Typography.caption)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             switch viewModel.tokensPhase {
             case .loading(let message), .message(let message):
                 Section {
@@ -32,7 +51,9 @@ struct UsageTokensPane: View {
                     }
                 }
             case .content:
-                content
+                if !viewModel.allMachinesSelected || viewModel.snapshot.fleetTotals != nil {
+                    content
+                }
             }
         }
         #if os(iOS)

@@ -323,6 +323,9 @@ public struct UsageSnapshot: Sendable, Equatable {
     public var duplicateSources: [String]
     public var sourceMessages: [String]
     public var readsThreads: Bool
+    public var fleetLedgerStatus: UsageFleetLedgerStatus?
+    public var fleetLedgerHost: String?
+    public var fleetLedgerMachines: [UsageMachineLedgerRow]
     /// Ledger for "All machines". Nil until a client can read other machines.
     public var fleetTotals: UsageTotals?
     public var fleetProviders: [UsageProviderAmount]
@@ -336,6 +339,9 @@ public struct UsageSnapshot: Sendable, Equatable {
         duplicateSources: [String] = [],
         sourceMessages: [String] = [],
         readsThreads: Bool = false,
+        fleetLedgerStatus: UsageFleetLedgerStatus? = nil,
+        fleetLedgerHost: String? = nil,
+        fleetLedgerMachines: [UsageMachineLedgerRow] = [],
         fleetTotals: UsageTotals? = nil,
         fleetProviders: [UsageProviderAmount] = [],
         fleetDaily: [UsageBucket] = [],
@@ -347,6 +353,9 @@ public struct UsageSnapshot: Sendable, Equatable {
         self.duplicateSources = duplicateSources
         self.sourceMessages = sourceMessages
         self.readsThreads = readsThreads
+        self.fleetLedgerStatus = fleetLedgerStatus
+        self.fleetLedgerHost = fleetLedgerHost
+        self.fleetLedgerMachines = fleetLedgerMachines
         self.fleetTotals = fleetTotals
         self.fleetProviders = fleetProviders
         self.fleetDaily = fleetDaily

@@ -105,7 +105,6 @@ public final class UsageViewModel {
 
     public var showsAllMachines: Bool {
         tab == .usage
-            && snapshot.fleetTotals != nil
             && !snapshot.peers.isEmpty
             && snapshot.environments.contains { $0.connected && $0.canReadDiagnostics }
     }
@@ -115,6 +114,17 @@ public final class UsageViewModel {
     }
 
     public var allMachinesSelected: Bool { scopeIsFleet }
+
+    public var fleetLedgerNotice: String? {
+        guard scopeIsFleet, let status = snapshot.fleetLedgerStatus else { return nil }
+        switch status {
+        case .ready: return nil
+        case .loading: return "Reading every machine…"
+        case .failed: return "Couldn't read the other machines' usage. Try again."
+        case .unsupported:
+            return "\(snapshot.fleetLedgerHost ?? "The connected host") runs an older build that can't read other machines' usage. Update GOAT there to see it."
+        }
+    }
 
     public var showsLiveThreadSnapshots: Bool {
         !scopeIsFleet && !selectedEnvironments.isEmpty && selectedEnvironments.allSatisfy(\.isSnapshot)
