@@ -82,7 +82,10 @@ public final class RemoteBrowserViewModel {
     @ObservationIgnored var reconcileTask: Task<Void, Never>?
     @ObservationIgnored var inputTail: Task<Void, Never>?
     @ObservationIgnored var controlTail: Task<Void, Never>?
-    @ObservationIgnored var loadRetryTask: Task<Void, Never>?
+    @ObservationIgnored var sessionTask: Task<Void, Never>?
+    @ObservationIgnored var sessionLoadTask: Task<Void, Never>?
+    @ObservationIgnored var sessionEpoch = 0
+    @ObservationIgnored var lastSessionGeneration: UInt64?
 
     public init(
         service: any RemoteBrowserServiceProtocol,
@@ -193,13 +196,30 @@ public final class RemoteBrowserViewModel {
     // MARK: Lifecycle
 
     public func load() async {
+        if sessionTask == nil {
+            let states = service.sessionStates()
+            sessionTask = Task { [weak self] in
+                for await state in states {
+                    guard let self, !Task.isCancelled else { return }
+                    self.applySessionState(state)
+                }
+            }
+        }
+        sessionEpoch += 1
+        await loadForSession(epoch: sessionEpoch)
+    }
+
+    private func loadForSession(epoch: Int) async {
         cancelStreams()
         loadState = .loading
         errorMessage = nil
         do {
-            capabilities = try await service.capabilities()
-            liveAccess = try await service.liveAccess()
+            let nextCapabilities = try await service.capabilities()
+            let nextLiveAccess = try await service.liveAccess()
             let initial = try await service.listTabs(threadId: threadId)
+            guard epoch == sessionEpoch, !Task.isCancelled else { return }
+            capabilities = nextCapabilities
+            liveAccess = nextLiveAccess
             tabs = RemoteBrowserTabs.sorted(initial)
             tabsLoaded = true
             activeTabId = RemoteBrowserTabs.resolveActive(tabs, selected: activeTabId)
@@ -207,29 +227,28 @@ public final class RemoteBrowserViewModel {
             startTabUpdates()
             retarget()
         } catch {
+            guard epoch == sessionEpoch, !Task.isCancelled else { return }
             loadState = .failed(Self.message(for: error, fallback: RemoteBrowserUnavailableReason.loadFailed.message))
             log("load failed: \(Self.message(for: error, fallback: "unknown"))")
-            scheduleLoadRetry()
         }
     }
 
-    /// RN has no reconnect control: its streams resubscribe on their own when the session returns. A failed
-    /// load therefore retries by itself (250 ms doubling to 5 s) while the screen is open and in the foreground.
-    func scheduleLoadRetry() {
-        guard loadRetryTask == nil else { return }
-        loadRetryTask = Task { [weak self] in
-            var attempt = 0
-            while let self, case .failed = self.loadState, self.isForeground, !Task.isCancelled {
-                let delay = min(250 * (1 << UInt64(min(attempt, 5))), 5_000)
-                await self.sleep(UInt64(delay))
-                attempt = min(attempt + 1, 5)
-                guard case .failed = self.loadState, self.isForeground, !Task.isCancelled else { break }
-                if !self.pendingReleases.isEmpty { self.scheduleReconcile() }
-                self.loadRetryTask = nil
-                await self.load()
-                return
-            }
-            self?.loadRetryTask = nil
+    private func applySessionState(_ state: RemoteBrowserSessionState) {
+        switch state {
+        case .disconnected:
+            sessionEpoch += 1
+            sessionLoadTask?.cancel()
+            cancelStreams()
+            loadState = .live
+            streamUnavailableReason = .disconnected
+        case let .connected(generation):
+            guard lastSessionGeneration != generation else { return }
+            lastSessionGeneration = generation
+            sessionEpoch += 1
+            let epoch = sessionEpoch
+            sessionLoadTask?.cancel()
+            if !pendingReleases.isEmpty { scheduleReconcile() }
+            sessionLoadTask = Task { [weak self] in await self?.loadForSession(epoch: epoch) }
         }
     }
 
@@ -239,8 +258,12 @@ public final class RemoteBrowserViewModel {
         cancelStreams()
         inputTail = nil
         controlTail = nil
-        loadRetryTask?.cancel()
-        loadRetryTask = nil
+        sessionEpoch += 1
+        sessionTask?.cancel()
+        sessionTask = nil
+        sessionLoadTask?.cancel()
+        sessionLoadTask = nil
+        lastSessionGeneration = nil
         loadState = .idle
     }
 
@@ -249,7 +272,6 @@ public final class RemoteBrowserViewModel {
     public func setForeground(_ foreground: Bool) {
         guard foreground != isForeground else { return }
         isForeground = foreground
-        if foreground, case .failed = loadState { scheduleLoadRetry() }
         retarget()
     }
 

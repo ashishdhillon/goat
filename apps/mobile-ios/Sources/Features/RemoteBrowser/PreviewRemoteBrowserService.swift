@@ -14,7 +14,38 @@ public struct RemoteBrowserRecordedNavigation: Equatable, Sendable {
 
 /// Deterministic in-memory host for previews, snapshots and tests: three tabs (two agent, one person),
 /// generated JPEG frames, recorded input and pause/failure hooks for ordering tests.
+private final class PreviewSessionEvents: @unchecked Sendable {
+    private let lock = NSLock()
+    private var subscribers: [UUID: AsyncStream<RemoteBrowserSessionState>.Continuation] = [:]
+
+    func stream() -> AsyncStream<RemoteBrowserSessionState> {
+        AsyncStream { continuation in
+            let id = UUID()
+            lock.lock()
+            subscribers[id] = continuation
+            lock.unlock()
+            continuation.onTermination = { [weak self] _ in self?.remove(id) }
+        }
+    }
+
+    func send(_ state: RemoteBrowserSessionState) {
+        lock.lock()
+        let current = Array(subscribers.values)
+        lock.unlock()
+        current.forEach { $0.yield(state) }
+    }
+
+    private func remove(_ id: UUID) {
+        lock.lock()
+        subscribers[id] = nil
+        lock.unlock()
+    }
+}
+
 public actor PreviewRemoteBrowserService: RemoteBrowserServiceProtocol {
+    private nonisolated let sessionEvents = PreviewSessionEvents()
+    private var sessionGeneration: UInt64 = 0
+    private var capabilityCalls = 0
     public static let defaultTabs: [RemoteBrowserTab] = [
         RemoteBrowserTab(id: "tab-person-1", owner: .person),
         RemoteBrowserTab(id: "tab-agent-2", owner: .agent),
@@ -62,7 +93,23 @@ public actor PreviewRemoteBrowserService: RemoteBrowserServiceProtocol {
 
     // MARK: Test hooks
 
-    public func setOffline(_ offline: Bool) { isOffline = offline }
+    public func setOffline(_ offline: Bool) {
+        guard isOffline != offline else { return }
+        isOffline = offline
+        if offline {
+            sessionEvents.send(.disconnected)
+        } else {
+            sessionGeneration += 1
+            sessionEvents.send(.connected(generation: sessionGeneration))
+        }
+    }
+
+    public nonisolated func sessionStates() -> AsyncStream<RemoteBrowserSessionState> {
+        sessionEvents.stream()
+    }
+
+    public func pushSessionState(_ state: RemoteBrowserSessionState) { sessionEvents.send(state) }
+    public func capabilityCallCount() -> Int { capabilityCalls }
     public func recordedInputs() -> [RemoteBrowserRecordedInput] { inputs }
     public func navigations() -> [RemoteBrowserRecordedNavigation] { navigationLog }
     public func stopReasons() -> [String] { stopLog }
@@ -123,6 +170,7 @@ public actor PreviewRemoteBrowserService: RemoteBrowserServiceProtocol {
     // MARK: Contract
 
     public func capabilities() async throws -> RemoteBrowserCapabilities {
+        capabilityCalls += 1
         try requireOnline()
         return capabilitySet
     }

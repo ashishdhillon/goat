@@ -74,7 +74,13 @@ public enum RemoteBrowserServiceError: Error, Equatable, Sendable {
 /// the browser owners stream, goat2.subscribePreviewFrames (maxWidth 960, 200 ms), goat2.subscribeLiveViewControl,
 /// goat2.liveViewTakeControl, goat2.liveViewReleaseControl, goat2.liveViewInput, goat2.liveViewNavigate and
 /// stop_computer_use.
+public enum RemoteBrowserSessionState: Equatable, Sendable {
+    case disconnected
+    case connected(generation: UInt64)
+}
+
 public protocol RemoteBrowserServiceProtocol: Sendable {
+    func sessionStates() -> AsyncStream<RemoteBrowserSessionState>
     func capabilities() async throws -> RemoteBrowserCapabilities
     func liveAccess() async throws -> RemoteBrowserLiveAccess
     func listTabs(threadId: String) async throws -> [RemoteBrowserTab]
