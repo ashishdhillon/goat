@@ -169,7 +169,13 @@ public struct BotsTabView: View {
 
     private func consumePendingCompose() {
         guard workspace.consumePendingBotsComposeRequest() else { return }
-        routes.openGoatBot(BotsDockRoute.goatBotID)
+        let bots = workspace.snapshot?.bots ?? []
+        let mainID = BotRosterEntry.entries(from: bots).first(where: { $0.kind == .main })?.id
+        guard let main = bots.first(where: { $0.id == mainID }) else {
+            if routes.canOpenGoatBot() { routes.openGoatBot(BotsDockRoute.goatBotID) }
+            return
+        }
+        openBot(main, isMain: true)
     }
 
     private func openNewBot() {
@@ -218,7 +224,23 @@ public struct BotsTabView: View {
 
     private func open(_ entry: BotRosterEntry) {
         guard let bot = workspace.snapshot?.bots.first(where: { $0.id == entry.id }) else { return }
-        routes.openGoatBot(entry.kind == .main ? nil : bot.id)
+        openBot(bot, isMain: entry.kind == .main)
+    }
+
+    private func openBot(_ bot: BotRosterItem, isMain: Bool) {
+        switch BotTapTarget.resolve(
+            goatBotAvailable: routes.canOpenGoatBot(),
+            isMain: isMain,
+            botID: bot.id,
+            conversationThreadID: bot.activeThreadID
+        ) {
+        case .goatBot(let botID):
+            routes.openGoatBot(botID)
+        case .conversation(let threadID):
+            routes.openThread(threadID, workspace.resolvedMachineID(for: bot, threadID: threadID) ?? "")
+        case .none:
+            break
+        }
     }
 
     private func recover(_ recovery: BotsRecoveryControl?) {
@@ -233,13 +255,14 @@ public struct BotsTabView: View {
 
     private func submit(_ model: NewBotSheetModel) async {
         let openedOn = model.openedOnMachineID
+        let tapped = BotsScreenLocation(workspace.navigator)
         guard let outcome = await model.submit(using: routes.createBot) else { return }
         guard case .success(let result) = outcome else { return }
         // A sheet closes only itself: a late answer for an older sheet leaves a newer one open
         // (BotsTabScreen.tsx:976-977).
         if sheet === model { sheet = nil }
         switch NewBotCreateRouting.open(
-            tabMounted: tabMounted,
+            tabMounted: tabMounted && BotsScreenLocation(workspace.navigator) == tapped,
             activeMachineID: workspace.snapshot?.activeMachine?.id,
             openedOnMachineID: openedOn,
             resultMachineID: result.machineID,
