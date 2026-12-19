@@ -115,6 +115,10 @@ public final class UsageViewModel {
 
     public var allMachinesSelected: Bool { scopeIsFleet }
 
+    public var showsLiveThreadSnapshots: Bool {
+        !scopeIsFleet && !selectedEnvironments.isEmpty && selectedEnvironments.allSatisfy(\.isSnapshot)
+    }
+
     public func selectTab(_ tab: UsageTab) {
         choice = tab
     }

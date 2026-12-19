@@ -47,6 +47,11 @@ struct UsageTokensPane: View {
 
     private var controls: some View {
         VStack(spacing: 12) {
+            if viewModel.showsLiveThreadSnapshots {
+                Text("Live thread snapshots")
+                    .font(GoatTokens.Typography.caption)
+                    .foregroundStyle(palette.foregroundMuted.color)
+            } else {
             Picker("Range", selection: Binding(get: { viewModel.range }, set: { viewModel.selectRange($0) })) {
                 ForEach(UsageRange.allCases) { range in
                     Text(range.shortLabel)
@@ -56,6 +61,7 @@ struct UsageTokensPane: View {
             }
             .pickerStyle(.segmented)
             .accessibilityLabel("Range")
+            }
 
             Picker("Metric", selection: Binding(get: { viewModel.metric }, set: { viewModel.selectMetric($0) })) {
                 ForEach(UsageChartMetric.allCases) { metric in
@@ -85,10 +91,12 @@ struct UsageTokensPane: View {
                 }
             }
         }
+        if !viewModel.showsLiveThreadSnapshots {
         Section {
             UsageChartCard(viewModel: viewModel)
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
+        }
         }
         UsageProvidersSection(viewModel: viewModel)
         UsageTotalsSection(viewModel: viewModel)
