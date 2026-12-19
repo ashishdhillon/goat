@@ -48,7 +48,7 @@ final class ThreadMediaViewerTests: XCTestCase {
 
     func testMediaKindsFollowTheExtension() {
         XCTAssertEqual(ThreadMediaKind(path: "a/b.PNG"), .image)
-        XCTAssertEqual(ThreadMediaKind(path: "clip.mov?t=2"), .video)
+        XCTAssertEqual(ThreadMediaKind(path: "clip.MOV"), .video)
         XCTAssertEqual(ThreadMediaKind(path: "notes.md"), .file)
     }
 

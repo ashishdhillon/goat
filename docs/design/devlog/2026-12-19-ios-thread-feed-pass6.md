@@ -28,6 +28,15 @@ merged). RN reference: `origin/goat2` `apps/mobile/src/**`.
 
 ## Verification
 
+Independent review (codex gpt-6.1-terra xhigh, macbookpro2) on `088fde72a12f`: FAIL with two P1s, both fixed red-first:
+
+- A decoded `?` in a file name (`report%3Ffinal.pdf`) cut the extension, so the PDF went to `ThreadFile`: the kind now reads the
+  literal extension of the decoded path, as RN does (`mediaPreview.ts:77-84`).
+- A relative path with a leading `..` lost it, so "Open in file viewer" named a file inside the root: the full path is now the
+  root joined to the path as written, and the relative path exists only when the normalized full path stays inside the root
+  (`markdownImages.ts:26-31`, `mediaReference.ts:33-58`).
+- P2, fixed: share copies are removed when the share sheet finishes, and a Mermaid export when its viewer closes.
+
 - Red first: `ThreadMediaPass6Tests` did not compile against the trunk (no `.pdf`, `.audio`, `ThreadFeedLinkTarget`, actions or
   caption); two existing tests that encoded the old actions ("Copy URL" on a Mermaid export, "Copy relative path" only) now
   assert RN's list.

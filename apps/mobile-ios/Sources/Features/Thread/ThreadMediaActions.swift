@@ -109,6 +109,7 @@ enum ThreadMediaSharePresenter {
         #if canImport(UIKit)
         guard let top = topController() else { return }
         let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+        sheet.completionWithItemsHandler = { _, _, _, _ in ThreadMediaShare.discard(file) }
         sheet.popoverPresentationController?.sourceView = top.view
         sheet.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.minY + 60, width: 1, height: 1)
         top.present(sheet, animated: true)

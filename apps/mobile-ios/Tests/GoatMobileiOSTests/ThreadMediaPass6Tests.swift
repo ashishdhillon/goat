@@ -39,6 +39,16 @@ final class ThreadMediaPass6Tests: XCTestCase {
         XCTAssertEqual(target("media/clip.mp4"), .media(.video))
     }
 
+    /// RN reads the literal extension of the decoded path (mediaPreview.ts:77-84); the link's query is already gone, so a
+    /// "?" left in the path is part of the file name.
+    func testAnEncodedQuestionMarkStaysInTheFileName() {
+        guard case .file(let path, nil) = ThreadFeedLink.classify("/Users/jun/docs/report%3Fv2.pdf") else { return XCTFail("not a file link") }
+        XCTAssertEqual(path, "/Users/jun/docs/report?v2.pdf")
+        XCTAssertEqual(ThreadMediaKind(path: path), .pdf)
+        XCTAssertEqual(ThreadFeedLinkTarget.resolve(path: path, line: nil, canOpenFile: true, canLoadMedia: true), .inert)
+        XCTAssertEqual(ThreadMediaKind(path: "shots/a?b.png"), .image)
+    }
+
     func testAPDFLinkInProseIsPlainText() {
         let spans = InlineMarkdownParser.parse("see [the report](docs/report.pdf)")
         let text = ThreadInlineMarkdownRenderer.attributedString(from: spans, palette: .light, canOpenFeedFile: true, canOpenFeedMedia: true)
@@ -80,6 +90,19 @@ final class ThreadMediaPass6Tests: XCTestCase {
         XCTAssertEqual(workspace("docs/a.png").caption(workspaceRoot: nil), "docs/a.png")
     }
 
+    /// A path that leaves the workspace keeps its joined full path and has no relative path (RN joinWorkspacePath then
+    /// mediaFileReference, markdownImages.ts:26-31, mediaReference.ts:33-58), so it never names a different file.
+    func testAPathThatLeavesTheWorkspaceHasNoRelativePath() {
+        XCTAssertEqual(workspace("../secret.png").actions(workspaceRoot: "/repo", canOpenFile: true),
+                       [.copyFullPath("/repo/../secret.png"), .openInFileViewer("/repo/../secret.png"), .copyImage, .saveOrShare])
+        XCTAssertEqual(workspace("docs/../../secret.png").caption(workspaceRoot: "/repo"), "/repo/docs/../../secret.png")
+        XCTAssertEqual(Array(workspace("docs/./a.png").actions(workspaceRoot: "/repo", canOpenFile: false).prefix(2)),
+                       [.copyFullPath("/repo/docs/./a.png"), .copyRelativePath("docs/a.png")])
+        XCTAssertEqual(workspace("/repo/../etc/a.png").actions(workspaceRoot: "/repo", canOpenFile: false).first, .copyFullPath("/repo/../etc/a.png"))
+        XCTAssertEqual(workspace("/repo/../etc/a.png").actions(workspaceRoot: "/repo", canOpenFile: false).count, 3, "no relative path")
+        XCTAssertEqual(workspace("../secret.png").actions(workspaceRoot: nil, canOpenFile: true).first, .copyRelativePath("../secret.png"))
+    }
+
     /// RN MediaImagePreview.tsx:64 + MediaSourceCaption.tsx: the full path or the URL under the header.
     func testTheCaptionIsTheSource() {
         let web = ThreadMediaItem(id: 0, title: "", source: .web(URL(string: "https://example.com/a.png")!), kind: .image)
@@ -100,7 +123,10 @@ final class ThreadMediaPass6Tests: XCTestCase {
         XCTAssertEqual(shared.lastPathComponent, "chart.png")
         XCTAssertEqual(try Data(contentsOf: shared), Data([0x89, 0x50, 0x4E, 0x47]))
         XCTAssertNotEqual(shared, remote)
-        try? FileManager.default.removeItem(at: shared.deletingLastPathComponent())
+        ThreadMediaShare.discard(shared)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: shared.deletingLastPathComponent().path), "the share copy's folder goes away")
+        ThreadMediaShare.discard(remote)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: remote.path), "a file the share did not make is left alone")
     }
 
     // MARK: P6G2-12: an exported Mermaid diagram is a local file, not a URL
@@ -114,5 +140,12 @@ final class ThreadMediaPass6Tests: XCTestCase {
         XCTAssertEqual(item.actions(workspaceRoot: "/repo", canOpenFile: true), [.copyImage, .saveOrShare])
         XCTAssertNil(item.caption(workspaceRoot: "/repo"))
         XCTAssertEqual(item.title, "Mermaid diagram")
+        MermaidDiagramExport.discard(url)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path), "closing the viewer removes the export")
+        let other = FileManager.default.temporaryDirectory.appendingPathComponent("pass6-keep-\(UUID().uuidString).png")
+        try Data([1]).write(to: other)
+        defer { try? FileManager.default.removeItem(at: other) }
+        MermaidDiagramExport.discard(other)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other.path), "only its own export folder")
     }
 }

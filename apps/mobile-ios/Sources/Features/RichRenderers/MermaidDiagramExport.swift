@@ -4,6 +4,8 @@ import SwiftUI
 /// RN's diagram tap (`apps/mobile/src/native/MermaidCodeBlock.tsx:153-205`): the rendered diagram is exported as a PNG and
 /// opens in the media viewer, titled "Mermaid diagram", shared as "Mermaid diagram.png", with no source to copy.
 enum MermaidDiagramExport {
+    private static let folderPrefix = "mermaid-diagram-"
+
     /// Renders `content` at 3x into "Mermaid diagram.png" in a fresh temporary folder and returns its URL, or nil when
     /// rendering fails.
     @MainActor
@@ -16,7 +18,7 @@ enum MermaidDiagramExport {
             .environment(\.colorScheme, colorScheme))
         renderer.scale = 3
         guard let image = renderer.cgImage else { return nil }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mermaid-diagram-\(UUID().uuidString)", isDirectory: true)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(folderPrefix + UUID().uuidString, isDirectory: true)
         guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return nil }
         let url = folder.appendingPathComponent("Mermaid diagram.png")
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else { return nil }
@@ -27,5 +29,13 @@ enum MermaidDiagramExport {
     /// The viewer item for an exported diagram: a local export, so the menu offers Copy image and Save or share only.
     static func viewerItem(_ url: URL) -> ThreadMediaItem {
         ThreadMediaItem(id: 0, title: "Mermaid diagram", source: .localExport(url), kind: .image)
+    }
+
+    /// Removes an export `png` made, with its folder, when the viewer closes; anything else is left alone.
+    static func discard(_ url: URL) {
+        let folder = url.deletingLastPathComponent()
+        guard folder.lastPathComponent.hasPrefix(folderPrefix),
+              folder.deletingLastPathComponent().standardizedFileURL == FileManager.default.temporaryDirectory.standardizedFileURL else { return }
+        try? FileManager.default.removeItem(at: folder)
     }
 }

@@ -37,8 +37,9 @@ enum ThreadMediaKind: Equatable {
     }
 
     private static func fileExtension(_ path: String) -> String {
-        let clean = path.split(separator: "?").first.map(String.init) ?? path
-        return (clean as NSString).pathExtension.lowercased()
+        // The literal extension of a decoded path (RN mediaPreview.ts:77-84): link queries are gone by now, so a "?" here is
+        // part of the file name.
+        (path as NSString).pathExtension.lowercased()
     }
 }
 
@@ -130,16 +131,22 @@ struct ThreadMediaItem: Identifiable, Equatable {
             return nil
         case .workspace(let path):
             let root = workspaceRoot.map { $0.hasSuffix("/") && $0.count > 1 ? String($0.dropLast()) : $0 }.flatMap { $0.isEmpty ? nil : $0 }
+            // RN joins a relative path to the root as written (joinWorkspacePath) and keeps that as the full path; the
+            // relative path exists only when the normalized full path stays inside the root.
+            let fullPath: String
             if path.hasPrefix("/") {
-                guard let root, root.hasPrefix("/") else { return .file(fullPath: path, relativePath: nil) }
-                let target = Self.segments(path), base = Self.segments(root)
-                guard target.count > base.count, Array(target.prefix(base.count)) == base else {
-                    return .file(fullPath: path, relativePath: nil)
-                }
-                return .file(fullPath: path, relativePath: target.dropFirst(base.count).joined(separator: "/"))
+                fullPath = path
+            } else if let root {
+                fullPath = root + "/" + path
+            } else {
+                return .file(fullPath: nil, relativePath: path)
             }
-            guard let root else { return .file(fullPath: nil, relativePath: path) }
-            return .file(fullPath: root + "/" + path, relativePath: Self.segments(path).joined(separator: "/"))
+            guard let root, root.hasPrefix("/") else { return .file(fullPath: fullPath, relativePath: nil) }
+            let target = Self.segments(fullPath), base = Self.segments(root)
+            guard target.count > base.count, Array(target.prefix(base.count)) == base else {
+                return .file(fullPath: fullPath, relativePath: nil)
+            }
+            return .file(fullPath: fullPath, relativePath: target.dropFirst(base.count).joined(separator: "/"))
         }
     }
 
@@ -243,9 +250,11 @@ struct ThreadMediaItem: Identifiable, Equatable {
 /// The file "Save or share" hands to the share sheet: RN downloads the media and shares the file, named like it
 /// (`lib/attachmentDownload` `downloadAndShareAttachment`), so a web image is shared as an image and not as its link.
 enum ThreadMediaShare {
+    private static let folderPrefix = "goat-share-"
+
     static func shareableFile(for item: ThreadMediaItem, loadedURL: URL) async throws -> URL {
         if case .localExport = item.source { return loadedURL }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("goat-share-\(UUID().uuidString)", isDirectory: true)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(folderPrefix + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let destination = folder.appendingPathComponent(item.shareFileName)
         if loadedURL.isFileURL {
@@ -259,5 +268,13 @@ enum ThreadMediaShare {
             try FileManager.default.moveItem(at: downloaded, to: destination)
         }
         return destination
+    }
+
+    /// Removes a copy `shareableFile` made, with its folder, once the share sheet is done; anything else is left alone.
+    static func discard(_ file: URL) {
+        let folder = file.deletingLastPathComponent()
+        guard folder.lastPathComponent.hasPrefix(folderPrefix),
+              folder.deletingLastPathComponent().standardizedFileURL == FileManager.default.temporaryDirectory.standardizedFileURL else { return }
+        try? FileManager.default.removeItem(at: folder)
     }
 }
