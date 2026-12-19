@@ -13,6 +13,9 @@ import kotlinx.coroutines.flow.StateFlow
 interface GoatCoreClient {
     val penChannel: PenChannel
 
+    /** Host calls of the RN pairing and connection pages; not attached until the live client provides them. */
+    val pairingHost: si.goat.mobile.core.pairing.PairingHost get() = si.goat.mobile.core.pairing.PairingHost.NotAttached
+
     val workspace: StateFlow<WorkspaceSnapshot>
 
     val pairingState: StateFlow<PairingState>
@@ -99,6 +102,9 @@ interface GoatCoreClient {
 
     // Library / Settings & Volatile Cache
     suspend fun updateAppTheme(mode: AppThemeMode): CoreActionResult
+
+    suspend fun setThemeId(themeId: String): CoreActionResult =
+        CoreActionResult.Unavailable("Theme preferences are not attached to this runtime yet.")
 
     suspend fun setDynamicColorEnabled(enabled: Boolean): CoreActionResult
 
@@ -210,4 +216,55 @@ interface GoatCoreClient {
         repository: String,
         number: Int,
     ): CoreValueResult<NewTaskPullRequestHead> = newTaskNotAttached()
+
+    // Command palette (lane A10). Defaults fail as not attached until the live client implements them.
+
+    /** RN useProjects (features/keyboard/CommandPalette.tsx:214): every project of the paired machines. */
+    suspend fun loadPaletteProjects(): CoreValueResult<List<PaletteProject>> = PALETTE_HOST_NOT_ATTACHED
+
+    /**
+     * RN useThreadSearch(environmentIds, query) (state/queries.ts, CommandPalette.tsx:310-314): message matches
+     * of a palette query on the connected machines.
+     */
+    suspend fun searchThreadMessages(
+        environmentIds: List<String>,
+        query: String,
+    ): CoreValueResult<List<ThreadMessageSearchMatch>> = PALETTE_HOST_NOT_ATTACHED
+
+    // Usage, Subscription Limits & Fleet Telemetry (lane A13; live client wired by M3-INT)
+    suspend fun loadUsageSummary(
+        window: UsageWindowRequest,
+        environmentIds: Set<String>? = null,
+        refresh: Boolean = false,
+    ): CoreValueResult<UsageSnapshotData> =
+        CoreValueResult.Failure(USAGE_NOT_ATTACHED_REASON, isUnavailable = true)
+
+    suspend fun loadScopedUsageLedger(
+        target: UsageScopedTarget,
+        refresh: Boolean = false,
+    ): CoreValueResult<ScopedUsageLedgerData> =
+        CoreValueResult.Failure(USAGE_NOT_ATTACHED_REASON, isUnavailable = true)
+
+    suspend fun refreshUsageLimits(
+        environmentIds: Set<String>? = null,
+    ): CoreValueResult<UsageSnapshotData> =
+        CoreValueResult.Failure(USAGE_NOT_ATTACHED_REASON, isUnavailable = true)
+
+    suspend fun consumeUsageResetCredit(
+        environmentId: String,
+        accountId: String,
+        creditId: String? = null,
+    ): CoreValueResult<UsageResetCreditOutcome> =
+        CoreValueResult.Failure(USAGE_NOT_ATTACHED_REASON, isUnavailable = true)
+
+    suspend fun enableCursorKeychainUsage(environmentId: String): CoreActionResult =
+        CoreActionResult.Unavailable(USAGE_NOT_ATTACHED_REASON)
+
+    suspend fun loadFleetUsageSnapshot(): CoreValueResult<UsageFleetOverview> =
+        CoreValueResult.Failure(USAGE_NOT_ATTACHED_REASON, isUnavailable = true)
+
+    companion object {
+        const val USAGE_NOT_ATTACHED_REASON =
+            "Usage telemetry is not attached to this runtime yet."
+    }
 }
