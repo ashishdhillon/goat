@@ -88,6 +88,7 @@ public struct UsageTotals: Sendable, Equatable {
     public var reasoningTokens: Int
     public var cacheSavingsUsd: Double
     public var unpricedShare: Double
+    public var records: Int
     public var categoryCost: UsageCategoryCost?
     public var speedCost: UsageSpeedCost?
 
@@ -102,6 +103,7 @@ public struct UsageTotals: Sendable, Equatable {
         reasoningTokens: Int = 0,
         cacheSavingsUsd: Double = 0,
         unpricedShare: Double = 0,
+        records: Int = 0,
         categoryCost: UsageCategoryCost? = nil,
         speedCost: UsageSpeedCost? = nil
     ) {
@@ -115,6 +117,7 @@ public struct UsageTotals: Sendable, Equatable {
         self.reasoningTokens = reasoningTokens
         self.cacheSavingsUsd = cacheSavingsUsd
         self.unpricedShare = unpricedShare
+        self.records = records
         self.categoryCost = categoryCost
         self.speedCost = speedCost
     }
