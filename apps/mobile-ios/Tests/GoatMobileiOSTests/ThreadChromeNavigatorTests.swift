@@ -26,14 +26,18 @@ final class ThreadChromeNavigatorTests: XCTestCase {
         XCTAssertEqual(destinations.available, [.openFiles, .openTerminal, .openNewTerminal, .runProjectScript])
 
         destinations.perform(.openFiles)
+        destinations.perform(.openTerminal(terminalID: nil))
         destinations.perform(.openTerminal(terminalID: "term-2"))
         destinations.perform(.runProjectScript(id: "test"))
-        destinations.perform(.openNewTerminal)
+        destinations.perform(.openNewTerminal(listed: ["default", "term-2"]))
+        let newID = nextOpenTerminalId(listed: ["default", "term-2"], active: nil)
+        XCTAssertFalse(["default", "term-2"].contains(newID), "Open new terminal picks an id the thread does not list")
         XCTAssertEqual(nav.path, [
-            .threadFiles(ref),
+            .threadFiles(GoatFilesContext(ref)),
+            .threadTerminal(ref, terminal: .new),
             .threadTerminal(ref, terminal: .existing(terminalId: "term-2")),
             .threadTerminal(ref, terminal: .projectScript(scriptId: "test")),
-            .threadTerminal(ref, terminal: .new),
+            .threadTerminal(ref, terminal: .existing(terminalId: newID)),
         ])
     }
 
@@ -57,5 +61,18 @@ final class ThreadChromeNavigatorTests: XCTestCase {
         XCTAssertNil(ThreadChromeDestinations.routed(through: nav, thread: ref).startNewTask)
         registry.register(.thread) { _ in Text("any thread") }
         XCTAssertNotNil(ThreadChromeDestinations.routed(through: nav, thread: ref).startNewTask)
+    }
+
+    func testAPartialRegistrationThatRefusesTheRouteLeavesTheControlOut() {
+        let registry = GoatDestinationRegistry()
+        registry.registerPartial(.threadFiles) { route in
+            guard case .threadFiles(let context) = route, context.projectId != nil else { return nil }
+            return AnyView(Text("project files only"))
+        }
+        let nav = GoatNavigator(registry: registry, onUnregisteredRoute: { _ in })
+        XCTAssertNil(ThreadChromeDestinations.routed(through: nav, thread: ref).openFiles)
+        registry.unregister(.threadFiles)
+        registry.register(.threadFiles) { _ in Text("files") }
+        XCTAssertNotNil(ThreadChromeDestinations.routed(through: nav, thread: ref).openFiles)
     }
 }

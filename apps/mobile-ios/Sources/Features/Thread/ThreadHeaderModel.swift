@@ -10,7 +10,8 @@ public enum ThreadChromeAction: Sendable, Equatable, Hashable {
     case openGitOverview
     case openFiles
     case openTerminal(terminalID: String?)
-    case openNewTerminal
+    /// RN allocates the next terminal id from the ones the thread lists (`ThreadRouteScreen.tsx:854-870`).
+    case openNewTerminal(listed: [String])
     case closeTerminals([String])
     case runProjectScript(id: String)
     case openBoard
@@ -223,7 +224,7 @@ public enum ThreadHeaderLogic {
                 subtitle: "Start another shell for this thread",
                 symbol: "plus",
                 disabled: !snapshot.canOperateTerminal,
-                action: .openNewTerminal
+                action: .openNewTerminal(listed: snapshot.terminalSessions.map(\.id))
             ))
         }
         let sessions = snapshot.terminalSessions

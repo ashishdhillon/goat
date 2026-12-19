@@ -12,7 +12,8 @@ public struct ThreadChromeDestinations {
     public var openFiles: (() -> Void)?
     /// Push `ThreadTerminal`, optionally on one terminal (RN `Stack.tsx:893-896`).
     public var openTerminal: ((String?) -> Void)?
-    public var openNewTerminal: (() -> Void)?
+    /// Opens a new terminal; gets the ids the thread already lists.
+    public var openNewTerminal: (([String]) -> Void)?
     /// Asks to close these terminals; the destination confirms (RN `ThreadGitControls.tsx:126-127`).
     public var closeTerminals: (([String]) -> Void)?
     /// Runs a project script and opens its terminal (RN `ThreadRouteScreen.tsx:930-950`).
@@ -42,7 +43,7 @@ public struct ThreadChromeDestinations {
         openGitOverview: (() -> Void)? = nil,
         openFiles: (() -> Void)? = nil,
         openTerminal: ((String?) -> Void)? = nil,
-        openNewTerminal: (() -> Void)? = nil,
+        openNewTerminal: (([String]) -> Void)? = nil,
         closeTerminals: (([String]) -> Void)? = nil,
         runProjectScript: ((String) -> Void)? = nil,
         openChangeRequest: ((String) -> Bool)? = nil,
@@ -128,7 +129,7 @@ public struct ThreadChromeDestinations {
         case .openGitOverview: return run(openGitOverview)
         case .openFiles: return run(openFiles)
         case .openTerminal(let id): return run(openTerminal.map { open in { open(id) } })
-        case .openNewTerminal: return run(openNewTerminal)
+        case .openNewTerminal(let listed): return run(openNewTerminal.map { open in { open(listed) } })
         case .closeTerminals(let ids): return run(closeTerminals.map { close in { close(ids) } })
         case .runProjectScript(let id): return run(runProjectScript.map { start in { start(id) } })
         case .copyThread: return run(copyThread)
