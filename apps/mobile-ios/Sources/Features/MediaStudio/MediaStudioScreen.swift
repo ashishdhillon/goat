@@ -346,7 +346,7 @@ public struct MediaStudioScreen: View {
                 .buttonStyle(.plain)
                 .padding(.top, 4)
             } else {
-                HStack(spacing: 8) {
+                MediaStudioCenteredWrapLayout(spacing: 8) {
                     ForEach(MediaStudioLogic.starterPrompts, id: \.self) { prompt in
                         Button {
                             viewModel.applyStarterPrompt(prompt)
