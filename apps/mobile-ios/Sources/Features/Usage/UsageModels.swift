@@ -373,12 +373,15 @@ public enum UsageTokensPhase: Sendable, Equatable {
 }
 
 /// `UsageRouteScreen.tsx:809-827`, without the live progress atom the client does not expose.
-public func usageEnvironmentSubtitle(_ environment: UsageEnvironmentRecord) -> String {
+public func usageEnvironmentSubtitle(_ environment: UsageEnvironmentRecord, refreshing: Bool = false) -> String {
     if let error = environment.error?.trimmingCharacters(in: .whitespacesAndNewlines), !error.isEmpty {
         return environment.hasSavedTotals ? "\(error) Showing saved totals." : error
     }
     if !environment.connected {
         return environment.hasSavedTotals ? "Disconnected · showing saved usage" : "Waiting for connection…"
+    }
+    if refreshing {
+        return environment.hasSavedTotals ? "Updating usage…" : "Loading usage…"
     }
     return "Usage up to date"
 }

@@ -108,7 +108,7 @@ struct UsageEnvironmentMenu: View {
                     } else {
                         Text(environment.label)
                     }
-                    Text(usageEnvironmentSubtitle(environment))
+                    Text(usageEnvironmentSubtitle(environment, refreshing: viewModel.isRefreshing || viewModel.isLoading))
                 }
             }
         } label: {
