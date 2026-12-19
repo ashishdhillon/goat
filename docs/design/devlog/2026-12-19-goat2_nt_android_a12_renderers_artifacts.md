@@ -24,8 +24,9 @@ TICKET-11 and the attachment/lightbox half of TICKET-46).
 
 ## Results
 
-Code head `bcfd288ed` (review-passed code `c5aa662799` with trunk `24a069cba` merged in; the only conflict was the
-one-line route registration in `WorkspaceDestinations.kt`).
+Code head `a234849ad`: the review-passed code `c5aa662799`, the trunk merged in (conflicts only in the route registration and
+the manifest, both sides kept), the live-html theme test following the trunk palette change, and plain-text
+rendering for markdown links the app cannot open.
 
 - Built as planned: the coordinator's base layer and six worker slices (Antigravity `gemini-4-neon`), then
   three fix slices from review (`gemini-4-neon`) and coordinator fixes.
@@ -49,7 +50,7 @@ one-line route registration in `WorkspaceDestinations.kt`).
     in `AdaptiveWorkspaceLayout` (Stack.tsx:587), 96dp above the bottom.
   - Host calls default to "not attached": the trunk has no bound core client (`UnboundGoatCoreClient` for every
     surface); `PreviewRichContentHost` answers them on demo data.
-- Proof (observed at `bcfd288ed`, `--rerun-tasks`, one flavor at a time): `:app:testPreviewDebugUnitTest`, `:app:testDevDebugUnitTest` and `:app:testProductionDebugUnitTest` 849 tests each, 0 failed, 1 skipped (the trunk's `Wave12GHeadlessRenderTest`), `:app:assemblePreviewDebug` passed,
+- Proof (observed at `a234849ad`, `--rerun-tasks`, one flavor at a time): `:app:testPreviewDebugUnitTest`, `:app:testDevDebugUnitTest` and `:app:testProductionDebugUnitTest` 891 tests each, 0 failed, 1 skipped (the trunk's `Wave12GHeadlessRenderTest`), `:app:assemblePreviewDebug` passed,
   `:app:contactSheetPreviewDebug --tests '*RichContentEvidenceTest'` passed (32 PNGs, Light and Dark,
   build/outputs/a12-evidence), `node scripts/check-discipline.ts` 0 findings.
 - Emulator (goat-dev, Android 15): the preview debug APK of `bcfd288ed` installed and the demo launch ran. No A12
@@ -63,4 +64,4 @@ one-line route registration in `WorkspaceDestinations.kt`).
   - Hooks for lane A2 (Library Artifacts segment) and lane A3 (feed), listed in the PR body.
   - Below API 35, PDFs over 20 MiB, encrypted PDFs and object streams with other filters show the "some links
     can't be opened here" notice. Full parity needs a PDF engine dependency or an owner decision.
-  - Not ported: RN's file links inside artifact markdown (`openGoatBotFileLink`).
+  - Not ported: RN's file links inside artifact markdown (`openGoatBotFileLink`); such links render as plain text.
