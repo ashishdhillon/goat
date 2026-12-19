@@ -38,7 +38,8 @@ public enum ThreadInlineMarkdownRenderer {
         palette: GoatColorPalette,
         baseFont: Font = ThreadRNFeedStyle.bodyFont,
         baseColor: Color? = nil,
-        inlineCodeBackground: Color? = nil
+        inlineCodeBackground: Color? = nil,
+        canOpenFeedFile: Bool = true
     ) -> AttributedString {
         let resolvedBaseColor = baseColor ?? palette.foreground.color
         let resolvedCodeBg = inlineCodeBackground ?? ThreadRNFeedStyle.mdCodeBg(for: palette).color
@@ -87,9 +88,10 @@ public enum ThreadInlineMarkdownRenderer {
             case .link(let label, let urlString):
                 var part = AttributedString(label)
                 part.font = baseFont
-                part.foregroundColor = palette.focus.color
-                part.underlineStyle = .single
-                if let url = URL(string: urlString) {
+                let inertFile: Bool = if case .file = ThreadFeedLink.classify(urlString) { !canOpenFeedFile } else { false }
+                part.foregroundColor = inertFile ? resolvedBaseColor : palette.focus.color
+                if !inertFile { part.underlineStyle = .single }
+                if !inertFile, let url = URL(string: urlString) {
                     part.link = url
                 }
                 result.append(part)
@@ -229,6 +231,7 @@ public struct ThreadReferenceChipView: View {
 struct ThreadInlineProseView: View {
     @Environment(\.goatPalette) private var palette
     @Environment(\.goatOpenThreadReference) private var envOpenThreadReference
+    @Environment(\.goatOpenFeedFile) private var openFeedFile
     @Environment(\.openURL) private var parentOpenURL
     let source: String
     let baseFont: Font
@@ -284,7 +287,8 @@ struct ThreadInlineProseView: View {
                     palette: palette,
                     baseFont: baseFont,
                     baseColor: baseColor,
-                    inlineCodeBackground: resolvedInlineCodeBackground
+                    inlineCodeBackground: resolvedInlineCodeBackground,
+                    canOpenFeedFile: openFeedFile != nil
                 )
             )
             .lineSpacing(lineSpacing)
@@ -300,6 +304,11 @@ struct ThreadInlineProseView: View {
     }
 
     private func handleOpenURL(_ url: URL) -> OpenURLAction.Result {
+        if case .file(let path, let line) = ThreadFeedLink.classify(url.absoluteString) {
+            guard let openFeedFile else { return .discarded }
+            openFeedFile(path, line)
+            return .handled
+        }
         switch ThreadInlineMarkdownRenderer.resolveOpenURL(url, handler: activeThreadHandler) {
         case .handledInternally:
             return .handled
@@ -341,7 +350,8 @@ struct ThreadInlineProseView: View {
                 palette: palette,
                 baseFont: baseFont,
                 baseColor: baseColor,
-                inlineCodeBackground: resolvedInlineCodeBackground
+                inlineCodeBackground: resolvedInlineCodeBackground,
+                canOpenFeedFile: openFeedFile != nil
             )
             combined = combined + Text(attr)
             buffer.removeAll(keepingCapacity: true)

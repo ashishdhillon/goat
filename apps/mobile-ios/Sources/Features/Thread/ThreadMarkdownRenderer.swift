@@ -9,7 +9,15 @@ private struct GoatOpenThreadReferenceKey: EnvironmentKey {
     static let defaultValue: (@Sendable (String) -> Void)? = nil
 }
 
+private struct GoatOpenFeedFileKey: EnvironmentKey {
+    static let defaultValue: (@MainActor @Sendable (String, Int?) -> Void)? = nil
+}
+
 public extension EnvironmentValues {
+    var goatOpenFeedFile: (@MainActor @Sendable (String, Int?) -> Void)? {
+        get { self[GoatOpenFeedFileKey.self] }
+        set { self[GoatOpenFeedFileKey.self] = newValue }
+    }
     /// Internal router hook for `goat-thread://` inline thread reference chips (`INLINE-THREAD-REF-01`).
     var goatOpenThreadReference: (@Sendable (String) -> Void)? {
         get { self[GoatOpenThreadReferenceKey.self] }
