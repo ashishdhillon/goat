@@ -53,7 +53,7 @@ func mergeUsage(_ environments: [UsageEnvironmentRecord]) -> UsageMergedSeries {
     }
     totals.unpricedShare = totals.records > 0
         ? weightedUnpriced / Double(totals.records)
-        : (sources.count == 1 ? sources[0].totals.unpricedShare : 0)
+        : 0
     let categories = sources.compactMap(\.totals.categoryCost).reduce(UsageCategoryCost()) { result, value in
         UsageCategoryCost(input: result.input + value.input, cacheRead: result.cacheRead + value.cacheRead,
                           cacheWrite: result.cacheWrite + value.cacheWrite, output: result.output + value.output)
