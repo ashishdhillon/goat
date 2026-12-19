@@ -96,15 +96,28 @@ final class S1WorkspaceShellTests: XCTestCase {
     func testTerminalsFilterSwapsThePillToNewTerminalOnlyWithALauncher() async {
         let (workspace, _) = await loadedWorkspace()
         workspace.navigator.registry.register(.newTaskProject) { _ in Text("Choose project") }
+        let filter = ThreadsTabFilterStore()
+        workspace.threadsTabFilter = filter
         workspace.selectedTab = .threads
-        workspace.threadsComposer = .terminal
+        filter.selection = .terminals
         XCTAssertEqual(workspace.dockComposerPlaceholder, "New thread", "RN needs onNewTerminal for the swap")
+        XCTAssertNil(ThreadsTabDestinations.workspaceDefaults(workspace).newTerminal, "No launcher: the roster hides New terminal")
         var launched = 0
         workspace.newTerminalAction = { launched += 1 }
         XCTAssertEqual(workspace.dockComposerPlaceholder, "New terminal")
         workspace.dockComposerTapped()
         XCTAssertEqual(launched, 1)
         XCTAssertEqual(workspace.navigator.path, [])
+
+        // RN hands the same openTerminalLauncher to the dock and the Terminals roster (WorkspaceRootScreen.tsx:529,557).
+        ThreadsTabDestinations.workspaceDefaults(workspace).newTerminal?()
+        XCTAssertEqual(launched, 2)
+
+        filter.selection = .all
+        XCTAssertEqual(workspace.dockComposerPlaceholder, "New thread", "Back on All the pill starts a thread")
+        workspace.selectedTab = .inbox
+        filter.selection = .terminals
+        XCTAssertNil(workspace.dockComposerPlaceholder, "Only Bots and Threads have a pill (WorkspaceMuseDock.tsx:147-150)")
     }
 
     func testSettingsTabHidesTheComposerPill() async {
@@ -238,6 +251,73 @@ final class S1WorkspaceShellTests: XCTestCase {
         let waiting = WorkspaceMachinePill(machine: nil, machines: Self.degradedFleet, needsYouCount: 1) {}
         XCTAssertEqual(waiting.dot, .attention)
         XCTAssertEqual(WorkspaceMachinePill(machine: nil) {}.dot, .muted)
+    }
+
+    private func workspace(active: MachineSummary, machines: [MachineSummary]) async -> WorkspaceViewModel {
+        let snapshot = WorkspaceSnapshot(
+            accountInitials: "G",
+            activeMachine: active,
+            machines: machines,
+            bots: [],
+            threads: [],
+            inboxItems: [],
+            librarySections: []
+        )
+        return await loadedWorkspace(snapshot: snapshot).0
+    }
+
+    func testThreadsStatusPillStaysSilentForADegradedConnection() async {
+        // RN's status pill speaks only when no environment is connected (workspace-connection-status.ts:110-175).
+        let relay = await workspace(active: Self.degradedFleet[1], machines: Self.degradedFleet)
+        XCTAssertFalse(relay.connectionIsDegraded)
+        XCTAssertNil(ThreadsTabView(workspace: relay).quietConnectionSubtitle)
+
+        let offline = await workspace(active: Self.degradedFleet[2], machines: Self.degradedFleet)
+        XCTAssertTrue(offline.connectionIsDegraded)
+        XCTAssertEqual(ThreadsTabView(workspace: offline).quietConnectionSubtitle, "off · Offline")
+    }
+
+    func testTerminalsRosterTreatsADegradedConnectionAsConnected() async {
+        // RN: enabled environments whose connection state is connected (ThreadsTerminalsView.tsx:33-38).
+        let workspace = await workspace(active: Self.degradedFleet[0], machines: Self.degradedFleet)
+        XCTAssertEqual(ThreadsTabView(workspace: workspace).connectedMachineIDs, ["mac", "relay"])
+    }
+
+    func testBotsTabTreatsADegradedHomeLikeAnOnlineOne() async {
+        // RN counts fleet machines whose status is online, which is RN's connected (BotsTabScreen.tsx:418-420).
+        let relay = Self.degradedFleet[1]
+        let online = MachineSummary(id: relay.id, name: relay.name, transportLabel: relay.transportLabel, status: .online, activeThreadCount: 1)
+        let degradedState = BotsTabView(workspace: await workspace(active: relay, machines: [relay])).bodyState
+        let onlineState = BotsTabView(workspace: await workspace(active: online, machines: [online])).bodyState
+        XCTAssertEqual(degradedState, onlineState)
+    }
+
+    /// The account menu with the app's real registrations: Paired hosts, Settings and Pair a machine have screens
+    /// on the trunk and open RN's destinations (AccountMenuPopover.tsx:294-345).
+    func testAccountMenuRowsWithTheAppRegistry() async {
+        let (workspace, _) = await loadedWorkspace()
+        GoatAppDestinations.register(into: workspace.navigator.registry, workspace: workspace)
+        let items = workspace.accountMenuItems
+        for item in [AccountMenuItem.pairedHosts, .settings, .pairMachine] {
+            XCTAssertTrue(items.contains(item), "\(item.title) has a registered screen")
+        }
+        XCTAssertEqual(items.filter { $0 == .pairedHosts || $0 == .settings || $0 == .pairMachine }, [.pairedHosts, .settings, .pairMachine])
+
+        // Paired hosts and Pair a machine push their page under the Settings tab; Settings selects the tab in place.
+        for (item, page) in [(AccountMenuItem.pairedHosts, GoatRouteName.settingsEnvironments), (.pairMachine, .settingsEnvironmentNew)] {
+            workspace.selectedTab = .threads
+            workspace.presentAccountMenu()
+            workspace.selectAccountMenuItem(item)
+            XCTAssertFalse(workspace.isAccountMenuPresented)
+            XCTAssertTrue(workspace.navigator.isSettingsOpen, item.title)
+            XCTAssertEqual(workspace.navigator.path.map(\.name), [page], item.title)
+            workspace.navigator.selectTab(.threads)
+        }
+        workspace.presentAccountMenu()
+        workspace.selectAccountMenuItem(.settings)
+        XCTAssertTrue(workspace.navigator.isSettingsOpen)
+        XCTAssertEqual(workspace.navigator.path, [])
+        XCTAssertNil(workspace.activePairingViewModel, "Pair a machine never opens the old pairing sheet")
     }
 
     func testPadSettingsTabShowsOnlyOnceSettingsIsRegistered() async {

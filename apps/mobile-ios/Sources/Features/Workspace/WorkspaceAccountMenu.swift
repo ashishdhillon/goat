@@ -62,11 +62,6 @@ public enum AccountMenuItem: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-public enum ThreadsComposerKind: Sendable, Equatable {
-    case thread
-    case terminal
-}
-
 extension WorkspaceViewModel {
     // MARK: - Account menu (RN AccountMenuPopover)
 
@@ -199,9 +194,10 @@ extension WorkspaceViewModel {
         newTaskDestination != nil ? navigator.canOpen(.thread) : navigator.canOpen(.newTaskProject)
     }
 
-    /// RN `terminalComposer`: the Terminals filter is on and a terminal launcher exists.
+    /// RN `terminalComposer` (`WorkspaceMuseDock.tsx:149-150`): the Threads tab, its Terminals filter on, and a
+    /// terminal launcher.
     private var usesTerminalComposer: Bool {
-        selectedTab == .threads && threadsComposer == .terminal && newTerminalAction != nil
+        selectedTab == .threads && threadsTabFilter.showsTerminals && newTerminalAction != nil
     }
 
     /// The composer pill (`WorkspaceMuseDock.tsx:154-170`): selection haptic, then Message GOAT opens GoatBot,
@@ -239,9 +235,10 @@ extension WorkspaceViewModel {
     }
 
     /// RN draws `wifi.slash` in the status pill for a degraded connection, not while it is still connecting
-    /// (`WorkspaceConnectionTitle.tsx:217-224`).
+    /// (`WorkspaceConnectionTitle.tsx:217-224`). RN's "degraded" pill means no working connection; native
+    /// `.degraded` is a working one, so it draws nothing (`countsAsOnline`).
     public var connectionIsDegraded: Bool {
         guard let status = snapshot?.activeMachine?.status else { return false }
-        return status != .online && status != .connecting
+        return !status.countsAsOnline && status != .connecting
     }
 }

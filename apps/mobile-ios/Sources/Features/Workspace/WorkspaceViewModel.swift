@@ -69,11 +69,12 @@ public final class WorkspaceViewModel {
     /// `fleetUi.selectedEnvironmentId`, which starts as `null`, `fleetModel.ts:535-541`). The core's active
     /// host is not a user choice.
     public private(set) var fleetSelectedMachineID: String?
-    /// What the Threads dock pill starts: RN swaps it to New terminal while the Terminals filter is on
-    /// (`WorkspaceMuseDock.tsx:149-168`). Set by the Threads tab.
-    public var threadsComposer: ThreadsComposerKind = .thread
-    /// Opens RN's `NewTerminalSheet`; set by the lane that owns the terminal launcher.
-    @ObservationIgnored public var newTerminalAction: (@MainActor () -> Void)?
+    /// The Threads tab's All / Terminals choice (RN `useThreadsTabFilter`, `WorkspaceRootScreen.tsx:275,558`):
+    /// while it is Terminals the Threads dock pill reads New terminal (`WorkspaceMuseDock.tsx:149-168`).
+    @ObservationIgnored public var threadsTabFilter: ThreadsTabFilterStore = .shared
+    /// Opens RN's `NewTerminalSheet` (`WorkspaceRootScreen.tsx:273-274,561`), shared by the dock pill and the
+    /// Terminals roster; set by the lane that owns the terminal launcher. Nil hides both.
+    public var newTerminalAction: (@MainActor () -> Void)?
     /// RN `newTaskDestination` (`AdaptiveWorkspaceLayout.tsx:504-566`) picks a Thread draft or Choose project;
     /// set by the lane that owns the draft. Without it New thread opens Choose project.
     @ObservationIgnored public var newTaskDestination: (@MainActor () -> GoatRoute)?
