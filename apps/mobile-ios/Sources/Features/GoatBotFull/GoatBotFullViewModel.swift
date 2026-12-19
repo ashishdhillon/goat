@@ -58,7 +58,9 @@ public final class GoatBotFullViewModel {
     public internal(set) var liveStatus: GoatBotLivePhase?
     public internal(set) var turnRunning = false
     public internal(set) var stopPending = false
-    public var composerText = ""
+    public var composerText = "" {
+        didSet { syncDismissedTrigger() }
+    }
     public internal(set) var presentedArtifact: GoatBotArtifactRef?
     public internal(set) var pendingCloseChatID: String?
     public internal(set) var attachments: [ComposerAttachmentItem] = []

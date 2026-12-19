@@ -194,13 +194,13 @@ struct InboxExpandedBody: View {
                         .font(.system(size: 14))
                         .foregroundStyle(palette.foreground.color)
                     if canAnswer {
-                        ForEach(question.options, id: \.label) { option in
+                        ForEach(Array(question.options.enumerated()), id: \.offset) { _, option in
                             questionOption(question: question, option: option)
                         }
                         if question.allowsCustomAnswer {
                             InboxCustomAnswerField(
                                 placeholder: "Or type a custom answer",
-                                text: customBinding(question.id)
+                                text: customBinding(question)
                             )
                         }
                     }
@@ -380,25 +380,18 @@ struct InboxExpandedBody: View {
         viewModel.inFlightItemIDs.contains(item.id) ? busy : idle
     }
 
-    private func customBinding(_ questionID: String) -> Binding<String> {
-        let key = InboxViewModel.draftKey(itemID: item.id, questionID: questionID)
+    private func customBinding(_ question: InboxQuestion) -> Binding<String> {
+        let key = InboxViewModel.draftKey(itemID: item.id, questionID: question.id)
         return Binding(
             get: { viewModel.customAnswers[key] ?? "" },
-            set: { viewModel.customAnswers[key] = $0 }
+            set: { viewModel.setCustomAnswer(itemID: item.id, question: question, text: $0) }
         )
     }
 
     private func questionOption(question: InboxQuestion, option: InboxQuestionOption) -> some View {
-        let key = InboxViewModel.draftKey(itemID: item.id, questionID: question.id)
-        let selected = viewModel.questionSelections[key]?.contains(option.label) == true
+        let selected = viewModel.isOptionSelected(itemID: item.id, question: question, option: option)
         return Button {
-            var current = viewModel.questionSelections[key] ?? []
-            if question.multiSelect {
-                if current.contains(option.label) { current.remove(option.label) } else { current.insert(option.label) }
-            } else {
-                current = selected ? [] : [option.label]
-            }
-            viewModel.questionSelections[key] = current
+            viewModel.toggleOption(itemID: item.id, question: question, option: option)
         } label: {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {

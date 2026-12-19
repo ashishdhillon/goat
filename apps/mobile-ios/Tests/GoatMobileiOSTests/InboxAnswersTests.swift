@@ -24,17 +24,17 @@ final class InboxAnswersTests: XCTestCase {
 
     private func key(_ question: String) -> String { InboxViewModel.draftKey(itemID: "ask-1", questionID: question) }
 
-    /// A single choice sends the option's value, else its trimmed label.
+    /// A single choice sends the option's value, else its trimmed label. Selections hold those values.
     func testSingleChoiceSendsTheOptionValueOrTrimmedLabel() {
         let ask = item([question("one"), question("two")])
-        let payload = inboxAnswerPayload(for: ask, selections: [key("one"): ["A"], key("two"): [" B "]], customAnswers: [:])
+        let payload = inboxAnswerPayload(for: ask, selections: [key("one"): ["A"], key("two"): ["b-value"]], customAnswers: [:])
         XCTAssertEqual(payload, ["one": .text("A"), "two": .text("b-value")])
     }
 
     /// A multi-select sends every chosen value, in option order.
     func testMultiSelectSendsChoicesInOptionOrder() {
         let ask = item([question("many", multiSelect: true)])
-        let payload = inboxAnswerPayload(for: ask, selections: [key("many"): [" B ", "A"]], customAnswers: [:])
+        let payload = inboxAnswerPayload(for: ask, selections: [key("many"): ["b-value", "A"]], customAnswers: [:])
         XCTAssertEqual(payload, ["many": .choices(["A", "b-value"])])
     }
 

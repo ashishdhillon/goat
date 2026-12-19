@@ -40,6 +40,14 @@ extension GoatBotFullViewModel {
         dismissedTriggerKey = Self.key(trigger)
     }
 
+    /// RN syncDismissedTrigger (GoatBotComposer.tsx:185-192): a dismissal lasts while the same trigger is being typed;
+    /// once the text no longer ends in it (deleted, or moved to another trigger) the menu can open again.
+    func syncDismissedTrigger() {
+        guard let dismissed = dismissedTriggerKey else { return }
+        let next = detectComposerTrigger(text: composerText, cursorUTF16: composerText.utf16.count)
+        if next.map(Self.key) != dismissed { dismissedTriggerKey = nil }
+    }
+
     /// RN send intercept: exactly "/clear" with no attachments resets the session and sends nothing.
     func interceptsClear(_ text: String) -> Bool {
         canClearSession && attachments.isEmpty && text.lowercased() == "/clear"
