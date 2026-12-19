@@ -29,7 +29,7 @@ public struct ThreadsTabView: View {
     private var threads: [ThreadSummary] { viewModel.allThreads(snapshot: workspace.snapshot) }
     private var machines: [MachineSummary] { workspace.snapshot?.machines ?? [] }
     /// RN: enabled and connected environments (`ThreadsTerminalsView.tsx:30-40`).
-    private var connectedMachineIDs: Set<String> { Set(machines.filter { $0.status == .online }.map(\.id)) }
+    var connectedMachineIDs: Set<String> { Set(machines.filter { $0.status.countsAsOnline }.map(\.id)) }
 
     public var body: some View {
         let layout = viewModel.layout(threads: threads, selectedThreadID: workspace.selectedThreadID)
@@ -116,7 +116,7 @@ public struct ThreadsTabView: View {
 
     private var terminals: some View {
         let connected = machines.filter { machine in
-            machine.status == .online && (viewModel.selectedMachineID == nil || viewModel.selectedMachineID == machine.id)
+            machine.status.countsAsOnline && (viewModel.selectedMachineID == nil || viewModel.selectedMachineID == machine.id)
         }
         return ThreadsTerminalsView(
             sessions: viewModel.scopedTerminalSessions(connectedMachineIDs: connectedMachineIDs),
@@ -318,13 +318,13 @@ public struct ThreadsTabView: View {
     }
 
     /// Quiet connection subtitle shown only when connectivity is not healthy (`PHIL-02`).
-    private var quietConnectionSubtitle: String? {
+    var quietConnectionSubtitle: String? {
         guard case .loaded(let snapshot) = workspace.loadState else { return nil }
         guard let active = snapshot.activeMachine else { return "Not paired" }
         switch active.status {
-        case .online: return nil
+        // A degraded route still works: RN's pill stays silent while a connection is up.
+        case .online, .degraded: return nil
         case .connecting: return "Connecting…"
-        case .degraded: return "\(active.name) · Degraded"
         case .offline: return "\(active.name) · Offline"
         case .authExpired: return "\(active.name) · Sign in required"
         }

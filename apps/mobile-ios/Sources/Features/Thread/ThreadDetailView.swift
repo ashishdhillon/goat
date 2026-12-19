@@ -79,6 +79,18 @@ public struct ThreadDetailView: View {
         } message: { alert in
             Text(alert.message)
         }
+        // RN `confirmTerminalClose`: one destructive confirmation naming every terminal it closes.
+        .alert(
+            chrome.pendingTerminalClose?.title ?? "",
+            isPresented: Binding(get: { chrome.pendingTerminalClose != nil }, set: { if !$0 { chrome.cancelTerminalClose() } }),
+            presenting: chrome.pendingTerminalClose
+        ) { request in
+            // The alert's dismissal clears the pending request before this task runs, so it carries the request.
+            Button("Confirm", role: .destructive) { Task { await chrome.confirmTerminalClose(request) } }
+            Button("Cancel", role: .cancel) { chrome.cancelTerminalClose() }
+        } message: { request in
+            Text(request.message)
+        }
         .sheet(isPresented: $viewModel.isModelPickerPresented) {
             ComposerModelPickerSheet(
                 models: viewModel.availableModels,

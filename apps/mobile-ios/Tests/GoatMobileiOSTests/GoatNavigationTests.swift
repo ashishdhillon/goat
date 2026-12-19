@@ -269,8 +269,15 @@ final class GoatNavigationTests: XCTestCase {
             ))
         )
         XCTAssertEqual(parse("goat2://threads/mac-studio/thr-1/files/a.md?line=0"), .route(.threadFile(GoatFilesContext(ref), path: "a.md")))
+        XCTAssertEqual(parse("goat2://threads/mac-studio/thr-1/review"), .route(.threadReview(ref)))
+        XCTAssertEqual(parse("goat2://threads/mac-studio/thr-1/review-comment"), .route(.threadReviewComment(ref)))
+        XCTAssertEqual(parse("goat2://threads/mac-studio/thr-1/git"), .route(.gitOverview(ref)))
+        XCTAssertEqual(parse("goat2://threads/mac-studio/thr-1/git/commit"), .route(.gitCommit(ref)))
+        XCTAssertEqual(parse("goat2://threads/mac-studio/thr-1/git/branches"), .route(.gitBranches(ref)))
         XCTAssertEqual(parse("goat2://threads/mac-studio/thr-1/git-confirm?confirmAction=commit_push"), .route(.gitConfirm(ref, confirmAction: .commitPush)))
+        XCTAssertEqual(parse("goat2://threads/mac-studio/thr-1/git-confirm?confirmAction=commit_push_pr"), .route(.gitConfirm(ref, confirmAction: .commitPushPR)))
         XCTAssertEqual(parse("goat2://threads/mac-studio/thr-1/git-confirm?confirmAction=rm"), .route(.gitConfirm(ref)))
+        XCTAssertEqual(parse("goat2://threads/mac-studio/thr-1/git-confirm"), .route(.gitConfirm(ref, confirmAction: nil)))
         XCTAssertEqual(parse("goat2://bot"), .detail(.goatBot()))
         XCTAssertEqual(
             parse("goat2://pull-requests/mac-studio/p1/goat/42"),

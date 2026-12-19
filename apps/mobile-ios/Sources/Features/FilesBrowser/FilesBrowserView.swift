@@ -12,16 +12,6 @@ public struct FilesBrowserView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            if viewModel.searchOpen {
-                HStack {
-                    TextField("Search files", text: $viewModel.searchQuery)
-                        .accessibilityLabel("Search files")
-                    if !viewModel.searchQuery.isEmpty {
-                        Button { viewModel.searchQuery = "" } label: { Image(systemName: "xmark.circle.fill") }
-                            .accessibilityLabel("Clear file search")
-                    }
-                }.padding()
-            }
             if let error = viewModel.actionErrorMessage {
                 Text(error).foregroundStyle(palette.danger.color).font(GoatTokens.Typography.caption)
             }
@@ -29,6 +19,15 @@ public struct FilesBrowserView: View {
         }
         .background(palette.screen.color.ignoresSafeArea())
         .tint(palette.foreground.color)
+        // RN's header search (`ThreadFilesHeaders.tsx:29-35`) as the system search bar; closing it clears the query.
+        .searchable(
+            text: $viewModel.searchQuery,
+            isPresented: Binding(
+                get: { viewModel.searchOpen },
+                set: { open in if open != viewModel.searchOpen { viewModel.toggleSearch() } }
+            ),
+            prompt: "Search files"
+        )
         .navigationTitle("Files")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -43,10 +42,6 @@ public struct FilesBrowserView: View {
                 }
             }
             ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    viewModel.toggleSearch()
-                } label: { Image(systemName: viewModel.searchOpen ? "xmark" : "magnifyingglass").foregroundStyle(palette.foreground.color) }
-                    .accessibilityLabel(viewModel.searchOpen ? "Close file search" : "Search files")
                 if viewModel.canWriteFiles {
                     Button { showNewFolder = true } label: { Image(systemName: "folder.badge.plus").foregroundStyle(palette.foreground.color) }
                         .accessibilityLabel("New folder")
@@ -57,7 +52,9 @@ public struct FilesBrowserView: View {
             NewFolderSheet(viewModel: viewModel, location: viewModel.context?.projectName ?? "Workspace")
         }
         .navigationDestination(item: $openedPath) { path in
-            FileScreen(viewModel: FileScreenViewModel(scope: viewModel.scope, client: viewModel.client, path: path, line: nil))
+            FileScreen(viewModel: FileScreenViewModel(
+                scope: viewModel.scope, client: viewModel.client, path: path, line: nil, context: viewModel.context
+            ))
         }
         .task(id: ObjectIdentifier(viewModel)) {
             if case .idle = viewModel.treeState {

@@ -115,8 +115,39 @@ public protocol GoatCoreClientProtocol: Sendable {
     func setPullRequestWatched(prID: String, watched: Bool) async throws -> PrSummaryItem
     func performPullRequestAction(prID: String, action: PrActionKind) async throws -> PrDetailItem
 
+    // Thread Review & Git (RN `ReviewSheet`, `ReviewCommentComposerSheet`, `GitOverviewSheet`, `GitCommitSheet`, `GitBranchesSheet`, `GitConfirmSheet`)
+    func loadThreadReview(thread: GoatThreadRef) async throws -> ThreadReviewSnapshot
+    func appendReviewCommentDraft(thread: GoatThreadRef, formattedComment: String) async throws
+    func loadThreadGitStatus(thread: GoatThreadRef) async throws -> ThreadGitStatusSnapshot
+    func loadThreadGitBranches(thread: GoatThreadRef, cursor: String?) async throws -> ThreadGitBranchPage
+    func runThreadGitAction(thread: GoatThreadRef, input: ThreadGitActionRequest) async throws -> ThreadGitActionOutcome
+    func pullThreadGitBranch(thread: GoatThreadRef) async throws -> ThreadGitActionOutcome
+    func createThreadGitBranch(thread: GoatThreadRef, branchName: String) async throws -> ThreadGitStatusSnapshot
+    func checkoutThreadGitBranch(thread: GoatThreadRef, branchName: String) async throws -> ThreadGitStatusSnapshot
+    func createThreadGitWorktree(thread: GoatThreadRef, input: ThreadGitCreateWorktreeInput) async throws -> ThreadGitStatusSnapshot
+
     /// The thread screen's header data (git status, workspace, terminals, board, side chat).
     func loadThreadChrome(threadID: String) async throws -> ThreadChromeSnapshot
+
+    // Media Studio (`apps/mobile/src/features/media-gen/api.ts`)
+    func fetchMediaCapabilities(environmentId: String) async throws -> MediaCapabilitiesResponse
+    func fetchMediaLibrary(environmentId: String, query: MediaLibraryQuery) async throws -> MediaLibraryPage
+    func updateMediaLibraryItem(environmentId: String, itemId: String, saved: Bool) async throws -> MediaLibraryItem
+    func deleteMediaLibraryItem(environmentId: String, itemId: String) async throws
+    func generateMedia(environmentId: String, request: MediaGenerateRequest) async throws -> MediaGenerationResult
+    func uploadMediaInput(environmentId: String, data: Data, mimeType: String) async throws -> MediaInputUploadResult
+    func setMediaProviderEnabled(environmentId: String, provider: String, enabled: Bool) async throws -> MediaCapabilitiesResponse
+    func saveMediaProviderKey(environmentId: String, provider: String, apiKey: String) async throws -> MediaCapabilitiesResponse
+    func deleteMediaProviderKey(environmentId: String, provider: String) async throws -> MediaCapabilitiesResponse
+    /// Resolves a host-relative `/api/media-gen/file/...` path via the paired host transport (`environmentMediaUri.ts`).
+    func resolveMediaFileURL(environmentId: String, path: String) async throws -> URL
+    /// Downloads a media item file through the paired host transport into a local file preserving filename/MIME (`mobileMediaShare.ts`).
+    func downloadMediaFile(
+        environmentId: String,
+        path: String,
+        fileName: String?,
+        mimeType: String?
+    ) async throws -> MediaDownloadedFile
 }
 
 public extension GoatCoreClientProtocol {
@@ -181,6 +212,43 @@ public extension GoatCoreClientProtocol {
         try await loadThreadDetail(threadID: threadID, machineID: nil)
     }
 
+    // Default fail-closed implementations so existing conformers stay source-compatible until M3-INT attaches live RPCs.
+    func loadThreadReview(thread: GoatThreadRef) async throws -> ThreadReviewSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "loadThreadReview(\(thread.threadId))")
+    }
+
+    func appendReviewCommentDraft(thread: GoatThreadRef, formattedComment: String) async throws {
+        throw GoatCoreError.coreBindingNotAttached(operation: "appendReviewCommentDraft(\(thread.threadId))")
+    }
+
+    func loadThreadGitStatus(thread: GoatThreadRef) async throws -> ThreadGitStatusSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "loadThreadGitStatus(\(thread.threadId))")
+    }
+
+    func loadThreadGitBranches(thread: GoatThreadRef, cursor: String?) async throws -> ThreadGitBranchPage {
+        throw GoatCoreError.coreBindingNotAttached(operation: "loadThreadGitBranches(\(thread.threadId))")
+    }
+
+    func runThreadGitAction(thread: GoatThreadRef, input: ThreadGitActionRequest) async throws -> ThreadGitActionOutcome {
+        throw GoatCoreError.coreBindingNotAttached(operation: "runThreadGitAction(\(input.action.rawValue))")
+    }
+
+    func pullThreadGitBranch(thread: GoatThreadRef) async throws -> ThreadGitActionOutcome {
+        throw GoatCoreError.coreBindingNotAttached(operation: "pullThreadGitBranch(\(thread.threadId))")
+    }
+
+    func createThreadGitBranch(thread: GoatThreadRef, branchName: String) async throws -> ThreadGitStatusSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "createThreadGitBranch(\(branchName))")
+    }
+
+    func checkoutThreadGitBranch(thread: GoatThreadRef, branchName: String) async throws -> ThreadGitStatusSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "checkoutThreadGitBranch(\(branchName))")
+    }
+
+    func createThreadGitWorktree(thread: GoatThreadRef, input: ThreadGitCreateWorktreeInput) async throws -> ThreadGitStatusSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "createThreadGitWorktree(\(input.newBranch))")
+    }
+
     /// Default for clients that only bind the single-answer call. It forwards one typed answer or one single choice
     /// to `answerDecision(decisionID:answer:)`, the one shape that call can carry. Several answers, a multi-select or
     /// an empty set throw instead: joining them into one string would send the host an answer the user never gave.
@@ -207,8 +275,6 @@ public extension GoatCoreClientProtocol {
         throw GoatCoreError.coreBindingNotAttached(operation: "runTerminalProjectScript")
     }
 
-
-
     func loadKeptItemOutput(threadID: String, itemID: String) async throws -> String {
         throw GoatCoreError.coreBindingNotAttached(operation: "loadKeptItemOutput")
     }
@@ -218,6 +284,56 @@ public extension GoatCoreClientProtocol {
     }
 
     var canLoadWorkspaceMedia: Bool { false }
+
+    // Default fail-closed Media Studio implementations until M3-INT attaches live host endpoints.
+    func fetchMediaCapabilities(environmentId: String) async throws -> MediaCapabilitiesResponse {
+        throw GoatCoreError.coreBindingNotAttached(operation: "fetchMediaCapabilities(\(environmentId))")
+    }
+
+    func fetchMediaLibrary(environmentId: String, query: MediaLibraryQuery) async throws -> MediaLibraryPage {
+        throw GoatCoreError.coreBindingNotAttached(operation: "fetchMediaLibrary(\(environmentId))")
+    }
+
+    func updateMediaLibraryItem(environmentId: String, itemId: String, saved: Bool) async throws -> MediaLibraryItem {
+        throw GoatCoreError.coreBindingNotAttached(operation: "updateMediaLibraryItem(\(itemId))")
+    }
+
+    func deleteMediaLibraryItem(environmentId: String, itemId: String) async throws {
+        throw GoatCoreError.coreBindingNotAttached(operation: "deleteMediaLibraryItem(\(itemId))")
+    }
+
+    func generateMedia(environmentId: String, request: MediaGenerateRequest) async throws -> MediaGenerationResult {
+        throw GoatCoreError.coreBindingNotAttached(operation: "generateMedia(\(request.operation.rawValue))")
+    }
+
+    func uploadMediaInput(environmentId: String, data: Data, mimeType: String) async throws -> MediaInputUploadResult {
+        throw GoatCoreError.coreBindingNotAttached(operation: "uploadMediaInput(\(mimeType))")
+    }
+
+    func setMediaProviderEnabled(environmentId: String, provider: String, enabled: Bool) async throws -> MediaCapabilitiesResponse {
+        throw GoatCoreError.coreBindingNotAttached(operation: "setMediaProviderEnabled(\(provider))")
+    }
+
+    func saveMediaProviderKey(environmentId: String, provider: String, apiKey: String) async throws -> MediaCapabilitiesResponse {
+        throw GoatCoreError.coreBindingNotAttached(operation: "saveMediaProviderKey(\(provider))")
+    }
+
+    func deleteMediaProviderKey(environmentId: String, provider: String) async throws -> MediaCapabilitiesResponse {
+        throw GoatCoreError.coreBindingNotAttached(operation: "deleteMediaProviderKey(\(provider))")
+    }
+
+    func resolveMediaFileURL(environmentId: String, path: String) async throws -> URL {
+        throw GoatCoreError.coreBindingNotAttached(operation: "resolveMediaFileURL(\(path))")
+    }
+
+    func downloadMediaFile(
+        environmentId: String,
+        path: String,
+        fileName: String?,
+        mimeType: String?
+    ) async throws -> MediaDownloadedFile {
+        throw GoatCoreError.coreBindingNotAttached(operation: "downloadMediaFile(\(path))")
+    }
 }
 
 /// Honest production default used before `M1-INT` UniFFI + `M2-A` `GoatMobileKit` are linked into the app target.

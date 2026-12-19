@@ -11,6 +11,15 @@ struct FileScreen: View {
     @Environment(\.goatPalette) private var palette
 
     var body: some View {
+        // A folder replaces this screen's chrome with the Files browser's own (P6G2-04).
+        if case .directory = viewModel.state {
+            DirectoryFileScreen(viewModel: viewModel.directoryBrowser())
+        } else {
+            fileBody
+        }
+    }
+
+    private var fileBody: some View {
         VStack(spacing: 0) {
             if viewModel.presentation.hasModeSwitch {
                 Picker("File mode", selection: $viewModel.mode) {
@@ -65,8 +74,7 @@ struct FileScreen: View {
     @ViewBuilder private var content: some View {
         switch viewModel.state {
         case .loading: ProgressView("Loading file...")
-        case .directory:
-            DirectoryFileScreen(scope: viewModel.scope, path: viewModel.path, client: viewModel.client)
+        case .directory: EmptyView()
         case .failed(let message):
             GoatErrorStateView(title: "File unavailable", message: message, onRetry: { Task { await viewModel.load() } })
         case .image(let data):
@@ -78,7 +86,7 @@ struct FileScreen: View {
                         .font(.caption).padding()
                 }
                 if viewModel.mode == .preview {
-                    ScrollView { ThreadMarkdownRendererView(markdown: file.contents).padding() }
+                    ScrollView { ThreadMarkdownRendererView(blocks: viewModel.markdownBlocks).padding() }
                 } else { source(file.contents) }
             }
         }

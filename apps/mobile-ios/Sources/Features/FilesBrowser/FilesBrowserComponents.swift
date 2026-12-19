@@ -42,6 +42,7 @@ struct NewFolderSheet: View {
     @Bindable var viewModel: FilesBrowserViewModel
     let location: String
     @State private var name: String
+    @FocusState private var nameFocused: Bool
     private let initialName: String
 
     init(viewModel: FilesBrowserViewModel, location: String) {
@@ -58,6 +59,13 @@ struct NewFolderSheet: View {
                 Text("New folder in \(location)")
                 TextField("Folder name", text: $name)
                     .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .submitLabel(.done)
+                    .focused($nameFocused)
+                    .onSubmit { submit() }
+                    .accessibilityLabel("Folder name")
                     .disabled(viewModel.isCreatingFolder)
                     .onChange(of: name) { _, _ in viewModel.clearFolderError() }
                 Text("Use / for nested folders, like a/b.").font(.caption)
@@ -71,6 +79,17 @@ struct NewFolderSheet: View {
             }
             .navigationTitle("New folder")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .onAppear { nameFocused = true }
+        }
+    }
+
+    /// RN's Return: empty closes, otherwise create and close once the folder exists.
+    private func submit() {
+        Task {
+            switch await viewModel.submitFolderName(name, startPath: initialName) {
+            case .close, .created: dismiss()
+            case .stay: break
+            }
         }
     }
 }
