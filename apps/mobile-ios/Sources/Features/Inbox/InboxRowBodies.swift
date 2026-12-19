@@ -5,6 +5,13 @@ import SwiftUI
 enum InboxBodyPresentation: Sendable, Equatable {
     case row
     case focus
+    /// The Decisions route: laid out as Focus, with the paused line printed once by the screen above the card.
+    case decisions
+}
+
+/// P6G3-02: whether the card body prints "Checking this decision before you answer." itself.
+func inboxBodyShowsPausedLine(presentation: InboxBodyPresentation) -> Bool {
+    presentation != .decisions
 }
 
 /// Expanded row bodies for the five RN kinds (`InboxTabScreen.tsx` accordion).
@@ -20,7 +27,7 @@ struct InboxExpandedBody: View {
     var presentation: InboxBodyPresentation = .row
 
     var body: some View {
-        if presentation == .focus {
+        if presentation != .row {
             content
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -57,7 +64,7 @@ struct InboxExpandedBody: View {
                     .font(.system(size: 12))
                     .foregroundStyle(palette.foregroundMuted.color)
             }
-            if item.isPaused {
+            if item.isPaused, inboxBodyShowsPausedLine(presentation: presentation) {
                 // RN "Checking this decision before you answer." (InboxTabScreen.tsx:983-987).
                 Text("Checking this decision before you answer.")
                     .font(.system(size: 14))
@@ -67,7 +74,7 @@ struct InboxExpandedBody: View {
             case .approval:
                 approvalBody
             case .userInput:
-                if presentation == .focus {
+                if presentation != .row {
                     // RN Focus wraps the questions in an "Answer to continue" card (InboxTabScreen.tsx:1150-1154).
                     Text("Answer to continue")
                         .font(.system(size: 18, weight: .semibold))
@@ -107,7 +114,7 @@ struct InboxExpandedBody: View {
         // RN option disabled rule (InboxTabScreen.tsx:1407-1411): not live, cannot operate, paused or responding.
         let disabled = !request.isLive || !item.canOperate || item.isPaused || viewModel.inFlightItemIDs.contains(item.id)
         return VStack(alignment: .leading, spacing: 12) {
-            if presentation == .focus {
+            if presentation != .row {
                 // RN PendingApprovalCard header: badge + title (PendingApprovalCard.tsx:182-198, fallback branch :139-147).
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.shield")
@@ -147,7 +154,7 @@ struct InboxExpandedBody: View {
                 case .acceptForSession: .approveForSession
                 case .decline: .deny
                 }
-                if presentation == .focus {
+                if presentation != .row {
                     Task {
                         if await viewModel.respondApprovalNow(item: item, action: action, client: client) {
                             await onRefresh()
@@ -163,7 +170,7 @@ struct InboxExpandedBody: View {
                     )
                 }
             }
-            if presentation == .focus, viewModel.inFlightItemIDs.contains(item.id) {
+            if presentation != .row, viewModel.inFlightItemIDs.contains(item.id) {
                 Text("Waiting for thread update…")
                     .font(.system(size: 12))
                     .foregroundStyle(palette.foregroundMuted.color)
