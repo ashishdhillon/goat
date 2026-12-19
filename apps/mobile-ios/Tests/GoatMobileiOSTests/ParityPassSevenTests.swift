@@ -41,6 +41,44 @@ final class ParityPassSevenTests: XCTestCase {
         XCTAssertEqual(workspace.navigator.path, [])
     }
 
+    /// Review round 1 (P1): a machine id on the artifact is the machine it opens on, whatever the label says.
+    func testArtifactMachineIDWinsOverItsLabel() async throws {
+        let workspace = await appWorkspace()
+        let machines = try XCTUnwrap(workspace.snapshot?.machines)
+        XCTAssertGreaterThan(machines.count, 1)
+        let other = machines[1]
+        let ref = GoatBotArtifactRef(artifactID: "a", title: "A", version: nil, machineLabel: machines[0].name, machineID: other.id)
+        navigation(workspace).openArtifact(ref)
+        guard case .artifactViewer(let params)? = workspace.navigator.path.last else { return XCTFail("Expected the viewer") }
+        XCTAssertEqual(ArtifactViewerDestination.viewerRoute(from: params)?.machineID, other.id)
+    }
+
+    /// Review round 1 (P1): without an id, a label two machines share opens nothing rather than the wrong machine.
+    func testArtifactLabelSharedByTwoMachinesOpensNothing() {
+        let a = MachineSummary(id: "m1", name: "studio", transportLabel: "LAN", status: .online, activeThreadCount: 0)
+        let b = MachineSummary(id: "m2", name: "studio", transportLabel: "LAN", status: .online, activeThreadCount: 0)
+        let ref = GoatBotArtifactRef(artifactID: "a", title: "A", version: nil, machineLabel: "studio")
+        XCTAssertNil(GoatBotRouteScreen.artifactMachine(ref, machines: [a, b]))
+        XCTAssertEqual(GoatBotRouteScreen.artifactMachine(ref, machines: [a])?.id, "m1")
+        XCTAssertNil(GoatBotRouteScreen.artifactMachine(
+            GoatBotArtifactRef(artifactID: "a", title: "A", version: nil, machineLabel: "studio", machineID: "gone"),
+            machines: [a]
+        ))
+    }
+
+    /// Review round 1 (P2): a named machine that does not list the bot reads as unavailable, even when another machine
+    /// lists the same id (RN useMobileBotRoster.ts:571-576, GoatBotRouteScreen.tsx:266-273).
+    func testBotOnlyOnAnotherMachineIsUnavailable() async throws {
+        let member = try XCTUnwrap(GoatBotFullFixtures.bots.last)
+        let viewModel = GoatBotFullViewModel(service: ScriptedGoatBotService())
+        viewModel.requestedBotID = member.id
+        viewModel.requestedMachineName = "not-\(member.machineName)"
+        await viewModel.start()
+        XCTAssertNil(viewModel.bot)
+        XCTAssertTrue(viewModel.botUnavailable)
+        XCTAssertFalse(viewModel.showsChatChrome)
+    }
+
     /// P7T1a-05: the Channels action shows only when SettingsChannels can open (RN MobileBotWork.tsx:722).
     func testChannelsActionFollowsTheRegistry() async {
         let workspace = await appWorkspace()
