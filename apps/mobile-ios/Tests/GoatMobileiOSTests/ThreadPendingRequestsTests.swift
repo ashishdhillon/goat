@@ -59,5 +59,33 @@ final class ThreadPendingRequestsTests: XCTestCase {
         XCTAssertEqual(authorized.messages.first?.inlineApproval?.resolutionLabel, "Approved")
         XCTAssertTrue(ThreadPendingRequests.approvals(in: authorized.messages).isEmpty)
     }
+
+    @MainActor
+    func testInboxAllowSessionTakesTheBiometricGate() async throws {
+        let client = PreviewGoatCoreClient()
+        let snapshot = try await client.loadWorkspaceSnapshot()
+        let item = try XCTUnwrap(snapshot.inboxItems.first { $0.requiresBiometricApproval })
+        let inbox = InboxViewModel()
+        let resolved = await inbox.resolve(
+            item: item,
+            action: .approveForSession,
+            using: client,
+            authorizer: PendingTestAuthorizer(outcome: .denied("Biometric check failed"))
+        )
+        XCTAssertFalse(resolved, "a denied biometric check must stop Allow session")
+        let after = try await client.loadWorkspaceSnapshot()
+        XCTAssertTrue(after.inboxItems.contains { $0.id == item.id })
+    }
+
+    func testFeedMergeKeepsTheTurnsArtifacts() {
+        let artifacts = [ThreadFeedArtifactRef(id: "a1", artifactID: "art_1", title: "Plan")]
+        let streaming = ThreadMessageItem(id: "m", role: .assistant, authorLabel: "GOAT", body: "Saved.", timestampLabel: "9:41", isStreaming: true)
+        let committed = ThreadMessageItem(id: "m", role: .assistant, authorLabel: "GOAT", body: "Saved.", timestampLabel: "9:41", isStreaming: false)
+        let feed = ThreadFeedSource(entries: [.message(ThreadFeedMessage(item: streaming, runID: "r1", createdAt: Date(), artifacts: artifacts))])
+        guard case .message(let merged) = ThreadFeedSourceResolver.merge(feed, messages: [committed]).entries.first else {
+            return XCTFail("message missing")
+        }
+        XCTAssertEqual(merged.artifacts, artifacts)
+    }
 }
 

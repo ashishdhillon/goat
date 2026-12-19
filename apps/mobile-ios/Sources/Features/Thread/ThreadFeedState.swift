@@ -35,7 +35,8 @@ public enum ThreadFeedSourceResolver {
                 phase: message.phase,
                 createdAt: message.createdAt,
                 updatedAt: message.updatedAt,
-                checkpoint: message.checkpoint
+                checkpoint: message.checkpoint,
+                artifacts: message.artifacts
             ))
         }
         let tailDate = feed.entries.last.map(entryDate) ?? Date(timeIntervalSinceReferenceDate: 0)

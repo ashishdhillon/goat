@@ -263,6 +263,10 @@ struct ThreadPendingQuestionCard: View {
                         .frame(minHeight: 48)
                         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(ThreadRNFeedStyle.customAnswerInputBg(for: palette).color))
                         .disabled(isResponding)
+                        // Typing an answer replaces the chosen option; choosing an option clears the typed one.
+                        .onChange(of: customAnswer) { _, typed in
+                            if !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { selectedOption = nil }
+                        }
                 }
             }
 
@@ -287,7 +291,10 @@ struct ThreadPendingQuestionCard: View {
 
     private func optionRow(_ option: String) -> some View {
         let selected = selectedOption == option
-        return Button { selectedOption = selected ? nil : option } label: {
+        return Button {
+            selectedOption = selected ? nil : option
+            if !selected { customAnswer = "" }
+        } label: {
             HStack(spacing: 12) {
                 Text(option)
                     .font(.subheadline.weight(selected ? .bold : .medium))

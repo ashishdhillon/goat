@@ -390,7 +390,8 @@ public final class WorkspaceViewModel {
             connectionBannerMessage = "Cannot resolve unknown decision \(id)."
             return
         }
-        if action == .approve && item.requiresBiometricApproval {
+        // Allow session approves too, so it takes the same biometric gate (s7 hook, approveForSession).
+        if action != .deny && item.requiresBiometricApproval {
             let authOutcome = await biometricAuthorizer.authorizeApproval(
                 reason: "Authenticate to approve: \(item.title)"
             )

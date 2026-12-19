@@ -231,7 +231,8 @@ public final class InboxViewModel {
         authorizer: any BiometricApprovalAuthorizer = FailClosedBiometricAuthorizer()
     ) async -> Bool {
         await performItemAction(itemID: item.id) {
-            if action == .approve && item.requiresBiometricApproval {
+            // Allow session approves too, so it takes the same biometric gate (s7 hook, approveForSession).
+            if action != .deny && item.requiresBiometricApproval {
                 let authOutcome = await authorizer.authorizeApproval(
                     reason: "Authenticate to approve: \(item.title)"
                 )
