@@ -36,4 +36,17 @@ final class GoatBotFirstLoadRetryTests: XCTestCase {
         XCTAssertEqual(viewModel.loadPhase, .failed("Still offline"))
         XCTAssertNil(viewModel.bot)
     }
+
+    /// RN shows a bot list it could not read as "Syncing your bots and recent activity." with a Try again pill, not
+    /// the raw error (GoatBotRouteScreen.tsx:267-286).
+    func testAFailedFirstListShowsRNsSyncingLineAndTryAgain() async {
+        let service = ScriptedGoatBotService()
+        await service.setError("listBots", GoatBotServiceError.failed("Computer offline"))
+        let viewModel = GoatBotFullViewModel(service: service)
+        XCTAssertFalse(viewModel.showsRosterRetry)
+        await viewModel.start()
+        XCTAssertTrue(viewModel.showsRosterRetry)
+        XCTAssertEqual(GoatBotChatCopy.rosterSyncing, "Syncing your bots and recent activity.")
+        XCTAssertEqual(GoatBotChatCopy.tryAgain, "Try again")
+    }
 }
