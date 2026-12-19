@@ -86,8 +86,8 @@ class PreviewGoatCoreClient(
 
     override suspend fun loadNewTaskModels(environmentId: String, projectId: String) = newTaskStore.models(environmentId, projectId)
 
-    override suspend fun loadNewTaskBranches(environmentId: String, projectId: String, query: String) =
-        newTaskStore.branches(environmentId, projectId)
+    override suspend fun loadNewTaskBranches(environmentId: String, projectId: String, query: String, cursor: String?) =
+        newTaskStore.branches(environmentId, projectId, query, cursor)
 
     override suspend fun checkoutNewTaskBranch(environmentId: String, projectId: String, branch: String) =
         newTaskStore.checkout(environmentId, projectId, branch)

@@ -100,6 +100,9 @@ data class NewTaskBranch(
 
 enum class NewTaskWorkspaceMode { LOCAL, WORKTREE }
 
+/** One page of a branch search; [nextCursor] asks for the next one (RN usePaginatedBranches). */
+data class NewTaskBranchPage(val branches: List<NewTaskBranch>, val nextCursor: String?)
+
 /** The models a project's environment offers and the selection a new thread starts with. */
 data class NewTaskModelCatalog(
     val models: List<ComposerModelOption>,

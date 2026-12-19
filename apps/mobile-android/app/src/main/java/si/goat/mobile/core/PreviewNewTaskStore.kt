@@ -60,15 +60,18 @@ internal class PreviewNewTaskStore(
         return CoreValueResult.Success(NewTaskModelCatalog(models, ComposerSelection()))
     }
 
-    fun branches(environmentId: String, projectId: String): CoreValueResult<List<NewTaskBranch>> {
+    fun branches(environmentId: String, projectId: String, query: String, cursor: String?): CoreValueResult<NewTaskBranchPage> {
         val project = find(environmentId, projectId)
             ?: return CoreValueResult.Failure("This project is not on that environment.")
         val current = currentBranches[project.environmentId + "/" + project.id] ?: "goat2"
         val names = listOf("main", "goat2", "goat2_native_android_trunk", "feature/new-task-drafts")
-        return CoreValueResult.Success(
-            names.map { NewTaskBranch(name = it, current = it == current, isDefault = it == "main") } +
-                NewTaskBranch(name = "origin/main", isRemote = true),
-        )
+        val all = names.map { NewTaskBranch(name = it, current = it == current, isDefault = it == "main") } +
+            NewTaskBranch(name = "origin/main", isRemote = true)
+        val matching = all.filter { query.isEmpty() || it.name.contains(query, ignoreCase = true) }
+        val start = cursor?.toIntOrNull() ?: 0
+        val page = matching.drop(start).take(PAGE_SIZE)
+        val next = (start + PAGE_SIZE).takeIf { it < matching.size }?.toString()
+        return CoreValueResult.Success(NewTaskBranchPage(page, next))
     }
 
     fun checkout(environmentId: String, projectId: String, branch: String): CoreValueResult<NewTaskBranch> {
@@ -99,6 +102,8 @@ internal class PreviewNewTaskStore(
     }
 
     private companion object {
+        const val PAGE_SIZE = 50
+
         fun project(environmentId: String, id: String, title: String, root: String, repository: String?) = NewTaskProject(
             environmentId = environmentId,
             id = id,

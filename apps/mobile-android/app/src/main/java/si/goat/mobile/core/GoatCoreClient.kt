@@ -173,12 +173,13 @@ interface GoatCoreClient {
     suspend fun loadNewTaskModels(environmentId: String, projectId: String): CoreValueResult<NewTaskModelCatalog> =
         newTaskNotAttached()
 
-    /** RN usePaginatedBranches / vcsEnvironment.readRefs for the project's workspace root. */
+    /** RN usePaginatedBranches / vcsEnvironment.readRefs for the project's workspace root: [query] filters on the host. */
     suspend fun loadNewTaskBranches(
         environmentId: String,
         projectId: String,
         query: String,
-    ): CoreValueResult<List<NewTaskBranch>> = newTaskNotAttached()
+        cursor: String? = null,
+    ): CoreValueResult<NewTaskBranchPage> = newTaskNotAttached()
 
     /** RN checkoutNewTaskBranch: a local draft checks the chosen branch out in the project folder. */
     suspend fun checkoutNewTaskBranch(

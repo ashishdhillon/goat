@@ -44,9 +44,12 @@ fun newTaskBranchBadge(branch: NewTaskBranch, projectRoot: String?): String? = w
     else -> null
 }
 
+/** RN `sanitizeNewRefName` as the branch search uses it: trimmed, spaces become dashes. */
+fun branchSearchQuery(raw: String): String = raw.trim().replace(Regex("""\s+"""), "-")
+
 /** RN `filterNewTaskBranches` with `sanitizeNewRefName`'s whitespace handling (new-task-context-presentation.ts:112-121). */
 fun filterNewTaskBranches(branches: List<NewTaskBranch>, rawQuery: String): List<NewTaskBranch> {
-    val query = rawQuery.trim().replace(Regex("""\s+"""), "-").lowercase()
+    val query = branchSearchQuery(rawQuery).lowercase()
     return if (query.isEmpty()) branches else branches.filter { query in it.name.lowercase() }
 }
 

@@ -41,6 +41,16 @@ sealed interface BranchCheckout {
     data class Failed(val message: String) : BranchCheckout
 }
 
+/** The Branch picker's host search: one query, its pages so far and the cursor for the next. */
+data class BranchSearch(
+    val project: NewTaskProjectRef,
+    val query: String,
+    val branches: List<NewTaskBranch> = emptyList(),
+    val nextCursor: String? = null,
+    val load: NewTaskLoad<Unit> = NewTaskLoad.Loading,
+    val loadingMore: Boolean = false,
+)
+
 /**
  * One new-thread draft (RN NewTaskFlowProvider state plus its composer draft). The project lives in the draft
  * route's params, so it survives activity recreation with the route.
@@ -68,6 +78,7 @@ data class NewTaskDraftState(
     val branchesFor: NewTaskProjectRef? = null,
     val pendingNotice: PendingPromptNotice? = null,
     val branchCheckout: BranchCheckout? = null,
+    val branchSearch: BranchSearch? = null,
     /** The send's outcome, kept until the draft screen opens the thread or shows the refusal. */
     val startResult: NewTaskStartOutcome? = null,
 ) {

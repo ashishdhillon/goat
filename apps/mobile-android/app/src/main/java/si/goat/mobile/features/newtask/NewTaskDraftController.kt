@@ -91,10 +91,45 @@ class NewTaskDraftController(
                 if (state.branchesFor != ref) return@update state
                 when (result) {
                     is CoreValueResult.Failure -> state.copy(branches = NewTaskLoad.Failed(result.message))
-                    is CoreValueResult.Success -> state.copy(branches = NewTaskLoad.Loaded(result.value))
+                    is CoreValueResult.Success -> state.copy(branches = NewTaskLoad.Loaded(result.value.branches))
                 }
             }
         })
+    }
+
+    /** RN usePaginatedBranches with a query: the host searches; an answer for an older query is dropped. */
+    fun searchBranches(requestId: String, ref: NewTaskProjectRef, rawQuery: String) {
+        val search = BranchSearch(ref, branchSearchQuery(rawQuery))
+        store.update(requestId) { it.copy(branchSearch = search) }
+        store.track("branchSearch:$requestId", scope.launch { loadBranchPage(requestId, search, cursor = null) })
+    }
+
+    /** RN loadNext: the next page of the current search, one at a time, until the cursor runs out. */
+    fun loadMoreBranches(requestId: String, ref: NewTaskProjectRef) {
+        val search = store.get(requestId).branchSearch ?: return
+        val cursor = search.nextCursor ?: return
+        if (search.project != ref || search.loadingMore || search.load !is NewTaskLoad.Loaded) return
+        store.update(requestId) { it.copy(branchSearch = search.copy(loadingMore = true)) }
+        store.track("branchMore:$requestId", scope.launch { loadBranchPage(requestId, search, cursor) })
+    }
+
+    private suspend fun loadBranchPage(requestId: String, search: BranchSearch, cursor: String?) {
+        val result = coreClient.loadNewTaskBranches(search.project.environmentId, search.project.projectId, search.query, cursor)
+        store.update(requestId) { state ->
+            val current = state.branchSearch
+            if (current == null || current.query != search.query || current.project != search.project) return@update state
+            state.copy(
+                branchSearch = when (result) {
+                    is CoreValueResult.Failure -> current.copy(load = NewTaskLoad.Failed(result.message), loadingMore = false)
+                    is CoreValueResult.Success -> current.copy(
+                        branches = if (cursor == null) result.value.branches else current.branches + result.value.branches,
+                        nextCursor = result.value.nextCursor,
+                        load = NewTaskLoad.Loaded(Unit),
+                        loadingMore = false,
+                    )
+                },
+            )
+        }
     }
 
     private fun modelsKey(requestId: String) = "models:$requestId"
