@@ -31,6 +31,7 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
     var appearancePreference: AppearancePreference = .system
     var storageBreakdown: StorageCacheBreakdown
     let devSurfaces = PreviewDevSurfaceBacking()
+    let newTask = PreviewNewTaskBacking()
 
     private var _forcedError: GoatCoreError?
     private var _simulateOfflineForThreadIDs: Set<String> = []
