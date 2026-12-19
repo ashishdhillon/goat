@@ -38,6 +38,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import si.goat.mobile.CutoverMigrationState
+import si.goat.mobile.core.BotSummary
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.core.LibrarySectionId
 import si.goat.mobile.core.WorkspaceSnapshot
@@ -57,7 +58,6 @@ import si.goat.mobile.ui.features.inbox.InboxBiometricAuthorizer
 import si.goat.mobile.ui.features.inbox.InboxScreen
 import si.goat.mobile.ui.features.library.DEFAULT_NAVIGABLE_LIBRARY_SECTIONS
 import si.goat.mobile.ui.features.library.LibraryScreen
-import si.goat.mobile.ui.features.pairing.PairingScreen
 import si.goat.mobile.ui.features.thread.ThreadDraftStore
 import si.goat.mobile.ui.features.threads.ThreadsScreen
 import si.goat.mobile.ui.theme.GoatTheme
@@ -159,12 +159,10 @@ private fun WorkspaceHome(
     onSelectThreadId: (String) -> Unit,
 ) {
     val snapshot by coreClient.workspace.collectAsStateWithLifecycle()
-    val hooks = rememberWorkspaceComposerHooks()
+    val hooks = rememberWorkspaceComposerHooks(navigator, coreClient)
     val selectedTab = navigator.selectedTab
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     var pickingMachine by rememberSaveable { mutableStateOf(false) }
-    // Tab bodies' empty states still open the existing pairing page until the pairing lane registers its routes.
-    var showPairing by rememberSaveable { mutableStateOf(false) }
     val closeMenu = {
         menuOpen = false
         pickingMachine = false
@@ -183,7 +181,6 @@ private fun WorkspaceHome(
     // Read here, not only inside the layout below, so this scope recomposes and the router sees the change.
     val overlayCloser: (() -> Unit)? = when {
         menuOpen -> closeMenu
-        showPairing -> ({ showPairing = false })
         else -> null
     }
     SideEffect {
@@ -206,18 +203,6 @@ private fun WorkspaceHome(
         }
         SideEffect { holder.openThread = openThread }
 
-        if (showPairing) {
-            PairingScreen(
-                coreClient = coreClient,
-                cutoverStateFlow = cutoverStateFlow,
-                onRetryCutover = onRetryCutover,
-                onNavigateBack = { showPairing = false },
-                isPreviewDemoActive = isPreviewDemoActive,
-                onTogglePreviewDemo = onTogglePreviewDemo,
-            )
-            return@BoxWithConstraints
-        }
-
         val composer = resolveDockComposer(
             tab = selectedTab,
             settingsOpen = navigator.isSettingsOpen,
@@ -235,15 +220,21 @@ private fun WorkspaceHome(
             }
         }
         val visited = remember { LinkedHashSet<WorkspaceTab>() }.apply { add(selectedTab) }
+        // Only sections with a registered RN destination open anything; RN's Library has no Archive section
+        // (LibraryTabScreen.tsx:383-385), so the old switch to the Threads archive filter is gone.
         val onSelectLibrarySection: (LibrarySectionId?) -> Unit = { section ->
-            when (section) {
-                LibrarySectionId.PULL_REQUESTS -> navigator.navigate(GoatRoute.PullRequests)
-                LibrarySectionId.ARCHIVE -> {
-                    tabs.threads.openArchivedView()
-                    navigator.selectTab(WorkspaceTab.THREADS)
-                }
-                else -> Unit
+            if (section == LibrarySectionId.PULL_REQUESTS) navigator.navigate(GoatRoute.PullRequests)
+        }
+        // RN's pairing entry is Add Environment over Settings (BotsTabScreen.tsx:768-770); closed until registered.
+        val openPairing: () -> Unit = {
+            if (navigator.canOpen(GoatRouteName.Settings) && navigator.canOpen(GoatRouteName.SettingsEnvironmentNew)) {
+                navigator.openSettings(checkNotNull(GoatRoute.settingsPageRoute(GoatRouteName.SettingsEnvironmentNew)))
             }
+        }
+        // RN opens the bot's GoatBot conversation (BotsTabScreen.tsx:495-510); nothing while it is unregistered.
+        val openBot: (BotSummary) -> Unit = { bot ->
+            val route = GoatRoute.GoatBot(botId = bot.id)
+            if (navigator.canDraw(route)) navigator.selectDetail(route)
         }
         val header: @Composable () -> Unit = {
             WorkspaceTabHeader(
@@ -264,8 +255,9 @@ private fun WorkspaceHome(
                     onRetryCutover = onRetryCutover,
                     isPreviewDemoActive = isPreviewDemoActive,
                     onTogglePreviewDemo = onTogglePreviewDemo,
-                    onOpenPairing = { showPairing = true },
+                    onOpenPairing = openPairing,
                     onOpenThread = openThread,
+                    onSelectBot = openBot,
                     onSelectLibrarySection = onSelectLibrarySection,
                 )
             }
@@ -373,6 +365,7 @@ internal fun TabContentHost(
     onTogglePreviewDemo: (() -> Unit)?,
     onOpenPairing: () -> Unit,
     onOpenThread: (String) -> Unit,
+    onSelectBot: (BotSummary) -> Unit,
     onSelectLibrarySection: (LibrarySectionId?) -> Unit,
 ) {
     when (selectedTab) {
@@ -380,7 +373,7 @@ internal fun TabContentHost(
             coreClient = coreClient,
             onOpenPairing = onOpenPairing,
             onOpenThread = onOpenThread,
-            onSelectBot = { bot -> onOpenThread("bot:${bot.id}") },
+            onSelectBot = onSelectBot,
             viewModel = tabViewModels.bots,
         )
 

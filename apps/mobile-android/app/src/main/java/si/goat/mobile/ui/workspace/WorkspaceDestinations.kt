@@ -16,6 +16,9 @@ import si.goat.mobile.features.pullrequests.PullRequestsScreen
 import si.goat.mobile.navigation.GoatDestinationRegistry
 import si.goat.mobile.navigation.GoatRoute
 import si.goat.mobile.navigation.GoatRouteName
+import si.goat.mobile.navigation.GoatNavigator
+import si.goat.mobile.features.newtask.startNewTask
+import si.goat.mobile.navigation.GoatThreadDraft
 import si.goat.mobile.navigation.GoatThreadTarget
 import si.goat.mobile.navigation.LocalGoatNavigator
 import si.goat.mobile.ui.features.thread.ThreadDetailScreen
@@ -94,8 +97,25 @@ internal class WorkspaceComposerHooks(
     val selectedMachineId: String? = null,
 )
 
+/**
+ * The hooks as wired today: New thread is lane A9's `startNewTask` (RN handleStartNewTask), shown while its
+ * destinations (Thread drafts, Choose project) are registered. The terminal launcher, the Terminals filter and
+ * the fleet selection are not wired yet.
+ */
 @Composable
-internal fun rememberWorkspaceComposerHooks(): WorkspaceComposerHooks = remember { WorkspaceComposerHooks() }
+internal fun rememberWorkspaceComposerHooks(navigator: GoatNavigator, coreClient: GoatCoreClient): WorkspaceComposerHooks {
+    val canStartNewTask = navigator.canDraw(GoatRoute.Thread(GoatThreadTarget.Draft(GoatThreadDraft()))) &&
+        navigator.canOpen(GoatRouteName.NewTaskProject)
+    return remember(navigator, coreClient, canStartNewTask) {
+        WorkspaceComposerHooks(
+            startNewTask = if (canStartNewTask) {
+                { navigator.startNewTask(coreClient.newTaskCatalog.value) }
+            } else {
+                null
+            },
+        )
+    }
+}
 
 /**
  * Each tab's header title and trailing button (RN BotsTabScreen.tsx:758-777, ThreadsTabHeader.tsx:25-90,
