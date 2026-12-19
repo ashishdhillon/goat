@@ -199,6 +199,47 @@ final class S1WorkspaceShellTests: XCTestCase {
 
     // MARK: - Threads status pill (U1-22)
 
+    // MARK: - Online counts (RN use-fleet-machine-counts.ts:122, fleetModel.ts:81-83 and :141)
+
+    private static let degradedFleet: [MachineSummary] = [
+        MachineSummary(id: "mac", name: "mac", transportLabel: "Direct LAN", status: .online, activeThreadCount: 1),
+        MachineSummary(id: "relay", name: "relay", transportLabel: "Pen Relay", status: .degraded, activeThreadCount: 1),
+        MachineSummary(id: "off", name: "off", transportLabel: "Direct LAN", status: .offline, activeThreadCount: 0),
+    ]
+
+    func testAccountMenuHeaderCountsADegradedConnectionAsOnline() async {
+        let sample = TestGoatCoreClient.sampleSnapshot
+        let snapshot = WorkspaceSnapshot(
+            accountInitials: sample.accountInitials,
+            activeMachine: Self.degradedFleet[0],
+            machines: Self.degradedFleet,
+            bots: [],
+            threads: [],
+            inboxItems: [],
+            librarySections: []
+        )
+        let (workspace, _) = await loadedWorkspace(snapshot: snapshot)
+        XCTAssertEqual(workspace.accountMenuSubtitle, "2 of 3 paired hosts online")
+    }
+
+    func testMachinePillCountsADegradedConnectionAsOnline() {
+        let all = WorkspaceMachinePill(machine: nil, machines: Self.degradedFleet) {}
+        XCTAssertEqual(all.displayLabel, "All machines · 2/3")
+        XCTAssertEqual(all.accessibilityLabel, "All machines, 2 of 3 online")
+
+        let relayOnly = WorkspaceMachinePill(machine: Self.degradedFleet[1]) {}
+        XCTAssertEqual(relayOnly.displayLabel, "relay · 1/1")
+        XCTAssertEqual(relayOnly.dot, .online, "RN MachinePill.tsx:30-36 colors the dot from the online count only")
+
+        let offlineOnly = WorkspaceMachinePill(machine: Self.degradedFleet[2]) {}
+        XCTAssertEqual(offlineOnly.displayLabel, "off · 0/1")
+        XCTAssertEqual(offlineOnly.dot, .muted)
+
+        let waiting = WorkspaceMachinePill(machine: nil, machines: Self.degradedFleet, needsYouCount: 1) {}
+        XCTAssertEqual(waiting.dot, .attention)
+        XCTAssertEqual(WorkspaceMachinePill(machine: nil) {}.dot, .muted)
+    }
+
     func testPadSettingsTabShowsOnlyOnceSettingsIsRegistered() async {
         let (workspace, _) = await loadedWorkspace()
         XCTAssertEqual(workspace.padTabSlots, WorkspaceTab.allCases.map { .tab($0) }, "No Settings screen: no dead Settings item")

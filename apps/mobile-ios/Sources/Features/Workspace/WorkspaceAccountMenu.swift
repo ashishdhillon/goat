@@ -86,7 +86,7 @@ extension WorkspaceViewModel {
     public var accountMenuSubtitle: String {
         let machines = snapshot?.machines ?? []
         guard !machines.isEmpty else { return "No hosts paired" }
-        let online = machines.filter { $0.status == .online }.count
+        let online = machines.onlineCount
         let noun = machines.count == 1 ? "paired host" : "paired hosts"
         return "\(online) of \(machines.count) \(noun) online"
     }
