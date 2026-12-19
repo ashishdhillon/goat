@@ -51,9 +51,12 @@ public struct SettingsLegalPage: View {
                 .foregroundStyle(palette.foregroundMuted.color)
                 .multilineTextAlignment(.center)
                 .textSelection(.enabled)
-            Button(model.tryAgainTitle) { model.tryAgain() }
-                .buttonStyle(.borderedProminent)
-                .tint(palette.foreground.color)
+            Button { model.tryAgain() } label: {
+                // Ink on the inverted fill, so the label reads in Light and Dark.
+                Text(model.tryAgainTitle).foregroundStyle(palette.screen.color)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(palette.foreground.color)
             Button(model.openInBrowserTitle) { model.openInBrowser() }
                 .foregroundStyle(palette.foregroundMuted.color)
         }
