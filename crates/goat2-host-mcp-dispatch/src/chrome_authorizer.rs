@@ -119,7 +119,8 @@ fn facts(
             InputSource::System
             | InputSource::Slack { .. }
             | InputSource::Discord { .. }
-            | InputSource::Telegram { .. } => return None,
+            | InputSource::Telegram { .. }
+            | InputSource::Sidecar { .. } => return None,
         }
         match &input.kind {
             None => {}
@@ -493,6 +494,95 @@ mod tests {
         assert!(
             auth.context(&channel.id, None, ChromeAction::OpenTab)
                 .is_none()
+        );
+        // A loopback sidecar relays an unlinked external sender: a run it starts, or an owner run it steers, is
+        // refused.
+        let sidecar = |id: &str| InputSource::Sidecar {
+            slot_id: "slot".into(),
+            sender_id: id.into(),
+            conversation_id: None,
+            event_key: id.into(),
+        };
+        let sidecar_thread = |title: &str| {
+            create_thread(
+                &host,
+                None,
+                NewThread {
+                    project_id: None,
+                    kind: ThreadKind::User,
+                    side_chat_of: None,
+                    title: title.into(),
+                    bot_id: None,
+                    parent: None,
+                    launched_by: None,
+                    bot_work_kind: None,
+                    engine: card.engine.clone(),
+                },
+            )
+            .unwrap()
+        };
+        let relayed = sidecar_thread("Sidecar");
+        let relayed_run = goat2_contracts::RunId::new("run-sidecar");
+        host.append(
+            &relayed.id,
+            vec![
+                LogEvent::InputAccepted(accepted("sidecar", sidecar("sidecar"))),
+                LogEvent::RunStarted(RunStarted {
+                    run_id: relayed_run.clone(),
+                    input_ids: vec![InputId::new("sidecar")],
+                    generation: 1,
+                    engine_ref: None,
+                }),
+            ],
+        )
+        .unwrap();
+        host.runtime_update(&relayed.id, |rt| {
+            rt.active_run = Some(relayed_run);
+            rt.process_generation = 1;
+        });
+        assert!(
+            auth.context(&relayed.id, None, ChromeAction::OpenTab)
+                .is_none()
+        );
+        let mixed = sidecar_thread("Owner then sidecar");
+        let mixed_run = goat2_contracts::RunId::new("run-mixed");
+        host.append(
+            &mixed.id,
+            vec![
+                LogEvent::InputAccepted(accepted("mixed-owner", InputSource::User)),
+                LogEvent::RunStarted(RunStarted {
+                    run_id: mixed_run.clone(),
+                    input_ids: vec![InputId::new("mixed-owner")],
+                    generation: 1,
+                    engine_ref: None,
+                }),
+            ],
+        )
+        .unwrap();
+        host.runtime_update(&mixed.id, |rt| {
+            rt.active_run = Some(mixed_run.clone());
+            rt.process_generation = 1;
+        });
+        assert!(
+            auth.context(&mixed.id, None, ChromeAction::OpenTab)
+                .is_some(),
+            "the owner's own run is allowed before the sidecar steers it"
+        );
+        host.append(
+            &mixed.id,
+            vec![
+                LogEvent::InputAccepted(accepted("mixed-sidecar", sidecar("mixed"))),
+                LogEvent::InputSteering(goat2_contracts::InputSteering {
+                    input_id: InputId::new("mixed-sidecar"),
+                    run_id: mixed_run,
+                }),
+            ],
+        )
+        .unwrap();
+        assert!(
+            auth.context(&mixed.id, None, ChromeAction::OpenTab)
+                .is_none(),
+            "a sidecar steer revokes the owner run's Chrome access"
         );
         let scheduled = create_thread(
             &host,
