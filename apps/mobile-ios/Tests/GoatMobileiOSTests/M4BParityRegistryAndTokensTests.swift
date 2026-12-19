@@ -71,8 +71,11 @@ final class M4BParityRegistryAndTokensTests: XCTestCase {
         let memorySnapshot = try await clients.memory.loadSnapshot()
         XCTAssertFalse(memorySnapshot.entries.isEmpty)
 
-        let mediaSnapshot = try await clients.mediaStudio.loadSnapshot(filter: MediaGalleryFilter())
-        XCTAssertFalse(mediaSnapshot.assets.isEmpty)
+        let mediaPage = try await clients.mediaStudio.fetchMediaLibrary(
+            environmentId: "env-mac-studio",
+            query: MediaLibraryQuery()
+        )
+        XCTAssertFalse(mediaPage.items.isEmpty)
 
         let liveSessions = try await clients.liveView.listSessions()
         XCTAssertFalse(liveSessions.isEmpty)

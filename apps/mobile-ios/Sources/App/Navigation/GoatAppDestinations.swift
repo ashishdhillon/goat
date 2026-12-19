@@ -17,6 +17,17 @@ import SwiftUI
 public enum GoatAppDestinations {
     public static func register(into registry: GoatDestinationRegistry, workspace: WorkspaceViewModel) {
         registerSettings(into: registry, workspace: workspace)
+        registerMediaStudio(into: registry, workspace: workspace)
+    }
+
+    // MARK: - Media Studio (RN MediaStudio route, Stack.tsx:675-681)
+
+    static func registerMediaStudio(into registry: GoatDestinationRegistry, workspace: WorkspaceViewModel) {
+        registry.register(.mediaStudio) { [weak workspace] route in
+            if case .mediaStudio(let environmentId) = route, let workspace {
+                MediaStudioRouteView(environmentId: environmentId, workspace: workspace)
+            }
+        }
     }
 
     // MARK: - Settings (RN Settings tab and its pages)

@@ -450,63 +450,73 @@ private actor SpyMemoryClient: MemoryClientProtocol {
 
 private actor SpyMediaStudioClient: MediaStudioClientProtocol {
     private let inner: PreviewMediaStudioClient
-    private var gatesByQuery: [String: AsyncGate] = [:]
+    private var gatesByFilter: [MediaLibraryFilter: AsyncGate] = [:]
     private var cancelNextLoad = false
-    private(set) var deletedAssetIds: [String] = []
+    private var failNextDelete = false
+    private(set) var deletedItemIds: [String] = []
 
-    init(assets: [MediaAsset] = MediaAsset.previewCatalog, jobs: [MediaGenerationJob] = []) {
-        self.inner = PreviewMediaStudioClient(assets: assets, jobs: jobs)
+    init(items: [MediaLibraryItem] = MediaStudioPreviewFixtures.sampleItems) {
+        self.inner = PreviewMediaStudioClient(items: items)
     }
 
-    func setGate(_ gate: AsyncGate, forQuery query: String) {
-        gatesByQuery[query] = gate
+    func setGate(_ gate: AsyncGate, forFilter filter: MediaLibraryFilter) {
+        gatesByFilter[filter] = gate
     }
 
     func setCancelNextLoad(_ cancel: Bool) {
         cancelNextLoad = cancel
     }
 
-    func loadSnapshot(filter: MediaGalleryFilter) async throws -> MediaStudioSnapshot {
+    func setFailNextDelete(_ fail: Bool) {
+        failNextDelete = fail
+    }
+
+    func fetchMediaCapabilities(environmentId: String) async throws -> MediaCapabilitiesResponse {
+        try await inner.fetchMediaCapabilities(environmentId: environmentId)
+    }
+
+    func fetchMediaLibrary(environmentId: String, query: MediaLibraryQuery) async throws -> MediaLibraryPage {
         if cancelNextLoad {
             cancelNextLoad = false
             throw CancellationError()
         }
-        if let gate = gatesByQuery.removeValue(forKey: filter.query) {
+        if let gate = gatesByFilter.removeValue(forKey: query.filter) {
             await gate.arriveAndWait()
         }
-        return try await inner.loadSnapshot(filter: filter)
+        return try await inner.fetchMediaLibrary(environmentId: environmentId, query: query)
     }
 
-    func enqueueGenerationJob(
-        provider: String, modelId: String, kind: MediaAssetKind,
-        aspectRatio: String, prompt: String, nowMs: UInt64
-    ) async throws -> MediaGenerationJob {
-        try await inner.enqueueGenerationJob(
-            provider: provider, modelId: modelId, kind: kind, aspectRatio: aspectRatio, prompt: prompt, nowMs: nowMs
-        )
+    func updateMediaLibraryItem(environmentId: String, itemId: String, saved: Bool) async throws -> MediaLibraryItem {
+        try await inner.updateMediaLibraryItem(environmentId: environmentId, itemId: itemId, saved: saved)
     }
 
-    func updateJobProgress(
-        jobId: String, nextStatus: MediaJobStatus, progressPercent: Int,
-        outputAssetId: String?, errorMessage: String?, nowMs: UInt64
-    ) async throws -> MediaGenerationJob {
-        try await inner.updateJobProgress(
-            jobId: jobId, nextStatus: nextStatus, progressPercent: progressPercent,
-            outputAssetId: outputAssetId, errorMessage: errorMessage, nowMs: nowMs
-        )
+    func deleteMediaLibraryItem(environmentId: String, itemId: String) async throws {
+        if failNextDelete {
+            failNextDelete = false
+            throw MediaStudioClientError.offline(reason: "Delete failed")
+        }
+        deletedItemIds.append(itemId)
+        try await inner.deleteMediaLibraryItem(environmentId: environmentId, itemId: itemId)
     }
 
-    func exportAsset(assetId: String, destination: String) async throws -> MediaAsset {
-        try await inner.exportAsset(assetId: assetId, destination: destination)
+    func generateMedia(environmentId: String, request: MediaGenerateRequest) async throws -> MediaGenerationResult {
+        try await inner.generateMedia(environmentId: environmentId, request: request)
     }
 
-    func deleteAsset(assetId: String) async throws -> MediaDeletePlan {
-        deletedAssetIds.append(assetId)
-        return try await inner.deleteAsset(assetId: assetId)
+    func uploadMediaInput(environmentId: String, data: Data, mimeType: String) async throws -> MediaInputUploadResult {
+        try await inner.uploadMediaInput(environmentId: environmentId, data: data, mimeType: mimeType)
     }
 
-    func previewCacheStats() async throws -> MediaPreviewCacheStats {
-        try await inner.previewCacheStats()
+    func setMediaProviderEnabled(environmentId: String, provider: String, enabled: Bool) async throws -> MediaCapabilitiesResponse {
+        try await inner.setMediaProviderEnabled(environmentId: environmentId, provider: provider, enabled: enabled)
+    }
+
+    func saveMediaProviderKey(environmentId: String, provider: String, apiKey: String) async throws -> MediaCapabilitiesResponse {
+        try await inner.saveMediaProviderKey(environmentId: environmentId, provider: provider, apiKey: apiKey)
+    }
+
+    func deleteMediaProviderKey(environmentId: String, provider: String) async throws -> MediaCapabilitiesResponse {
+        try await inner.deleteMediaProviderKey(environmentId: environmentId, provider: provider)
     }
 }
 
@@ -1047,72 +1057,47 @@ final class Wave7GM4BDomainSurfacesQualityTests: XCTestCase {
     // MARK: - MediaStudio State P0s
 
     @MainActor
-    func testMediaStudioStaleDeleteConfirmationCannotDeleteWrongAsset() async {
+    func testMediaStudioDeleteFailureRollsBackOptimisticRemoval() async {
         let client = SpyMediaStudioClient()
         let vm = MediaStudioViewModel(client: client)
-        await vm.load()
-
-        guard let assetA = vm.assets.first(where: { $0.assetId == "asset-studio-01" }),
-              let assetB = vm.assets.first(where: { $0.assetId == "asset-studio-02" })
-        else {
-            return XCTFail("Expected preview media assets")
+        await vm.loadInitial()
+        guard let target = vm.items.first(where: { $0.id == "media-01" }) else {
+            return XCTFail("Expected preview media item")
         }
 
-        // 1. Switching preview from assetA to assetB clears stale pending delete confirmation.
-        vm.openPreview(for: assetA)
-        vm.requestDeleteConfirmation(for: assetA)
-        XCTAssertEqual(vm.deleteConfirmation.pendingAssetId, assetA.assetId)
-
-        vm.openPreview(for: assetB)
-        XCTAssertEqual(vm.deleteConfirmation, .none, "Switching preview must clear stale delete confirmation")
-        let deletedAfterSwitch = await vm.confirmDeleteAsset(expectedAssetId: assetB.assetId)
-        XCTAssertNil(deletedAfterSwitch)
-
-        // 2. Mismatched expectedAssetId refuses delete and calls client 0 times.
-        vm.openPreview(for: assetA)
-        vm.requestDeleteConfirmation(for: assetA)
-        let deletedOnMismatch = await vm.confirmDeleteAsset(expectedAssetId: assetB.assetId)
-        XCTAssertNil(deletedOnMismatch)
-        XCTAssertEqual(vm.deleteConfirmation, .none)
-
-        // 3. Changing filter so assetA is excluded clears stale delete confirmation.
-        vm.openPreview(for: assetA)
-        vm.requestDeleteConfirmation(for: assetA)
-        await vm.setKindFilter(.video)
-        XCTAssertEqual(vm.deleteConfirmation, .none, "Filter change must clear stale pending delete confirmation")
-        let deletedAfterFilter = await vm.confirmDeleteAsset()
-        XCTAssertNil(deletedAfterFilter)
-
-        let deletedIds = await client.deletedAssetIds
-        XCTAssertTrue(deletedIds.isEmpty, "Stale delete confirmation must NEVER delete any asset")
+        await client.setFailNextDelete(true)
+        await vm.remove(itemId: target.id)
+        XCTAssertNotNil(vm.item(withId: target.id), "Failed delete must roll back the removed item")
+        XCTAssertNotNil(vm.errorMessage)
+        let deletedIds = await client.deletedItemIds
+        XCTAssertTrue(deletedIds.isEmpty)
     }
 
     @MainActor
-    func testMediaStudioSearchFilterRaceCancelsStaleInFlightLoad() async {
+    func testMediaStudioFilterRaceDropsStaleInFlightLoad() async {
         let client = SpyMediaStudioClient()
         let vm = MediaStudioViewModel(client: client)
-        await vm.load()
+        await vm.loadInitial()
 
-        let slowQueryGate = AsyncGate()
-        await client.setGate(slowQueryGate, forQuery: "a")
+        let slowImagesGate = AsyncGate()
+        await client.setGate(slowImagesGate, forFilter: .images)
 
-        // Start slow query "a" first.
-        let staleSearchTask = Task { @MainActor in
-            await vm.setSearchQuery("a")
-        }
-        await slowQueryGate.waitUntilArrived()
+        // Start slow `.images` filter first.
+        vm.setFilter(.images)
+        await slowImagesGate.waitUntilArrived()
 
-        // Newer query "telemetry" runs and finishes first (matches asset-studio-02 & asset-studio-03, unlike "a" which matches all 4).
-        await vm.setSearchQuery("telemetry")
-        XCTAssertEqual(vm.assets.map(\.assetId), ["asset-studio-02", "asset-studio-03"])
+        // Newer `.videos` filter runs and finishes first.
+        vm.setFilter(.videos)
+        await vm.refresh()
+        XCTAssertEqual(vm.items.map(\.id), ["media-04"])
 
-        // Resume older slow query "a" -> its stale snapshot MUST be dropped!
-        await slowQueryGate.release()
-        await staleSearchTask.value
+        // Resume older slow `.images` load -> its stale response MUST be dropped!
+        await slowImagesGate.release()
+        for _ in 0..<10 { await Task.yield() }
         XCTAssertEqual(
-            vm.assets.map(\.assetId),
-            ["asset-studio-02", "asset-studio-03"],
-            "Stale search load must not overwrite newer filter results"
+            vm.items.map(\.id),
+            ["media-04"],
+            "Stale filter load must not overwrite newer filter results"
         )
     }
 
@@ -1120,12 +1105,12 @@ final class Wave7GM4BDomainSurfacesQualityTests: XCTestCase {
     func testMediaStudioCancellationErrorDoesNotFailLoad() async {
         let client = SpyMediaStudioClient()
         let vm = MediaStudioViewModel(client: client)
-        await vm.load()
-        XCTAssertEqual(vm.loadState, .loaded)
+        await vm.loadInitial()
+        XCTAssertEqual(vm.status, .ready)
 
         await client.setCancelNextLoad(true)
-        await vm.load()
-        XCTAssertEqual(vm.loadState, .loaded, "Cancelled refresh must restore previous .loaded state")
+        await vm.refresh()
+        XCTAssertEqual(vm.status, .ready, "Cancelled refresh must preserve previous .ready state")
     }
 
     // MARK: - C-Gate R1 Hardening Regression Proofs
@@ -1378,21 +1363,15 @@ final class Wave7GM4BDomainSurfacesQualityTests: XCTestCase {
         let deletedNote = await notesVM.confirmDelete(target: capturedNote)
         XCTAssertTrue(deletedNote)
 
-        // MediaStudio: dialog dismissal clears deleteConfirmation before Task runs, captured (asset, epoch) still succeeds.
-        let mediaVM = MediaStudioViewModel(client: SpyMediaStudioClient())
-        await mediaVM.load()
-        guard let asset = mediaVM.assets.first else { return XCTFail("Missing asset") }
-        mediaVM.openPreview(for: asset)
-        mediaVM.requestDeleteConfirmation(for: asset)
-        let capturedAsset = mediaVM.deleteConfirmation.pendingAsset
-        let capturedEpoch = mediaVM.deleteConfirmationEpoch
-        mediaVM.cancelDeleteConfirmation()
-        let plan = await mediaVM.confirmDeleteAsset(
-            expectedAssetId: asset.assetId,
-            capturedAsset: capturedAsset,
-            confirmationEpoch: capturedEpoch
-        )
-        XCTAssertEqual(plan?.assetId, asset.assetId)
+        // MediaStudio: optimistic delete removes item cleanly and records the delete RPC.
+        let mediaClient = SpyMediaStudioClient()
+        let mediaVM = MediaStudioViewModel(client: mediaClient)
+        await mediaVM.loadInitial()
+        guard let item = mediaVM.items.first else { return XCTFail("Missing item") }
+        await mediaVM.remove(itemId: item.id)
+        XCTAssertNil(mediaVM.item(withId: item.id))
+        let deleted = await mediaClient.deletedItemIds
+        XCTAssertEqual(deleted, [item.id])
     }
 
     // MARK: - C-Gate R2 Hardening Regression Proofs
@@ -1561,30 +1540,17 @@ final class Wave7GM4BDomainSurfacesQualityTests: XCTestCase {
         let catalogAfter = (try? await notesClient.loadCatalog()) ?? []
         XCTAssertEqual(catalogAfter.first?.version, 2)
 
-        // 2. MediaStudio: after dialog dismissal clears .pending, a filter change MUST still invalidate captured delete!
+        // 2. MediaStudio: toggling Saved off while on the Saved filter removes it immediately.
         let mediaClient = SpyMediaStudioClient()
         let mediaVM = MediaStudioViewModel(client: mediaClient)
-        await mediaVM.load()
-        guard let imageAsset = mediaVM.assets.first(where: { $0.kind == .image }) else {
-            return XCTFail("Expected image asset")
+        await mediaVM.loadInitial()
+        mediaVM.setFilter(.saved)
+        await mediaVM.refresh()
+        guard let savedItem = mediaVM.items.first else {
+            return XCTFail("Expected saved media item")
         }
-        mediaVM.openPreview(for: imageAsset)
-        mediaVM.requestDeleteConfirmation(for: imageAsset)
-        let capturedAsset = mediaVM.deleteConfirmation.pendingAsset
-        let capturedEpoch = mediaVM.deleteConfirmationEpoch
-        // Dialog dismissal clears .pending first, then user filters to .video (excluding imageAsset).
-        mediaVM.cancelDeleteConfirmation()
-        mediaVM.filter.kind = .video
-        mediaVM.scheduleFilterLoad()
-
-        let deletedExcluded = await mediaVM.confirmDeleteAsset(
-            expectedAssetId: imageAsset.assetId,
-            capturedAsset: capturedAsset,
-            confirmationEpoch: capturedEpoch
-        )
-        XCTAssertNil(deletedExcluded, "Captured confirmation must fail closed once filter excludes the asset")
-        mediaVM.cancelPendingLoads()
-        XCTAssertEqual(mediaVM.loadState, .loaded, "cancelPendingLoads must restore stable .loaded state")
+        await mediaVM.setSaved(itemId: savedItem.id, saved: false)
+        XCTAssertNil(mediaVM.item(withId: savedItem.id), "Unsaving in Saved filter must remove item from list")
     }
 
     @MainActor
@@ -1689,32 +1655,14 @@ final class Wave7GM4BDomainSurfacesQualityTests: XCTestCase {
         XCTAssertEqual(notesVM.editorState?.isNewNote, true)
         XCTAssertEqual(notesVM.editorState?.draft.body, "Typed during delete")
 
-        // 3. MediaStudio: stale epoch 1 approval MUST be rejected even if a newer confirmation exists for the same asset!
+        // 3. MediaStudio: disabling the implicitly active provider pins it so the app never silently switches providers.
         let mediaClient = SpyMediaStudioClient()
         let mediaVM = MediaStudioViewModel(client: mediaClient)
-        await mediaVM.load()
-        guard let assetA = mediaVM.assets.first(where: { $0.assetId == "asset-studio-01" }),
-              let assetB = mediaVM.assets.first(where: { $0.assetId == "asset-studio-02" })
-        else {
-            return XCTFail("Expected preview assets")
-        }
-        mediaVM.openPreview(for: assetA)
-        mediaVM.requestDeleteConfirmation(for: assetA)
-        let staleEpoch = mediaVM.deleteConfirmationEpoch
-        mediaVM.cancelDeleteConfirmation()
-        mediaVM.openPreview(for: assetB)
-        mediaVM.openPreview(for: assetA)
-        mediaVM.requestDeleteConfirmation(for: assetA)
-        XCTAssertNotEqual(mediaVM.deleteConfirmationEpoch, staleEpoch)
-
-        let deletedWithStaleEpoch = await mediaVM.confirmDeleteAsset(
-            expectedAssetId: assetA.assetId,
-            capturedAsset: assetA,
-            confirmationEpoch: staleEpoch
-        )
-        XCTAssertNil(deletedWithStaleEpoch, "Stale approval epoch must be rejected even when a newer confirmation is pending")
-        let deletedIds = await mediaClient.deletedAssetIds
-        XCTAssertTrue(deletedIds.isEmpty)
+        await mediaVM.loadInitial()
+        XCTAssertEqual(mediaVM.resolvedModel?.provider, "codex_cli")
+        await mediaVM.toggleProvider("codex_cli", enabled: false)
+        XCTAssertNil(mediaVM.resolvedModel, "Disabling active provider must require explicit model choice")
+        XCTAssertFalse(mediaVM.canGenerate)
     }
 
     @MainActor

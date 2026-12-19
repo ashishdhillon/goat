@@ -75,6 +75,17 @@ public protocol GoatCoreClientProtocol: Sendable {
     func loadPullRequestDetail(prID: String) async throws -> PrDetailItem
     func setPullRequestWatched(prID: String, watched: Bool) async throws -> PrSummaryItem
     func performPullRequestAction(prID: String, action: PrActionKind) async throws -> PrDetailItem
+
+    // Media Studio (`apps/mobile/src/features/media-gen/api.ts`)
+    func fetchMediaCapabilities(environmentId: String) async throws -> MediaCapabilitiesResponse
+    func fetchMediaLibrary(environmentId: String, query: MediaLibraryQuery) async throws -> MediaLibraryPage
+    func updateMediaLibraryItem(environmentId: String, itemId: String, saved: Bool) async throws -> MediaLibraryItem
+    func deleteMediaLibraryItem(environmentId: String, itemId: String) async throws
+    func generateMedia(environmentId: String, request: MediaGenerateRequest) async throws -> MediaGenerationResult
+    func uploadMediaInput(environmentId: String, data: Data, mimeType: String) async throws -> MediaInputUploadResult
+    func setMediaProviderEnabled(environmentId: String, provider: String, enabled: Bool) async throws -> MediaCapabilitiesResponse
+    func saveMediaProviderKey(environmentId: String, provider: String, apiKey: String) async throws -> MediaCapabilitiesResponse
+    func deleteMediaProviderKey(environmentId: String, provider: String) async throws -> MediaCapabilitiesResponse
 }
 
 public extension GoatCoreClientProtocol {
@@ -86,6 +97,43 @@ public extension GoatCoreClientProtocol {
     /// Convenience overload matching M2-B signature when machine scope is implicit.
     func loadThreadDetail(threadID: String) async throws -> ThreadDetailSnapshot {
         try await loadThreadDetail(threadID: threadID, machineID: nil)
+    }
+
+    // Default fail-closed Media Studio implementations until M3-INT attaches live host endpoints.
+    func fetchMediaCapabilities(environmentId: String) async throws -> MediaCapabilitiesResponse {
+        throw GoatCoreError.coreBindingNotAttached(operation: "fetchMediaCapabilities(\(environmentId))")
+    }
+
+    func fetchMediaLibrary(environmentId: String, query: MediaLibraryQuery) async throws -> MediaLibraryPage {
+        throw GoatCoreError.coreBindingNotAttached(operation: "fetchMediaLibrary(\(environmentId))")
+    }
+
+    func updateMediaLibraryItem(environmentId: String, itemId: String, saved: Bool) async throws -> MediaLibraryItem {
+        throw GoatCoreError.coreBindingNotAttached(operation: "updateMediaLibraryItem(\(itemId))")
+    }
+
+    func deleteMediaLibraryItem(environmentId: String, itemId: String) async throws {
+        throw GoatCoreError.coreBindingNotAttached(operation: "deleteMediaLibraryItem(\(itemId))")
+    }
+
+    func generateMedia(environmentId: String, request: MediaGenerateRequest) async throws -> MediaGenerationResult {
+        throw GoatCoreError.coreBindingNotAttached(operation: "generateMedia(\(request.operation.rawValue))")
+    }
+
+    func uploadMediaInput(environmentId: String, data: Data, mimeType: String) async throws -> MediaInputUploadResult {
+        throw GoatCoreError.coreBindingNotAttached(operation: "uploadMediaInput(\(mimeType))")
+    }
+
+    func setMediaProviderEnabled(environmentId: String, provider: String, enabled: Bool) async throws -> MediaCapabilitiesResponse {
+        throw GoatCoreError.coreBindingNotAttached(operation: "setMediaProviderEnabled(\(provider))")
+    }
+
+    func saveMediaProviderKey(environmentId: String, provider: String, apiKey: String) async throws -> MediaCapabilitiesResponse {
+        throw GoatCoreError.coreBindingNotAttached(operation: "saveMediaProviderKey(\(provider))")
+    }
+
+    func deleteMediaProviderKey(environmentId: String, provider: String) async throws -> MediaCapabilitiesResponse {
+        throw GoatCoreError.coreBindingNotAttached(operation: "deleteMediaProviderKey(\(provider))")
     }
 }
 
