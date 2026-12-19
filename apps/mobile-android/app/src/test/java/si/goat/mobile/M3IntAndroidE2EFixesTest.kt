@@ -245,18 +245,32 @@ class M3IntAndroidE2EFixesTest {
                 )
             }.toString()
             bridge.emitInboundFrame("env-demo-mac", "pen-env-demo-mac-1", inboxFrame)
-            assertEquals(2, client.workspace.value.inboxItems.size)
-            assertEquals(2, client.workspace.value.needsYouCount)
-            assertEquals(InboxItemKind.APPROVAL, client.workspace.value.inboxItems[0].kind)
-            assertEquals(InboxItemKind.QUESTION, client.workspace.value.inboxItems[1].kind)
+            if (client.workspace.value.inboxItems.size != 2) {
+                throw AssertionError("inboxItems.size=${client.workspace.value.inboxItems.size}")
+            }
+            if (client.workspace.value.needsYouCount != 2) {
+                throw AssertionError("needsYouCount=${client.workspace.value.needsYouCount}")
+            }
+            if (client.workspace.value.inboxItems[0].kind != InboxItemKind.APPROVAL) {
+                throw AssertionError("item0.kind=${client.workspace.value.inboxItems[0].kind}")
+            }
+            if (client.workspace.value.inboxItems[1].kind != InboxItemKind.QUESTION) {
+                throw AssertionError("item1.kind=${client.workspace.value.inboxItems[1].kind}")
+            }
 
-            assertEquals(CoreActionResult.Accepted, client.respondToInboxItem("dec-approve-1", true))
+            val approveRes = client.respondToInboxItem("dec-approve-1", true)
+            if (approveRes != CoreActionResult.Accepted) {
+                throw AssertionError("respondToInboxItem=$approveRes")
+            }
             val approveParams = JSONObject(bridge.sentRpcs.last { it.method == "resolve_request" }.paramsJson)
             assertEquals("thr-1", approveParams.getString("threadId"))
             assertEquals("req-approve-1", approveParams.getString("requestId"))
             assertEquals("accept", approveParams.getString("outcome"))
 
-            assertEquals(CoreActionResult.Accepted, client.answerInboxQuestion("dec-q-2", "Staging"))
+            val answerRes = client.answerInboxQuestion("dec-q-2", "Staging")
+            if (answerRes != CoreActionResult.Accepted) {
+                throw AssertionError("answerInboxQuestion=$answerRes")
+            }
             val questionParams = JSONObject(bridge.sentRpcs.last { it.method == "resolve_request" }.paramsJson)
             assertEquals("thr-2", questionParams.getString("threadId"))
             assertEquals("req-q-2", questionParams.getString("requestId"))
