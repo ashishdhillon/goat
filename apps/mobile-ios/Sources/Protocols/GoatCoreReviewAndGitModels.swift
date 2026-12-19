@@ -94,42 +94,13 @@ public enum ThreadGitProviderKind: String, Sendable, Equatable, Hashable, Codabl
     case unknown
 }
 
-public struct ChangeRequestTerminology: Sendable, Equatable, Hashable {
-    public let shortLabel: String
-    public let shortLabelWithArticle: String
-    public let singular: String
-    public let plural: String
-
-    public init(
-        shortLabel: String,
-        shortLabelWithArticle: String,
-        singular: String,
-        plural: String
-    ) {
-        self.shortLabel = shortLabel
-        self.shortLabelWithArticle = shortLabelWithArticle
-        self.singular = singular
-        self.plural = plural
-    }
-
-    public static let pullRequest = ChangeRequestTerminology(
-        shortLabel: "PR",
-        shortLabelWithArticle: "a PR",
-        singular: "pull request",
-        plural: "pull requests"
-    )
-
-    public static let mergeRequest = ChangeRequestTerminology(
-        shortLabel: "MR",
-        shortLabelWithArticle: "an MR",
-        singular: "merge request",
-        plural: "merge requests"
-    )
-
-    public static func forProvider(_ kind: ThreadGitProviderKind?) -> ChangeRequestTerminology {
+public extension ChangeRequestTerminology {
+    static func forProvider(_ kind: ThreadGitProviderKind?) -> ChangeRequestTerminology {
         switch kind {
         case .gitlab:
             return .mergeRequest
+        case .unknown:
+            return .changeRequest
         default:
             return .pullRequest
         }
@@ -275,14 +246,8 @@ public struct ThreadGitBranchPage: Sendable, Equatable, Hashable {
     }
 }
 
-public enum ThreadGitStackedAction: String, Sendable, Equatable, Hashable, CaseIterable {
-    case commit
-    case push
-    case createPR = "create_pr"
-    case commitPush = "commit_push"
-    case commitPushPR = "commit_push_pr"
-
-    public var confirmAction: GoatGitConfirmAction? {
+public extension ThreadGitStackedAction {
+    var confirmAction: GoatGitConfirmAction? {
         switch self {
         case .commit: return nil
         case .push: return .push
@@ -292,7 +257,7 @@ public enum ThreadGitStackedAction: String, Sendable, Equatable, Hashable, CaseI
         }
     }
 
-    public init(_ confirmAction: GoatGitConfirmAction) {
+    init(_ confirmAction: GoatGitConfirmAction) {
         switch confirmAction {
         case .push: self = .push
         case .createPR: self = .createPR

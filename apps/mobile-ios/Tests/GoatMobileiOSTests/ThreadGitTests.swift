@@ -432,7 +432,7 @@ final class ThreadGitTests: XCTestCase {
         XCTAssertTrue(wtCreated)
         XCTAssertEqual(
             spy.createdWorktrees.last,
-            ThreadGitCreateWorktreeInput(baseBranch: "feat/active", newBranch: "feature/mobile-thread")
+            ThreadGitCreateWorktreeInput(baseBranch: "feature/mobile-polish", newBranch: "feature/mobile-thread")
         )
         XCTAssertEqual(vm.worktreeBranchName, "")
 

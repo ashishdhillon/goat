@@ -76,24 +76,24 @@ public struct ThreadGitSheetMenuRow: Identifiable, Sendable, Equatable, Hashable
     }
 }
 
-public enum ThreadGitQuickActionKind: String, Sendable, Equatable, Hashable {
+public enum GitSheetQuickActionKind: String, Sendable, Equatable, Hashable {
     case runAction = "run_action"
     case runPull = "run_pull"
     case openPR = "open_pr"
     case showHint = "show_hint"
 }
 
-public struct ThreadGitQuickAction: Sendable, Equatable, Hashable {
+public struct GitSheetQuickAction: Sendable, Equatable, Hashable {
     public let label: String
     public let disabled: Bool
-    public let kind: ThreadGitQuickActionKind
+    public let kind: GitSheetQuickActionKind
     public let action: ThreadGitStackedAction?
     public let hint: String?
 
     public init(
         label: String,
         disabled: Bool,
-        kind: ThreadGitQuickActionKind,
+        kind: GitSheetQuickActionKind,
         action: ThreadGitStackedAction? = nil,
         hint: String? = nil
     ) {
@@ -339,12 +339,12 @@ public enum ThreadGitActionsLogic {
         isBusy: Bool,
         isDefaultBranch: Bool = false,
         hasOriginRemote: Bool = true
-    ) -> ThreadGitQuickAction {
+    ) -> GitSheetQuickAction {
         if isBusy {
-            return ThreadGitQuickAction(label: "Commit", disabled: true, kind: .showHint, hint: "Git action in progress.")
+            return GitSheetQuickAction(label: "Commit", disabled: true, kind: .showHint, hint: "Git action in progress.")
         }
         guard let status else {
-            return ThreadGitQuickAction(label: "Commit", disabled: true, kind: .showHint, hint: "Git status is unavailable.")
+            return GitSheetQuickAction(label: "Commit", disabled: true, kind: .showHint, hint: "Git status is unavailable.")
         }
 
         let hasBranch = status.refName != nil
@@ -357,7 +357,7 @@ public enum ThreadGitActionsLogic {
         let terminology = changeRequestTerminology(for: status)
 
         if !hasBranch {
-            return ThreadGitQuickAction(
+            return GitSheetQuickAction(
                 label: "Commit",
                 disabled: true,
                 kind: .showHint,
@@ -367,12 +367,12 @@ public enum ThreadGitActionsLogic {
 
         if hasChanges {
             if isBehind || (!status.hasUpstream && !hasOriginRemote) {
-                return ThreadGitQuickAction(label: "Commit", disabled: false, kind: .runAction, action: .commit)
+                return GitSheetQuickAction(label: "Commit", disabled: false, kind: .runAction, action: .commit)
             }
             if hasOpenPR || isDefaultBranch || !canCreateChangeRequest(status) {
-                return ThreadGitQuickAction(label: "Commit & push", disabled: false, kind: .runAction, action: .commitPush)
+                return GitSheetQuickAction(label: "Commit & push", disabled: false, kind: .runAction, action: .commitPush)
             }
-            return ThreadGitQuickAction(
+            return GitSheetQuickAction(
                 label: "Commit, push & \(terminology.shortLabel)",
                 disabled: false,
                 kind: .runAction,
@@ -383,9 +383,9 @@ public enum ThreadGitActionsLogic {
         if !status.hasUpstream {
             if !hasOriginRemote {
                 if hasOpenPR && !isAhead {
-                    return ThreadGitQuickAction(label: "View \(terminology.shortLabel)", disabled: false, kind: .openPR)
+                    return GitSheetQuickAction(label: "View \(terminology.shortLabel)", disabled: false, kind: .openPR)
                 }
-                return ThreadGitQuickAction(
+                return GitSheetQuickAction(
                     label: "Push",
                     disabled: true,
                     kind: .showHint,
@@ -394,18 +394,18 @@ public enum ThreadGitActionsLogic {
             }
             if !isAhead {
                 if hasOpenPR {
-                    return ThreadGitQuickAction(label: "View \(terminology.shortLabel)", disabled: false, kind: .openPR)
+                    return GitSheetQuickAction(label: "View \(terminology.shortLabel)", disabled: false, kind: .openPR)
                 }
-                return ThreadGitQuickAction(label: "Push", disabled: true, kind: .showHint, hint: "No local commits to push.")
+                return GitSheetQuickAction(label: "Push", disabled: true, kind: .showHint, hint: "No local commits to push.")
             }
             if hasOpenPR || isDefaultBranch || !canCreateChangeRequest(status) {
-                return ThreadGitQuickAction(label: "Push", disabled: false, kind: .runAction, action: .push)
+                return GitSheetQuickAction(label: "Push", disabled: false, kind: .runAction, action: .push)
             }
-            return ThreadGitQuickAction(label: "Push & create \(terminology.shortLabel)", disabled: false, kind: .runAction, action: .createPR)
+            return GitSheetQuickAction(label: "Push & create \(terminology.shortLabel)", disabled: false, kind: .runAction, action: .createPR)
         }
 
         if isDiverged {
-            return ThreadGitQuickAction(
+            return GitSheetQuickAction(
                 label: "Sync branch",
                 disabled: true,
                 kind: .showHint,
@@ -414,25 +414,25 @@ public enum ThreadGitActionsLogic {
         }
 
         if isBehind {
-            return ThreadGitQuickAction(label: "Pull", disabled: false, kind: .runPull)
+            return GitSheetQuickAction(label: "Pull", disabled: false, kind: .runPull)
         }
 
         if isAhead {
             if hasOpenPR || isDefaultBranch || !canCreateChangeRequest(status) {
-                return ThreadGitQuickAction(label: "Push", disabled: false, kind: .runAction, action: .push)
+                return GitSheetQuickAction(label: "Push", disabled: false, kind: .runAction, action: .push)
             }
-            return ThreadGitQuickAction(label: "Push & create \(terminology.shortLabel)", disabled: false, kind: .runAction, action: .createPR)
+            return GitSheetQuickAction(label: "Push & create \(terminology.shortLabel)", disabled: false, kind: .runAction, action: .createPR)
         }
 
         if hasOpenPR && status.hasUpstream {
-            return ThreadGitQuickAction(label: "View \(terminology.shortLabel)", disabled: false, kind: .openPR)
+            return GitSheetQuickAction(label: "View \(terminology.shortLabel)", disabled: false, kind: .openPR)
         }
 
         if hasDefaultBranchDelta && !isDefaultBranch && canCreateChangeRequest(status) {
-            return ThreadGitQuickAction(label: "Create \(terminology.shortLabel)", disabled: false, kind: .runAction, action: .createPR)
+            return GitSheetQuickAction(label: "Create \(terminology.shortLabel)", disabled: false, kind: .runAction, action: .createPR)
         }
 
-        return ThreadGitQuickAction(label: "Commit", disabled: true, kind: .showHint, hint: "Branch is up to date. No action needed.")
+        return GitSheetQuickAction(label: "Commit", disabled: true, kind: .showHint, hint: "Branch is up to date. No action needed.")
     }
 
     public static func pullLatestRow(

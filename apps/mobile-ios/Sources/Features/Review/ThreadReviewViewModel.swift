@@ -187,7 +187,7 @@ public final class ThreadReviewViewModel {
         return []
     }
 
-    public var quickGitAction: ThreadGitQuickAction {
+    public var quickGitAction: GitSheetQuickAction {
         ThreadGitActionsLogic.resolveQuickAction(
             status: gitStatus,
             isBusy: isRunningGitAction,
