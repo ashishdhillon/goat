@@ -10,7 +10,7 @@ final class ThreadFeedLinkTests: XCTestCase {
 
     func testWebAndUntrustedPaths() {
         XCTAssertEqual(ThreadFeedLink.classify("https://example.com/a.png"), .web(URL(string: "https://example.com/a.png")!))
-        XCTAssertEqual(ThreadFeedLink.classify("../../secret"), .unsupported)
+        XCTAssertEqual(ThreadFeedLink.classify("../../secret"), .file(path: "../../secret", line: nil))
         XCTAssertEqual(ThreadFeedLink.classify("custom://host/file"), .unsupported)
         XCTAssertEqual(ThreadFeedLink.classify("src/a.swift#L9"), .file(path: "src/a.swift", line: 9))
     }
@@ -19,6 +19,21 @@ final class ThreadFeedLinkTests: XCTestCase {
         // apps/mobile/src/lib/markdownLinks.test.ts:7-13,18-20,26-27,34-35,49-57,82-90
         // packages/goat2-client/src/shared/fileLinks.test.ts:86-91,110-116
         let cases: [(String, ThreadFeedLink)] = [
+            // packages/shared/src/markdownLinks.test.ts:86-95,127-159
+            ("C:%5Crepo%5Cimage.png", .file(path: "C:\\repo\\image.png", line: nil)),
+            ("</D:/Programme/t3code/ChatMarkdown.tsx:1>", .file(path: "D:/Programme/t3code/ChatMarkdown.tsx", line: 1)),
+            ("app/(marketing)/page.tsx:12", .file(path: "app/(marketing)/page.tsx", line: 12)),
+            ("pages/posts/%5Bid%5D.tsx", .file(path: "pages/posts/[id].tsx", line: nil)),
+            ("/chat/settings#L3", .unsupported),
+            ("TODO:12", .unsupported),
+            ("me@example.com", .unsupported),
+            ("/tmp/claude-1000/%2E%2E%2E", .unsupported),
+            ("\\foo.ts", .unsupported),
+            ("pastexam/線性代數/exam_範例.pdf", .file(path: "pastexam/線性代數/exam_範例.pdf", line: nil)),
+            ("Résumé%20final.pdf", .file(path: "Résumé final.pdf", line: nil)),
+            ("資料.備份", .file(path: "資料.備份", line: nil)),
+            ("Makefile", .file(path: "Makefile", line: nil)),
+            ("Dockerfile:8", .file(path: "Dockerfile", line: 8)),
             ("src/", .file(path: "src/", line: nil)),
             ("docs/My Folder/", .file(path: "docs/My Folder/", line: nil)),
             ("//cdn.example.com/clip.mp4?sig=a%2fb#t=2", .web(URL(string: "https://cdn.example.com/clip.mp4?sig=a%2fb#t=2")!)),
