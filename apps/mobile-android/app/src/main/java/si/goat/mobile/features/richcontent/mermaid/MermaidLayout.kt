@@ -4,97 +4,12 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-data class MermaidPoint(
-    val x: Float,
-    val y: Float,
+/** Internal layout work counters for unit tests verifying layout stays within hard bounds. */
+internal class MermaidLayoutStats(
+    var relaxations: Int = 0,
+    var layers: Int = 0,
+    var crossingPasses: Int = 0,
 )
-
-data class MermaidRect(
-    val left: Float,
-    val top: Float,
-    val right: Float,
-    val bottom: Float,
-) {
-    val width: Float get() = right - left
-    val height: Float get() = bottom - top
-    val centerX: Float get() = (left + right) / 2f
-    val centerY: Float get() = (top + bottom) / 2f
-}
-
-data class PositionedNode(
-    val node: MermaidNode,
-    val rect: MermaidRect,
-)
-
-data class PositionedEdge(
-    val edge: MermaidEdge,
-    val start: MermaidPoint,
-    val control: MermaidPoint,
-    val end: MermaidPoint,
-    val labelCenter: MermaidPoint?,
-)
-
-data class PositionedParticipant(
-    val name: String,
-    val topRect: MermaidRect,
-    val bottomRect: MermaidRect,
-    val lifelineX: Float,
-)
-
-data class PositionedSequenceMessage(
-    val message: MermaidSequenceMessage,
-    val fromX: Float,
-    val toX: Float,
-    val y: Float,
-    val isSelf: Boolean,
-)
-
-data class PositionedXYBar(
-    val rect: MermaidRect,
-    val seriesIndex: Int,
-)
-
-data class PositionedXYLineSeries(
-    val seriesIndex: Int,
-    val points: List<MermaidPoint>,
-)
-
-data class PositionedXYTick(
-    val label: String,
-    val y: Float,
-)
-
-sealed interface MermaidLayout {
-    val width: Float
-    val height: Float
-
-    data class GraphLayout(
-        override val width: Float,
-        override val height: Float,
-        val direction: MermaidFlowDirection,
-        val nodes: List<PositionedNode>,
-        val edges: List<PositionedEdge>,
-    ) : MermaidLayout
-
-    data class SequenceLayout(
-        override val width: Float,
-        override val height: Float,
-        val participants: List<PositionedParticipant>,
-        val messages: List<PositionedSequenceMessage>,
-    ) : MermaidLayout
-
-    data class XYChartLayout(
-        override val width: Float,
-        override val height: Float,
-        val title: String?,
-        val titleY: Float,
-        val plotRect: MermaidRect,
-        val yTicks: List<PositionedXYTick>,
-        val xLabels: List<Pair<String, Float>>,
-        val bars: List<PositionedXYBar>,
-        val lines: List<PositionedXYLineSeries>,
-    ) : MermaidLayout
-}
 
 /**
  * Pure-Kotlin deterministic layout engine producing intrinsic coordinates in logical units for
@@ -112,15 +27,25 @@ object MermaidLayoutEngine {
     private const val LAYER_GAP = 64f
     private const val SIBLING_GAP = 28f
 
-    fun layout(diagram: ParsedMermaidDiagram): MermaidLayout = when (diagram.diagramType) {
+    fun layout(diagram: ParsedMermaidDiagram): MermaidLayout = layout(diagram, stats = null)
+
+    internal fun layout(
+        diagram: ParsedMermaidDiagram,
+        stats: MermaidLayoutStats?,
+    ): MermaidLayout = when (diagram.diagramType) {
         MermaidDiagramType.SEQUENCE -> layoutSequence(diagram)
         MermaidDiagramType.XY_CHART -> layoutXYChart(diagram)
-        else -> layoutGraph(diagram)
+        else -> layoutGraph(diagram, stats)
     }
 
-    private fun layoutGraph(diagram: ParsedMermaidDiagram): MermaidLayout.GraphLayout {
-        val nodes = diagram.nodes
+    private fun layoutGraph(
+        diagram: ParsedMermaidDiagram,
+        stats: MermaidLayoutStats?,
+    ): MermaidLayout.GraphLayout {
+        val nodes = diagram.nodes.take(MAX_MERMAID_NODES)
+        val edges = diagram.edges.take(MAX_MERMAID_EDGES)
         if (nodes.isEmpty()) {
+            stats?.layers = 0
             return MermaidLayout.GraphLayout(
                 width = 200f,
                 height = 80f,
@@ -130,8 +55,9 @@ object MermaidLayoutEngine {
             )
         }
 
-        val ranks = computeRanks(nodes, diagram.edges)
-        val maxRank = ranks.values.maxOrNull() ?: 0
+        val ranks = computeRanks(nodes, edges, stats)
+        val maxRank = (ranks.values.maxOrNull() ?: 0).coerceAtMost(MAX_MERMAID_LAYOUT_LAYERS - 1)
+        val nodesByRank = nodes.groupBy { (ranks[it.id] ?: 0).coerceIn(0, maxRank) }
         val layerIndices = if (
             diagram.direction == MermaidFlowDirection.BOTTOM_TOP ||
             diagram.direction == MermaidFlowDirection.RIGHT_LEFT
@@ -141,14 +67,16 @@ object MermaidLayoutEngine {
             (0..maxRank).toList()
         }
 
-        val grouped = layerIndices.map { rank ->
-            nodes.filter { (ranks[it.id] ?: 0) == rank }
-        }.filter { it.isNotEmpty() }
+        val rawGrouped = layerIndices.mapNotNull { rank ->
+            nodesByRank[rank]?.takeIf { it.isNotEmpty() }
+        }
+        val grouped = reduceLayerCrossings(rawGrouped, edges, stats)
+        stats?.layers = grouped.size
 
         val nodeSizes = nodes.associate { it.id to measureNode(it) }
         val isHorizontal = diagram.direction.isHorizontal
 
-        val positionedById = LinkedHashMap<String, PositionedNode>()
+        val positionedById = LinkedHashMap<String, PositionedNode>(nodes.size)
         val totalWidth: Float
         val totalHeight: Float
 
@@ -210,7 +138,7 @@ object MermaidLayoutEngine {
             }
         }
 
-        val positionedEdges = diagram.edges.mapNotNull { edge ->
+        val positionedEdges = edges.mapNotNull { edge ->
             val from = positionedById[edge.fromId]?.rect ?: return@mapNotNull null
             val to = positionedById[edge.toId]?.rect ?: return@mapNotNull null
             routeEdge(edge, from, to, diagram.direction)
@@ -225,10 +153,20 @@ object MermaidLayoutEngine {
         )
     }
 
-    private fun computeRanks(nodes: List<MermaidNode>, edges: List<MermaidEdge>): Map<String, Int> {
-        val rank = LinkedHashMap<String, Int>()
-        val inDegree = LinkedHashMap<String, Int>()
-        val outgoing = LinkedHashMap<String, MutableList<String>>()
+    /**
+     * Computes deterministic layer ranks in bounded O(V + E) time:
+     * 1. Kahn's topological sort relaxes every acyclic edge once.
+     * 2. Any remaining cyclic components are swept by bounded BFS so each node is settled at most
+     *    once and total edge relaxations never exceed [MAX_MERMAID_LAYOUT_RELAXATIONS].
+     */
+    private fun computeRanks(
+        nodes: List<MermaidNode>,
+        edges: List<MermaidEdge>,
+        stats: MermaidLayoutStats?,
+    ): Map<String, Int> {
+        val rank = LinkedHashMap<String, Int>(nodes.size)
+        val inDegree = LinkedHashMap<String, Int>(nodes.size)
+        val outgoing = LinkedHashMap<String, MutableList<String>>(nodes.size)
         for (node in nodes) {
             rank[node.id] = 0
             inDegree[node.id] = 0
@@ -242,32 +180,130 @@ object MermaidLayoutEngine {
             }
         }
 
+        val maxRankAllowed = min(max(0, nodes.size - 1), MAX_MERMAID_LAYOUT_LAYERS - 1)
+        val settled = HashSet<String>(nodes.size)
         val queue = ArrayDeque<String>()
         for ((id, deg) in inDegree) {
             if (deg == 0) queue.addLast(id)
         }
-        if (queue.isEmpty() && nodes.isNotEmpty()) {
-            queue.addLast(nodes.first().id)
-        }
 
-        val visitedCount = mutableMapOf<String, Int>()
-        val maxRankAllowed = max(0, nodes.size - 1)
-        while (queue.isNotEmpty()) {
+        var relaxations = 0
+        while (queue.isNotEmpty() && relaxations < MAX_MERMAID_LAYOUT_RELAXATIONS) {
             val current = queue.removeFirst()
+            if (!settled.add(current)) continue
             val curRank = rank.getValue(current)
             for (next in outgoing[current].orEmpty()) {
+                if (relaxations >= MAX_MERMAID_LAYOUT_RELAXATIONS) break
+                relaxations++
                 val candidate = min(curRank + 1, maxRankAllowed)
                 if (candidate > rank.getValue(next)) {
-                    val visits = (visitedCount[next] ?: 0) + 1
-                    if (visits <= nodes.size) {
-                        visitedCount[next] = visits
-                        rank[next] = candidate
+                    rank[next] = candidate
+                }
+                val nextDeg = inDegree.getValue(next) - 1
+                inDegree[next] = nextDeg
+                if (nextDeg == 0) queue.addLast(next)
+            }
+        }
+
+        while (settled.size < nodes.size && relaxations < MAX_MERMAID_LAYOUT_RELAXATIONS) {
+            var seed: String? = null
+            var bestRank = -1
+            for (node in nodes) {
+                if (node.id !in settled) {
+                    val nodeRank = rank.getValue(node.id)
+                    if (nodeRank > bestRank) {
+                        bestRank = nodeRank
+                        seed = node.id
+                    }
+                }
+            }
+            if (seed == null) break
+            settled.add(seed)
+            queue.addLast(seed)
+            while (queue.isNotEmpty() && relaxations < MAX_MERMAID_LAYOUT_RELAXATIONS) {
+                val current = queue.removeFirst()
+                val curRank = rank.getValue(current)
+                for (next in outgoing[current].orEmpty()) {
+                    if (relaxations >= MAX_MERMAID_LAYOUT_RELAXATIONS) break
+                    relaxations++
+                    if (settled.add(next)) {
+                        val candidate = min(curRank + 1, maxRankAllowed)
+                        if (candidate > rank.getValue(next)) {
+                            rank[next] = candidate
+                        }
                         queue.addLast(next)
                     }
                 }
             }
         }
+
+        stats?.relaxations = relaxations
         return rank
+    }
+
+    /**
+     * Bounded barycenter sibling ordering across adjacent layers, capped at
+     * [MAX_MERMAID_LAYOUT_CROSSING_PASSES] passes so crossing reduction always finishes in
+     * bounded time.
+     */
+    private fun reduceLayerCrossings(
+        layers: List<List<MermaidNode>>,
+        edges: List<MermaidEdge>,
+        stats: MermaidLayoutStats?,
+    ): List<List<MermaidNode>> {
+        if (layers.size < 2 || edges.isEmpty()) {
+            stats?.crossingPasses = 0
+            return layers
+        }
+
+        val neighbors = HashMap<String, MutableList<String>>(edges.size)
+        for (edge in edges) {
+            if (edge.fromId == edge.toId) continue
+            neighbors.getOrPut(edge.fromId) { mutableListOf() }.add(edge.toId)
+            neighbors.getOrPut(edge.toId) { mutableListOf() }.add(edge.fromId)
+        }
+
+        val mutableLayers = layers.map { it.toMutableList() }
+        var passesRun = 0
+        for (pass in 0 until MAX_MERMAID_LAYOUT_CROSSING_PASSES) {
+            passesRun++
+            var changed = false
+            val forward = pass % 2 == 0
+            val range = if (forward) 1 until mutableLayers.size else (mutableLayers.size - 2) downTo 0
+            for (layerIdx in range) {
+                val layer = mutableLayers[layerIdx]
+                if (layer.size < 2) continue
+                val refLayer = mutableLayers[if (forward) layerIdx - 1 else layerIdx + 1]
+                val refPos = HashMap<String, Int>(refLayer.size)
+                for (i in refLayer.indices) refPos[refLayer[i].id] = i
+
+                val keyed = layer.mapIndexed { originalIndex, node ->
+                    var sum = 0f
+                    var count = 0
+                    for (neighborId in neighbors[node.id].orEmpty()) {
+                        val pos = refPos[neighborId]
+                        if (pos != null) {
+                            sum += pos
+                            count++
+                        }
+                    }
+                    val barycenter = if (count > 0) sum / count else originalIndex.toFloat()
+                    Triple(node, barycenter, originalIndex)
+                }
+                val sorted = keyed.sortedWith(compareBy<Triple<MermaidNode, Float, Int>> { it.second }.thenBy { it.third })
+                for (i in layer.indices) {
+                    val nextNode = sorted[i].first
+                    if (layer[i].id != nextNode.id) {
+                        layer[i] = nextNode
+                        changed = true
+                    }
+                }
+            }
+            if (!changed) break
+        }
+
+        stats?.crossingPasses = passesRun
+        return mutableLayers
     }
 
     private fun measureNode(node: MermaidNode): Pair<Float, Float> {
@@ -360,14 +396,15 @@ object MermaidLayoutEngine {
     }
 
     private fun layoutSequence(diagram: ParsedMermaidDiagram): MermaidLayout.SequenceLayout {
-        val participants = diagram.participants.ifEmpty { listOf("Actor") }
+        val participants = diagram.participants.take(MAX_MERMAID_NODES).ifEmpty { listOf("Actor") }
+        val messages = diagram.sequenceMessages.take(MAX_MERMAID_EDGES)
         val boxW = participants.maxOf { (it.length * CHAR_WIDTH_ESTIMATE + 28f).coerceIn(88f, 150f) }
         val boxH = 38f
         val colGap = 36f
         val rowStep = 44f
         val topY = CANVAS_PAD
         val messagesStartY = topY + boxH + 30f
-        val bottomBoxY = messagesStartY + max(1, diagram.sequenceMessages.size) * rowStep + 14f
+        val bottomBoxY = messagesStartY + max(1, messages.size) * rowStep + 14f
 
         val positionedParticipants = participants.mapIndexed { idx, name ->
             val left = CANVAS_PAD + idx * (boxW + colGap)
@@ -382,7 +419,7 @@ object MermaidLayoutEngine {
         }
 
         val lifelineByName = positionedParticipants.associate { it.name to it.lifelineX }
-        val positionedMessages = diagram.sequenceMessages.mapIndexed { idx, msg ->
+        val positionedMessages = messages.mapIndexed { idx, msg ->
             val fromX = lifelineByName[msg.sender] ?: positionedParticipants.first().lifelineX
             val toX = lifelineByName[msg.receiver] ?: positionedParticipants.last().lifelineX
             PositionedSequenceMessage(
@@ -405,10 +442,18 @@ object MermaidLayoutEngine {
     }
 
     private fun layoutXYChart(diagram: ParsedMermaidDiagram): MermaidLayout.XYChartLayout {
+        val xyLabels = diagram.xyLabels.take(MAX_MERMAID_NODES)
+        val xySeries = diagram.xySeries.take(MAX_MERMAID_NODES).map { series ->
+            if (series.values.size > MAX_MERMAID_NODES) {
+                series.copy(values = series.values.take(MAX_MERMAID_NODES))
+            } else {
+                series
+            }
+        }
         val pointCount = max(
-            diagram.xyLabels.size,
-            diagram.xySeries.maxOfOrNull { it.values.size } ?: 1,
-        ).coerceAtLeast(1)
+            xyLabels.size,
+            xySeries.maxOfOrNull { it.values.size } ?: 1,
+        ).coerceIn(1, MAX_MERMAID_NODES)
 
         val leftAxisW = 48f
         val rightPad = 24f
@@ -424,7 +469,7 @@ object MermaidLayoutEngine {
             bottom = topPad + plotH,
         )
 
-        val allValues = diagram.xySeries.flatMap { it.values }
+        val allValues = xySeries.flatMap { it.values }
         val rawMin = min(0.0, allValues.minOrNull() ?: 0.0)
         val rawMax = max(1.0, allValues.maxOrNull() ?: 1.0)
         val span = max(1e-6, rawMax - rawMin)
@@ -448,12 +493,12 @@ object MermaidLayoutEngine {
 
         val stepX = plotRect.width / pointCount
         val xLabels = (0 until pointCount).map { idx ->
-            val label = diagram.xyLabels.getOrElse(idx) { "#${idx + 1}" }
+            val label = xyLabels.getOrElse(idx) { "#${idx + 1}" }
             label to (plotRect.left + (idx + 0.5f) * stepX)
         }
 
-        val barSeries = diagram.xySeries.withIndex().filter { it.value.kind == MermaidXYSeriesKind.BAR }
-        val lineSeries = diagram.xySeries.withIndex().filter { it.value.kind == MermaidXYSeriesKind.LINE }
+        val barSeries = xySeries.withIndex().filter { it.value.kind == MermaidXYSeriesKind.BAR }
+        val lineSeries = xySeries.withIndex().filter { it.value.kind == MermaidXYSeriesKind.LINE }
         val zeroY = valueToY(0.0)
         val bars = mutableListOf<PositionedXYBar>()
 

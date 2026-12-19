@@ -18,75 +18,106 @@ internal object MermaidFlowchartParser {
         lines: List<String>,
         direction: MermaidFlowDirection,
         rawSource: String,
+        maxNodes: Int = MAX_MERMAID_NODES,
+        maxEdges: Int = MAX_MERMAID_EDGES,
+        counters: MermaidParseCounters? = null,
     ): MermaidParseResult {
         val nodesById = LinkedHashMap<String, MermaidNode>()
         val edges = mutableListOf<MermaidEdge>()
 
-        fun register(node: MermaidNode) {
+        fun register(node: MermaidNode): Boolean {
             val existing = nodesById[node.id]
             if (existing != null) {
                 if (existing.label == existing.id && node.label != node.id) {
                     nodesById[node.id] = node
                 }
-            } else {
-                nodesById[node.id] = node
+                return true
             }
+            if (exceedsNodeBudget(nodesById.size, additionalNodes = 1, maxNodes = maxNodes)) {
+                return false
+            }
+            nodesById[node.id] = node
+            counters?.let { it.nodesRegistered++ }
+            return true
         }
 
-        val statements = lines.flatMap { splitTopLevelStatements(it, ';') }
-        for (rawStatement in statements) {
-            val trimmed = rawStatement.trim()
-            if (trimmed.isEmpty()) continue
-            val lower = trimmed.lowercase()
-            if (lower.startsWith("subgraph")) {
-                return MermaidParseResult.Error("Unsupported flowchart block 'subgraph'.")
-            }
-            if (
-                lower == "end" ||
-                lower.startsWith("classdef ") ||
-                lower.startsWith("style ") ||
-                lower.startsWith("linkstyle ") ||
-                lower.startsWith("direction ")
-            ) {
-                continue
-            }
-
-            if (!hasBalancedDelimiters(trimmed)) {
-                return MermaidParseResult.Error("Parse error: unbalanced brackets or quotes in '$trimmed'.")
-            }
-
-            val (segments, ops) = scanTopLevelArrows(trimmed)
-            if (ops.isNotEmpty()) {
-                if (segments.size != ops.size + 1 || segments.any { it.isBlank() }) {
-                    return MermaidParseResult.Error("Parse error: incomplete edge in '$trimmed'.")
+        for (line in lines) {
+            for (rawStatement in splitTopLevelStatements(line, ';')) {
+                val trimmed = rawStatement.trim()
+                if (trimmed.isEmpty()) continue
+                val lower = trimmed.lowercase()
+                if (lower.startsWith("subgraph")) {
+                    return MermaidParseResult.Error("Unsupported flowchart block 'subgraph'.")
                 }
-                for (step in ops.indices) {
-                    val lhsGroup = splitTopLevelStatements(segments[step], '&').filter { it.isNotEmpty() }
-                    val rhsGroup = splitTopLevelStatements(segments[step + 1], '&').filter { it.isNotEmpty() }
-                    if (lhsGroup.isEmpty() || rhsGroup.isEmpty()) {
-                        return MermaidParseResult.Error("Parse error: missing node in '$trimmed'.")
+                if (
+                    lower == "end" ||
+                    lower.startsWith("classdef ") ||
+                    lower.startsWith("style ") ||
+                    lower.startsWith("linkstyle ") ||
+                    lower.startsWith("direction ")
+                ) {
+                    continue
+                }
+
+                if (!hasBalancedDelimiters(trimmed)) {
+                    return MermaidParseResult.Error("Parse error: unbalanced brackets or quotes in '$trimmed'.")
+                }
+
+                val (segments, ops) = scanTopLevelArrows(trimmed)
+                if (ops.isNotEmpty()) {
+                    if (segments.size != ops.size + 1 || segments.any { it.isBlank() }) {
+                        return MermaidParseResult.Error("Parse error: incomplete edge in '$trimmed'.")
                     }
-                    for (lhsToken in lhsGroup) {
-                        val leftNode = parseNodeToken(lhsToken)
-                        register(leftNode)
+                    for (step in ops.indices) {
+                        val lhsGroup = splitTopLevelStatements(segments[step], '&').filter { it.isNotEmpty() }
+                        val rhsGroup = splitTopLevelStatements(segments[step + 1], '&').filter { it.isNotEmpty() }
+                        if (lhsGroup.isEmpty() || rhsGroup.isEmpty()) {
+                            return MermaidParseResult.Error("Parse error: missing node in '$trimmed'.")
+                        }
+                        if (exceedsEdgeBudget(edges.size, lhsGroup.size, rhsGroup.size, maxEdges = maxEdges)) {
+                            return MermaidParseResult.Error("Diagram exceeds edge limit ($maxEdges edges).")
+                        }
+
+                        val leftNodes = ArrayList<MermaidNode>(lhsGroup.size)
+                        for (lhsToken in lhsGroup) {
+                            val leftNode = parseNodeToken(lhsToken)
+                            if (!register(leftNode)) {
+                                return MermaidParseResult.Error("Diagram exceeds node limit ($maxNodes nodes).")
+                            }
+                            leftNodes.add(leftNode)
+                        }
+
+                        val rightNodes = ArrayList<MermaidNode>(rhsGroup.size)
                         for (rhsToken in rhsGroup) {
                             val rightNode = parseNodeToken(rhsToken)
-                            register(rightNode)
-                            edges.add(
-                                MermaidEdge(
-                                    id = "edge-${edges.size}",
-                                    fromId = leftNode.id,
-                                    toId = rightNode.id,
-                                    label = ops[step].label,
-                                    isDashed = ops[step].isDashed,
-                                ),
-                            )
+                            if (!register(rightNode)) {
+                                return MermaidParseResult.Error("Diagram exceeds node limit ($maxNodes nodes).")
+                            }
+                            rightNodes.add(rightNode)
+                        }
+
+                        val op = ops[step]
+                        for (leftNode in leftNodes) {
+                            for (rightNode in rightNodes) {
+                                edges.add(
+                                    MermaidEdge(
+                                        id = "edge-${edges.size}",
+                                        fromId = leftNode.id,
+                                        toId = rightNode.id,
+                                        label = op.label,
+                                        isDashed = op.isDashed,
+                                    ),
+                                )
+                                counters?.let { it.edgesAllocated++ }
+                            }
                         }
                     }
+                } else if (!trimmed.contains(' ') || trimmed.contains('[') || trimmed.contains('(') || trimmed.contains('{')) {
+                    val node = parseNodeToken(trimmed)
+                    if (node.id.isNotEmpty() && !register(node)) {
+                        return MermaidParseResult.Error("Diagram exceeds node limit ($maxNodes nodes).")
+                    }
                 }
-            } else if (!trimmed.contains(' ') || trimmed.contains('[') || trimmed.contains('(') || trimmed.contains('{')) {
-                val node = parseNodeToken(trimmed)
-                if (node.id.isNotEmpty()) register(node)
             }
         }
 

@@ -19,10 +19,14 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
@@ -51,12 +55,59 @@ import kotlin.math.min
 
 private val ContentPadding = 12.dp
 
+/** LRU render cache capacity matching RN `DIAGRAM_CACHE_LIMIT = 64` (`mermaidDiagrams.ts:23`). */
+internal const val MAX_MERMAID_RENDER_CACHE_ENTRIES: Int = 64
+
+internal sealed interface MermaidRenderState {
+    data object Loading : MermaidRenderState
+    data class Ready(val layout: MermaidLayout) : MermaidRenderState
+    data class Error(val message: String) : MermaidRenderState
+}
+
+internal object MermaidRenderCache {
+    private val lock = Any()
+    private val entries = object : LinkedHashMap<String, MermaidRenderState>(
+        MAX_MERMAID_RENDER_CACHE_ENTRIES,
+        0.75f,
+        true,
+    ) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, MermaidRenderState>?,
+        ): Boolean = size > MAX_MERMAID_RENDER_CACHE_ENTRIES
+    }
+
+    fun get(code: String): MermaidRenderState? = synchronized(lock) { entries[code] }
+
+    fun put(code: String, state: MermaidRenderState) {
+        if (state is MermaidRenderState.Loading) return
+        synchronized(lock) { entries[code] = state }
+    }
+
+    fun clear() {
+        synchronized(lock) { entries.clear() }
+    }
+}
+
+internal suspend fun computeMermaidRenderState(
+    code: String,
+    dispatcher: CoroutineDispatcher = Dispatchers.Default,
+): MermaidRenderState = withContext(dispatcher) {
+    when (val parsed = MermaidParser.parse(code)) {
+        is MermaidParseResult.Ready -> MermaidRenderState.Ready(
+            MermaidLayoutEngine.layout(parsed.diagram),
+        )
+        is MermaidParseResult.Error -> MermaidRenderState.Error(parsed.message)
+    }
+}
+
 /**
  * Offline Mermaid diagram renderer porting RN `apps/mobile/src/native/MermaidCodeBlock.tsx`
  * using the iOS trunk offline parser/layout and Compose Canvas vector rendering.
  *
  * - Frame header label: `"Mermaid"`.
  * - Header buttons: `"Show code"` / `"Show diagram"` (only when the diagram rendered) and `"Copy code"`.
+ * - Loading state: shows the code fallback without error banner while parsing/laying out off the
+ *   main thread on [Dispatchers.Default], matching RN's `Suspense` fallback.
  * - Error state: `"Unable to render diagram: {message}"` above selectable monospace source.
  * - Diagram scales to width keeping its aspect ratio; tapping renders a 3072px longest-side Bitmap
  *   on the code block background and opens [ImageLightboxView] in a full-screen [Dialog].
@@ -71,16 +122,23 @@ fun MermaidCodeBlock(
     val haptic = LocalHapticFeedback.current
     val theme = remember(colors) { MermaidThemePalette.from(colors) }
 
-    val parseResult = remember(code) { MermaidParser.parse(code) }
-    val layout = remember(parseResult) {
-        when (parseResult) {
-            is MermaidParseResult.Ready -> MermaidLayoutEngine.layout(parseResult.diagram)
-            is MermaidParseResult.Error -> null
+    val cachedState = remember(code) { MermaidRenderCache.get(code) }
+    var renderState by remember(code) {
+        mutableStateOf(cachedState ?: MermaidRenderState.Loading)
+    }
+    LaunchedEffect(code) {
+        if (cachedState == null) {
+            val computed = computeMermaidRenderState(code, Dispatchers.Default)
+            MermaidRenderCache.put(code, computed)
+            renderState = computed
         }
     }
 
+    val layout = (renderState as? MermaidRenderState.Ready)?.layout
+    val errorMessage = (renderState as? MermaidRenderState.Error)?.message
+
     var showCode by remember(code) { mutableStateOf(false) }
-    var expandedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var expandedBitmap by remember(code) { mutableStateOf<Bitmap?>(null) }
 
     CodeBlockFrame(
         label = "Mermaid",
@@ -108,9 +166,9 @@ fun MermaidCodeBlock(
                 .fillMaxWidth()
                 .padding(ContentPadding),
         ) {
-            if (parseResult is MermaidParseResult.Error) {
+            if (errorMessage != null) {
                 Text(
-                    text = "Unable to render diagram: ${parseResult.message}",
+                    text = "Unable to render diagram: $errorMessage",
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.foregroundMuted,
                     modifier = Modifier.padding(bottom = 8.dp),

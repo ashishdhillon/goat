@@ -3,11 +3,69 @@ package si.goat.mobile.features.richcontent.mermaid
 import androidx.compose.ui.graphics.Color
 import si.goat.mobile.ui.theme.GoatColorTokens
 
-/** Source character limit matching Pele's 50,000 character guard (`mermaidDiagrams.test.ts`). */
+/**
+ * Source character limit matching Mermaid's default `maxTextSize = 50000` and Pele's 50,000
+ * character guard (`apps/mobile/src/native/mermaidDiagrams.test.ts`; RN does not override it).
+ */
 const val MAX_MERMAID_SOURCE_CHARACTERS: Int = 50_000
+
+/**
+ * Maximum edges / transitions / sequence messages per diagram, matching Mermaid's default
+ * `maxEdges = 500` (RN `apps/mobile/src/native/mermaidDiagrams.ts` does not override it).
+ */
+const val MAX_MERMAID_EDGES: Int = 500
+
+/**
+ * Maximum nodes / participants / XY points per diagram (`2 * MAX_MERMAID_EDGES = 1,000`),
+ * accommodating any valid [MAX_MERMAID_EDGES]-edge graph (chains of 501 nodes, stars, or 500
+ * disjoint pairs) while capping standalone node floods and layout memory.
+ */
+const val MAX_MERMAID_NODES: Int = 1_000
+
+/** Maximum graph layers produced by [MermaidLayoutEngine] so layered layout stays bounded. */
+const val MAX_MERMAID_LAYOUT_LAYERS: Int = 128
+
+/** Maximum edge relaxations performed by [MermaidLayoutEngine] rank computation. */
+const val MAX_MERMAID_LAYOUT_RELAXATIONS: Int = 4_096
+
+/** Maximum crossing-reduction passes performed by [MermaidLayoutEngine]. */
+const val MAX_MERMAID_LAYOUT_CROSSING_PASSES: Int = 4
 
 /** Fullscreen export longest side in pixels matching RN `EXPORT_LONGEST_SIDE = 3072` (`MermaidCodeBlock.tsx:22`). */
 const val MERMAID_EXPORT_LONGEST_SIDE_PX: Int = 3072
+
+/** Internal allocation counters for unit tests verifying caps halt before allocating products. */
+internal class MermaidParseCounters(
+    var nodesRegistered: Int = 0,
+    var edgesAllocated: Int = 0,
+)
+
+/**
+ * Returns `true` when adding `leftGroupSize * rightGroupSize` edges would exceed [maxEdges]
+ * given [currentEdges] already allocated. Uses 64-bit multiplication to prevent integer overflow.
+ */
+internal fun exceedsEdgeBudget(
+    currentEdges: Int,
+    leftGroupSize: Int,
+    rightGroupSize: Int,
+    maxEdges: Int = MAX_MERMAID_EDGES,
+): Boolean {
+    if (currentEdges > maxEdges) return true
+    if (leftGroupSize <= 0 || rightGroupSize <= 0) return false
+    val remaining = (maxEdges - currentEdges).toLong()
+    return leftGroupSize.toLong() * rightGroupSize.toLong() > remaining
+}
+
+/** Returns `true` when registering [additionalNodes] new nodes would exceed [maxNodes]. */
+internal fun exceedsNodeBudget(
+    currentNodes: Int,
+    additionalNodes: Int = 1,
+    maxNodes: Int = MAX_MERMAID_NODES,
+): Boolean {
+    if (currentNodes > maxNodes) return true
+    if (additionalNodes <= 0) return false
+    return additionalNodes.toLong() > (maxNodes - currentNodes).toLong()
+}
 
 /** Supported Mermaid diagram families matching iOS `MermaidDiagramView.swift` and DESIGN.md. */
 enum class MermaidDiagramType(val displayName: String) {
@@ -133,4 +191,96 @@ data class MermaidThemePalette(
             tertiarySeries = colors.attention,
         )
     }
+}
+
+data class MermaidPoint(
+    val x: Float,
+    val y: Float,
+)
+
+data class MermaidRect(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+) {
+    val width: Float get() = right - left
+    val height: Float get() = bottom - top
+    val centerX: Float get() = (left + right) / 2f
+    val centerY: Float get() = (top + bottom) / 2f
+}
+
+data class PositionedNode(
+    val node: MermaidNode,
+    val rect: MermaidRect,
+)
+
+data class PositionedEdge(
+    val edge: MermaidEdge,
+    val start: MermaidPoint,
+    val control: MermaidPoint,
+    val end: MermaidPoint,
+    val labelCenter: MermaidPoint?,
+)
+
+data class PositionedParticipant(
+    val name: String,
+    val topRect: MermaidRect,
+    val bottomRect: MermaidRect,
+    val lifelineX: Float,
+)
+
+data class PositionedSequenceMessage(
+    val message: MermaidSequenceMessage,
+    val fromX: Float,
+    val toX: Float,
+    val y: Float,
+    val isSelf: Boolean,
+)
+
+data class PositionedXYBar(
+    val rect: MermaidRect,
+    val seriesIndex: Int,
+)
+
+data class PositionedXYLineSeries(
+    val seriesIndex: Int,
+    val points: List<MermaidPoint>,
+)
+
+data class PositionedXYTick(
+    val label: String,
+    val y: Float,
+)
+
+sealed interface MermaidLayout {
+    val width: Float
+    val height: Float
+
+    data class GraphLayout(
+        override val width: Float,
+        override val height: Float,
+        val direction: MermaidFlowDirection,
+        val nodes: List<PositionedNode>,
+        val edges: List<PositionedEdge>,
+    ) : MermaidLayout
+
+    data class SequenceLayout(
+        override val width: Float,
+        override val height: Float,
+        val participants: List<PositionedParticipant>,
+        val messages: List<PositionedSequenceMessage>,
+    ) : MermaidLayout
+
+    data class XYChartLayout(
+        override val width: Float,
+        override val height: Float,
+        val title: String?,
+        val titleY: Float,
+        val plotRect: MermaidRect,
+        val yTicks: List<PositionedXYTick>,
+        val xLabels: List<Pair<String, Float>>,
+        val bars: List<PositionedXYBar>,
+        val lines: List<PositionedXYLineSeries>,
+    ) : MermaidLayout
 }
