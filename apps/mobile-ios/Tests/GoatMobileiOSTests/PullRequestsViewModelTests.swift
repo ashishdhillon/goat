@@ -52,7 +52,7 @@ final class PullRequestsViewModelTests: XCTestCase {
             return XCTFail("Expected fixture PR #6528")
         }
 
-        vm.requestMutationConfirmation(for: target, action: .close)
+        vm.requestMutationConfirmation(for: target, mutation: .close)
         XCTAssertNotNil(vm.pendingConfirmation)
         await vm.confirmPendingAction()
 
@@ -65,10 +65,10 @@ final class PullRequestsViewModelTests: XCTestCase {
         let vm = PullRequestsViewModel(coordinator: coordinator)
         await vm.load()
 
-        if case .failed = vm.listState {
+        if case .failed = vm.loadState {
             // Expected fail-closed behavior before M3-INT attaches live bindings.
         } else {
-            XCTFail("Expected .failed load state for UnconfiguredGoatCoreClient, got \(vm.listState)")
+            XCTFail("Expected .failed load state for UnconfiguredGoatCoreClient, got \(vm.loadState)")
         }
     }
 }

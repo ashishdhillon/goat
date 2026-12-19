@@ -8,18 +8,30 @@ public struct PullRequestOverviewContentView: View {
     @Environment(GoatNavigator.self) private var navigator: GoatNavigator?
 
     public let viewModel: PullRequestDetailViewModel
+    public let showsIdentity: Bool
 
     @State private var isStackExpanded = false
     @State private var isChecksExpanded = false
     @State private var isReviewersExpanded = false
     @State private var isDescriptionExpanded = false
 
-    public init(viewModel: PullRequestDetailViewModel) { self.viewModel = viewModel }
+    public init(viewModel: PullRequestDetailViewModel, showsIdentity: Bool = true) {
+        self.viewModel = viewModel
+        self.showsIdentity = showsIdentity
+    }
+
+    private var canDrawDraftThread: Bool { PullRequestThreadNavigationHelper.canDrawDraft(navigator: navigator) }
+
+    private var drawableLinkedThreads: [PullRequestLinkedThread] {
+        PullRequestThreadNavigationHelper.drawableLinkedThreads(from: viewModel.linkedThreads, target: viewModel.target, navigator: navigator)
+    }
+
+    private var canDrawAgentAction: Bool { viewModel.isConnected && (canDrawDraftThread || !drawableLinkedThreads.isEmpty) }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: GoatTokens.Layout.sectionSpacing) {
             if let detail = viewModel.detail {
-                identitySection(detail)
+                if showsIdentity { PullRequestIdentityHeaderView(viewModel: viewModel) }
                 if let stack = viewModel.stack, !stack.layers.isEmpty { stackCard(stack, entry: detail.entry) }
                 statusAndMergeGroup(detail); labelsSection(detail); descriptionSection(detail); changedFilesSection(detail)
             }
@@ -27,71 +39,7 @@ public struct PullRequestOverviewContentView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: - 1. Identity
-
-    private func identitySection(_ detail: PullRequestDetailRecord) -> some View {
-        let entry = detail.entry
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                statusMenu(entry: entry, canWrite: viewModel.canWrite)
-                Spacer(minLength: 4)
-                PullRequestDiffStatsView(additions: entry.additions, deletions: entry.deletions)
-                Text(entry.changedFiles == 1 ? "1 file" : "\(entry.changedFiles) files")
-                    .font(GoatTokens.Typography.caption).foregroundStyle(palette.foregroundMuted.color).goatTabularDigits()
-            }
-            Text(entry.title).font(GoatTokens.Typography.headerTitle).foregroundStyle(palette.foreground.color).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                PullRequestAvatarView(login: entry.author?.login, avatarUrl: entry.author?.avatarUrl, size: 20)
-                Text(entry.author?.login ?? "Unknown author").font(GoatTokens.Typography.caption).foregroundStyle(palette.foreground.color)
-                Text("·").foregroundStyle(palette.foregroundMuted.color)
-                Text("Updated \(PullRequestTimeFormatting.relativeLabel(fromMs: entry.updatedAtMs))")
-                    .font(GoatTokens.Typography.caption).foregroundStyle(palette.foregroundMuted.color).goatTabularDigits()
-            }
-            Button {
-                PullRequestClipboardHelper.copy(entry.headBranch)
-                viewModel.showFeedback("Copied branch \(entry.headBranch).", isError: false)
-            } label: {
-                HStack(spacing: 6) {
-                    Text(entry.baseBranch).font(GoatTokens.Typography.mono).foregroundStyle(palette.foreground.color).lineLimit(1)
-                    Image(systemName: "arrow.left").font(.system(size: 11, weight: .semibold)).foregroundStyle(palette.iconMuted.color)
-                    Text(entry.headBranch).font(GoatTokens.Typography.mono).foregroundStyle(palette.foreground.color).lineLimit(1)
-                    Image(systemName: "doc.on.doc").font(.system(size: 11, weight: .medium)).foregroundStyle(palette.iconMuted.color)
-                }
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(palette.groupedCard.color).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Base branch \(entry.baseBranch) from head branch \(entry.headBranch). Tap to copy head branch.")
-        }
-        .padding(GoatTokens.Layout.cardPadding).goatCardStyle(palette)
-    }
-
-    @ViewBuilder
-    private func statusMenu(entry: PullRequestListEntry, canWrite: Bool) -> some View {
-        let isOpen = entry.state == .open || entry.state == .draft
-        let isDraft = entry.isDraft || entry.state == .draft
-        let tint = statusTint(entry)
-        let badge = HStack(spacing: 6) {
-            PullRequestStatusGlyphView(state: entry.state, isDraft: entry.isDraft, mergeability: entry.mergeability, size: 14)
-            Text(isDraft && isOpen ? "Draft" : entry.state.rawValue).font(GoatTokens.Typography.badge).foregroundStyle(tint)
-            if canWrite { Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(palette.iconMuted.color) }
-        }
-        .padding(.horizontal, 10).padding(.vertical, 5).background(tint.opacity(0.14)).clipShape(Capsule())
-
-        if canWrite {
-            Menu {
-                if isOpen && isDraft { Button { Task { await viewModel.runAction(.ready) } } label: { Label("Ready for review", systemImage: "checkmark.circle") } }
-                if isOpen && !isDraft { Button { Task { await viewModel.runAction(.draft) } } label: { Label("Convert to draft", systemImage: "doc.badge.ellipsis") } }
-                if isOpen { Button(role: .destructive) { viewModel.requestConfirmation(for: .close) } label: { Label("Close", systemImage: "xmark.circle") } }
-                if entry.state == .closed { Button { viewModel.requestConfirmation(for: .reopen) } label: { Label("Reopen", systemImage: "arrow.uturn.left.circle") } }
-                if entry.state == .merged { Button(role: .destructive) { viewModel.requestConfirmation(for: .revert) } label: { Label("Revert", systemImage: "arrow.uturn.backward") } }
-            } label: { badge }
-        } else {
-            badge
-        }
-    }
-
-    // MARK: - 2. Stack Card
+    // MARK: - 1. Stack Card
 
     private func stackCard(_ stack: PullRequestStackRecord, entry: PullRequestListEntry) -> some View {
         let current = stack.layers.first(where: \.isCurrent)
@@ -143,17 +91,23 @@ public struct PullRequestOverviewContentView: View {
         .goatCardStyle(palette)
     }
 
-    // MARK: - 3. Status & Merge Card Group
+    // MARK: - 2. Status & Merge Card Group
 
     private func statusAndMergeGroup(_ detail: PullRequestDetailRecord) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let hasFailingCheck = detail.checks.contains { $0.conclusion == .failure || $0.conclusion == .cancelled }
+        let fixChecksHandler: (() -> Void)? = (detail.entry.state == .open && hasFailingCheck && canDrawAgentAction) ? {
+            launchAgentAction(prompt: "Fix failing checks on pull request #\(viewModel.target.number) in \(viewModel.target.repository).")
+        } : nil
+
+        return VStack(alignment: .leading, spacing: 0) {
             PullRequestChecksRow(
                 checks: detail.checks, rollupState: detail.entry.checksState,
                 checksUrl: detail.checksUrl ?? detail.entry.url, providerName: detail.entry.providerName,
                 canApproveWorkflows: detail.capabilities.canApproveWorkflows && viewModel.canWrite,
                 isExpanded: $isChecksExpanded,
                 onApproveWorkflows: { viewModel.requestConfirmation(for: .approveWorkflows) },
-                onOpenChecks: { openURL($0) }
+                onOpenChecks: { openURL($0) },
+                onFixFailingChecks: fixChecksHandler
             )
             hairline; reviewersRow(detail); hairline; branchRow(detail); hairline; mergeSplitRow(detail)
         }
@@ -227,32 +181,64 @@ public struct PullRequestOverviewContentView: View {
         case .blocked, .unknown: ("arrow.triangle.branch", palette.iconMuted.color, "Branch")
         }
         let canUpdate = viewModel.canWrite && entry.state == .open && !detail.capabilities.allowedUpdateMethods.isEmpty && (entry.mergeability == .behind || detail.behindBy > 0)
+        let canResolveConflicts = entry.state == .open && entry.mergeability == .conflicting && canDrawAgentAction
+        let conflictsPrompt = "Resolve merge conflicts on pull request #\(viewModel.target.number) in \(viewModel.target.repository)."
+        let menuTitle = canResolveConflicts && !canUpdate ? "Resolve" : "Update"
 
         return HStack(spacing: 10) {
             Image(systemName: info.0).font(.system(size: 15, weight: .medium)).foregroundStyle(info.1)
             Text(info.2).font(GoatTokens.Typography.body).foregroundStyle(palette.foreground.color).lineLimit(2)
             Spacer(minLength: 4)
-            if canUpdate {
+            if canUpdate || canResolveConflicts {
                 Menu {
-                    ForEach(detail.capabilities.allowedUpdateMethods, id: \.self) { method in
-                        Button { Task { await viewModel.runAction(.updateBranch(method: method)) } } label: { Label("Update with \(method)", systemImage: "arrow.triangle.2.circlepath") }
+                    if canResolveConflicts { resolveConflictsMenuItem(prompt: conflictsPrompt) }
+                    if canUpdate {
+                        ForEach(detail.capabilities.allowedUpdateMethods, id: \.self) { method in
+                            Button { Task { await viewModel.runAction(.updateBranch(method: method)) } } label: { Label("Update with \(method)", systemImage: "arrow.triangle.2.circlepath") }
+                                .disabled(viewModel.isPerformingAction)
+                        }
                     }
                 } label: {
-                    Text("Update").font(GoatTokens.Typography.pill).foregroundStyle(palette.foreground.color)
+                    Text(menuTitle).font(GoatTokens.Typography.pill).foregroundStyle(palette.foreground.color)
                         .padding(.horizontal, 12).padding(.vertical, 6).background(palette.groupedCard.color).clipShape(Capsule())
                 }
-                .disabled(viewModel.isPerformingAction)
+                .disabled(viewModel.isPerformingAction && !canResolveConflicts)
             }
         }
         .padding(GoatTokens.Layout.cardPadding)
+    }
+
+    @ViewBuilder
+    private func resolveConflictsMenuItem(prompt: String) -> some View {
+        let threads = drawableLinkedThreads
+        if !threads.isEmpty {
+            Menu {
+                if canDrawDraftThread {
+                    Button { PullRequestThreadNavigationHelper.launchDraftThread(prompt: prompt, target: viewModel.target, navigator: navigator) } label: { Label("Start new thread", systemImage: "plus") }
+                }
+                ForEach(threads) { thread in
+                    Button { PullRequestThreadNavigationHelper.openLinkedThread(thread, target: viewModel.target, navigator: navigator) } label: { Label(thread.title, systemImage: "bubble.left.and.bubble.right") }
+                }
+            } label: { Label("Resolve conflicts", systemImage: "exclamationmark.triangle") }
+        } else {
+            Button { PullRequestThreadNavigationHelper.launchDraftThread(prompt: prompt, target: viewModel.target, navigator: navigator) } label: { Label("Resolve conflicts", systemImage: "exclamationmark.triangle") }
+        }
+    }
+
+    private func stackMergeCount(for detail: PullRequestDetailRecord) -> Int {
+        guard let layers = viewModel.stack?.layers, !layers.isEmpty else { return 0 }
+        guard let currentIndex = layers.firstIndex(where: { $0.isCurrent || $0.number == detail.entry.number }) else { return 0 }
+        return layers[...currentIndex].filter { $0.state == .open || $0.state == .draft }.count
     }
 
     private func mergeSplitRow(_ detail: PullRequestDetailRecord) -> some View {
         let entry = detail.entry
         let isDraft = entry.isDraft || entry.state == .draft
         let method = viewModel.preferredMergeMethod
+        let stackCount = stackMergeCount(for: detail)
         let canMerge = viewModel.canWrite && entry.state == .open && !isDraft && entry.mergeability != .conflicting && detail.mergeBlockedReason == nil && !viewModel.isPerformingAction
-        let mergeTitle = detail.autoMergeMethod.map { "Auto-merge (\($0.rawValue))" } ?? "Merge (\(method.rawValue))"
+        let mergeTitle = detail.autoMergeMethod.map { "Auto-merge (\($0.rawValue))" }
+            ?? (stackCount > 1 ? "\(method.rawValue) stack (\(stackCount))" : "Merge (\(method.rawValue))")
 
         return VStack(alignment: .leading, spacing: 8) {
             if entry.state == .merged {
@@ -287,6 +273,7 @@ public struct PullRequestOverviewContentView: View {
                                 Button { viewModel.requestConfirmation(for: .disableAutoMerge) } label: { Label("Disable auto-merge", systemImage: "xmark.circle") }
                             } else {
                                 Button { viewModel.requestConfirmation(for: .enableAutoMerge(method: method)) } label: { Label("Enable auto-merge", systemImage: "clock.arrow.circlepath") }
+                                    .disabled(stackCount > 1)
                             }
                         }
                     } label: {
@@ -305,22 +292,28 @@ public struct PullRequestOverviewContentView: View {
         .padding(GoatTokens.Layout.cardPadding)
     }
 
-    // MARK: - 4. Labels & 5. Description
+    // MARK: - 3. Labels & 4. Description
 
+    @ViewBuilder
     private func labelsSection(_ detail: PullRequestDetailRecord) -> some View {
         let labels = detail.entry.labels
-        return PullRequestFlowLayout(spacing: 6) {
-            ForEach(labels) { label in PullRequestLabelPillView(label: label) }
-            Button { navigator?.navigate(.pullRequestLabels(viewModel.target)) } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: labels.isEmpty ? "tag" : "pencil").font(.system(size: 11, weight: .medium))
-                    Text(labels.isEmpty ? "Add labels" : "Edit").font(GoatTokens.Typography.caption)
+        let canEditLabels = viewModel.isConnected && detail.capabilities.canWrite && detail.entry.canWrite && detail.capabilities.labels
+        if !labels.isEmpty || canEditLabels {
+            PullRequestFlowLayout(spacing: 6) {
+                ForEach(labels) { label in PullRequestLabelPillView(label: label) }
+                if canEditLabels {
+                    Button { navigator?.navigate(.pullRequestLabels(viewModel.target)) } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: labels.isEmpty ? "tag" : "pencil").font(.system(size: 11, weight: .medium))
+                            Text(labels.isEmpty ? "Add labels" : "Edit").font(GoatTokens.Typography.caption)
+                        }
+                        .foregroundStyle(palette.foregroundMuted.color).padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(palette.groupedCard.color).clipShape(Capsule())
+                        .overlay(Capsule().strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.hairlineWidth))
+                    }
+                    .buttonStyle(.plain)
                 }
-                .foregroundStyle(palette.foregroundMuted.color).padding(.horizontal, 10).padding(.vertical, 4)
-                .background(palette.groupedCard.color).clipShape(Capsule())
-                .overlay(Capsule().strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.hairlineWidth))
             }
-            .buttonStyle(.plain)
         }
     }
 
@@ -376,7 +369,7 @@ public struct PullRequestOverviewContentView: View {
         }
     }
 
-    // MARK: - 6. Changed Files
+    // MARK: - 5. Changed Files
 
     private func changedFilesSection(_ detail: PullRequestDetailRecord) -> some View {
         let files = viewModel.visibleDiffFiles
@@ -424,6 +417,7 @@ public struct PullRequestOverviewContentView: View {
                 }
             }
         }
+        .id("pr-overview-files")
     }
 
     private func changedFilesSummary(_ detail: PullRequestDetailRecord) -> String {
@@ -468,13 +462,11 @@ public struct PullRequestOverviewContentView: View {
         .padding(.horizontal, GoatTokens.Layout.cardPadding).padding(.vertical, 10)
     }
 
-    private func statusTint(_ entry: PullRequestListEntry) -> Color {
-        switch entry.state {
-        case .merged: palette.prMerged.color
-        case .closed: palette.prClosed.color
-        case .draft: palette.prDraft.color
-        case .open: entry.isDraft ? palette.prDraft.color : palette.prOpen.color
-        }
+    private func launchAgentAction(prompt: String) {
+        let threads = drawableLinkedThreads
+        if threads.count == 1, let linked = threads.first { PullRequestThreadNavigationHelper.openLinkedThread(linked, target: viewModel.target, navigator: navigator) }
+        else if canDrawDraftThread { PullRequestThreadNavigationHelper.launchDraftThread(prompt: prompt, target: viewModel.target, navigator: navigator) }
+        else if let first = threads.first { PullRequestThreadNavigationHelper.openLinkedThread(first, target: viewModel.target, navigator: navigator) }
     }
 
     private var hairline: some View { Rectangle().fill(palette.hairlineColor).frame(height: GoatTokens.Layout.hairlineWidth) }
@@ -490,14 +482,16 @@ public struct PullRequestChecksRow: View {
     @Binding public var isExpanded: Bool
     public let onApproveWorkflows: () -> Void
     public let onOpenChecks: (URL) -> Void
+    public let onFixFailingChecks: (() -> Void)?
 
     public init(
         checks: [PrCheckRunItem], rollupState: PrCheckRollupState, checksUrl: String?, providerName: String,
-        canApproveWorkflows: Bool, isExpanded: Binding<Bool>, onApproveWorkflows: @escaping () -> Void, onOpenChecks: @escaping (URL) -> Void
+        canApproveWorkflows: Bool, isExpanded: Binding<Bool>, onApproveWorkflows: @escaping () -> Void,
+        onOpenChecks: @escaping (URL) -> Void, onFixFailingChecks: (() -> Void)? = nil
     ) {
         self.checks = checks; self.rollupState = rollupState; self.checksUrl = checksUrl; self.providerName = providerName
         self.canApproveWorkflows = canApproveWorkflows; self._isExpanded = isExpanded
-        self.onApproveWorkflows = onApproveWorkflows; self.onOpenChecks = onOpenChecks
+        self.onApproveWorkflows = onApproveWorkflows; self.onOpenChecks = onOpenChecks; self.onFixFailingChecks = onFixFailingChecks
     }
 
     public static func sortPriority(for item: PrCheckRunItem) -> Int {
@@ -538,6 +532,9 @@ public struct PullRequestChecksRow: View {
             .buttonStyle(.plain)
             if isExpanded {
                 VStack(alignment: .leading, spacing: 8) {
+                    if let onFixFailingChecks {
+                        GoatSecondaryButton("Fix failing checks", systemImage: "wrench", isFullWidth: true, action: onFixFailingChecks)
+                    }
                     ForEach(sortedChecks) { check in
                         let visual = checkVisual(for: check)
                         Button { if let raw = check.detailsURL, let url = URL(string: raw) { onOpenChecks(url) } } label: {

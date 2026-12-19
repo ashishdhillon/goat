@@ -187,6 +187,22 @@ public final class PullRequestDetailViewModel {
 
         if selectedTab == .guide && !showGuideTab { selectedTab = .overview }
         isLoading = false
+        if let current = detail, current.entry.state == .open {
+            await refreshLiveChecks()
+        }
+    }
+
+    /// Refreshes live check runs for an open pull request (RN `usePullRequestLiveChecks.ts:17-37`).
+    public func refreshLiveChecks() async {
+        guard let current = detail,
+              let freshChecks = try? await coordinator.client.loadPullRequestChecks(target: target) else { return }
+        detail = PullRequestDetailRecord(
+            entry: current.entry, body: current.body, checks: freshChecks, checksUrl: current.checksUrl,
+            reviewers: current.reviewers, maintainerCanModify: current.maintainerCanModify,
+            autoMergeMethod: current.autoMergeMethod, mergeBlockedReason: current.mergeBlockedReason,
+            behindBy: current.behindBy, reactions: current.reactions, capabilities: current.capabilities,
+            isConnected: current.isConnected
+        )
     }
 
     public func refresh() async {

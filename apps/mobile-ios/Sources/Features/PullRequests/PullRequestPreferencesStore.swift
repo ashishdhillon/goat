@@ -86,6 +86,7 @@ public final class PullRequestPreferencesStore {
     private static let hideTestFilesKey = "goat.pr.pullRequestHideTestFiles"
     private static let mergeMethodKey = "goat.pr.pullRequestMergeMethod"
     private static let activityVisibilityKey = "goat.pr.pullRequestActivityVisibility"
+    private static let reviewDraftsKey = "goat.pr.reviewDrafts"
 
     public private(set) var filtersDocument: PullRequestListFiltersDocument
     public private(set) var savedViews: [PullRequestSavedView]
@@ -304,6 +305,14 @@ public final class PullRequestPreferencesStore {
         if let data = try? JSONEncoder().encode(visibility) {
             storage.saveData(data, forKey: Self.activityVisibilityKey)
         }
+    }
+
+    public func loadReviewDraftsData() -> Data? {
+        storage.loadData(forKey: Self.reviewDraftsKey)
+    }
+
+    public func saveReviewDraftsData(_ data: Data) {
+        storage.saveData(data, forKey: Self.reviewDraftsKey)
     }
 
     private func persistFilters() {

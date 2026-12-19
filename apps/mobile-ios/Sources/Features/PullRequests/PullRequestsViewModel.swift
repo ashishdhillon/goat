@@ -179,6 +179,7 @@ public final class PullRequestsViewModel {
             lastExecutedSearchQuery = querySnapshot
             hasLoadedOnce = true
             loadState = .loaded
+            await hydrateMissingStats(for: page.items, generation: gen)
         } catch is CancellationError {
             restoreCancelledState(generation: gen, previousState: previousState)
         } catch {
@@ -352,6 +353,39 @@ public final class PullRequestsViewModel {
             loadState = .idle
         } else {
             loadState = previousState
+        }
+    }
+
+    /// Hydrates diff counts for visible PR rows that arrived with `0+0` (RN `usePullRequestList.ts:272-298`).
+    private func hydrateMissingStats(for loadedEntries: [PullRequestListEntry], generation: UInt64) async {
+        let missing = Array(loadedEntries.filter { $0.additions == 0 && $0.deletions == 0 }.prefix(8))
+        guard !missing.isEmpty else { return }
+        let byEnv = Dictionary(grouping: missing, by: \.environmentId)
+        for (envID, envEntries) in byEnv {
+            let refs = envEntries.map {
+                PullRequestReference(projectId: $0.projectId, repository: $0.repository, number: $0.number, host: $0.host)
+            }
+            guard let stats = try? await client.loadPullRequestListStats(environmentID: envID, refs: refs),
+                  generation == listGeneration,
+                  !stats.isEmpty else { continue }
+            entries = entries.map { item in
+                let ref = PullRequestReference(projectId: item.projectId, repository: item.repository, number: item.number, host: item.host)
+                guard item.environmentId == envID, let counts = stats[ref.key] else { return item }
+                return PullRequestListEntry(
+                    environmentId: item.environmentId, environmentLabel: item.environmentLabel,
+                    projectId: item.projectId, projectName: item.projectName, repository: item.repository,
+                    number: item.number, host: item.host, providerName: item.providerName,
+                    changeRequestSingular: item.changeRequestSingular, changeRequestPlural: item.changeRequestPlural,
+                    shortLabel: item.shortLabel, title: item.title, url: item.url, state: item.state,
+                    isDraft: item.isDraft, mergeability: item.mergeability, author: item.author,
+                    headBranch: item.headBranch, baseBranch: item.baseBranch, headSha: item.headSha,
+                    labels: item.labels, checksState: item.checksState, reviewDecision: item.reviewDecision,
+                    viewerReviewRequested: item.viewerReviewRequested, viewerIsAuthor: item.viewerIsAuthor,
+                    additions: counts.additions, deletions: counts.deletions,
+                    changedFiles: counts.changedFiles > 0 ? counts.changedFiles : item.changedFiles,
+                    stack: item.stack, createdAtMs: item.createdAtMs, updatedAtMs: item.updatedAtMs, canWrite: item.canWrite
+                )
+            }
         }
     }
 

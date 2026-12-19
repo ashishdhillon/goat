@@ -298,11 +298,21 @@ public struct PullRequestLinkedThread: Identifiable, Sendable, Equatable, Hashab
     public let id: String
     public let environmentId: String
     public let title: String
+    public let isSettled: Bool
+    public let isArchived: Bool
 
-    public init(id: String, environmentId: String, title: String) {
+    public init(
+        id: String,
+        environmentId: String,
+        title: String,
+        isSettled: Bool = false,
+        isArchived: Bool = false
+    ) {
         self.id = id
         self.environmentId = environmentId
         self.title = title
+        self.isSettled = isSettled
+        self.isArchived = isArchived
     }
 }
 

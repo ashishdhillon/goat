@@ -8,6 +8,8 @@ public struct PullRequestDetailView: View {
     @Environment(GoatNavigator.self) private var navigator: GoatNavigator?
 
     @State private var viewModel: PullRequestDetailViewModel
+    @State private var scrollToFilesNonce = 0
+    @State private var pendingFilesScroll = false
 
     public init(
         target: GoatPullRequestTarget,
@@ -23,28 +25,64 @@ public struct PullRequestDetailView: View {
         viewModel.isConnected ? viewModel.target.repository : "\(viewModel.target.repository) · Offline"
     }
 
+    private var canDrawDraftThread: Bool {
+        PullRequestThreadNavigationHelper.canDrawDraft(navigator: navigator)
+    }
+
+    private var drawableLinkedThreads: [PullRequestLinkedThread] {
+        PullRequestThreadNavigationHelper.drawableLinkedThreads(
+            from: viewModel.linkedThreads,
+            target: viewModel.target,
+            navigator: navigator
+        )
+    }
+
+    private var canSubmitReview: Bool {
+        guard let detail = viewModel.detail else { return false }
+        return viewModel.isConnected && detail.entry.state == .open && !detail.capabilities.reviewPermissions.verdicts.isEmpty
+    }
+
+    private var canAddComment: Bool {
+        viewModel.isConnected && (viewModel.detail?.capabilities.comment == true)
+    }
+
+    private var canEditChangeRequest: Bool {
+        viewModel.isConnected && (viewModel.detail?.capabilities.canEditChangeRequest == true)
+    }
+
+    private var canEditMaintainerEdits: Bool {
+        viewModel.isConnected && (viewModel.detail?.capabilities.canEditMaintainerEdits == true)
+    }
+
+    private var showSubmitReview: Bool {
+        viewModel.pendingReviewCommentCount > 0 && canSubmitReview
+    }
+
+    private var showPrimaryToolbarAction: Bool {
+        showSubmitReview || !drawableLinkedThreads.isEmpty || canDrawDraftThread
+    }
+
+    private var showAIHelpers: Bool {
+        canDrawDraftThread || !drawableLinkedThreads.isEmpty
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
             fallbackSubtitleHeader
             if let feedback = viewModel.feedbackMessage {
                 feedbackBanner(feedback, isError: viewModel.feedbackIsError)
             }
-            tabSelector
             tabBody
         }
         .background(palette.screen.color.ignoresSafeArea())
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            floatingBottomToolbar
-        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { floatingBottomToolbar }
         .navigationTitle("#\(viewModel.target.number)")
         .modifier(PullRequestNavigationSubtitleModifier(subtitle: subtitleText))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
-            ToolbarItem(placement: trailingPlacement) {
-                overflowMenu
-            }
+            ToolbarItem(placement: trailingPlacement) { overflowMenu }
         }
         .confirmationDialog(
             viewModel.pendingConfirmation?.title ?? "",
@@ -55,31 +93,19 @@ public struct PullRequestDetailView: View {
             titleVisibility: .visible
         ) {
             if let confirmation = viewModel.pendingConfirmation {
-                Button(
-                    confirmation.confirmTitle,
-                    role: confirmation.isDestructive ? .destructive : nil
-                ) {
+                Button(confirmation.confirmTitle, role: confirmation.isDestructive ? .destructive : nil) {
                     Task { await viewModel.confirmPendingAction() }
                 }
-                Button("Cancel", role: .cancel) {
-                    viewModel.pendingConfirmation = nil
-                }
+                Button("Cancel", role: .cancel) { viewModel.pendingConfirmation = nil }
             }
         } message: {
-            if let confirmation = viewModel.pendingConfirmation {
-                Text(confirmation.message)
-            }
+            if let confirmation = viewModel.pendingConfirmation { Text(confirmation.message) }
         }
         .task(id: viewModel.target.storageKey) {
-            if viewModel.detail == nil {
-                await viewModel.loadAll()
-            }
+            if viewModel.detail == nil { await viewModel.loadAll() }
         }
         .task(id: viewModel.coordinator.refreshNonce(for: viewModel.target)) {
-            let nonce = viewModel.coordinator.refreshNonce(for: viewModel.target)
-            if nonce > 0 {
-                await viewModel.loadAll()
-            }
+            if viewModel.coordinator.refreshNonce(for: viewModel.target) > 0 { await viewModel.loadAll() }
         }
     }
 
@@ -111,21 +137,19 @@ public struct PullRequestDetailView: View {
         }
     }
 
-    private var tabSelector: some View {
-        Picker(
-            "Pull request section",
-            selection: Binding(
-                get: { viewModel.selectedTab },
-                set: { viewModel.selectedTab = $0 }
-            )
-        ) {
-            ForEach(viewModel.availableTabs) { tab in
-                Text(tab.title).tag(tab)
+    private var sharedTabHeader: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            PullRequestIdentityHeaderView(viewModel: viewModel)
+            Picker(
+                "Pull request section",
+                selection: Binding(get: { viewModel.selectedTab }, set: { viewModel.selectedTab = $0 })
+            ) {
+                ForEach(viewModel.availableTabs) { tab in
+                    Text(tab.title).tag(tab)
+                }
             }
+            .pickerStyle(.segmented)
         }
-        .pickerStyle(.segmented)
-        .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
-        .padding(.vertical, 8)
     }
 
     @ViewBuilder
@@ -141,15 +165,19 @@ public struct PullRequestDetailView: View {
         } else {
             switch viewModel.selectedTab {
             case .overview:
-                ScrollView {
-                    PullRequestOverviewContentView(viewModel: viewModel)
-                        .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
-                        .padding(.top, 6)
-                        .padding(.bottom, 24)
+                ScrollViewReader { proxy in
+                    tabScrollContainer {
+                        PullRequestOverviewContentView(viewModel: viewModel, showsIdentity: false)
+                    }
+                    .task(id: scrollToFilesNonce) {
+                        guard pendingFilesScroll else { return }
+                        await Task.yield()
+                        withAnimation { proxy.scrollTo("pr-overview-files", anchor: .top) }
+                        pendingFilesScroll = false
+                    }
                 }
-                .refreshable { await viewModel.refresh() }
             case .guide:
-                ScrollView {
+                tabScrollContainer {
                     PullRequestGuideTabContentView(
                         target: viewModel.target,
                         coordinator: viewModel.coordinator,
@@ -159,21 +187,26 @@ public struct PullRequestDetailView: View {
                         onRefresh: { await viewModel.loadGuide() },
                         onGenerate: { await viewModel.generateGuide() }
                     )
-                    .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
-                    .padding(.top, 6)
-                    .padding(.bottom, 24)
                 }
-                .refreshable { await viewModel.refresh() }
             case .activity:
-                ScrollView {
+                tabScrollContainer {
                     PullRequestActivityContentView(viewModel: viewModel)
-                        .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
-                        .padding(.top, 6)
-                        .padding(.bottom, 24)
                 }
-                .refreshable { await viewModel.refresh() }
             }
         }
+    }
+
+    private func tabScrollContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: GoatTokens.Layout.sectionSpacing) {
+                sharedTabHeader
+                content()
+            }
+            .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
+            .padding(.top, 6)
+            .padding(.bottom, 24)
+        }
+        .refreshable { await viewModel.refresh() }
     }
 
     private func feedbackBanner(_ message: String, isError: Bool) -> some View {
@@ -186,9 +219,7 @@ public struct PullRequestDetailView: View {
                 .foregroundStyle(palette.foreground.color)
                 .lineLimit(2)
             Spacer(minLength: 4)
-            Button {
-                viewModel.clearFeedback()
-            } label: {
+            Button { viewModel.clearFeedback() } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(palette.iconMuted.color)
@@ -212,7 +243,7 @@ public struct PullRequestDetailView: View {
         .padding(.top, 4)
     }
 
-    // MARK: - Overflow Menu (Exact RN 10-item order & gating)
+    // MARK: - Overflow Menu (RN 10-item order & capability gating)
 
     private var overflowMenu: some View {
         let detail = viewModel.detail
@@ -223,79 +254,49 @@ public struct PullRequestDetailView: View {
         let prURL = URL(string: prURLString)
         let isOpen = entry?.state == .open || entry?.state == .draft
         let isMerged = entry?.state == .merged
+        let hasLeadingActions = canSubmitReview || canAddComment || canEditChangeRequest || canEditMaintainerEdits
 
         return Menu {
-            // 1. Submit review
-            Button {
-                navigator?.navigate(.pullRequestReview(.init(target: viewModel.target, mode: .review)))
-            } label: {
-                Label("Submit review", systemImage: "text.bubble")
-            }
-
-            // 2. Add comment
-            Button {
-                navigator?.navigate(.pullRequestReview(.init(target: viewModel.target, mode: .comment)))
-            } label: {
-                Label("Add comment", systemImage: "plus.bubble")
-            }
-
-            // 3. Edit title
-            Button {
-                navigator?.navigate(.pullRequestEdit(.init(target: viewModel.target, field: .title)))
-            } label: {
-                Label("Edit title", systemImage: "pencil")
-            }
-
-            // 4. Edit description
-            Button {
-                navigator?.navigate(.pullRequestEdit(.init(target: viewModel.target, field: .body)))
-            } label: {
-                Label("Edit description", systemImage: "doc.text")
-            }
-
-            // 5. Allow edits from maintainers
-            if let detail, detail.capabilities.canEditMaintainerEdits {
+            if canSubmitReview {
                 Button {
-                    Task { await viewModel.toggleMaintainerEdits() }
-                } label: {
-                    Label(
-                        "Allow edits from maintainers",
-                        systemImage: detail.maintainerCanModify ? "checkmark" : "circle"
-                    )
+                    navigator?.navigate(.pullRequestReview(.init(target: viewModel.target, mode: .review)))
+                } label: { Label("Submit review", systemImage: "text.bubble") }
+            }
+            if canAddComment {
+                Button {
+                    navigator?.navigate(.pullRequestReview(.init(target: viewModel.target, mode: .comment)))
+                } label: { Label("Add comment", systemImage: "plus.bubble") }
+            }
+            if canEditChangeRequest {
+                Button {
+                    navigator?.navigate(.pullRequestEdit(.init(target: viewModel.target, field: .title)))
+                } label: { Label("Edit title", systemImage: "pencil") }
+                Button {
+                    navigator?.navigate(.pullRequestEdit(.init(target: viewModel.target, field: .body)))
+                } label: { Label("Edit description", systemImage: "doc.text") }
+            }
+            if let detail, canEditMaintainerEdits {
+                Button { Task { await viewModel.toggleMaintainerEdits() } } label: {
+                    Label("Allow edits from maintainers", systemImage: detail.maintainerCanModify ? "checkmark" : "circle")
                 }
                 .disabled(!viewModel.canWrite || viewModel.isPerformingAction)
             }
+            if hasLeadingActions { Divider() }
 
-            Divider()
-
-            // 6. Open on <provider>
             if let prURL {
-                Button {
-                    openURL(prURL)
-                } label: {
-                    Label("Open on \(providerName)", systemImage: "arrow.up.right")
-                }
+                Button { openURL(prURL) } label: { Label("Open on \(providerName)", systemImage: "arrow.up.right") }
             }
-
-            // 7. Copy link
             if !prURLString.isEmpty {
                 Button {
                     PullRequestClipboardHelper.copy(prURLString)
                     viewModel.showFeedback("Link copied.", isError: false)
-                } label: {
-                    Label("Copy link", systemImage: "link")
-                }
+                } label: { Label("Copy link", systemImage: "link") }
             }
-
-            // 8. Share…
             if let prURL {
-                ShareLink(item: prURL) {
-                    Label("Share…", systemImage: "square.and.arrow.up")
-                }
+                ShareLink(item: prURL) { Label("Share…", systemImage: "square.and.arrow.up") }
             }
 
-            // 9. Close / Reopen pull request
-            if entry != nil, !isMerged {
+            if entry != nil, !isMerged, viewModel.canWrite {
                 Divider()
                 Button(role: isOpen ? .destructive : nil) {
                     viewModel.requestConfirmation(for: isOpen ? .close : .reopen)
@@ -305,14 +306,10 @@ public struct PullRequestDetailView: View {
                         systemImage: isOpen ? "xmark.circle" : "arrow.uturn.left.circle"
                     )
                 }
-                .disabled(!viewModel.canWrite || viewModel.isPerformingAction)
+                .disabled(viewModel.isPerformingAction)
             }
-
-            // 10. Delete branch
             if let entry, capabilities?.deleteBranch == true, entry.state != .open {
-                Button(role: .destructive) {
-                    viewModel.requestConfirmation(for: .deleteBranch)
-                } label: {
+                Button(role: .destructive) { viewModel.requestConfirmation(for: .deleteBranch) } label: {
                     Label("Delete branch", systemImage: "trash")
                 }
                 .disabled(!viewModel.canWrite || viewModel.isPerformingAction)
@@ -330,23 +327,21 @@ public struct PullRequestDetailView: View {
 
     private var floatingBottomToolbar: some View {
         HStack(spacing: 10) {
-            if viewModel.isConnected && viewModel.canWrite {
-                aiHelpersMenu
+            if showAIHelpers { aiHelpersMenu }
+            if showPrimaryToolbarAction {
+                primaryToolbarButton.frame(maxWidth: .infinity)
+            } else {
+                Spacer(minLength: 0)
             }
-
-            primaryToolbarButton
-                .frame(maxWidth: .infinity)
-
             Button {
-                navigator?.navigate(.pullRequestFiles(.init(target: viewModel.target)))
+                pendingFilesScroll = true
+                if viewModel.selectedTab != .overview { viewModel.selectedTab = .overview }
+                scrollToFilesNonce &+= 1
             } label: {
                 Image(systemName: "doc.text.magnifyingglass")
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(palette.icon.color)
-                    .frame(
-                        minWidth: GoatTokens.Layout.minTouchTarget,
-                        minHeight: GoatTokens.Layout.minTouchTarget
-                    )
+                    .frame(minWidth: GoatTokens.Layout.minTouchTarget, minHeight: GoatTokens.Layout.minTouchTarget)
                     .background(palette.groupedCard.color)
                     .clipShape(Circle())
             }
@@ -361,35 +356,39 @@ public struct PullRequestDetailView: View {
     }
 
     private var aiHelpersMenu: some View {
-        Menu {
-            Button {
-                launchPullRequestThread(prompt: "Explain pull request #\(viewModel.target.number) in \(viewModel.target.repository).")
-            } label: {
-                Label("Explain this PR", systemImage: "doc.text.magnifyingglass")
-            }
-            Button {
-                launchPullRequestThread(prompt: "Address review feedback on pull request #\(viewModel.target.number) in \(viewModel.target.repository).")
-            } label: {
-                Label("Address feedback", systemImage: "text.bubble")
-            }
-            Button {
-                launchPullRequestThread(prompt: "Resolve merge conflicts on pull request #\(viewModel.target.number) in \(viewModel.target.repository).")
-            } label: {
-                Label("Resolve conflicts", systemImage: "arrow.triangle.merge")
-            }
-            Button {
-                launchPullRequestThread(prompt: "Watch pull request #\(viewModel.target.number) in \(viewModel.target.repository) for CI and review updates.")
-            } label: {
-                Label("Watch PR", systemImage: "bell")
-            }
+        let entry = viewModel.detail?.entry
+        let repo = viewModel.target.repository
+        let num = viewModel.target.number
+        return Menu {
+            aiHelperMenuItem(
+                title: "Explain this PR",
+                systemImage: "book",
+                prompt: "Explain pull request #\(num) in \(repo).",
+                isDisabled: !viewModel.isConnected
+            )
+            aiHelperMenuItem(
+                title: "Address feedback",
+                systemImage: "wrench.and.screwdriver",
+                prompt: "Address review feedback on pull request #\(num) in \(repo).",
+                isDisabled: !viewModel.isConnected || entry?.state != .open
+            )
+            aiHelperMenuItem(
+                title: "Resolve conflicts",
+                systemImage: "arrow.triangle.branch",
+                prompt: "Resolve merge conflicts on pull request #\(num) in \(repo).",
+                isDisabled: !viewModel.isConnected || entry?.state != .open || entry?.mergeability != .conflicting
+            )
+            aiHelperMenuItem(
+                title: "Watch PR",
+                systemImage: "eye",
+                prompt: "Watch pull request #\(num) in \(repo) for CI and review updates.",
+                isDisabled: !viewModel.isConnected || entry?.state != .open || !viewModel.canWrite
+            )
         } label: {
             Image(systemName: "wrench")
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(palette.icon.color)
-                .frame(
-                    minWidth: GoatTokens.Layout.minTouchTarget,
-                    minHeight: GoatTokens.Layout.minTouchTarget
-                )
+                .frame(minWidth: GoatTokens.Layout.minTouchTarget, minHeight: GoatTokens.Layout.minTouchTarget)
                 .background(palette.groupedCard.color)
                 .clipShape(Circle())
         }
@@ -397,71 +396,86 @@ public struct PullRequestDetailView: View {
     }
 
     @ViewBuilder
-    private var primaryToolbarButton: some View {
-        let pendingCount = viewModel.pendingReviewCommentCount
-        if pendingCount > 0 {
-            GoatPrimaryButton(
-                "Submit review · \(pendingCount)",
-                systemImage: "text.bubble",
-                isFullWidth: true
-            ) {
-                navigator?.navigate(.pullRequestReview(.init(target: viewModel.target, mode: .review)))
-            }
-        } else if let linked = viewModel.linkedThreads.first {
-            GoatPrimaryButton(
-                "Continue thread",
-                systemImage: "bubble.left.and.text.bubble.right",
-                isFullWidth: true
-            ) {
-                if navigator?.canOpen(.thread) == true {
-                    navigator?.navigate(
-                        .thread(.existing(GoatThreadRef(environmentId: linked.environmentId, threadId: linked.id)))
-                    )
-                } else {
-                    viewModel.showFeedback("Linked thread: \(linked.title)", isError: false)
-                }
+    private func aiHelperMenuItem(title: String, systemImage: String, prompt: String, isDisabled: Bool) -> some View {
+        let threads = drawableLinkedThreads
+        if !isDisabled && PullRequestThreadNavigationHelper.shouldChooseThread(threads: threads) {
+            Menu {
+                PullRequestAgentThreadMenuContent(
+                    threads: threads,
+                    allowArchived: false,
+                    canStartNew: canDrawDraftThread,
+                    onStartNew: { launchPullRequestThread(prompt: prompt) },
+                    onSelectThread: { openLinkedThread($0) }
+                )
+            } label: { Label(title, systemImage: systemImage) }
+        } else if !isDisabled, let single = PullRequestThreadNavigationHelper.singleDefaultThread(from: threads) {
+            Button { openLinkedThread(single) } label: {
+                Label(title, systemImage: systemImage)
             }
         } else {
-            GoatPrimaryButton(
-                "Work on PR",
-                systemImage: "hammer",
-                isFullWidth: true
-            ) {
-                launchPullRequestThread(
-                    prompt: "Work on pull request #\(viewModel.target.number) in \(viewModel.target.repository)."
+            Button { launchPullRequestThread(prompt: prompt) } label: {
+                Label(title, systemImage: systemImage)
+            }
+            .disabled(isDisabled || !canDrawDraftThread)
+        }
+    }
+
+    @ViewBuilder
+    private var primaryToolbarButton: some View {
+        let threads = drawableLinkedThreads
+        let workPrompt = "Work on pull request #\(viewModel.target.number) in \(viewModel.target.repository)."
+        if showSubmitReview {
+            GoatPrimaryButton("Submit review · \(viewModel.pendingReviewCommentCount)", systemImage: "text.bubble", isFullWidth: true) {
+                navigator?.navigate(.pullRequestReview(.init(target: viewModel.target, mode: .review)))
+            }
+        } else if PullRequestThreadNavigationHelper.shouldChooseThread(threads: threads) {
+            let style = GoatChromeStyleResolver.primaryButton(palette: palette, isEnabled: true)
+            Menu {
+                PullRequestAgentThreadMenuContent(
+                    threads: threads,
+                    allowArchived: true,
+                    canStartNew: canDrawDraftThread,
+                    onStartNew: { launchPullRequestThread(prompt: workPrompt) },
+                    onSelectThread: { openLinkedThread($0) }
                 )
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 14, weight: .semibold))
+                    Text("Continue thread")
+                        .font(GoatTokens.Typography.pill)
+                        .lineLimit(1)
+                        .minimumScaleFactor(GoatChromeMetrics.pillMinimumScaleFactor)
+                        .allowsTightening(true)
+                }
+                .foregroundStyle(style.foreground.color)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: GoatChromeMetrics.minimumTouchTarget)
+                .background(Capsule(style: .continuous).fill(style.background.color))
+                .contentShape(Capsule(style: .continuous))
+            }
+        } else if let linked = PullRequestThreadNavigationHelper.singleDefaultThread(from: threads) {
+            GoatPrimaryButton("Continue thread", systemImage: "bubble.left.and.text.bubble.right", isFullWidth: true) {
+                openLinkedThread(linked)
+            }
+        } else if canDrawDraftThread {
+            GoatPrimaryButton("Work on PR", systemImage: "hammer", isFullWidth: true) {
+                launchPullRequestThread(prompt: workPrompt)
             }
         }
     }
 
+    private func openLinkedThread(_ thread: PullRequestLinkedThread) {
+        PullRequestThreadNavigationHelper.openLinkedThread(thread, target: viewModel.target, navigator: navigator)
+    }
+
     private func launchPullRequestThread(prompt: String) {
-        guard let navigator else { return }
-        if navigator.canOpen(.thread) {
-            let draft = GoatThreadDraft(
-                environmentId: viewModel.target.environmentId,
-                projectId: viewModel.target.projectId,
-                defaultMachine: false,
-                extras: [
-                    "pullRequestNumber": "\(viewModel.target.number)",
-                    "pullRequestRepository": viewModel.target.repository,
-                    "prompt": prompt,
-                ]
-            )
-            navigator.navigate(.thread(.draft(draft)))
-        } else {
-            viewModel.showFeedback(prompt, isError: false)
-        }
+        PullRequestThreadNavigationHelper.launchDraftThread(prompt: prompt, target: viewModel.target, navigator: navigator)
     }
 }
 
 private struct PullRequestNavigationSubtitleModifier: ViewModifier {
     let subtitle: String
-
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, macOS 26.0, *) {
-            content.navigationSubtitle(subtitle)
-        } else {
-            content
-        }
+        if #available(iOS 26.0, macOS 26.0, *) { content.navigationSubtitle(subtitle) } else { content }
     }
 }

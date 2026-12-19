@@ -341,7 +341,7 @@ public struct PullRequestFilesSheetView: View {
         .background(palette.sheet.color.ignoresSafeArea())
         .presentationBackground(palette.sheet.color)
         #if os(iOS)
-        .presentationDetents([.fraction(0.6)])
+        .presentationDetents([.fraction(0.6), .large])
         .presentationDragIndicator(.visible)
         #endif
         .task { await loadInitial() }

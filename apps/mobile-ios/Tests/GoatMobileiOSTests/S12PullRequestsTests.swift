@@ -264,7 +264,69 @@ final class S12PullRequestsTests: XCTestCase {
         )
     }
 
-    // MARK: - Anti-Fabrication Source Guard (TICKET-19, U5-23, U5-24, U5-27)
+    // MARK: - Anti-Fabrication & Pass-6 Parity Guards (TICKET-19, U5-23..U5-29, P6G4-01..13)
+
+    func testReviewDraftsPersistAcrossCoordinatorRelaunch() {
+        let storage = MemoryPullRequestStorage()
+        let settings = SettingsPreferences(storage: MemoryPreferenceStorage())
+        let prefs1 = PullRequestPreferencesStore(storage: storage, settingsPreferences: settings)
+        let coord1 = PullRequestCoordinatorStore(client: PreviewGoatCoreClient(), preferences: prefs1)
+
+        let inline = PendingReviewComment(
+            id: "draft-1",
+            path: "apps/mobile-ios/README.md",
+            oldPath: nil,
+            position: .added(newLine: 42),
+            headSHA: "abc1234",
+            code: "+let x = 1",
+            body: "Add unit test"
+        )
+        coord1.updateDraft(for: sampleTarget) { draft in
+            draft.summary = "Looks solid overall"
+            draft.comment = "Follow-up note"
+            draft.comments = [inline]
+            draft.replacingDraftID = "draft-1"
+        }
+
+        let prefs2 = PullRequestPreferencesStore(storage: storage, settingsPreferences: settings)
+        let coord2 = PullRequestCoordinatorStore(client: PreviewGoatCoreClient(), preferences: prefs2)
+        let restored = coord2.draft(for: sampleTarget)
+        XCTAssertEqual(restored.summary, "Looks solid overall")
+        XCTAssertEqual(restored.comment, "Follow-up note")
+        XCTAssertEqual(restored.comments, [inline])
+        XCTAssertEqual(restored.replacingDraftID, "draft-1")
+
+        coord2.updateDraft(for: sampleTarget) { $0 = PullRequestReviewDraftState() }
+        let prefs3 = PullRequestPreferencesStore(storage: storage, settingsPreferences: settings)
+        let coord3 = PullRequestCoordinatorStore(client: PreviewGoatCoreClient(), preferences: prefs3)
+        XCTAssertTrue(coord3.draft(for: sampleTarget).isEmpty)
+    }
+
+    func testThreadDrawabilityAndChooserRulesPreventDeadDraftControls() {
+        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
+        GoatAppDestinations.register(into: workspace.navigator.registry, workspace: workspace)
+
+        XCTAssertFalse(
+            PullRequestThreadNavigationHelper.canDrawDraft(navigator: workspace.navigator),
+            "Draft threads are unregistered on trunk; Work on PR / AI helpers must gate on canDraw(.thread(.draft))"
+        )
+        XCTAssertTrue(
+            PullRequestThreadNavigationHelper.canDrawExisting(
+                id: "thr-1",
+                environmentId: "mac-studio",
+                fallbackEnvironmentId: "mac-studio",
+                navigator: workspace.navigator
+            )
+        )
+
+        let active = PullRequestLinkedThread(id: "t1", environmentId: "mac-studio", title: "Active")
+        let settled = PullRequestLinkedThread(id: "t2", environmentId: "mac-studio", title: "Settled", isSettled: true)
+        XCTAssertEqual(PullRequestThreadNavigationHelper.singleDefaultThread(from: [active]), active)
+        XCTAssertFalse(PullRequestThreadNavigationHelper.shouldChooseThread(threads: [active]))
+        XCTAssertNil(PullRequestThreadNavigationHelper.singleDefaultThread(from: [settled]))
+        XCTAssertTrue(PullRequestThreadNavigationHelper.shouldChooseThread(threads: [settled]))
+        XCTAssertTrue(PullRequestThreadNavigationHelper.shouldChooseThread(threads: [active, settled]))
+    }
 
     func testPullRequestsFeatureShipsZeroWatchBellDoneButtonOrInlineApproveButtons() throws {
         let root = URL(fileURLWithPath: #filePath)
@@ -274,7 +336,13 @@ final class S12PullRequestsTests: XCTestCase {
             .appendingPathComponent("Sources/Features/PullRequests")
         let listSource = try String(contentsOf: root.appendingPathComponent("PullRequestsView.swift"), encoding: .utf8)
         let componentsSource = try String(contentsOf: root.appendingPathComponent("PullRequestsComponents.swift"), encoding: .utf8)
+        let detailSource = try String(contentsOf: root.appendingPathComponent("PullRequestDetailView.swift"), encoding: .utf8)
         let overviewSource = try String(contentsOf: root.appendingPathComponent("PullRequestOverviewContentView.swift"), encoding: .utf8)
+        let filesSheetSource = try String(contentsOf: root.appendingPathComponent("PullRequestFilesSheetView.swift"), encoding: .utf8)
+        let fileScreenSource = try String(contentsOf: root.appendingPathComponent("PullRequestFileScreenView.swift"), encoding: .utf8)
+        let reviewSource = try String(contentsOf: root.appendingPathComponent("PullRequestReviewRouteScreens.swift"), encoding: .utf8)
+        let guideSource = try String(contentsOf: root.appendingPathComponent("PullRequestGuideView.swift"), encoding: .utf8)
+        let identitySource = try String(contentsOf: root.appendingPathComponent("PullRequestIdentityHeaderView.swift"), encoding: .utf8)
 
         XCTAssertFalse(listSource.contains("Filter watched pull requests"), "Watch bell removed (U5-24)")
         XCTAssertFalse(listSource.contains("Button(\"Done\")"), "PullRequests is a pushed route without Done (U5-23)")
@@ -282,5 +350,16 @@ final class S12PullRequestsTests: XCTestCase {
         XCTAssertFalse(componentsSource.contains("PrDetailSheetView"), "Row pushes PullRequest, never a sheet (U5-23)")
         XCTAssertFalse(overviewSource.contains("Inspect Diff"), "Inspect Diff removed in favor of PullRequestFiles/PullRequestFile (U5-28)")
         XCTAssertFalse(overviewSource.contains("Request Changes"), "Inline Request Changes removed in favor of PullRequestReview sheet (U5-27)")
+
+        // Pass-6 parity guards (P6G4-01, P6G4-02, P6G4-03, P6G4-06, P6G4-11, P6G4-13)
+        XCTAssertFalse(detailSource.contains(".pullRequestFiles("), "Changed files toolbar button scrolls Overview instead of opening PullRequestFiles sheet (P6G4-01)")
+        XCTAssertTrue(detailSource.contains("proxy.scrollTo(\"pr-overview-files\""), "Overview files scroll anchor present (P6G4-01)")
+        XCTAssertTrue(filesSheetSource.contains("[.fraction(0.6), .large]"), "PullRequestFiles sheet supports full detent (P6G4-02)")
+        XCTAssertTrue(reviewSource.contains("[.fraction(0.75), .large]"), "Review/InlineComment sheets support full detent (P6G4-02)")
+        XCTAssertFalse(fileScreenSource.contains("\"Review changes\""), "Fabricated file AI helper deleted (P6G4-03)")
+        XCTAssertFalse(fileScreenSource.contains("\"Explain diff\""), "Fabricated file AI helper deleted (P6G4-03)")
+        XCTAssertTrue(detailSource.contains("PullRequestIdentityHeaderView(viewModel: viewModel)"), "Shared identity header renders above segmented tabs (P6G4-06)")
+        XCTAssertTrue(guideSource.contains("while navigator?.path.last?.name == .pullRequestGuideStop"), "Finish tour pops all guide stops back to PR detail (P6G4-11)")
+        XCTAssertTrue(identitySource.contains("roleLabel: \"base branch\"") && identitySource.contains("roleLabel: \"head branch\""), "Base and head branches have separate copy buttons (P6G4-13)")
     }
 }

@@ -133,7 +133,7 @@ private struct PRReviewSheetModifier: ViewModifier {
             .background(palette.sheet.color.ignoresSafeArea())
             .presentationBackground(palette.sheet.color)
             #if os(iOS)
-            .presentationDetents([.fraction(0.75)])
+            .presentationDetents([.fraction(0.75), .large])
             .presentationDragIndicator(.visible)
             #endif
             .interactiveDismissDisabled(isDisabled)

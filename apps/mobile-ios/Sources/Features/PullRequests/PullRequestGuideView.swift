@@ -577,7 +577,9 @@ public struct PullRequestGuideStopScreenView: View {
         } else if canReview {
             navigator?.navigate(.pullRequestReview(GoatPullRequestReviewParams(target: params.target, mode: .review)))
         } else {
-            navigator?.goBack()
+            while navigator?.path.last?.name == .pullRequestGuideStop {
+                navigator?.goBack()
+            }
         }
     }
 }

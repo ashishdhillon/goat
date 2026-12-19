@@ -318,10 +318,10 @@ final class Wave7EM4ADevSurfacesQualityTests: XCTestCase {
         XCTAssertEqual(vm.filteredEntries.map(\.number), [6528])
         vm.searchQuery = ""
         await vm.pullToRefresh()
-        if case .loaded = vm.listState {
+        if case .loaded = vm.loadState {
             XCTAssertEqual(vm.filteredEntries.count, 3)
         } else {
-            XCTFail("Expected loaded state after pullToRefresh, got \(vm.listState)")
+            XCTFail("Expected loaded state after pullToRefresh, got \(vm.loadState)")
         }
     }
 

@@ -27,11 +27,88 @@ public struct PullRequestReviewDraftState: Sendable, Equatable {
             comments = newValue.comments
         }
     }
+
+    public var isEmpty: Bool {
+        summary.isEmpty && comment.isEmpty && comments.isEmpty && replacingDraftID == nil
+    }
+}
+
+private struct PersistedReviewComment: Codable {
+    let id: String
+    let path: String
+    let oldPath: String?
+    let positionKind: String
+    let oldLine: Int?
+    let newLine: Int?
+    let side: String
+    let headSHA: String
+    let code: String
+    let body: String
+
+    init(from comment: PendingReviewComment) {
+        self.id = comment.id
+        self.path = comment.path
+        self.oldPath = comment.oldPath
+        self.headSHA = comment.headSHA
+        self.code = comment.code
+        self.body = comment.body
+        switch comment.position {
+        case .added(let newLine):
+            self.positionKind = "added"; self.oldLine = nil; self.newLine = newLine; self.side = "right"
+        case .deleted(let oldLine):
+            self.positionKind = "deleted"; self.oldLine = oldLine; self.newLine = nil; self.side = "left"
+        case .context(let oldLine, let newLine, let side):
+            self.positionKind = "context"; self.oldLine = oldLine; self.newLine = newLine; self.side = side.rawValue
+        }
+    }
+
+    func toPendingReviewComment() -> PendingReviewComment? {
+        let position: ReviewPosition
+        switch positionKind {
+        case "added":
+            guard let newLine else { return nil }
+            position = .added(newLine: newLine)
+        case "deleted":
+            guard let oldLine else { return nil }
+            position = .deleted(oldLine: oldLine)
+        default:
+            guard let oldLine, let newLine else { return nil }
+            let diffSide = ReviewDiffSide(rawValue: side) ?? .right
+            position = .context(oldLine: oldLine, newLine: newLine, side: diffSide)
+        }
+        return PendingReviewComment(
+            id: id, path: path, oldPath: oldPath, position: position,
+            headSHA: headSHA, code: code, body: body
+        )
+    }
+}
+
+private struct PersistedReviewDraftState: Codable {
+    let summary: String
+    let comment: String
+    let comments: [PersistedReviewComment]
+    let replacingDraftID: String?
+
+    init(from state: PullRequestReviewDraftState) {
+        self.summary = state.summary
+        self.comment = state.comment
+        self.comments = state.comments.map(PersistedReviewComment.init(from:))
+        self.replacingDraftID = state.replacingDraftID
+    }
+
+    func toDraftState() -> PullRequestReviewDraftState {
+        PullRequestReviewDraftState(
+            summary: summary,
+            comment: comment,
+            comments: comments.compactMap { $0.toPendingReviewComment() },
+            replacingDraftID: replacingDraftID
+        )
+    }
 }
 
 /// Shared coordinator state across all 13 Pull Request routes in one workspace session.
-/// Keeps pending drafts, file jump requests, filter search selections and refresh signals in sync
-/// across pushed routes and presented form sheets without mutating other lanes' files.
+/// Persists pending review drafts atomically across app restarts (P6G4-10, RN `usePullRequestReviewDraft.ts`)
+/// and keeps file jump requests, filter search selections and refresh signals in sync.
 @Observable
 @MainActor
 public final class PullRequestCoordinatorStore {
@@ -49,6 +126,15 @@ public final class PullRequestCoordinatorStore {
     ) {
         self.client = client
         self.preferences = preferences
+        if let data = preferences.loadReviewDraftsData(),
+           let decoded = try? JSONDecoder().decode([String: PersistedReviewDraftState].self, from: data) {
+            var restored: [String: PullRequestReviewDraftState] = [:]
+            for (key, value) in decoded {
+                let state = value.toDraftState()
+                if !state.isEmpty { restored[key] = state }
+            }
+            self.draftsByKey = restored
+        }
     }
 
     public func draft(for target: GoatPullRequestTarget) -> PullRequestReviewDraftState {
@@ -58,7 +144,12 @@ public final class PullRequestCoordinatorStore {
     public func updateDraft(for target: GoatPullRequestTarget, _ mutate: (inout PullRequestReviewDraftState) -> Void) {
         var next = draftsByKey[target.storageKey] ?? PullRequestReviewDraftState()
         mutate(&next)
-        draftsByKey[target.storageKey] = next
+        if next.isEmpty {
+            draftsByKey.removeValue(forKey: target.storageKey)
+        } else {
+            draftsByKey[target.storageKey] = next
+        }
+        persistDrafts()
     }
 
     public func requestFileJump(for target: GoatPullRequestTarget, path: String, token: String = UUID().uuidString) {
@@ -76,6 +167,13 @@ public final class PullRequestCoordinatorStore {
 
     public func refreshNonce(for target: GoatPullRequestTarget) -> Int {
         refreshNonceByKey[target.storageKey] ?? 0
+    }
+
+    private func persistDrafts() {
+        let encodedMap = draftsByKey.mapValues(PersistedReviewDraftState.init(from:))
+        if let data = try? JSONEncoder().encode(encodedMap) {
+            preferences.saveReviewDraftsData(data)
+        }
     }
 }
 
