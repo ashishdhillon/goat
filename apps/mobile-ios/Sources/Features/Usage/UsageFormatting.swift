@@ -68,6 +68,16 @@ public enum UsageFormatting {
         return "\(months[parts[1] - 1]) \(parts[2])"
     }
 
+    public static func formatDayLong(_ day: String) -> String {
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.timeZone = .gmt
+        parser.dateFormat = "yyyy-MM-dd"
+        guard let date = parser.date(from: day) else { return day }
+        parser.dateFormat = "EEE, MMM d, yyyy"
+        return parser.string(from: date)
+    }
+
     /// `usageDuration.ts:5-12`.
     public static func formatDuration(_ ms: Double) -> String {
         let remaining = max(0, ms)

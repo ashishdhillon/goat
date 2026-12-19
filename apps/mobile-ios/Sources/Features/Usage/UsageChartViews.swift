@@ -255,7 +255,7 @@ struct UsageHeatmapGrid: View {
                                     }
                                     .buttonStyle(.plain)
                                     .disabled(!day.inRange)
-                                    .accessibilityLabel(day.inRange ? "\(day.date): \(value(day))" : "")
+                                    .accessibilityLabel(day.inRange ? "\(UsageFormatting.formatDayLong(day.date)): \(value(day))" : "")
                                 }
                             }
                             .id(week)
@@ -272,7 +272,7 @@ struct UsageHeatmapGrid: View {
             }
             if let picked = heatmap.days.first(where: { $0.date == selectedDayKey && $0.inRange }) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(picked.date)
+                    Text(UsageFormatting.formatDayLong(picked.date))
                         .font(GoatTokens.Typography.caption)
                         .foregroundStyle(palette.foreground.color)
                     Text("\(UsageFormatting.formatTokens(picked.totalTokens)) tokens · \(UsageFormatting.formatUsd(picked.costUsd)) · \(sessionCount(picked.sessions))")
