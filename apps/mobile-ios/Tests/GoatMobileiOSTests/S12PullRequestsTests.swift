@@ -362,6 +362,33 @@ final class S12PullRequestsTests: XCTestCase {
         XCTAssertTrue(guideSource.contains("while navigator?.path.last?.name == .pullRequestGuideStop"), "Finish tour pops all guide stops back to PR detail (P6G4-11)")
         XCTAssertTrue(identitySource.contains("roleLabel: \"base branch\"") && identitySource.contains("roleLabel: \"head branch\""), "Base and head branches have separate copy buttons (P6G4-13)")
         XCTAssertTrue(fileScreenSource.contains("ScrollViewReader") && fileScreenSource.contains("PullRequestDiffTargetSeeker"), "File screen loads target pages and scrolls to file/line anchors")
+        XCTAssertTrue(detailSource.contains("Explain this \\(shortLabel)") && fileScreenSource.contains("Explain this \\(shortLabel)"), "AI helpers use provider shortLabel (P7C-06)")
+        XCTAssertTrue(detailSource.contains("capabilities?.deleteBranch == true, !isOpen"), "Draft PRs never show Delete branch (P7C-07)")
+    }
+
+    func testStackMergeEvaluatorGuardsAndConfirmation() {
+        let l1 = PullRequestStackLayer(projectId: "p", repository: "r", number: 10, headBranch: "b1", headSha: "sha1", state: .open, isDraft: false, position: 1, total: 2)
+        let l2 = PullRequestStackLayer(projectId: "p", repository: "r", number: 11, headBranch: "b2", headSha: "sha2", state: .open, isDraft: false, position: 2, total: 2, isCurrent: true)
+        let freshStack = PullRequestStackRecord(number: 10, baseBranch: "main", layers: [l1, l2], isFresh: true)
+
+        let ready = PullRequestStackMergeEvaluator.evaluate(stack: freshStack, number: 11, singular: "pull request", supportsStackActions: true, isStackLoaded: true, stackLoadError: nil)
+        XCTAssertNil(ready.blockedReason)
+        XCTAssertEqual(ready.layers.map(\.number), [10, 11])
+        XCTAssertEqual(ready.heads, [PullRequestStackExpectedHead(number: 10, headSha: "sha1"), PullRequestStackExpectedHead(number: 11, headSha: "sha2")])
+
+        let unsupported = PullRequestStackMergeEvaluator.evaluate(stack: freshStack, number: 11, singular: "pull request", supportsStackActions: false, isStackLoaded: true, stackLoadError: nil)
+        XCTAssertEqual(unsupported.blockedReason, "This environment can display stacks but cannot merge them.")
+
+        let stale = PullRequestStackMergeEvaluator.evaluate(stack: PullRequestStackRecord(number: 10, baseBranch: "main", layers: [l1, l2], isFresh: false), number: 11, singular: "pull request", supportsStackActions: true, isStackLoaded: true, stackLoadError: nil)
+        XCTAssertEqual(stale.blockedReason, "Refresh the stack before merging.")
+
+        let draftLower = PullRequestStackLayer(projectId: "p", repository: "r", number: 10, headBranch: "b1", headSha: "sha1", state: .open, isDraft: true, position: 1, total: 2)
+        let draftEval = PullRequestStackMergeEvaluator.evaluate(stack: PullRequestStackRecord(number: 10, baseBranch: "main", layers: [draftLower, l2], isFresh: true), number: 11, singular: "pull request", supportsStackActions: true, isStackLoaded: true, stackLoadError: nil)
+        XCTAssertEqual(draftEval.blockedReason, "Mark every layer being merged ready for review.")
+
+        let missingSha = PullRequestStackLayer(projectId: "p", repository: "r", number: 10, headBranch: "b1", headSha: nil, state: .open, isDraft: false, position: 1, total: 2)
+        let missingShaEval = PullRequestStackMergeEvaluator.evaluate(stack: PullRequestStackRecord(number: 10, baseBranch: "main", layers: [missingSha, l2], isFresh: true), number: 11, singular: "pull request", supportsStackActions: true, isStackLoaded: true, stackLoadError: nil)
+        XCTAssertEqual(missingShaEval.blockedReason, "Refresh the stack to load its latest revisions before merging.")
     }
 
     func testFileFocusResolverAndJumpConsumption() {

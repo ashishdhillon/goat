@@ -535,3 +535,60 @@ public final class PullRequestDiffTargetSeeker {
         }
     }
 }
+
+/// Evaluates RN stack-merge scope, eligibility, and guards (`pullRequestStack.ts:4-25,80-85`, `PullRequestMergeControls.tsx:66-98`).
+public struct PullRequestStackMergeEvaluation: Sendable, Equatable {
+    public let layers: [PullRequestStackLayer]
+    public let heads: [PullRequestStackExpectedHead]
+    public let blockedReason: String?
+    public let canMergeSingle: Bool
+}
+
+public enum PullRequestStackMergeEvaluator {
+    public static func evaluate(
+        stack: PullRequestStackRecord?,
+        number: Int,
+        singular: String,
+        supportsStackActions: Bool,
+        isStackLoaded: Bool,
+        stackLoadError: String?
+    ) -> PullRequestStackMergeEvaluation {
+        let isFresh = stack?.isFresh ?? isStackLoaded
+        let canMergeSingle = !supportsStackActions || (stack == nil && isFresh && stackLoadError == nil)
+        guard let stack else {
+            let reason: String? = canMergeSingle ? nil : (
+                stackLoadError != nil
+                    ? "Couldn't check stack membership. Refresh before merging."
+                    : "Checking stack membership\u{2026}"
+            )
+            return PullRequestStackMergeEvaluation(layers: [], heads: [], blockedReason: reason, canMergeSingle: canMergeSingle)
+        }
+        guard supportsStackActions else {
+            return PullRequestStackMergeEvaluation(layers: [], heads: [], blockedReason: "This environment can display stacks but cannot merge them.", canMergeSingle: false)
+        }
+        guard stack.isFresh else {
+            return PullRequestStackMergeEvaluation(layers: [], heads: [], blockedReason: "Refresh the stack before merging.", canMergeSingle: false)
+        }
+        guard let pos = stack.layers.firstIndex(where: { $0.number == number }) else {
+            return PullRequestStackMergeEvaluation(layers: [], heads: [], blockedReason: "This \(singular) is no longer in the stack. Refresh it.", canMergeSingle: false)
+        }
+        let layers = stack.layers[...pos].filter { $0.state != .merged }
+        let heads: [PullRequestStackExpectedHead] = layers.compactMap { layer in
+            guard let sha = layer.headSha, !sha.isEmpty else { return nil }
+            return PullRequestStackExpectedHead(number: layer.number, headSha: sha)
+        }
+        let reason: String?
+        if stack.layers[pos].state != .open || layers.isEmpty {
+            reason = "There are no open layers to merge through this \(singular)."
+        } else if layers.contains(where: { $0.state != .open }) {
+            reason = "Reopen the closed layers before merging this stack."
+        } else if layers.contains(where: \.isDraft) {
+            reason = "Mark every layer being merged ready for review."
+        } else if heads.count != layers.count {
+            reason = "Refresh the stack to load its latest revisions before merging."
+        } else {
+            reason = nil
+        }
+        return PullRequestStackMergeEvaluation(layers: layers, heads: heads, blockedReason: reason, canMergeSingle: false)
+    }
+}

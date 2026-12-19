@@ -12,7 +12,7 @@ extension PreviewGoatCoreClient {
             var nextDraft = e.isDraft
             var nextAuto = detail.autoMergeMethod
             switch action {
-            case .merge: nextState = .merged; nextDraft = false
+            case .merge, .mergeStack: nextState = .merged; nextDraft = false
             case .enableAutoMerge(let method): nextAuto = method
             case .disableAutoMerge: nextAuto = nil
             case .close: nextState = .closed

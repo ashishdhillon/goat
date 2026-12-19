@@ -60,8 +60,19 @@ public enum PullRequestCommentKind: String, Sendable, Equatable, Hashable, Codab
     case reviewSummary = "review-summary"
 }
 
+public struct PullRequestStackExpectedHead: Sendable, Equatable, Hashable, Codable {
+    public let number: Int
+    public let headSha: String
+
+    public init(number: Int, headSha: String) {
+        self.number = number
+        self.headSha = headSha
+    }
+}
+
 public enum PullRequestMutationAction: Sendable, Equatable, Hashable {
     case merge(method: PrMergeMethod)
+    case mergeStack(stackNumber: Int, method: PrMergeMethod, expectedHeads: [PullRequestStackExpectedHead])
     case enableAutoMerge(method: PrMergeMethod)
     case disableAutoMerge
     case close
@@ -106,6 +117,8 @@ public struct PullRequestCapabilities: Sendable, Equatable {
     public let canEditMaintainerEdits: Bool
     public let canReact: Bool
     public let canWrite: Bool
+    public let canWatch: Bool
+    public let supportsStackActions: Bool
     public let canApproveWorkflows: Bool
     public let waitingWorkflowsCount: Int
     public let canToggleFilesViewed: Bool
@@ -131,6 +144,8 @@ public struct PullRequestCapabilities: Sendable, Equatable {
         canEditMaintainerEdits: Bool = true,
         canReact: Bool = true,
         canWrite: Bool = true,
+        canWatch: Bool = true,
+        supportsStackActions: Bool = true,
         canApproveWorkflows: Bool = false,
         waitingWorkflowsCount: Int = 0,
         canToggleFilesViewed: Bool = true,
@@ -155,6 +170,8 @@ public struct PullRequestCapabilities: Sendable, Equatable {
         self.canEditMaintainerEdits = canEditMaintainerEdits
         self.canReact = canReact
         self.canWrite = canWrite
+        self.canWatch = canWatch
+        self.supportsStackActions = supportsStackActions
         self.canApproveWorkflows = canApproveWorkflows
         self.waitingWorkflowsCount = waitingWorkflowsCount
         self.canToggleFilesViewed = canToggleFilesViewed
@@ -253,6 +270,7 @@ public struct PullRequestStackLayer: Identifiable, Sendable, Equatable, Hashable
     public let number: Int
     public let title: String?
     public let headBranch: String
+    public let headSha: String?
     public let state: PrState
     public let isDraft: Bool
     public let position: Int
@@ -265,6 +283,7 @@ public struct PullRequestStackLayer: Identifiable, Sendable, Equatable, Hashable
         number: Int,
         title: String? = nil,
         headBranch: String,
+        headSha: String? = nil,
         state: PrState,
         isDraft: Bool = false,
         position: Int,
@@ -276,6 +295,7 @@ public struct PullRequestStackLayer: Identifiable, Sendable, Equatable, Hashable
         self.number = number
         self.title = title
         self.headBranch = headBranch
+        self.headSha = headSha
         self.state = state
         self.isDraft = isDraft
         self.position = position
@@ -285,12 +305,16 @@ public struct PullRequestStackLayer: Identifiable, Sendable, Equatable, Hashable
 }
 
 public struct PullRequestStackRecord: Sendable, Equatable, Hashable, Codable {
+    public let number: Int
     public let baseBranch: String
     public let layers: [PullRequestStackLayer]
+    public let isFresh: Bool
 
-    public init(baseBranch: String, layers: [PullRequestStackLayer]) {
+    public init(number: Int = 0, baseBranch: String, layers: [PullRequestStackLayer], isFresh: Bool = true) {
+        self.number = number
         self.baseBranch = baseBranch
         self.layers = layers
+        self.isFresh = isFresh
     }
 }
 

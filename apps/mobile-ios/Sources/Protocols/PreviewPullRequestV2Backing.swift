@@ -301,12 +301,14 @@ final class PreviewPullRequestV2Backing {
 
         self.stacksByKey = [
             primaryKey: PullRequestStackRecord(
+                number: 6524,
                 baseBranch: "goat2_native_ios_trunk",
                 layers: [
-                    PullRequestStackLayer(projectId: "proj-goat", repository: "goat-si/goat", number: 6524, title: "Thread chrome & Git menu", headBranch: "goat2_nt_ios_s6_thread_chrome", state: .merged, position: 1, total: 3, isCurrent: false),
-                    PullRequestStackLayer(projectId: "proj-goat", repository: "goat-si/goat", number: 6528, title: pr6528.title, headBranch: pr6528.headBranch, state: .open, position: 2, total: 3, isCurrent: true),
-                    PullRequestStackLayer(projectId: "proj-goat", repository: "goat-si/goat", number: 6539, title: pr6539.title, headBranch: pr6539.headBranch, state: .open, position: 3, total: 3, isCurrent: false),
-                ]
+                    PullRequestStackLayer(projectId: "proj-goat", repository: "goat-si/goat", number: 6524, title: "Thread chrome & Git menu", headBranch: "goat2_nt_ios_s6_thread_chrome", headSha: "1a2b3c4", state: .merged, position: 1, total: 3, isCurrent: false),
+                    PullRequestStackLayer(projectId: "proj-goat", repository: "goat-si/goat", number: 6528, title: pr6528.title, headBranch: pr6528.headBranch, headSha: pr6528.headSha, state: .open, position: 2, total: 3, isCurrent: true),
+                    PullRequestStackLayer(projectId: "proj-goat", repository: "goat-si/goat", number: 6539, title: pr6539.title, headBranch: pr6539.headBranch, headSha: pr6539.headSha, state: .open, position: 3, total: 3, isCurrent: false),
+                ],
+                isFresh: true
             ),
         ]
 

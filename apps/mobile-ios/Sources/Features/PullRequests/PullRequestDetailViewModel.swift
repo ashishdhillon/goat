@@ -70,6 +70,8 @@ public final class PullRequestDetailViewModel {
     public private(set) var viewedPaths: Set<String> = []
     public private(set) var changeBreakdown: [PullRequestChangeBreakdownItem] = []
     public private(set) var stack: PullRequestStackRecord?
+    public private(set) var isStackLoaded = false
+    public private(set) var stackLoadError: String?
     public private(set) var linkedThreads: [PullRequestLinkedThread] = []
     public private(set) var guideEnvelope: PullRequestReviewGuideEnvelope?
 
@@ -111,6 +113,7 @@ public final class PullRequestDetailViewModel {
         self.viewedPaths = viewedPaths
         self.changeBreakdown = changeBreakdown
         self.stack = stack
+        self.isStackLoaded = (detail != nil || stack != nil)
         self.linkedThreads = linkedThreads
         self.guideEnvelope = guideEnvelope
     }
@@ -193,7 +196,10 @@ public final class PullRequestDetailViewModel {
         }
         if case .success(let loaded) = viewedResult { viewedPaths = loaded }
         if case .success(let loaded) = breakdownResult { changeBreakdown = loaded }
-        if case .success(let loaded) = stackResult { stack = loaded }
+        switch stackResult {
+        case .success(let loaded): stack = loaded; isStackLoaded = true; stackLoadError = nil
+        case .failure(let error): isStackLoaded = false; stackLoadError = Self.errorMessage(error, fallback: "Couldn't check stack membership.")
+        }
         if case .success(let loaded) = threadsResult { linkedThreads = loaded }
         switch guideResult {
         case .success(let loaded): guideEnvelope = loaded; guideErrorMessage = nil
@@ -312,6 +318,15 @@ public final class PullRequestDetailViewModel {
             pendingConfirmation = PullRequestActionConfirmation(
                 title: "Merge \(num)?", message: "Merge this \(singular) using \(method.rawValue.lowercased()).",
                 confirmTitle: "Merge (\(method.rawValue))", isDestructive: false, action: action
+            )
+        case .mergeStack(_, let method, let expectedHeads):
+            let layersText = expectedHeads.map { "#\($0.number)" }.joined(separator: " → ")
+            let base = stack?.baseBranch ?? detail?.entry.baseBranch ?? "base"
+            let title = expectedHeads.count > 1 ? "Merge \(expectedHeads.count) stack layers?" : "Merge \(num)?"
+            let msg = "Merge \(layersText) into \(base) using \(method.rawValue.lowercased()). Layers above \(num) stay open."
+            let confirm = expectedHeads.count > 1 ? "\(method.rawValue) stack (\(expectedHeads.count))" : "Merge (\(method.rawValue))"
+            pendingConfirmation = PullRequestActionConfirmation(
+                title: title, message: msg, confirmTitle: confirm, isDestructive: false, action: action
             )
         case .enableAutoMerge(let method):
             pendingConfirmation = PullRequestActionConfirmation(
@@ -474,6 +489,7 @@ public final class PullRequestDetailViewModel {
     private static func actionSuccessMessage(for action: PullRequestMutationAction) -> String {
         switch action {
         case .merge: return "Pull request merged."
+        case .mergeStack: return "Stack merged."
         case .enableAutoMerge: return "Auto-merge enabled."
         case .disableAutoMerge: return "Auto-merge disabled."
         case .close: return "Pull request closed."

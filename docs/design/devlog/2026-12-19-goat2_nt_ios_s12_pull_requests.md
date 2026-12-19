@@ -38,6 +38,14 @@
 - **Round 1 (`567c57fb64`):** Fixed P1 file/line anchor scrolling + focus + jump consumption, P1 gating prompted AI helpers on `canDrawDraftThread` (never dropping prompts on existing threads until `#6567` composer draft injection lands), P2 `loadGeneration`/`checksGeneration` guards and merging fresh checks into latest `detail`, and trailing EOF blank lines.
 - **Round 2 (`dd016ce86c`):** Extracted `PullRequestDiffTargetSeeker` (unbounded page seeking with cycle guard, preserving pending targets across transient errors and concurrent pagination, resolving scroll anchors only once loaded, showing not-found banner when exhausted) with 4 behavioral async tests in `S12PullRequestsTests`.
 
+## Pass-7 Audit Closure (`P7C-06..08`, `P6G4-03`, `P7T1b-08`, trunk `362978e101`)
+
+- Merged latest `origin/goat2_native_ios_trunk` (`362978e101`).
+- `P6G4-03` / `P7C-06` (P1): Updated AI helper titles & Work CTA in `PullRequestDetailView` and `PullRequestFileScreenView` to use `entry.shortLabel` (`Explain this \(shortLabel)`, `Watch \(shortLabel)`, `Work on \(shortLabel)`), `capabilities.canWatch`, and offline gating on `PullRequestFileScreenView`. Note: RN's toolbar wrench menu intentionally excludes `"Ask a question"` (`PullRequestControls.tsx:130`: `agent.actions.filter((action) => action.task !== "ask")`) because `"ask"` is the primary `Work on {shortLabel}` / `Continue thread` button; existing-thread AI prompt submenus remain gated on `canDrawDraftThread` until `#6567` (`ComposerDraftStore`) supports existing-thread prompt injection (per Terra R1 P1).
+- `P7C-07` (P1): Allowed `Submit review` on `.draft` PRs when `reviewPermissions.verdicts` is non-empty (`PullRequestDetailView.swift:40-44`, matching `PullRequestRouteScreen.tsx:524`), and gated `Delete branch` on `!isOpen` instead of `entry.state != .open` (`:313`).
+- `P7C-08` (P1): Added `PullRequestStackMergeEvaluator`, `.mergeStack(stackNumber:method:expectedHeads:)`, `PullRequestCapabilities.supportsStackActions`, `PullRequestStackRecord.number`/`isFresh`, `PullRequestStackLayer.headSha`, and RN stack-merge confirmation copy & lower-layer guards (`PullRequestMergeControls.tsx:66-179`, `pullRequestStack.ts:4-25,80-85`).
+- `P7T1b-08` (P2) & S10 `#6596` `View PR` hook: Listed `Features/Workspace/WorkspacePullRequestSheets.swift` deletion as a Shell-lane hook (and S10's `ReviewLegacyDiffViewerBridge.swift`), and preserved RN `useOpenPullRequest.ts:26-42` params on `.pullRequest` + `PullRequestLinkParser.route(fromURL:...)` for S10's `View PR` hook.
+
 ## Entry-Point Hooks for Other Lanes (Not Edited Here)
 
 1. **Account menu Pull requests row (Shell lane — `Features/Workspace/WorkspaceAccountMenu.swift:56,74-78,147-148`):** Already wired via `navigator.canOpen(.pullRequests)` -> `navigator.navigate(.pullRequests)`. Appears automatically once `.pullRequests` registers.

@@ -39,7 +39,8 @@ public struct PullRequestDetailView: View {
 
     private var canSubmitReview: Bool {
         guard let detail = viewModel.detail else { return false }
-        return viewModel.isConnected && detail.entry.state == .open && !detail.capabilities.reviewPermissions.verdicts.isEmpty
+        let isOpen = detail.entry.state == .open || detail.entry.state == .draft
+        return viewModel.isConnected && isOpen && !detail.capabilities.reviewPermissions.verdicts.isEmpty
     }
 
     private var canAddComment: Bool {
@@ -310,7 +311,7 @@ public struct PullRequestDetailView: View {
                 }
                 .disabled(viewModel.isPerformingAction)
             }
-            if let entry, capabilities?.deleteBranch == true, entry.state != .open {
+            if let entry, capabilities?.deleteBranch == true, !isOpen {
                 Button(role: .destructive) { viewModel.requestConfirmation(for: .deleteBranch) } label: {
                     Label("Delete branch", systemImage: "trash")
                 }
@@ -358,33 +359,38 @@ public struct PullRequestDetailView: View {
     }
 
     private var aiHelpersMenu: some View {
-        let entry = viewModel.detail?.entry
+        let detail = viewModel.detail
+        let entry = detail?.entry
+        let shortLabel = entry?.shortLabel ?? "PR"
+        let singular = entry?.changeRequestSingular ?? "pull request"
         let repo = viewModel.target.repository
         let num = viewModel.target.number
+        let isOpen = entry?.state == .open || entry?.state == .draft
+        let canWatch = (detail?.capabilities.canWatch ?? true) && viewModel.canWrite
         return Menu {
             aiHelperMenuItem(
-                title: "Explain this PR",
+                title: "Explain this \(shortLabel)",
                 systemImage: "book",
-                prompt: "Explain pull request #\(num) in \(repo).",
+                prompt: "Explain \(singular) #\(num) in \(repo).",
                 isDisabled: !viewModel.isConnected
             )
             aiHelperMenuItem(
                 title: "Address feedback",
                 systemImage: "wrench.and.screwdriver",
-                prompt: "Address review feedback on pull request #\(num) in \(repo).",
-                isDisabled: !viewModel.isConnected || entry?.state != .open
+                prompt: "Address review feedback on \(singular) #\(num) in \(repo).",
+                isDisabled: !viewModel.isConnected || !isOpen
             )
             aiHelperMenuItem(
                 title: "Resolve conflicts",
                 systemImage: "arrow.triangle.branch",
-                prompt: "Resolve merge conflicts on pull request #\(num) in \(repo).",
-                isDisabled: !viewModel.isConnected || entry?.state != .open || entry?.mergeability != .conflicting
+                prompt: "Resolve merge conflicts on \(singular) #\(num) in \(repo).",
+                isDisabled: !viewModel.isConnected || !isOpen || entry?.mergeability != .conflicting
             )
             aiHelperMenuItem(
-                title: "Watch PR",
+                title: "Watch \(shortLabel)",
                 systemImage: "eye",
-                prompt: "Watch pull request #\(num) in \(repo) for CI and review updates.",
-                isDisabled: !viewModel.isConnected || entry?.state != .open || !viewModel.canWrite
+                prompt: "Watch \(singular) #\(num) in \(repo) for CI and review updates.",
+                isDisabled: !viewModel.isConnected || !isOpen || !canWatch
             )
         } label: {
             Image(systemName: "wrench")
@@ -442,7 +448,8 @@ public struct PullRequestDetailView: View {
                 openLinkedThread(linked)
             }
         } else if canDrawDraftThread {
-            GoatPrimaryButton("Work on PR", systemImage: "hammer", isFullWidth: true) {
+            let shortLabel = viewModel.detail?.entry.shortLabel ?? "PR"
+            GoatPrimaryButton("Work on \(shortLabel)", systemImage: "hammer", isFullWidth: true) {
                 launchPullRequestThread(prompt: workPrompt)
             }
         }

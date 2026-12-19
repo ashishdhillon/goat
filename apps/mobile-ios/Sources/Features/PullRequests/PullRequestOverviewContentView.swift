@@ -212,20 +212,28 @@ public struct PullRequestOverviewContentView: View {
         }
     }
 
-    private func stackMergeCount(for detail: PullRequestDetailRecord) -> Int {
-        guard let layers = viewModel.stack?.layers, !layers.isEmpty else { return 0 }
-        guard let currentIndex = layers.firstIndex(where: { $0.isCurrent || $0.number == detail.entry.number }) else { return 0 }
-        return layers[...currentIndex].filter { $0.state == .open || $0.state == .draft }.count
-    }
-
     private func mergeSplitRow(_ detail: PullRequestDetailRecord) -> some View {
         let entry = detail.entry
         let isDraft = entry.isDraft || entry.state == .draft
         let method = viewModel.preferredMergeMethod
-        let stackCount = stackMergeCount(for: detail)
-        let canMerge = viewModel.canWrite && entry.state == .open && !isDraft && entry.mergeability != .conflicting && detail.mergeBlockedReason == nil && !viewModel.isPerformingAction
+        let stackEval = PullRequestStackMergeEvaluator.evaluate(
+            stack: viewModel.stack,
+            number: entry.number,
+            singular: entry.changeRequestSingular,
+            supportsStackActions: detail.capabilities.supportsStackActions,
+            isStackLoaded: viewModel.isStackLoaded,
+            stackLoadError: viewModel.stackLoadError
+        )
+        let stackCount = stackEval.layers.count
+        let blockedReason = detail.mergeBlockedReason ?? stackEval.blockedReason
+        let canMerge = viewModel.canWrite && entry.state == .open && !isDraft && entry.mergeability != .conflicting && blockedReason == nil && !viewModel.isPerformingAction
         let mergeTitle = detail.autoMergeMethod.map { "Auto-merge (\($0.rawValue))" }
             ?? (stackCount > 1 ? "\(method.rawValue) stack (\(stackCount))" : "Merge (\(method.rawValue))")
+        let mergeAction: PullRequestMutationAction = if let stack = viewModel.stack, !stackEval.heads.isEmpty {
+            .mergeStack(stackNumber: stack.number, method: method, expectedHeads: stackEval.heads)
+        } else {
+            .merge(method: method)
+        }
 
         return VStack(alignment: .leading, spacing: 8) {
             if entry.state == .merged {
@@ -246,7 +254,7 @@ public struct PullRequestOverviewContentView: View {
             } else {
                 HStack(spacing: 8) {
                     GoatPrimaryButton(mergeTitle, systemImage: "arrow.triangle.merge", isFullWidth: true, isDisabled: !canMerge) {
-                        viewModel.requestConfirmation(for: .merge(method: method))
+                        viewModel.requestConfirmation(for: mergeAction)
                     }
                     Menu {
                         ForEach(detail.capabilities.allowedMergeMethods) { option in
@@ -260,7 +268,7 @@ public struct PullRequestOverviewContentView: View {
                                 Button { viewModel.requestConfirmation(for: .disableAutoMerge) } label: { Label("Disable auto-merge", systemImage: "xmark.circle") }
                             } else {
                                 Button { viewModel.requestConfirmation(for: .enableAutoMerge(method: method)) } label: { Label("Enable auto-merge", systemImage: "clock.arrow.circlepath") }
-                                    .disabled(stackCount > 1)
+                                    .disabled(viewModel.stack != nil || !stackEval.canMergeSingle)
                             }
                         }
                     } label: {
@@ -271,8 +279,8 @@ public struct PullRequestOverviewContentView: View {
                     }
                     .accessibilityLabel("Merge options")
                 }
-                if let blocked = detail.mergeBlockedReason, !blocked.isEmpty {
-                    Text(blocked).font(GoatTokens.Typography.caption).foregroundStyle(palette.foregroundMuted.color)
+                if let blockedReason, !blockedReason.isEmpty {
+                    Text(blockedReason).font(GoatTokens.Typography.caption).foregroundStyle(palette.foregroundMuted.color)
                 }
             }
         }

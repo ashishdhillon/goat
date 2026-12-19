@@ -329,13 +329,18 @@ public struct PullRequestFileScreenView: View {
     }
 
     private var aiHelpersMenu: some View {
-        let state = detail?.entry.state
-        let mergeability = detail?.entry.mergeability
+        let entry = detail?.entry
+        let isConnected = detail?.isConnected ?? false
+        let isOpen = entry?.state == .open || entry?.state == .draft
+        let mergeability = entry?.mergeability
+        let shortLabel = entry?.shortLabel ?? "PR"
+        let singular = entry?.changeRequestSingular ?? "pull request"
+        let canWatch = (detail?.capabilities.canWatch ?? true) && canWrite
         return Menu {
-            fileAIHelperItem(title: "Explain this PR", systemImage: "book", prompt: "Explain this pull request. Read the diff and walk through its purpose, the changes, the risks, and what I should read closely before approving. Do not change any code.", isDisabled: false)
-            fileAIHelperItem(title: "Address feedback", systemImage: "wrench.and.screwdriver", prompt: "Address the actionable feedback and failing checks on this pull request.", isDisabled: state != .open)
-            fileAIHelperItem(title: "Resolve conflicts", systemImage: "arrow.triangle.branch", prompt: "Resolve this pull request's conflicts with its base branch.", isDisabled: state != .open || mergeability != .conflicting)
-            fileAIHelperItem(title: "Watch PR", systemImage: "eye", prompt: "Watch this pull request for check results, new feedback, and conflicts.", isDisabled: state != .open || !canWrite)
+            fileAIHelperItem(title: "Explain this \(shortLabel)", systemImage: "book", prompt: "Explain this \(singular). Read the diff and walk through its purpose, the changes, the risks, and what I should read closely before approving. Do not change any code.", isDisabled: !isConnected)
+            fileAIHelperItem(title: "Address feedback", systemImage: "wrench.and.screwdriver", prompt: "Address the actionable feedback and failing checks on this \(singular).", isDisabled: !isConnected || !isOpen)
+            fileAIHelperItem(title: "Resolve conflicts", systemImage: "arrow.triangle.branch", prompt: "Resolve this \(singular)'s conflicts with its base branch.", isDisabled: !isConnected || !isOpen || mergeability != .conflicting)
+            fileAIHelperItem(title: "Watch \(shortLabel)", systemImage: "eye", prompt: "Watch this \(singular) for check results, new feedback, and conflicts.", isDisabled: !isConnected || !isOpen || !canWatch)
         } label: {
             Image(systemName: "wrench")
                 .font(.system(size: 16, weight: .medium)).foregroundStyle(palette.icon.color)
@@ -377,7 +382,8 @@ public struct PullRequestFileScreenView: View {
         } else if let first = PullRequestThreadNavigationHelper.singleDefaultThread(from: threads) {
             GoatPrimaryButton("Continue thread", isFullWidth: true) { openExistingThread(first) }
         } else if canDrawDraftThread {
-            GoatPrimaryButton("Work on PR", isFullWidth: true) { openAgentDraft(prompt: workPrompt) }
+            let shortLabel = detail?.entry.shortLabel ?? "PR"
+            GoatPrimaryButton("Work on \(shortLabel)", isFullWidth: true) { openAgentDraft(prompt: workPrompt) }
         } else {
             Spacer(minLength: 0)
         }
