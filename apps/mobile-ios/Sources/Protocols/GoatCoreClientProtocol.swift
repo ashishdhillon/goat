@@ -30,6 +30,7 @@ public protocol GoatCoreClientProtocol: Sendable {
     /// Closes a question without an answer (RN `dismissThreadUserInput`: `thread.user-input.dismiss`,
     /// `packages/client-runtime/src/operations/commands.ts:216-218` and `:956-965`).
     func dismissDecisionQuestion(decisionID: String) async throws
+    func loadKeptItemOutput(threadID: String, itemID: String) async throws -> String
     func snoozeInboxItem(itemID: String, durationLabel: String) async throws
     func unsnoozeInboxItem(itemID: String) async throws
     func markInboxItemRead(itemID: String) async throws
@@ -108,6 +109,10 @@ public extension GoatCoreClientProtocol {
 
     func dismissDecisionQuestion(decisionID: String) async throws {
         throw GoatCoreError.coreBindingNotAttached(operation: "dismissDecisionQuestion(\(decisionID))")
+    }
+
+    func loadKeptItemOutput(threadID: String, itemID: String) async throws -> String {
+        throw GoatCoreError.coreBindingNotAttached(operation: "loadKeptItemOutput")
     }
 }
 
