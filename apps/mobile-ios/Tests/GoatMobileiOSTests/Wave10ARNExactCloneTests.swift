@@ -197,6 +197,9 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         // Media Studio: a machine chosen in Machines opens Media (badge: its name, since there are several machines).
         let active = try XCTUnwrap(workspace.snapshot?.activeMachine)
         XCTAssertNil(workspace.accountMenuBadge(for: .mediaStudio), "No machine chosen yet")
+        // A choice in Machines is the sheet's shared pick plus the focus switch (lane S1b, single writer).
+        workspace.fleetUI.recordPick(active.id, from: .threads)
+        defer { workspace.fleetUI.recordPick(nil, from: .threads) }
         await workspace.selectMachine(id: active.id)
         XCTAssertEqual(workspace.accountMenuBadge(for: .mediaStudio), active.name)
         workspace.presentAccountMenu()

@@ -71,10 +71,6 @@ public final class WorkspaceViewModel {
     public var isAccountMenuPresented: Bool = false
     /// The popover shows its inline machine list for Media Studio (`AccountMenuPopover.tsx:194-204`).
     public var isPickingMediaMachine: Bool = false
-    /// The machine the user chose in the Machines sheet this session, `nil` for none (RN
-    /// `fleetUi.selectedEnvironmentId`, which starts as `null`, `fleetModel.ts:535-541`). The core's active
-    /// host is not a user choice.
-    public private(set) var fleetSelectedMachineID: String?
     /// The Threads tab's All / Terminals choice (RN `useThreadsTabFilter`, `WorkspaceRootScreen.tsx:275,558`):
     /// while it is Terminals the Threads dock pill reads New terminal (`WorkspaceMuseDock.tsx:149-168`).
     @ObservationIgnored public var threadsTabFilter: ThreadsTabFilterStore = .shared
@@ -259,7 +255,6 @@ public final class WorkspaceViewModel {
             let next = try await client.selectMachine(id: id)
             guard requestGen == workspaceGeneration else { return }
             applySnapshot(next, previousMachineID: previousMachineID)
-            fleetSelectedMachineID = id
             isMachinePickerPresented = false
         } catch let error as GoatCoreError {
             guard requestGen == workspaceGeneration else { return }

@@ -90,7 +90,7 @@ extension WorkspaceViewModel {
     /// if it still exists, else the only machine, else none.
     public var selectedMediaMachine: MachineSummary? {
         let machines = snapshot?.machines ?? []
-        if let chosen = fleetSelectedMachineID, let machine = machines.first(where: { $0.id == chosen }) {
+        if let chosen = fleetUI.selectedEnvironmentId, let machine = machines.first(where: { $0.id == chosen }) {
             return machine
         }
         if machines.count == 1 { return machines[0] }

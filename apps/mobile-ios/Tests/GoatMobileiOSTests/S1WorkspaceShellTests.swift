@@ -151,6 +151,9 @@ final class S1WorkspaceShellTests: XCTestCase {
         XCTAssertTrue(workspace.isPickingMediaMachine, "Two machines and no choice: the card lists machines")
         workspace.dismissAccountMenu()
 
+        // A choice in Machines is the sheet's shared pick plus the focus switch (lane S1b, single writer).
+        workspace.fleetUI.recordPick("cc-linux-01", from: .threads)
+        defer { workspace.fleetUI.recordPick(nil, from: .threads) }
         await workspace.selectMachine(id: "cc-linux-01")
         XCTAssertEqual(workspace.selectedMediaMachine?.id, "cc-linux-01")
         XCTAssertEqual(workspace.accountMenuBadge(for: .mediaStudio), "cc-linux-01")
