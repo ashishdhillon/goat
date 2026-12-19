@@ -89,7 +89,8 @@ final class InboxTabSnapshotTests: XCTestCase {
                 ("decision-inbox", loaded, history),
                 ("decision-inbox-failed", failed, DecisionHistoryViewModel(service: DecisionInboxRouteScreen.service(for: failed))),
             ] {
-                let view = NavigationStack { DecisionInboxRouteScreen(workspace: workspace, viewModel: model) }
+                // No NavigationStack: in the app the shell's navigation bar draws the title.
+                let view = DecisionInboxRouteScreen(workspace: workspace, viewModel: model)
                     .environment(\.goatPalette, palette)
                     .environment(\.colorScheme, scheme)
                     .frame(width: 390, height: 844)

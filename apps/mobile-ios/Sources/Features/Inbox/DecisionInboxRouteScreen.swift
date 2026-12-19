@@ -55,6 +55,7 @@ public enum DecisionInboxRouteContent: Equatable, Sendable {
 /// gets the preview service; any other client gets the shipping one. Pair machine shows only once Add Environment
 /// is registered.
 public struct DecisionInboxRouteScreen: View {
+    @Environment(\.goatPalette) private var palette
     @State private var viewModel: DecisionHistoryViewModel
     private let workspace: WorkspaceViewModel
 
@@ -85,16 +86,29 @@ public struct DecisionInboxRouteScreen: View {
     public var body: some View {
         switch Self.content(for: workspace.loadState) {
         case .waiting:
-            GoatLoadingSkeletonView(label: "Loading decisions", rowCount: 3)
+            waitingOrFailed { GoatLoadingSkeletonView(label: "Loading decisions", rowCount: 3) }
         case .failed(let message):
-            GoatErrorStateView(
-                title: "Decisions unavailable",
-                message: message,
-                onRetry: { [workspace] in Task { await workspace.refresh() } }
-            )
+            waitingOrFailed {
+                GoatErrorStateView(
+                    title: "Decisions unavailable",
+                    message: message,
+                    onRetry: { [workspace] in Task { await workspace.refresh() } }
+                )
+            }
         case .history:
             DecisionHistoryScreenView(viewModel: viewModel, onPairMachine: pairMachine)
         }
+    }
+
+    /// The same screen chrome DecisionHistoryScreenView draws (title, inline bar, screen background).
+    private func waitingOrFailed<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(palette.screen.color.ignoresSafeArea())
+            .navigationTitle(DecisionHistoryRules.title)
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
     }
 
     private var pairMachine: (() -> Void)? {
