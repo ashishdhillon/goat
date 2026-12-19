@@ -17,4 +17,78 @@ final class FilesPresentationTests: XCTestCase {
             XCTAssertFalse(file.hasModeSwitch, path)
         }
     }
+    @MainActor
+    func testCreateNestedFolderSelectsAndExpandsParents() async {
+        let client = PreviewGoatCoreClient()
+        let model = FilesBrowserViewModel(threadID: "thread", client: client)
+        await model.load()
+        await model.loadWriteCapability()
+        XCTAssertTrue(model.canWriteFiles)
+        let invalid = await model.createFolder("../outside")
+        XCTAssertFalse(invalid)
+        XCTAssertNotNil(model.folderError)
+        let created = await model.createFolder("apps/new-folder/child")
+        XCTAssertTrue(created)
+        XCTAssertEqual(model.selectedDirectoryPath, "apps/new-folder/child")
+        XCTAssertTrue(model.scopedEntries.contains { $0.path == "apps/new-folder/child" })
+        let duplicate = await model.createFolder("apps/new-folder/child")
+        XCTAssertFalse(duplicate)
+        XCTAssertNotNil(model.folderError)
+    }
+
+    @MainActor
+    func testSearchStartsCollapsedAndClosingClearsQueryAndResults() async {
+        let model = FilesBrowserViewModel(client: PreviewGoatCoreClient())
+        XCTAssertFalse(model.searchOpen)
+        model.toggleSearch()
+        XCTAssertTrue(model.searchOpen)
+        await model.updateSearchQuery("GoatTokens")
+        XCTAssertFalse(model.searchResults.isEmpty)
+        model.toggleSearch()
+        XCTAssertFalse(model.searchOpen)
+        XCTAssertEqual(model.searchQuery, "")
+        XCTAssertTrue(model.searchResults.isEmpty)
+    }
+
+    @MainActor
+    func testPreviewImageAndTreeErrorRecovery() async {
+        let client = PreviewGoatCoreClient()
+        let image = FileScreenViewModel(threadID: "thread", client: client, path: "assets/goat-icon.png", line: nil)
+        await image.load()
+        if case .image(let data) = image.state {
+            XCTAssertGreaterThan(data.count, 100)
+        } else {
+            XCTFail("Expected preview image data")
+        }
+        let tree = FilesBrowserViewModel(client: client)
+        client.forcedError = .rpcFailure(message: "offline")
+        await tree.load()
+        if case .failed(let message) = tree.treeState { XCTAssertTrue(message.contains("offline")) }
+        else { XCTFail("Expected a tree error") }
+        client.forcedError = nil
+        await tree.load()
+        XCTAssertFalse(tree.scopedEntries.isEmpty)
+    }
+
+    func testNestedFolderPathNormalization() {
+        XCTAssertEqual(NewFolderPath.normalize(" src/./child//leaf "), "src/child/leaf")
+        XCTAssertEqual(NewFolderPath.normalize("src\\child"), "src/child")
+        for invalid in ["", ".", "../outside", "/outside", "~/outside", "C:\\outside", "bad\0name"] {
+            XCTAssertNil(NewFolderPath.normalize(invalid), invalid)
+        }
+    }
+
+    @MainActor
+    func testActionsFollowModeAndContentState() {
+        let model = FileScreenViewModel(threadID: nil, client: PreviewGoatCoreClient(), path: "README.md", line: nil)
+        XCTAssertEqual(model.actions, [.preview, .source, .copyPath])
+        model.mode = .source
+        model.state = .content(GoatFileContent(contents: "hello", truncated: false))
+        XCTAssertEqual(model.actions, [.preview, .source, .wordWrap, .selectText, .copyPath, .copyContents])
+        model.state = .content(GoatFileContent(contents: "hello", truncated: true))
+        XCTAssertEqual(model.actions.last, .copyPreview)
+        let image = FileScreenViewModel(threadID: nil, client: PreviewGoatCoreClient(), path: "a.png", line: nil)
+        XCTAssertEqual(image.actions, [.copyPath, .refresh])
+    }
+
 }

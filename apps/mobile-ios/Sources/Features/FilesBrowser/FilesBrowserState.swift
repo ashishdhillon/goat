@@ -51,3 +51,16 @@ public enum WorkspacePathValidator {
         return nil
     }
 }
+
+/// RN `apps/mobile/src/lib/newFolder.ts:45-79` normalizes nested folder names.
+enum NewFolderPath {
+    static func normalize(_ raw: String) -> String? {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, !value.hasPrefix("/"), !value.hasPrefix("\\"), !value.hasPrefix("~") else { return nil }
+        let characters = Array(value)
+        if characters.count >= 2, characters[0].isLetter, characters[1] == ":" { return nil }
+        let parts = value.replacingOccurrences(of: "\\", with: "/").split(separator: "/").filter { $0 != "." }
+        guard !parts.isEmpty, !parts.contains(".."), !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { return nil }
+        return parts.joined(separator: "/")
+    }
+}

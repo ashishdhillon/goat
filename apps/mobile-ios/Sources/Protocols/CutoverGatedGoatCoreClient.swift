@@ -229,6 +229,31 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         return try await underlying.invalidateFilePath(threadID: threadID, path: path)
     }
 
+    public func createDirectory(threadID: String?, path: String) async throws {
+        try await ensureCutoverAllowed(operation: "creating a directory")
+        try await underlying.createDirectory(threadID: threadID, path: path)
+    }
+
+    public func loadFileContent(threadID: String?, path: String) async throws -> GoatFileContent {
+        try await ensureCutoverAllowed(operation: "reading a file")
+        return try await underlying.loadFileContent(threadID: threadID, path: path)
+    }
+
+    public func fileAssetURL(threadID: String?, path: String) async throws -> URL {
+        try await ensureCutoverAllowed(operation: "loading a file asset")
+        return try await underlying.fileAssetURL(threadID: threadID, path: path)
+    }
+
+    public func fileKind(threadID: String?, path: String) async throws -> FileEntryKind {
+        try await ensureCutoverAllowed(operation: "checking a file")
+        return try await underlying.fileKind(threadID: threadID, path: path)
+    }
+
+    public func canWriteFiles(threadID: String?) async throws -> Bool {
+        try await ensureCutoverAllowed(operation: "checking file permissions")
+        return try await underlying.canWriteFiles(threadID: threadID)
+    }
+
     public func loadTerminalSnapshot(threadID: String?) async throws -> TerminalSnapshot {
         try await ensureCutoverAllowed(operation: "loading terminal sessions")
         return try await underlying.loadTerminalSnapshot(threadID: threadID)

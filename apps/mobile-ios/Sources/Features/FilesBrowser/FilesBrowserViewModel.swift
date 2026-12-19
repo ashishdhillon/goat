@@ -9,14 +9,22 @@ public final class FilesBrowserViewModel {
 
     public let threadID: String?
     public let client: any GoatCoreClientProtocol
+    public let context: GoatFilesContext?
+
+    public var selectedDirectoryPath: String = ""
+    public private(set) var canWriteFiles = false
+    public private(set) var isCreatingFolder = false
+    public private(set) var folderError: String?
 
     public var currentDirectoryPath: String = ""
     public var searchQuery: String = ""
+    public private(set) var searchOpen = false
     public var selectedFilePath: String?
     public private(set) var treeState: FilesBrowserLoadState = .idle
     public private(set) var previewState: FilePreviewLoadState = .idle
     public private(set) var searchResults: [FileSearchMatchItem] = []
     public private(set) var isSearching: Bool = false
+    public private(set) var searchTruncated = false
     public private(set) var actionErrorMessage: String?
 
     private var treeGeneration: UInt64 = 0
@@ -27,6 +35,13 @@ public final class FilesBrowserViewModel {
     public init(threadID: String? = nil, client: any GoatCoreClientProtocol) {
         self.threadID = threadID
         self.client = client
+        self.context = nil
+    }
+
+    public init(context: GoatFilesContext, client: any GoatCoreClientProtocol) {
+        self.threadID = context.threadId
+        self.client = client
+        self.context = context
     }
 
     public var snapshot: FilesSnapshot? {
@@ -124,8 +139,13 @@ public final class FilesBrowserViewModel {
         treeGeneration &+= 1
         let gen = treeGeneration
         do {
-            let updated = try await client.setDirectoryExpanded(threadID: threadID, dirPath: targetDir, expanded: true)
-            guard gen == treeGeneration else { return }
+            var updated: FilesSnapshot?
+            var ancestor = ""
+            for part in targetDir.split(separator: "/") {
+                ancestor = ancestor.isEmpty ? String(part) : "\(ancestor)/\(part)"
+                updated = try await client.setDirectoryExpanded(threadID: threadID, dirPath: ancestor, expanded: true)
+            }
+            guard gen == treeGeneration, let updated else { return }
             previewGeneration &+= 1
             activePreviewRange = nil
             currentDirectoryPath = targetDir
@@ -140,6 +160,7 @@ public final class FilesBrowserViewModel {
 
     public func toggleDirectory(_ entry: FileTreeEntryItem) async {
         guard entry.kind == .directory else { return }
+        selectedDirectoryPath = entry.path
         if let validationError = WorkspacePathValidator.validateRelativePath(entry.path, allowEmpty: false) {
             actionErrorMessage = validationError
             return
@@ -216,10 +237,16 @@ public final class FilesBrowserViewModel {
         previewState = .idle
     }
 
+    public func toggleSearch() {
+        searchOpen.toggle()
+        if !searchOpen { searchQuery = ""; clearSearchResults() }
+    }
+
     /// Invalidates any in-flight search request and resets search results cleanly.
     public func clearSearchResults() {
         searchGeneration &+= 1
         searchResults = []
+        searchTruncated = false
         isSearching = false
     }
 
@@ -235,9 +262,10 @@ public final class FilesBrowserViewModel {
         isSearching = true
         actionErrorMessage = nil
         do {
-            let matches = try await client.searchFiles(threadID: threadID, query: trimmed, limit: 40)
+            let matches = try await client.searchFiles(threadID: threadID, query: trimmed, limit: 41)
             guard gen == searchGeneration, !Task.isCancelled else { return }
-            searchResults = matches
+            searchTruncated = matches.count > 40
+            searchResults = Array(matches.prefix(40))
             isSearching = false
         } catch {
             guard gen == searchGeneration, !Task.isCancelled else { return }
@@ -251,4 +279,61 @@ public final class FilesBrowserViewModel {
         searchQuery = query
         await executeSearch(for: query)
     }
+    public func selectFile(_ path: String) {
+        selectedFilePath = path
+        selectedDirectoryPath = (path as NSString).deletingLastPathComponent
+    }
+
+    public func revealSearchDirectory(_ path: String) async {
+        do {
+            var ancestor = ""
+            for part in path.split(separator: "/") {
+                ancestor = ancestor.isEmpty ? String(part) : "\(ancestor)/\(part)"
+                treeState = .loaded(try await client.setDirectoryExpanded(threadID: threadID, dirPath: ancestor, expanded: true))
+            }
+            selectedDirectoryPath = path
+            searchQuery = ""
+            clearSearchResults()
+        } catch { actionErrorMessage = error.localizedDescription }
+    }
+
+    /// RN `useWorkspaceNewFolder.tsx:37,51-58`: only offer creation with write permission.
+    public func loadWriteCapability() async {
+        do { canWriteFiles = try await client.canWriteFiles(threadID: threadID) }
+        catch { canWriteFiles = false }
+    }
+
+    /// RN `useWorkspaceNewFolder.tsx:61-77`: refresh, open ancestors, then select.
+    public func createFolder(_ rawPath: String) async -> Bool {
+        guard !isCreatingFolder else { return false }
+        guard let path = NewFolderPath.normalize(rawPath) else {
+            folderError = "Enter a valid folder path."
+            return false
+        }
+        isCreatingFolder = true
+        folderError = nil
+        defer { isCreatingFolder = false }
+        do {
+            try await client.createDirectory(threadID: threadID, path: path)
+        } catch {
+            folderError = error.localizedDescription
+            return false
+        }
+        selectedDirectoryPath = path
+        do {
+            treeState = .loaded(try await client.invalidateFilePath(threadID: threadID, path: currentDirectoryPath))
+            let parts = path.split(separator: "/")
+            var parent = ""
+            for part in parts.dropLast() {
+                parent = parent.isEmpty ? String(part) : "\(parent)/\(part)"
+                treeState = .loaded(try await client.setDirectoryExpanded(threadID: threadID, dirPath: parent, expanded: true))
+            }
+        } catch {
+            treeState = .failed(error.localizedDescription)
+        }
+        return true
+    }
+
+    public func clearFolderError() { folderError = nil }
+
 }

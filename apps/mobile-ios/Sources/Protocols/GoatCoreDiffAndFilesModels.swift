@@ -329,3 +329,14 @@ public struct FilesSnapshot: Sendable, Equatable {
         self.visibleEntries = visibleEntries
     }
 }
+
+/// Text returned by the workspace file reader, including whether the host truncated it.
+public struct GoatFileContent: Sendable, Equatable {
+    public let contents: String
+    public let truncated: Bool
+
+    public init(contents: String, truncated: Bool) {
+        self.contents = contents
+        self.truncated = truncated
+    }
+}

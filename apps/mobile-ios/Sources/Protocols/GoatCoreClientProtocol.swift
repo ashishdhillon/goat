@@ -63,6 +63,18 @@ public protocol GoatCoreClientProtocol: Sendable {
     func searchFiles(threadID: String?, query: String, limit: Int) async throws -> [FileSearchMatchItem]
     func invalidateFilePath(threadID: String?, path: String) async throws -> FilesSnapshot
 
+    // MARK: Files host operations (s6b)
+    /// RN `useWorkspaceNewFolder.tsx:23-25,62` creates a workspace directory.
+    func createDirectory(threadID: String?, path: String) async throws
+    /// RN `ThreadFilesRouteScreen.tsx:615,976-985` reads text and its truncation flag.
+    func loadFileContent(threadID: String?, path: String) async throws -> GoatFileContent
+    /// RN `ThreadFilesRouteScreen.tsx:636-649` resolves an image asset URL.
+    func fileAssetURL(threadID: String?, path: String) async throws -> URL
+    /// RN `ThreadFilesRouteScreen.tsx:557-562,619` distinguishes directories from files.
+    func fileKind(threadID: String?, path: String) async throws -> FileEntryKind
+    /// RN `useWorkspaceNewFolder.tsx:23-25` requires filesystem:write.
+    func canWriteFiles(threadID: String?) async throws -> Bool
+
     func loadTerminalSnapshot(threadID: String?) async throws -> TerminalSnapshot
     func selectTerminalSession(sessionID: String) async throws -> TerminalSnapshot
     func createTerminalSession(threadID: String?, cwd: String?, title: String?) async throws -> TerminalSessionItem
@@ -78,6 +90,27 @@ public protocol GoatCoreClientProtocol: Sendable {
 }
 
 public extension GoatCoreClientProtocol {
+    func createDirectory(threadID: String?, path: String) async throws {
+        throw GoatCoreError.coreBindingNotAttached(operation: "createDirectory")
+    }
+
+    func loadFileContent(threadID: String?, path: String) async throws -> GoatFileContent {
+        throw GoatCoreError.coreBindingNotAttached(operation: "loadFileContent")
+    }
+
+    func fileAssetURL(threadID: String?, path: String) async throws -> URL {
+        throw GoatCoreError.coreBindingNotAttached(operation: "fileAssetURL")
+    }
+
+    func fileKind(threadID: String?, path: String) async throws -> FileEntryKind {
+        throw GoatCoreError.coreBindingNotAttached(operation: "fileKind")
+    }
+
+    func canWriteFiles(threadID: String?) async throws -> Bool {
+        throw GoatCoreError.coreBindingNotAttached(operation: "canWriteFiles")
+    }
+
+
     /// Convenience overload matching M2-B signature for plain-text sends.
     func sendMessage(threadID: String, text: String) async throws -> ThreadMessageItem {
         try await sendMessage(threadID: threadID, text: text, attachments: [], configuration: nil)

@@ -21,6 +21,7 @@ let package = Package(
             exclude: [
                 "AppEntry",
             ],
+            resources: [.process("Resources")],
             swiftSettings: [
                 .enableUpcomingFeature("ExistentialAny"),
             ]
