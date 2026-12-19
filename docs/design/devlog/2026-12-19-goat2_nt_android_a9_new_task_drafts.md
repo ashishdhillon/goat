@@ -51,5 +51,38 @@ draft, or Choose project when no project can be chosen (`features/layout/Adaptiv
 - NewTaskFiles, NewTaskFile: need a files screen scoped to a project folder (lane A6's ProjectFiles screen).
 - NewTaskAttachment: native composer attachments carry no content to open.
 - NewTaskThreadSettings, NewTaskModelPicker routes: need A3's picker as a sheet body (see Decisions).
-- Fleet machines, pending-task editing, project clone banner, scratch project creation (`openScratch`), incoming
-  shares (U7-29, lane 12G's share inbox) and pull-request lookups for `pr=` links: no native host support yet.
+- Pending-task editing, project clone banner, scratch project creation (`openScratch`) and incoming shares (U7-29,
+  lane 12G's share inbox): no native host support yet. Fleet machines and pull-request lookups came in review round 1.
+
+## Review round 1 (codex gpt-6.1-terra xhigh on 3264400627: 8 P1, 2 P2) and RN pass 5
+
+Merged `origin/goat2_native_android_trunk` at `5454b173fc` (with A1's #6547), then at `b592a305e5` (lane A4's shared
+components). RN reference for pass 5: `origin/goat2` at `17535a5d70` (#6520). One commit per finding, test first.
+
+| Finding | Commit | Test (red first) |
+|---|---|---|
+| 1 New thread still called createThread | `e87082ae64` | `NewTaskListFiltersTest`, `NewThreadEntryPhone/TabletRobolectricTest` (red: the dock opened a new host thread) |
+| 2 Drafts lost on process death | `64d059bccb` | `NewTaskDraftPersistenceTest` (red: compile) |
+| 3 Back during checkout, composition scope | `5e46f72b72` | `NewTaskOperationLifetimeTest` (red: compile), `NewTaskCheckoutBackRobolectricTest` |
+| 4 Loads cancelled, never retried | `db99f98e9e` | `NewTaskLoadLifetimeTest` (red: request counts) |
+| 5 Cold link resolved too early | `6e21b581be` | `NewTaskLinkWaitTest`, `NewTaskColdLinkRobolectricTest` (red: compile) |
+| 6 Dead attach sheet | `2b3e6ebb98` | flow test asserts no "Add attachment" |
+| 7 draftId and machine dropped | `6787bef85c` | `NewTaskChooserTest` (red: compile) |
+| 8 Send guards | `f6d8bd0b0d` | `NewTaskSendGuardTest` (red: compile) |
+| 9 Branch search on the host | `daa4492e51` | `NewTaskBranchSearchTest` (red: compile) |
+| 10 PR links use host lookups | `95cd574cef` | `NewTaskPullRequestLinkTest` (red: compile) |
+| merge: palette AddProject params | `b339ad8ce6` | compile |
+| R5-01 fleet start uploads first | `2215c6256c` | `NewTaskFleetStartTest` (red: compile) |
+| R5-02 no dropped attachment | `acac7a96cc` | `NewTaskFleetRetryTest` (red: started with an upload missing) |
+| R5-04 command id rotation | `ef249f83a3` | `NewTaskFleetCommandIdTest` (red: same id after a refusal) |
+
+Results on this head: `:app:testDebugUnitTest :app:assemblePreviewDebug` exit 0, dev 763, preview 763, production 763
+tests and `contactSheetPreviewDebug` 13, 0 failures. `check-discipline` 0 findings.
+
+- Robolectric stops delivering Compose frames while an indeterminate spinner runs (two renders 3 s apart show the same
+  spinner angle), so `NewTaskCheckoutBackRobolectricTest` checks Back blocking and the saved result, and the picker
+  closing after a checkout is covered by the flow test, where the checkout answers at once.
+- R5-03 (upload progress and retry chips) is not done: a native draft cannot hold attachments until lanes A8 and A6
+  add the imports, and the chips belong to lane A3's `AttachmentChip`.
+- NOT RUN: emulator or device, live host (M3-INT not linked).
+
