@@ -243,6 +243,10 @@ public struct InboxDecisionItem: Identifiable, Sendable, Equatable, Hashable {
     public let decision: InboxDurableDecision?
     public let handoff: InboxHandoffRequest?
     public let secret: InboxSecretRequest?
+    /// RN `canOperateItem`: this connection may answer the request (InboxTabScreen.tsx:1307-1309).
+    public let canOperate: Bool
+    /// RN `isItemPaused`: the request is being re-checked before it can be answered (InboxTabScreen.tsx:1306).
+    public let isPaused: Bool
 
     public init(
         id: String,
@@ -262,7 +266,9 @@ public struct InboxDecisionItem: Identifiable, Sendable, Equatable, Hashable {
         questions: [InboxQuestion] = [],
         decision: InboxDurableDecision? = nil,
         handoff: InboxHandoffRequest? = nil,
-        secret: InboxSecretRequest? = nil
+        secret: InboxSecretRequest? = nil,
+        canOperate: Bool = true,
+        isPaused: Bool = false
     ) {
         self.id = id
         self.threadID = threadID
@@ -282,6 +288,8 @@ public struct InboxDecisionItem: Identifiable, Sendable, Equatable, Hashable {
         self.decision = decision
         self.handoff = handoff
         self.secret = secret
+        self.canOperate = canOperate
+        self.isPaused = isPaused
     }
 }
 

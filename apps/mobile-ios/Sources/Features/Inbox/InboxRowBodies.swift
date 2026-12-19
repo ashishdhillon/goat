@@ -57,6 +57,12 @@ struct InboxExpandedBody: View {
                     .font(.system(size: 12))
                     .foregroundStyle(palette.foregroundMuted.color)
             }
+            if item.isPaused {
+                // RN "Checking this decision before you answer." (InboxTabScreen.tsx:983-987).
+                Text("Checking this decision before you answer.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(palette.foregroundMuted.color)
+            }
             switch item.kind {
             case .approval:
                 approvalBody
@@ -98,7 +104,8 @@ struct InboxExpandedBody: View {
     private var approvalBody: some View {
         let request = item.approval ?? InboxApprovalRequest()
         let options = request.options.isEmpty ? InboxApprovalRequest.defaultOptions : request.options
-        let disabled = !request.isLive || viewModel.inFlightItemIDs.contains(item.id)
+        // RN option disabled rule (InboxTabScreen.tsx:1407-1411): not live, cannot operate, paused or responding.
+        let disabled = !request.isLive || !item.canOperate || item.isPaused || viewModel.inFlightItemIDs.contains(item.id)
         return VStack(alignment: .leading, spacing: 12) {
             if presentation == .focus {
                 // RN PendingApprovalCard header: badge + title (PendingApprovalCard.tsx:182-198, fallback branch :139-147).
@@ -161,6 +168,7 @@ struct InboxExpandedBody: View {
                     .font(.system(size: 12))
                     .foregroundStyle(palette.foregroundMuted.color)
             }
+            cannotOperateNote("This connection cannot respond to approvals.")
         }
     }
 
@@ -192,9 +200,13 @@ struct InboxExpandedBody: View {
                 }
             }
             if canAnswer {
-                InboxSubmitPill(title: waitingTitle(idle: "Submit answers"), isEnabled: hasAnswer) {
+                InboxSubmitPill(
+                    title: waitingTitle(idle: "Submit answers"),
+                    isEnabled: hasAnswer && item.canOperate && !item.isPaused
+                ) {
                     Task { _ = await viewModel.submitAnswers(item: item, routes: routes) }
                 }
+                cannotOperateNote("This connection cannot submit answers.")
             }
         }
     }
@@ -224,6 +236,7 @@ struct InboxExpandedBody: View {
                         .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .disabled(!item.canOperate || item.isPaused)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
             if let selected, let consequence = decision?.options.first(where: { $0.id == selected })?.consequence {
@@ -233,7 +246,7 @@ struct InboxExpandedBody: View {
             }
             InboxSubmitPill(
                 title: waitingTitle(idle: "Submit decision", busy: "Waiting for the decision to update…"),
-                isEnabled: selected != nil && !viewModel.inFlightItemIDs.contains(item.id)
+                isEnabled: selected != nil && item.canOperate && !item.isPaused && !viewModel.inFlightItemIDs.contains(item.id)
             ) {
                 Task {
                     if await viewModel.submitDecision(item: item, using: client) {
@@ -241,6 +254,18 @@ struct InboxExpandedBody: View {
                     }
                 }
             }
+            cannotOperateNote("This connection cannot answer decisions.")
+        }
+    }
+
+    /// RN shows why the controls are off only when the connection cannot operate and the request is not paused
+    /// (InboxTabScreen.tsx:1452-1456,1472-1476,1544-1548).
+    @ViewBuilder
+    private func cannotOperateNote(_ text: String) -> some View {
+        if !item.canOperate && !item.isPaused {
+            Text(text)
+                .font(.system(size: 12))
+                .foregroundStyle(palette.foregroundMuted.color)
         }
     }
 
@@ -401,6 +426,7 @@ struct InboxExpandedBody: View {
             }
         }
         .buttonStyle(.plain)
+        .disabled(!item.canOperate || item.isPaused)
     }
 
     @ViewBuilder
