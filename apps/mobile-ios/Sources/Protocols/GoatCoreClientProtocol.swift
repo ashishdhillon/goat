@@ -89,6 +89,8 @@ public protocol GoatCoreClientProtocol: Sendable {
     func closeTerminalSession(sessionID: String) async throws -> TerminalSnapshot
 
     // MARK: Terminal host operations (s6b)
+    /// RN ThreadTerminalRouteScreen.tsx streams PTY output to NativeTerminalSurface.
+    func subscribeTerminalOutput(sessionID: String) async throws -> AsyncThrowingStream<Data, any Error>
     /// RN ThreadTerminalRouteScreen.tsx:117-129 checks read and operation access.
     func terminalAccess(environmentID: String) async throws -> TerminalAccess
     /// RN ThreadTerminalRouteScreen.tsx:123-140 opens the resolved terminal ID.
@@ -105,6 +107,10 @@ public protocol GoatCoreClientProtocol: Sendable {
 }
 
 public extension GoatCoreClientProtocol {
+    func subscribeTerminalOutput(sessionID: String) async throws -> AsyncThrowingStream<Data, any Error> {
+        throw GoatCoreError.coreBindingNotAttached(operation: "subscribeTerminalOutput")
+    }
+
     func createDirectory(scope: FilesScope, path: String) async throws {
         throw GoatCoreError.coreBindingNotAttached(operation: "createDirectory")
     }

@@ -11,6 +11,9 @@ public struct TerminalView: View {
     @State private var showClose = false
     @State private var showCompose = false
     @State private var keyboardVisible = false
+    @State private var focusRequest = 0.0
+    @State private var localGrid: TerminalDimensions?
+    @State private var terminalVisible = false
 
     public init(viewModel: TerminalViewModel, attachOutput: (() -> Void)? = nil) {
         self.viewModel = viewModel
@@ -48,6 +51,8 @@ public struct TerminalView: View {
             .task(id: ObjectIdentifier(viewModel)) {
                 if case .idle = viewModel.loadState { await viewModel.loadRoute() }
             }
+            .onAppear { terminalVisible = true }
+            .onDisappear { terminalVisible = false }
             .alert(closeCopy.title, isPresented: $showClose) {
                 Button("Confirm", role: .destructive) { Task { await viewModel.closeTerminal() } }
                 Button("Cancel", role: .cancel) { }
@@ -125,56 +130,60 @@ public struct TerminalView: View {
     }
 
     private func terminal(_ session: TerminalSessionItem) -> some View {
-        GeometryReader { geometry in
-            VStack(spacing: 0) {
-                if let message = viewModel.bannerMessage {
-                    Text(message).font(.caption).foregroundStyle(palette.foregroundMuted.color)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                }
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(session.outputLines) { line in
-                                Text(TerminalAnsiParser.plainText(for: line.text))
-                                    .font(.system(size: viewModel.textSize, design: .monospaced))
-                                    .foregroundStyle(palette.terminalForeground.color)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .id(line.id)
-                            }
-                        }.padding(12)
-                    }.onChange(of: session.outputLines.last?.id) { _, id in
-                        if !viewModel.browseMode, let id { proxy.scrollTo(id, anchor: .bottom) }
-                    }
-                }
-                .overlay(alignment: .topLeading) {
-                    if session.status == .reconnecting {
-                        Text(viewModel.pendingInputCount > 0 ? "Reconnecting… (\(viewModel.pendingInputCount) queued)" : "Reconnecting…")
-                            .padding(8).background(palette.terminalCanvas.color, in: Capsule()).terminalGlass(palette: palette)
-                    }
-                }
-                .overlay(alignment: .topTrailing) {
-                    let cols = max(1, Int((geometry.size.width - 24) / (viewModel.textSize * 0.6)))
-                    let rows = max(1, Int((geometry.size.height - 60) / (viewModel.textSize * 1.25)))
-                    if session.dimensions != TerminalDimensions(cols: cols, rows: rows) && viewModel.access.canOperate {
-                        Button("Tap to fit (\(cols)×\(rows))") { Task { await viewModel.fitTerminal(cols: cols, rows: rows) } }
-                            .padding(8).background(palette.terminalCanvas.color, in: Capsule()).terminalGlass(palette: palette)
-                    }
-                }
-                if viewModel.browseMode {
-                    HStack {
-                        Text("Browse mode"); Spacer()
-                        if let attachOutput { Button("Attach output", action: attachOutput) }
-                        Button("Type") { viewModel.browseMode = false; keyboardVisible = true }
-                    }.padding().terminalGlass(palette: palette)
-                } else {
-                    TerminalKeyBar(viewModel: viewModel, showCompose: $showCompose)
-                    Button("Show keyboard") { keyboardVisible = true }
-                        .disabled(!viewModel.access.canOperate)
-                }
+        VStack(spacing: 0) {
+            if let message = viewModel.bannerMessage {
+                Text(message).font(.caption).foregroundStyle(palette.foregroundMuted.color)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(8)
             }
-            .background(TerminalKeyboardInput(isFocused: $keyboardVisible) { text in
-                Task { await viewModel.writeTerminal(text) }
-            }.frame(width: 1, height: 1).opacity(0.01))
+            if viewModel.showsDisconnectedBanner || viewModel.isReconnecting || viewModel.queuedReconnectInputCount > 0 {
+                HStack {
+                    let count = viewModel.queuedReconnectInputCount
+                    Text(count > 0 ? "Reconnecting… (\(count) queued)" : "Connection interrupted")
+                    Spacer()
+                    Button("Reconnect") { Task { await viewModel.reconnectActiveSession() } }
+                        .disabled(viewModel.isReconnecting || !viewModel.access.canOperate)
+                }.padding(8).terminalGlass(palette: palette)
+            }
+            HStack {
+                Spacer()
+                if let grid = localGrid, session.dimensions != grid, viewModel.access.canOperate {
+                    Button("Tap to fit (\(grid.cols)×\(grid.rows))") {
+                        Task { await viewModel.fitTerminal(cols: grid.cols, rows: grid.rows) }
+                    }.padding(8).terminalGlass(palette: palette)
+                }
+            }.frame(height: 44)
+            #if canImport(UIKit) && canImport(GhosttyKit)
+            if terminalVisible {
+                TerminalGhosttySurface(sessionID: session.sessionID, client: viewModel.client,
+                    fontSize: viewModel.textSize, sharedGrid: session.dimensions,
+                    readOnly: !viewModel.access.canOperate || viewModel.browseMode,
+                    focusRequest: focusRequest,
+                    onInput: { text in Task { await viewModel.writeTerminal(text) } },
+                    onResize: { localGrid = $0 }, onError: { viewModel.showOutputError($0) },
+                    onCompositionHandler: { viewModel.flushComposition = $0 })
+                    .id(session.sessionID)
+            }
+            #else
+            Text("Terminal rendering is available on iOS.")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            #endif
+            if viewModel.browseMode {
+                HStack {
+                    Text("Browse mode"); Spacer()
+                    if let attachOutput { Button("Attach output", action: attachOutput) }
+                    Button("Type") { viewModel.browseMode = false; focusRequest += 1 }
+                }.padding().terminalGlass(palette: palette)
+            } else {
+                TerminalKeyBar(viewModel: viewModel, showCompose: $showCompose)
+                Button("Show keyboard") { focusRequest += 1 }
+                    .disabled(!viewModel.access.canOperate)
+            }
+        }
+        .task(id: session.sessionID) {
+            if session.status == .reconnecting { await viewModel.reconnectActiveSession() }
+        }
+        .onChange(of: session.status) { _, status in
+            if status == .reconnecting { Task { await viewModel.reconnectActiveSession() } }
         }
     }
 }

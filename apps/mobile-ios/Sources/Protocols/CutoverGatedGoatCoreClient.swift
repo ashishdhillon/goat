@@ -317,6 +317,10 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         try await ensureCutoverAllowed(operation: "checking terminal access")
         return try await underlying.terminalAccess(environmentID: environmentID)
     }
+    public func subscribeTerminalOutput(sessionID: String) async throws -> AsyncThrowingStream<Data, any Error> {
+        try await ensureCutoverAllowed(operation: "subscribing to terminal output")
+        return try await underlying.subscribeTerminalOutput(sessionID: sessionID)
+    }
     public func openTerminal(threadID: String?, terminalID: String) async throws -> TerminalSnapshot {
         try await ensureCutoverAllowed(operation: "opening terminal")
         return try await underlying.openTerminal(threadID: threadID, terminalID: terminalID)

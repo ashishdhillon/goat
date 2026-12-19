@@ -33,25 +33,32 @@ struct TerminalKeyBar: View {
     }
 
     private func activate(_ key: String) {
-        switch key {
-        case "ctrl": viewModel.pendingModifier.toggle(.ctrl)
-        case "alt", "cmd": viewModel.pendingModifier.toggle(.meta)
-        case "compose": showCompose = true
-        case "browse": viewModel.browseMode = true
-        case "clear":
-            viewModel.pendingModifier = TerminalPendingModifier()
-            Task { await viewModel.clearScrollback() }
-        case "paste":
-            #if canImport(UIKit)
-            if let text = UIPasteboard.general.string { Task { await viewModel.writeTerminal(terminalPlainPaste(text)) } }
-            #endif
-        default:
-            let sequences = ["↑": "\u{1b}[A", "↓": "\u{1b}[B", "←": "\u{1b}[D", "→": "\u{1b}[C",
-                             "esc": "\u{1b}", "tab": "\t", "home": "\u{1b}[H", "end": "\u{1b}[F",
-                             "pgup": "\u{1b}[5~", "pgdn": "\u{1b}[6~"]
-            Task { await viewModel.writeTerminal(sequences[key] ?? key) }
+        let composition = viewModel.flushComposition?() ?? ""
+        Task {
+            if !composition.isEmpty {
+                guard await viewModel.writeTerminal(composition, applyingModifier: false) else { return }
+            }
+            switch key {
+            case "ctrl": viewModel.pendingModifier.toggle(.ctrl)
+            case "alt", "cmd": viewModel.pendingModifier.toggle(.meta)
+            case "compose": showCompose = true
+            case "browse": viewModel.browseMode = true
+            case "clear":
+                viewModel.pendingModifier = TerminalPendingModifier()
+                await viewModel.clearScrollback()
+            case "paste":
+                #if canImport(UIKit)
+                if let text = UIPasteboard.general.string { await viewModel.writeTerminal(terminalPlainPaste(text)) }
+                #endif
+            default:
+                let sequences = ["↑": "\u{1b}[A", "↓": "\u{1b}[B", "←": "\u{1b}[D", "→": "\u{1b}[C",
+                                 "esc": "\u{1b}", "tab": "\t", "home": "\u{1b}[H", "end": "\u{1b}[F",
+                                 "pgup": "\u{1b}[5~", "pgdn": "\u{1b}[6~"]
+                await viewModel.writeTerminal(sequences[key] ?? key)
+            }
         }
     }
+
 }
 
 /// RN TerminalComposeSheet.tsx:18-44,73-94 sends one bracketed paste.
@@ -98,33 +105,3 @@ private struct TerminalGlass: ViewModifier {
 extension View {
     func terminalGlass(palette: GoatColorPalette) -> some View { modifier(TerminalGlass(palette: palette)) }
 }
-
-#if canImport(UIKit)
-/// Software keyboard forwards input directly to the PTY (ThreadTerminalRouteScreen.tsx:545-569).
-struct TerminalKeyboardInput: UIViewRepresentable {
-    @Binding var isFocused: Bool
-    let onInput: (String) -> Void
-    func makeUIView(context: Context) -> TerminalInputField {
-        let field = TerminalInputField()
-        field.autocorrectionType = .no
-        field.autocapitalizationType = .none
-        return field
-    }
-    func updateUIView(_ field: TerminalInputField, context: Context) {
-        field.onInput = onInput
-        if isFocused && !field.isFirstResponder { field.becomeFirstResponder() }
-        if !isFocused && field.isFirstResponder { field.resignFirstResponder() }
-    }
-}
-final class TerminalInputField: UITextField {
-    var onInput: ((String) -> Void)?
-    override func insertText(_ text: String) { onInput?(text == "\n" ? "\r" : text) }
-    override func deleteBackward() { onInput?("\u{7f}") }
-}
-#else
-struct TerminalKeyboardInput: View {
-    @Binding var isFocused: Bool
-    let onInput: (String) -> Void
-    var body: some View { EmptyView() }
-}
-#endif
