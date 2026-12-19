@@ -9,7 +9,11 @@ extension ThreadChromeDestinations {
     /// `confirmAction` param yet (RN `ThreadGitControls.tsx:279-283`); opening a PR by URL needs the PR lane's
     /// URL parser (RN `useOpenPullRequest`); Search history needs the `HistorySearchSheet` route.
     @MainActor
-    static func routed(through navigator: GoatNavigator, thread ref: GoatThreadRef) -> ThreadChromeDestinations {
+    static func routed(
+        through navigator: GoatNavigator,
+        thread ref: GoatThreadRef,
+        openFilesInspector: (() -> Void)? = nil
+    ) -> ThreadChromeDestinations {
         /// A control exists only while a screen draws its exact route (a partial registration may refuse it).
         func when(_ route: GoatRoute) -> (() -> Void)? {
             navigator.registry.canDraw(route) ? { navigator.navigate(route) } : nil
@@ -21,7 +25,9 @@ extension ThreadChromeDestinations {
         return ThreadChromeDestinations(
             openReview: when(.threadReview(ref)),
             openGitOverview: when(.gitOverview(ref)),
-            openFiles: when(.threadFiles(GoatFilesContext(ref))),
+            // RN `openFiles`: the files inspector when the layout has one (iPad split view), else push Files
+            // (`ThreadGitControls.tsx:305-313`). The shell passes `openFilesInspector` once it has that column.
+            openFiles: openFilesInspector ?? when(.threadFiles(GoatFilesContext(ref))),
             openTerminal: terminalOpen ? { terminalID in
                 navigator.navigate(.threadTerminal(ref, terminal: terminalID.map { .existing(terminalId: $0) } ?? .new))
             } : nil,
