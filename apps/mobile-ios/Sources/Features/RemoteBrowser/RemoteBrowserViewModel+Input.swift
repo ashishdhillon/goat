@@ -127,7 +127,9 @@ extension RemoteBrowserViewModel {
     }
 
     /// FIFO input. Each action waits for the previous one and re-checks the gate right before its first event.
-    /// Once the first event is sent, the rest of the action (a click's mouse-up) always follows to the same tab.
+    /// Once the first event is sent, the rest of the action (a click's mouse-up) follows to the same tab, even
+    /// across a tab switch or Stop, so the host never keeps a button held. A session change ends it: the old
+    /// channel is gone and the replacement session never saw the first event.
     func enqueueAction(_ events: [RemoteBrowserInputEvent]) {
         guard !events.isEmpty else { return }
         let epoch = targetEpoch
@@ -143,7 +145,9 @@ extension RemoteBrowserViewModel {
                 return
             }
             self.lastDispatchedActionSeq = seq
+            let session = self.sessionEpoch
             for event in events {
+                guard self.sessionEpoch == session else { return }
                 self.log(event.diagnosticLabel)
                 do {
                     try await self.service.sendInput(surface: self.surface, threadId: self.threadId, tabId: tab, event: event)

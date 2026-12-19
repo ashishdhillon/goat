@@ -228,6 +228,29 @@ final class Wave11ARemoteBrowserTests: XCTestCase {
         XCTAssertEqual(viewModel.blockedActionCount, 1, "the second click, queued before the switch, is dropped whole")
     }
 
+    /// A session change means the old channel is gone and the new session never saw the mouse-down, so the rest of
+    /// an in-flight click must not reach the replacement session (S13a C-Gate P1).
+    func testClickInFlightNeverFinishesOnAReplacementSession() async throws {
+        let (viewModel, service) = makeViewModel()
+        try await loadLive(viewModel)
+        _ = await viewModel.takeControl()
+        await service.setPausesInput(true)
+        XCTAssertTrue(viewModel.handle(.click(x: 50, y: 50, clickCount: 1), containerSize: container))
+        try await waitForFixture("mouse-down in flight", service: service) { await service.pausedInputCount() == 1 }
+        await service.setOffline(true)
+        try await waitUntil("disconnected") { viewModel.unavailableReason == .disconnected }
+        await service.setOffline(false)
+        try await waitUntil("new session frame") { viewModel.frame != nil }
+        await service.setPausesInput(false)
+        await service.resumeInputs()
+        await viewModel.drainInputQueue()
+        let actions = await service.recordedInputs().compactMap { input -> RemoteBrowserMouseAction? in
+            if case let .mouse(action, _, _, _, _, _, _) = input.event { return action }
+            return nil
+        }
+        XCTAssertEqual(actions, [.down], "the mouse-up of the old session's click never reaches the new session")
+    }
+
     func testClickInFlightCompletesWhenStopIsPressed() async throws {
         let (viewModel, service) = makeViewModel()
         try await loadLive(viewModel)
