@@ -119,15 +119,47 @@ struct ThreadMediaViewer: View {
                         if !zoomed, abs(value.translation.height) > 120 { dismiss() } else { withAnimation(.snappy) { dragOffset = 0 } }
                     }
             )
-            header
+            ThreadMediaViewerHeader(
+                items: items, index: index, url: current.flatMap { loader.url(for: $0) }, onClose: { dismiss() }
+            )
         }
     }
 
     private var current: ThreadMediaItem? { items.first { $0.id == index } }
 
-    private var header: some View {
+    @ViewBuilder
+    private func page(_ item: ThreadMediaItem) -> some View {
+        Group {
+            if let url = loader.url(for: item), item.kind == .video {
+                #if canImport(AVKit)
+                ThreadVideoPage(url: url, title: item.title)
+                #endif
+            } else if let url = loader.url(for: item) {
+                ThreadZoomableImage(url: url, title: item.title, zoomed: $zoomed)
+            } else if loader.failed.contains(item.id) {
+                Text("Image unavailable").foregroundStyle(.white.opacity(0.7))
+            } else {
+                ProgressView().tint(.white)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task { await loader.load(item) }
+    }
+}
+
+/// The viewer's header: the current item's title, "n / total" when the gallery has several items, the media actions and
+/// Close.
+struct ThreadMediaViewerHeader: View {
+    let items: [ThreadMediaItem]
+    let index: Int
+    let url: URL?
+    let onClose: () -> Void
+
+    private var current: ThreadMediaItem? { items.first { $0.id == index } }
+
+    var body: some View {
         HStack(spacing: 8) {
-            Text(current?.title.isEmpty == false ? current!.title : "Image")
+            Text(current.map { $0.title.isEmpty ? "Image" : $0.title } ?? "Image")
                 .font(.body)
                 .foregroundStyle(.white)
                 .lineLimit(2)
@@ -143,10 +175,10 @@ struct ThreadMediaViewer: View {
                     .accessibilityLabel("Image \(position + 1) of \(items.count)")
             }
             if let current {
-                ThreadMediaActionsMenu(item: current, url: loader.url(for: current), onOpened: {})
+                ThreadMediaActionsMenu(item: current, url: url)
                     .foregroundStyle(.white)
             }
-            Button { dismiss() } label: {
+            Button(action: onClose) {
                 Image(systemName: "xmark").font(.system(size: 20)).foregroundStyle(.white).frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
@@ -155,26 +187,26 @@ struct ThreadMediaViewer: View {
         .padding(.horizontal, 12)
         .background(Color.black.opacity(0.7).ignoresSafeArea(edges: .top))
     }
+}
 
-    @ViewBuilder
-    private func page(_ item: ThreadMediaItem) -> some View {
-        Group {
-            if let url = loader.url(for: item), item.kind == .video {
-                #if canImport(AVKit)
-                VideoPlayer(player: AVPlayer(url: url)).accessibilityLabel(item.title.isEmpty ? "Video" : item.title)
-                #endif
-            } else if let url = loader.url(for: item) {
-                ThreadZoomableImage(url: url, title: item.title, zoomed: $zoomed)
-            } else if loader.failed.contains(item.id) {
-                Text("Image unavailable").foregroundStyle(.white.opacity(0.7))
-            } else {
-                ProgressView().tint(.white)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task { await loader.load(item) }
+#if canImport(AVKit)
+/// A video page; the player lives in state so a re-render (a drag, a page change) does not restart playback.
+private struct ThreadVideoPage: View {
+    let title: String
+    @State private var player: AVPlayer
+
+    init(url: URL, title: String) {
+        self.title = title
+        self._player = State(initialValue: AVPlayer(url: url))
+    }
+
+    var body: some View {
+        VideoPlayer(player: player)
+            .accessibilityLabel(title.isEmpty ? "Video" : title)
+            .onDisappear { player.pause() }
     }
 }
+#endif
 
 /// One page of the viewer: fitted, pinch and double tap to zoom.
 private struct ThreadZoomableImage: View {
@@ -212,7 +244,6 @@ private struct ThreadZoomableImage: View {
 struct ThreadMediaActionsMenu: View {
     let item: ThreadMediaItem
     let url: URL?
-    let onOpened: () -> Void
 
     var body: some View {
         Menu {
@@ -220,6 +251,9 @@ struct ThreadMediaActionsMenu: View {
         } label: {
             Image(systemName: "ellipsis.circle").font(.system(size: 20)).frame(width: 44, height: 44)
         }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .accessibilityLabel("Media actions")
     }
 }

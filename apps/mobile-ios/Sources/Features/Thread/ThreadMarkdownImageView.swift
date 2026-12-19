@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Markdown images in the feed (RN `MarkdownImage.tsx:244-262`, `useThreadFeedMarkdown.tsx:296-298`): a paragraph that is
-/// only images draws them; tapping a web image opens the full-screen preview, and a workspace image opens its file.
+/// only images draws them; tapping one opens the full-screen media viewer. A workspace image loads through the client and
+/// never opens the file screen.
 struct ThreadMarkdownImage: Equatable {
     let alt: String
     let source: String
