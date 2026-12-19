@@ -59,7 +59,11 @@ public struct DecisionInboxRouteScreen: View {
     private let workspace: WorkspaceViewModel
 
     public init(workspace: WorkspaceViewModel) {
-        _viewModel = State(initialValue: DecisionHistoryViewModel(service: Self.service(for: workspace)))
+        self.init(workspace: workspace, viewModel: DecisionHistoryViewModel(service: Self.service(for: workspace)))
+    }
+
+    init(workspace: WorkspaceViewModel, viewModel: DecisionHistoryViewModel) {
+        _viewModel = State(initialValue: viewModel)
         self.workspace = workspace
     }
 

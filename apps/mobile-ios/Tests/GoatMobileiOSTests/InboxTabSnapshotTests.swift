@@ -57,6 +57,8 @@ final class InboxTabSnapshotTests: XCTestCase {
             for (name, snapshot, configure) in shots {
                 let client = PreviewGoatCoreClient(snapshot: snapshot)
                 let workspace = WorkspaceViewModel(client: client, identity: .preview)
+                // The app's registrations, so the clock shows the way it does in the app.
+                GoatAppDestinations.register(into: workspace.navigator.registry, workspace: workspace)
                 await workspace.refresh()
                 let model = InboxViewModel(scheduler: ManualInboxUndoScheduler())
                 configure(model)
@@ -70,6 +72,31 @@ final class InboxTabSnapshotTests: XCTestCase {
             }
         }
         XCTAssertEqual(written.count, shots.count * 2)
+
+        // The Decision inbox route the clock pushes: the loaded preview history, and a workspace whose load failed.
+        for (theme, palette, scheme) in [
+            ("light", GoatColorPalette.light, ColorScheme.light),
+            ("dark", GoatColorPalette.dark, ColorScheme.dark),
+        ] {
+            let loaded = WorkspaceViewModel(client: PreviewGoatCoreClient(snapshot: populated), identity: .preview)
+            await loaded.refresh()
+            let history = DecisionHistoryViewModel(service: DecisionInboxRouteScreen.service(for: loaded))
+            await history.load()
+            let failed = WorkspaceViewModel(client: UnconfiguredGoatCoreClient(), identity: .preview)
+            await failed.refresh()
+            guard case .failed = failed.loadState else { return XCTFail("The unattached client must fail the workspace load") }
+            for (name, workspace, model) in [
+                ("decision-inbox", loaded, history),
+                ("decision-inbox-failed", failed, DecisionHistoryViewModel(service: DecisionInboxRouteScreen.service(for: failed))),
+            ] {
+                let view = NavigationStack { DecisionInboxRouteScreen(workspace: workspace, viewModel: model) }
+                    .environment(\.goatPalette, palette)
+                    .environment(\.colorScheme, scheme)
+                    .frame(width: 390, height: 844)
+                let file = directory.appendingPathComponent("inbox-\(name)-\(theme).png")
+                try render(view, size: CGSize(width: 390, height: 844), scheme: scheme, to: file)
+            }
+        }
         #else
         _ = directory
         throw XCTSkip("Snapshot rendering needs UIKit")
