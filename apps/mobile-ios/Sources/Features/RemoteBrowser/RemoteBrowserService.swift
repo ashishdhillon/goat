@@ -13,23 +13,24 @@ public struct RemoteBrowserCapabilities: Equatable, Sendable {
     /// The orchestration operate scope for this device, independent of host capabilities.
     public var canOperate: Bool
 
-    public init(previewFrames: Bool, liveControl: Bool, computerUseStop: Bool, canOperate: Bool = true) {
+    public init(previewFrames: Bool, liveControl: Bool, computerUseStop: Bool, canOperate: Bool = false) {
         self.previewFrames = previewFrames
         self.liveControl = liveControl
         self.computerUseStop = computerUseStop
         self.canOperate = canOperate
     }
 
-    public init(wire: [String]) {
+    public init(wire: [String], canOperate: Bool = false) {
         let set = Set(wire)
         self.init(
             previewFrames: set.contains("browser_preview_frames"),
             liveControl: set.contains("live_view_control"),
-            computerUseStop: set.contains("computer_use_stop")
+            computerUseStop: set.contains("computer_use_stop"),
+            canOperate: canOperate
         )
     }
 
-    public static let all = RemoteBrowserCapabilities(previewFrames: true, liveControl: true, computerUseStop: true)
+    public static let all = RemoteBrowserCapabilities(previewFrames: true, liveControl: true, computerUseStop: true, canOperate: true)
 }
 
 /// The owner's remote live access setting for browser tabs (remoteLiveAccess.logic.ts): off blocks the picture,

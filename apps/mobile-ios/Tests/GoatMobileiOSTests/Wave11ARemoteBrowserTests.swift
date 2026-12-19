@@ -386,7 +386,7 @@ final class Wave11ARemoteBrowserTests: XCTestCase {
     }
 
     func testHostWithoutLiveControlHidesAddressAndExplains() async throws {
-        let service = PreviewRemoteBrowserService(capabilities: RemoteBrowserCapabilities(wire: ["browser_preview_frames"]))
+        let service = PreviewRemoteBrowserService(capabilities: RemoteBrowserCapabilities(wire: ["browser_preview_frames"], canOperate: true))
         let (viewModel, _) = makeViewModel(service: service)
         try await loadLive(viewModel)
         XCTAssertFalse(viewModel.showsAddressBar)
