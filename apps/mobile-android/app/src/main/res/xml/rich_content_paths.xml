@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Files lane A12 shares: one cache folder, emptied of a file once its share sheet returns or on next share. -->
+<paths>
+    <cache-path name="rich_content_shares" path="rich-content-shares/" />
+</paths>
