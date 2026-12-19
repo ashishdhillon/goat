@@ -107,14 +107,22 @@ public struct ThreadMarkdownRendererView: View {
                     .accessibilityAddTraits(.isHeader)
 
                 case .paragraph(_, let text):
-                    ThreadInlineProseView(
-                        source: text,
-                        baseFont: ThreadRNFeedStyle.bodyFont,
-                        baseColor: proseColor,
-                        lineSpacing: ThreadRNFeedStyle.bodyLineSpacing,
-                        insideBorderedSurface: insideBorderedSurface,
-                        onOpenThreadReference: onOpenThreadReference
-                    )
+                    if let images = ThreadMarkdownImage.imagesOnly(in: text) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(Array(images.enumerated()), id: \.offset) { _, image in
+                                ThreadMarkdownImageView(image: image)
+                            }
+                        }
+                    } else {
+                        ThreadInlineProseView(
+                            source: text,
+                            baseFont: ThreadRNFeedStyle.bodyFont,
+                            baseColor: proseColor,
+                            lineSpacing: ThreadRNFeedStyle.bodyLineSpacing,
+                            insideBorderedSurface: insideBorderedSurface,
+                            onOpenThreadReference: onOpenThreadReference
+                        )
+                    }
 
                 case .bulletList(_, let items):
                     VStack(alignment: .leading, spacing: 4) {
