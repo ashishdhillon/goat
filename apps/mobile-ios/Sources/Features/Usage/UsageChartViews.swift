@@ -7,6 +7,7 @@ struct UsageChartCard: View {
 
     var body: some View {
         let series = chartSeries
+        let selection = usageChartSelection(columns: series.columns, selectedKey: viewModel.selectedDayKey)
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -40,6 +41,16 @@ struct UsageChartCard: View {
                     viewModel.tapDay(key)
                 }
             } else if series.columns.contains(where: { $0.total > 0 }) {
+                if let inspected = selection.inspected {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(inspected.label)
+                        Text(viewModel.metric == .cost ? UsageFormatting.formatUsd(inspected.total) : UsageFormatting.formatTokens(inspected.total))
+                        ForEach(inspected.segments) { segment in
+                            Text("\(segment.provider.label): \(viewModel.metric == .cost ? UsageFormatting.formatUsd(segment.value) : UsageFormatting.formatTokens(segment.value))")
+                        }
+                    }
+                    .font(GoatTokens.Typography.caption)
+                }
                 UsageColumnChart(
                     columns: series.columns,
                     kind: viewModel.displayedChartKind == .line ? .line : .bar,
@@ -114,21 +125,26 @@ struct UsageColumnChart: View {
     var onTap: (String) -> Void
 
     var body: some View {
+        let selection = usageChartSelection(columns: columns, selectedKey: selectedDayKey)
         Chart(columns) { column in
             if kind == .line {
                 LineMark(
-                    x: .value("When", column.label),
+                    x: .value("When", column.key),
                     y: .value(metric.label, column.total)
                 )
                 .foregroundStyle(palette.foreground.color)
                 .interpolationMethod(.linear)
+                if selection.inspected?.key == column.key {
+                    PointMark(x: .value("When", column.key), y: .value(metric.label, column.total))
+                        .foregroundStyle(palette.foreground.color)
+                }
             } else {
                 ForEach(column.segments) { segment in
                     BarMark(
-                        x: .value("When", column.label),
+                        x: .value("When", column.key),
                         y: .value(metric.label, segment.value)
                     )
-                    .foregroundStyle(providerInk(segment.provider))
+                    .foregroundStyle(providerInk(segment.provider).opacity(selection.opacity(for: column)))
                 }
             }
         }
@@ -167,7 +183,7 @@ struct UsageColumnChart: View {
             palette.warning.color,
             palette.prOpen.color,
         ]
-        return inks[index % inks.count].opacity(selectedDayKey == nil ? 1 : 1)
+        return inks[index % inks.count]
     }
 }
 

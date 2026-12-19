@@ -63,6 +63,18 @@ public struct UsageChartColumn: Identifiable, Sendable, Equatable {
     public var id: String { key }
 }
 
+struct UsageChartSelection {
+    let inspected: UsageChartColumn?
+
+    func opacity(for column: UsageChartColumn) -> Double {
+        inspected == nil || inspected?.key == column.key ? 1 : 0.45
+    }
+}
+
+func usageChartSelection(columns: [UsageChartColumn], selectedKey: String?) -> UsageChartSelection {
+    UsageChartSelection(inspected: columns.first { $0.key == selectedKey })
+}
+
 /// `usageChartData.ts:15-34` plus `formatChartColumn`.
 public func buildChartColumns(
     keys: [String],
