@@ -10,6 +10,7 @@ import si.goat.mobile.core.DiffScope
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.features.diffviewer.DiffViewerScreen
 import si.goat.mobile.features.pullrequests.PullRequestsScreen
+import si.goat.mobile.features.richcontent.registerRichContentDestinations
 import si.goat.mobile.navigation.GoatDestinationRegistry
 import si.goat.mobile.navigation.GoatRoute
 import si.goat.mobile.navigation.GoatRouteName
@@ -46,6 +47,7 @@ internal fun GoatDestinationRegistry.registerWorkspaceDestinations(
     register(GoatRouteName.PullRequests) {
         PullRequestsDestination(coreClient, lastOpenedThreadId)
     }
+    registerRichContentDestinations(coreClient)
 }
 
 /**
