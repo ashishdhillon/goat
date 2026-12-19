@@ -16,11 +16,13 @@ struct ThreadFeedActivityGroup: Equatable {
 enum ThreadFeedGroupedEntry: Equatable {
     case message(ThreadFeedMessage)
     case group(ThreadFeedActivityGroup)
+    case item(ThreadFeedRetainedItem)
 
     var id: String {
         switch self {
         case .message(let message): return message.id
         case .group(let group): return group.id
+        case .item(let item): return item.id
         }
     }
 
@@ -28,6 +30,7 @@ enum ThreadFeedGroupedEntry: Equatable {
         switch self {
         case .message(let message): return message.createdAt
         case .group(let group): return group.createdAt
+        case .item(let item): return item.createdAt
         }
     }
 
@@ -36,6 +39,7 @@ enum ThreadFeedGroupedEntry: Equatable {
         switch self {
         case .message(let message): return message.updatedAt
         case .group(let group): return group.activities.map(\.createdAt).max() ?? group.createdAt
+        case .item(let item): return item.createdAt
         }
     }
 
@@ -43,6 +47,7 @@ enum ThreadFeedGroupedEntry: Equatable {
         switch self {
         case .message(let message): return message.runID
         case .group(let group): return group.runID
+        case .item(let item): return item.runID
         }
     }
 
@@ -82,16 +87,22 @@ enum ThreadFeedGrouping {
         for entry in entries {
             switch entry {
             case .message(let message):
-                // Empty messages are skipped (`:45-51`, `:123-125`).
-                if message.item.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !message.item.isStreaming {
+                // A message with no text and no attachments is skipped (`:45-51`, `:123-125`).
+                if message.item.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, message.attachmentCount == 0,
+                   !message.item.isStreaming {
                     continue
                 }
                 flush()
                 grouped.append(.message(message))
+            case .item(let item):
+                // Every entry that is not work closes the open group (`:127-131`).
+                flush()
+                grouped.append(.item(item))
             case .activity(let activity):
-                // A delegate spawn whose child shows as a subagent is dropped (`:92-121`).
+                // A running or completed delegate spawn that did not fail, whose child shows as a subagent, is dropped
+                // (`:92-121`); a declined or stopped spawn stays.
                 if let child = activity.delegatedChildID, let runID = activity.runID,
-                   !activity.indicatesFailure, activity.lifecycle != .failed,
+                   !activity.indicatesFailure, activity.lifecycle == .inProgress || activity.lifecycle == .completed,
                    childrenByRun[runID]?.contains(child) == true {
                     continue
                 }
@@ -157,6 +168,8 @@ enum ThreadFeedRunFolds {
             return message.item.role == .user ? nil : (message.runID ?? runlessKey)
         case .group(let group):
             return group.runID ?? runlessKey
+        case .item(let item):
+            return item.runID ?? runlessKey
         }
     }
 
@@ -261,6 +274,8 @@ enum ThreadFeedRunFolds {
                     || entry.id == visibleCompactionID {
                     continue
                 }
+                // HTML renders, sent messages and MCP apps stay visible (`lib/threadActivity.ts:900-905`).
+                if case .item = entry { continue }
                 if let activityGroup = entry.group, activityGroup.activities.contains(where: { activity in
                     activity.isProminent || activity.questionAnswer != nil || activity.kind == .notification
                         || activity.kind == .handoff || activity.subagent?.status.isActive == true

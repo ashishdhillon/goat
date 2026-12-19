@@ -71,6 +71,8 @@ public enum ThreadFeedRow: Identifiable, Sendable, Equatable {
     case workLog(ThreadWorkLogRowsModel)
     case subagents(ThreadSubagentGroupModel)
     case thinking(id: String, label: String)
+    /// An HTML render, a sent message or an MCP app (RN `renderFeedEntry.tsx:115-224`).
+    case item(ThreadFeedRetainedItem)
 
     public var id: String {
         switch self {
@@ -80,6 +82,7 @@ public enum ThreadFeedRow: Identifiable, Sendable, Equatable {
         case .workLog(let row): return row.id
         case .subagents(let row): return row.id
         case .thinking(let id, _): return id
+        case .item(let item): return item.id
         }
     }
 
@@ -201,6 +204,8 @@ public enum ThreadFeedPresenter {
                     isWorking: isWorking,
                     activeTail: isActiveTailGroup
                 )
+            case .item(let item):
+                result.append(.item(item))
             }
         }
         if let trailing = liveFold.end() { result.append(trailing) }

@@ -93,8 +93,53 @@ final class ThreadWorkLogFoldingTests: XCTestCase {
             case .workLog(let w): return (w.isGroupDetail ? "details:" : "rows:") + w.rows.map(\.id).joined(separator: ",")
             case .subagents(let s): return "subagents:\(s.subagents.count)"
             case .thinking(_, let label): return "thinking:\(label)"
+            case .item(let item): return "item:\(item.id)"
             }
         }
+    }
+
+    private func retained(_ id: String, run: String?, at seconds: Double, _ content: ThreadFeedRetainedItem.Content) -> ThreadFeedSourceEntry {
+        .item(ThreadFeedRetainedItem(id: id, createdAt: at(seconds), runID: run, content: content))
+    }
+
+    // MARK: - Retained entries and empty messages (RN threadActivity.ts:900-905, threadActivityGroups.ts:45-50, :123-131)
+
+    func testAnHtmlRenderASentMessageAndAnMcpAppStayVisibleInAFoldedTurn() {
+        let entries = [
+            user("u1", run: "r1", at: 0),
+            tool("a", run: "r1", at: 1),
+            retained("html-1", run: "r1", at: 2, .htmlRender(attachmentID: "att_html", title: "Build chart", height: nil)),
+            tool("b", run: "r1", at: 3),
+            retained("sent-1", run: "r1", at: 4, .sentMessage(text: "Posted the summary to #ops.")),
+            retained("mcp-1", run: "r1", at: 5, .mcpApp(attachmentID: "att_app", title: "Linear")),
+            reply("m1", run: "r1", at: 6),
+        ]
+        let folded = kinds(rows(entries, run: settled("r1", start: 0, end: 6))).map { $0.hasPrefix("fold:") ? "fold" : $0 }
+        XCTAssertEqual(folded, ["message:u1", "fold", "item:html-1", "item:sent-1", "item:mcp-1", "message:m1"],
+                       "the fold hides the two calls; the render, the sent message and the app stay where they were")
+    }
+
+    func testARetainedEntrySplitsTheWorkAroundIt() {
+        let grouped = ThreadFeedGrouping.groupAdjacentActivities([
+            tool("a", run: "r1", at: 1),
+            retained("sent-1", run: "r1", at: 2, .sentMessage(text: "Sent.")),
+            tool("b", run: "r1", at: 3),
+        ])
+        XCTAssertEqual(grouped.map(\.id), ["a", "sent-1", "b"])
+    }
+
+    func testAnAttachmentOnlyMessageIsKeptAndAnEmptyOneIsSkipped() {
+        func message(_ id: String, body: String, attachments: Int) -> ThreadFeedSourceEntry {
+            .message(ThreadFeedMessage(
+                item: ThreadMessageItem(id: id, role: .user, authorLabel: "You", body: body, timestampLabel: "9:41", isStreaming: false),
+                runID: "r1", createdAt: at(0), attachmentCount: attachments
+            ))
+        }
+        let grouped = ThreadFeedGrouping.groupAdjacentActivities([
+            message("photo", body: "", attachments: 1),
+            message("blank", body: "  \n", attachments: 0),
+        ])
+        XCTAssertEqual(grouped.map(\.id), ["photo"])
     }
 
     // MARK: - 1. Grouping
@@ -121,6 +166,16 @@ final class ThreadWorkLogFoldingTests: XCTestCase {
             tool("sub", run: "r1", at: 2, kind: .subagent, action: .other, lifecycle: .inProgress, subagent: child),
         ])
         XCTAssertEqual(grouped.compactMap(\.group).flatMap { $0.activities.map(\.id) }, ["sub"])
+    }
+
+    func testADeclinedDelegateSpawnStaysBesideItsSubagent() {
+        let child = ThreadFeedSubagent(id: "child-1", title: "Reviewer", status: .running, statusLabel: "Working")
+        let grouped = ThreadFeedGrouping.groupAdjacentActivities([
+            tool("spawn", run: "r1", at: 1, kind: .dynamicTool, action: .other, lifecycle: .declined, delegatedChild: "child-1"),
+            tool("sub", run: "r1", at: 2, kind: .subagent, action: .other, lifecycle: .inProgress, subagent: child),
+        ])
+        XCTAssertEqual(grouped.compactMap(\.group).flatMap { $0.activities.map(\.id) }, ["spawn", "sub"],
+                       "RN drops only a running or completed spawn (threadActivityGroups.ts:92-97)")
     }
 
     // MARK: - 2-3. Turn folds and default collapse

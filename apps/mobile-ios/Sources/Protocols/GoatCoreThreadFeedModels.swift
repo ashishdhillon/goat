@@ -301,6 +301,8 @@ public struct ThreadFeedMessage: Identifiable, Sendable, Equatable, Hashable {
     public let createdAt: Date
     public let updatedAt: Date
     public let checkpoint: ThreadFeedCheckpoint?
+    /// Files and images the message carries; a message with no text and none of these is not shown.
+    public let attachmentCount: Int
 
     public var id: String { item.id }
 
@@ -311,7 +313,8 @@ public struct ThreadFeedMessage: Identifiable, Sendable, Equatable, Hashable {
         phase: ThreadFeedAnswerPhase? = nil,
         createdAt: Date,
         updatedAt: Date? = nil,
-        checkpoint: ThreadFeedCheckpoint? = nil
+        checkpoint: ThreadFeedCheckpoint? = nil,
+        attachmentCount: Int = 0
     ) {
         self.item = item
         self.runID = runID
@@ -320,17 +323,45 @@ public struct ThreadFeedMessage: Identifiable, Sendable, Equatable, Hashable {
         self.createdAt = createdAt
         self.updatedAt = updatedAt ?? createdAt
         self.checkpoint = checkpoint
+        self.attachmentCount = attachmentCount
+    }
+}
+
+/// A feed entry that is neither a message nor work (RN `ThreadFeedEntry` `html-render`, `sent-message`, `mcp-app`,
+/// `lib/threadActivityTypes.ts:115-140`). A folded turn never hides one (`lib/threadActivity.ts:900-905`).
+public struct ThreadFeedRetainedItem: Identifiable, Sendable, Equatable, Hashable {
+    public enum Content: Sendable, Equatable, Hashable {
+        /// An `html.render` result the host serves as an attachment (RN `HtmlRenderReference`).
+        case htmlRender(attachmentID: String, title: String, height: Double?)
+        /// A message the agent sent on, shown as assistant markdown.
+        case sentMessage(text: String)
+        /// An MCP app view the host serves as an attachment.
+        case mcpApp(attachmentID: String, title: String)
+    }
+
+    public let id: String
+    public let createdAt: Date
+    public let runID: String?
+    public let content: Content
+
+    public init(id: String, createdAt: Date, runID: String?, content: Content) {
+        self.id = id
+        self.createdAt = createdAt
+        self.runID = runID
+        self.content = content
     }
 }
 
 public enum ThreadFeedSourceEntry: Identifiable, Sendable, Equatable, Hashable {
     case message(ThreadFeedMessage)
     case activity(ThreadFeedActivity)
+    case item(ThreadFeedRetainedItem)
 
     public var id: String {
         switch self {
         case .message(let message): return message.id
         case .activity(let activity): return activity.id
+        case .item(let item): return item.id
         }
     }
 }

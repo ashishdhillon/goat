@@ -186,6 +186,8 @@ public struct ThreadFeedRowView: View {
             )
         case .thinking(_, let label):
             ThreadThinkingRowView(label: label)
+        case .item(let item):
+            ThreadFeedRetainedItemView(item: item)
         }
     }
 
