@@ -281,7 +281,7 @@ pub(super) async fn execute_12(host: &Host, frame: Command) -> Executed {
                 ..CommandValue::default()
             })
         }
-        other => rotate_ws_command(&host.inner.opts.data_dir, &svc, &other).map_err(Refused::from),
+        other => rotate_ws_command(&host.inner.opts.data_dir, svc, &other).map_err(Refused::from),
     }
 }
 

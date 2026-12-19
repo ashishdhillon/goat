@@ -278,9 +278,12 @@ fn a_reused_request_id_conflicts_before_any_lookup() {
 
 /// Records what the ingress gateway was given: per sync, the task id, the routine's stored secret
 /// digest at that moment, and the new secret. Refuses while `refuse` is set.
+/// One sync: the task id, the stored digest at that moment and the new secret.
+type SyncCall = (String, Option<String>, Option<String>);
+
 #[derive(Default)]
 struct RecordingGateway {
-    calls: Mutex<Vec<(String, Option<String>, Option<String>)>>,
+    calls: Mutex<Vec<SyncCall>>,
     refuse: std::sync::atomic::AtomicBool,
     /// Runs once inside the next sync, standing in for a write that lands meanwhile.
     during_sync: Mutex<Option<Box<dyn FnOnce() + Send>>>,

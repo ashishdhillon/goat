@@ -306,6 +306,7 @@ pub fn pending(data_dir: &Path) -> std::io::Result<Vec<PendingRotation>> {
 
 /// The WebSocket `rotate_scheduled_task_webhook_token` command: rotate (or finish an earlier attempt of
 /// the same request) and answer as a command, refusing with the error a client sees.
+#[allow(clippy::result_large_err)] // reason: CommandReply's error is the shared CommandError, as every reply here
 pub fn rotate_command(
     data_dir: &Path,
     svc: &ScheduledTaskService,
@@ -339,6 +340,7 @@ pub fn rotate_command(
 /// [rotate_command] for a `rotate_scheduled_task_webhook_token` frame. Any other frame is refused
 /// as `invalid_request` "unexpected scheduled task command", so the scheduled task command router
 /// (host-core execute_12) sends it every frame its own arms do not take.
+#[allow(clippy::result_large_err)] // reason: CommandReply's error is the shared CommandError, as every reply here
 pub fn rotate_ws_command(
     data_dir: &Path,
     svc: &ScheduledTaskService,
@@ -417,6 +419,7 @@ impl SecretOnce {
 
     /// After the scrubbed `reply` was recorded: clear the journal entry (a failed clear leaves an
     /// entry a retry reads as already rotated, Case B) and answer the caller with the live reply.
+    #[allow(clippy::result_large_err)] // reason: CommandReply's error is the shared CommandError, as every reply here
     pub async fn settle(
         self,
         data_dir: &Path,
@@ -426,15 +429,10 @@ impl SecretOnce {
         let Some(client_request_id) = self.client_request_id else {
             return reply;
         };
-        if reply.is_err() {
-            return reply;
-        }
+        let recorded = reply?;
         let data_dir = data_dir.to_path_buf();
         let _ = tokio::task::spawn_blocking(move || finish(&data_dir, &client_request_id)).await;
-        match live {
-            Some(live) => Ok(live),
-            None => reply,
-        }
+        Ok(live.unwrap_or(recorded))
     }
 }
 

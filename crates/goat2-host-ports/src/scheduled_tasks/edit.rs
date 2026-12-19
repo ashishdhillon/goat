@@ -500,6 +500,7 @@ pub(crate) fn check_webhook_secret(
 pub use super::pending_rotations::rotate_ws_command;
 
 /// A WebSocket `list_scheduled_tasks` project filter: validated when present, trimmed, blank as none.
+#[allow(clippy::result_large_err)] // reason: CommandError is the standard host command error type
 pub fn ws_project_filter(
     project_id: Option<&str>,
 ) -> Result<Option<&str>, crate::api::CommandError> {
@@ -512,6 +513,7 @@ pub fn ws_project_filter(
 }
 
 /// A WebSocket command's `scheduledTaskId`: nonblank and within the id bound.
+#[allow(clippy::result_large_err)] // reason: CommandError is the standard host command error type
 pub fn validate_ws_task_id(id: &str) -> Result<(), crate::api::CommandError> {
     use crate::mcp::schedule::{MAX_ID_UTF16, validate_nonblank_bounded};
     validate_nonblank_bounded("scheduledTaskId", id, MAX_ID_UTF16)
