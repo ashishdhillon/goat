@@ -186,7 +186,8 @@ internal fun ThreadComposerBar(
     onSend: () -> Unit,
     onStop: () -> Unit,
     onOpenModelPicker: () -> Unit,
-    onOpenAttachPicker: () -> Unit,
+    // Lane A9 hook: null hides attach (the new-thread draft, until a real import exists from lanes A8 and A6).
+    onOpenAttachPicker: (() -> Unit)?,
     onRemoveAttachment: (String) -> Unit,
 ) {
     val colors = GoatTheme.colors
@@ -240,17 +241,19 @@ internal fun ThreadComposerBar(
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            IconButton(
-                onClick = onOpenAttachPicker,
-                enabled = state.hasSnapshot && !state.isSending,
-                modifier = Modifier.size(GoatTokens.MinTouchTarget),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.AttachFile,
-                    contentDescription = "Add attachment",
-                    tint = if (state.hasSnapshot) colors.foregroundMuted else colors.foregroundTertiary,
-                    modifier = Modifier.size(20.dp),
-                )
+            if (onOpenAttachPicker != null) {
+                IconButton(
+                    onClick = onOpenAttachPicker,
+                    enabled = state.hasSnapshot && !state.isSending,
+                    modifier = Modifier.size(GoatTokens.MinTouchTarget),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AttachFile,
+                        contentDescription = "Add attachment",
+                        tint = if (state.hasSnapshot) colors.foregroundMuted else colors.foregroundTertiary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
 
             OutlinedTextField(

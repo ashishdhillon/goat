@@ -75,6 +75,6 @@ fun GoatDestinationRegistry.registerNewTaskDestinations(coreClient: GoatCoreClie
 
 /** RN `Thread` with `{ draft }` params (AdaptiveWorkspaceLayout.tsx:547-566). */
 @Composable
-fun NewTaskDraftDestination(draft: GoatThreadDraft, coreClient: GoatCoreClient, isPreviewDemoActive: Boolean) {
-    NewTaskDraftScreen(draft, coreClient, rememberNewTaskFlow(coreClient), isPreviewDemoActive)
+fun NewTaskDraftDestination(draft: GoatThreadDraft, coreClient: GoatCoreClient) {
+    NewTaskDraftScreen(draft, coreClient, rememberNewTaskFlow(coreClient))
 }

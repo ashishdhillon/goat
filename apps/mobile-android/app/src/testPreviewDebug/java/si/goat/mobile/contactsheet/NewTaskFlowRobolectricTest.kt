@@ -131,6 +131,8 @@ class NewTaskFlowRobolectricTest {
         assertTrue(nav.startNewTask(client.newTaskCatalog.value))
         ui.assertShows("What should we build")
         ui.assertShows("on Mac Studio (Office)")
+        // Review finding 6: no attach control until a real photo or file import exists.
+        assertTrue("Add attachment" !in ui.describeClickables())
         shot("01-draft", dark)
 
         ui.click("goat")

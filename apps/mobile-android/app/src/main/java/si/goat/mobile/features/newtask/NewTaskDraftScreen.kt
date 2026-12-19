@@ -57,7 +57,6 @@ import si.goat.mobile.navigation.GoatRouteName
 import si.goat.mobile.navigation.GoatThreadDraft
 import si.goat.mobile.navigation.GoatThreadTarget
 import si.goat.mobile.navigation.LocalGoatNavigator
-import si.goat.mobile.ui.features.thread.ComposerAttachPickerSheet
 import si.goat.mobile.ui.features.thread.ComposerModelPickerSheet
 import si.goat.mobile.ui.features.thread.ThreadComposerBar
 import si.goat.mobile.ui.features.thread.ThreadUiState
@@ -70,7 +69,7 @@ import si.goat.mobile.ui.theme.GoatTheme
  * draft then becomes that thread in place.
  */
 @Composable
-fun NewTaskDraftScreen(draft: GoatThreadDraft, coreClient: GoatCoreClient, flow: NewTaskFlow, isPreviewDemoActive: Boolean) {
+fun NewTaskDraftScreen(draft: GoatThreadDraft, coreClient: GoatCoreClient, flow: NewTaskFlow) {
     val navigator = LocalGoatNavigator.current
     val colors = GoatTheme.colors
     val requestId = draft.requestId
@@ -83,7 +82,6 @@ fun NewTaskDraftScreen(draft: GoatThreadDraft, coreClient: GoatCoreClient, flow:
     val project = draft.projectRef()?.let { resolveDraftProject(catalog, it) }
     var alert by remember { mutableStateOf<NewTaskAlert?>(null) }
     var showModelPicker by rememberSaveable { mutableStateOf(false) }
-    var showAttachPicker by rememberSaveable { mutableStateOf(false) }
     val isTop = (navigator.topRoute as? GoatRoute.Thread)?.target == GoatThreadTarget.Draft(draft)
 
     DisposableEffect(requestId) {
@@ -203,7 +201,9 @@ fun NewTaskDraftScreen(draft: GoatThreadDraft, coreClient: GoatCoreClient, flow:
             onSend = { controller.send(requestId, project) },
             onStop = {},
             onOpenModelPicker = { showModelPicker = true },
-            onOpenAttachPicker = { showAttachPicker = true },
+            // RN's draft attaches photos and files (NewTaskDraftScreen.tsx:1193, 1295); the native imports belong to
+            // lanes A8 (photos) and A6 (files), so the control stays hidden until they exist.
+            onOpenAttachPicker = null,
             onRemoveAttachment = { controller.removeAttachment(requestId, it) },
         )
     }
@@ -215,13 +215,6 @@ fun NewTaskDraftScreen(draft: GoatThreadDraft, coreClient: GoatCoreClient, flow:
             selection = selection,
             onSelect = { controller.setSelection(requestId, it) },
             onDismiss = { showModelPicker = false },
-        )
-    }
-    if (showAttachPicker) {
-        ComposerAttachPickerSheet(
-            isPreviewDemoActive = isPreviewDemoActive,
-            onAddAttachment = { name, kind, size -> controller.addAttachment(requestId, name, kind, size) },
-            onDismiss = { showAttachPicker = false },
         )
     }
     alert?.let { NewTaskAlertDialog(it) { alert = null } }

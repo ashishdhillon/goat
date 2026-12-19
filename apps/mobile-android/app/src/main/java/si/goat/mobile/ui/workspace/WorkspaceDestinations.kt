@@ -35,7 +35,7 @@ internal fun GoatDestinationRegistry.registerWorkspaceDestinations(
     register(GoatRouteName.Thread) { route ->
         val target = (route as GoatRoute.Thread).target
         if (target is GoatThreadTarget.Draft) {
-            NewTaskDraftDestination(target.draft, coreClient, isPreviewDemoActive)
+            NewTaskDraftDestination(target.draft, coreClient)
             return@register
         }
         val navigator = LocalGoatNavigator.current

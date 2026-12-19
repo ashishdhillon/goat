@@ -2,8 +2,6 @@ package si.goat.mobile.features.newtask
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import si.goat.mobile.core.AttachmentKind
-import si.goat.mobile.core.ComposerAttachment
 import si.goat.mobile.core.ComposerSelection
 import si.goat.mobile.core.CoreValueResult
 import si.goat.mobile.core.GoatCoreClient
@@ -116,15 +114,6 @@ class NewTaskDraftController(
 
     fun setSelection(requestId: String, selection: ComposerSelection) {
         store.update(requestId) { it.copy(selection = selection) }
-    }
-
-    fun addAttachment(requestId: String, name: String, kind: AttachmentKind, sizeLabel: String) {
-        store.update(requestId) {
-            it.copy(
-                attachments = it.attachments + ComposerAttachment("draft-attachment-${it.nextAttachmentSeq}", name, kind, sizeLabel),
-                nextAttachmentSeq = it.nextAttachmentSeq + 1,
-            )
-        }
     }
 
     fun removeAttachment(requestId: String, attachmentId: String) {
