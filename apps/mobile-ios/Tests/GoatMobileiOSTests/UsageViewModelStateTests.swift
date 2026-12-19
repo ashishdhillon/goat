@@ -215,11 +215,23 @@ private actor DelayedUsageService: UsageServiceProtocol {
     func consumeResetCredit(accountID: String) async throws -> UsageResetCreditOutcome { .reset }
 }
 
+private final class UsageDefaultsNotificationCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func increment() { lock.lock(); defer { lock.unlock() }; value += 1 }
+    var count: Int { lock.lock(); defer { lock.unlock() }; return value }
+}
+
 @Suite(.serialized)
 @MainActor
 struct UsageDefaultsTests {
     @Test func usageChoicesLeaveUserDefaultsUnchanged() {
         let before = UserDefaults.standard.dictionaryRepresentation() as NSDictionary
+        let counter = UsageDefaultsNotificationCounter()
+        let observer = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: nil
+        ) { _ in counter.increment() }
+        defer { NotificationCenter.default.removeObserver(observer) }
         let model = UsageViewModel()
         model.selectRange(.all)
         model.selectMetric(.cost)
@@ -229,5 +241,6 @@ struct UsageDefaultsTests {
         model.selectTab(.usage)
         let after = UserDefaults.standard.dictionaryRepresentation() as NSDictionary
         #expect(before == after)
+        #expect(counter.count == 0)
     }
 }
