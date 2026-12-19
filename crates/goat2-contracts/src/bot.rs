@@ -9,6 +9,10 @@ use crate::GOAT_SKILL_NAME_PREFIX;
 use crate::ids::{BotId, ThreadId};
 use crate::model::ModelSelection;
 
+#[path = "bot_turn_economy.rs"]
+mod turn_economy;
+pub use turn_economy::*;
+
 /// Personal resources available within a bot session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -502,6 +506,15 @@ pub struct BotProfile {
         regex(pattern = r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
     )]
     pub default_work_machine_id: Option<String>,
+    /// B-13 opt-in fast replies ([BotFastRoutingConfig]). Absent (the default, and in every
+    /// profile written before it) = every reply runs on the bot's model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fast_routing: Option<BotFastRoutingConfig>,
+    /// B-13 1-hour prompt-cache policy ([BotCachePolicyConfig]). Absent (the default) = off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cache_policy: Option<BotCachePolicyConfig>,
 }
 
 /// [BotProfile::chat_tabs]: one more chat of a bot. Closing keeps the thread (`closedAt` set);
@@ -900,6 +913,8 @@ mod tests {
 
         let isolated = BotProfile {
             default_work_machine_id: None,
+            fast_routing: None,
+            cache_policy: None,
             runtime_mode: None,
             bot_id: BotId::new("bot-iso"),
             name: "Isolated".into(),
