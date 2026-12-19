@@ -1,0 +1,203 @@
+package si.goat.mobile.features.artifacts
+
+import kotlinx.coroutines.flow.update
+import si.goat.mobile.core.HostCallResult
+
+/**
+ * Mutation flows for [ArtifactsController] (pin, rename, star, delete, restore), mirroring RN
+ * `ScopedArtifacts` (ArtifactsBrowser.tsx:406-524).
+ */
+internal suspend fun ArtifactsController.runTogglePin(
+    state: ArtifactViewerState,
+    version: Int,
+    pinned: Boolean,
+) {
+    mutableState.update { prev ->
+        val v = prev.viewer ?: return@update prev
+        prev.copy(viewer = v.copy(pinBusy = true, pinMessage = null))
+    }
+    val seq = currentOpenSeq()
+    val id = state.artifact.artifactId
+    val result = host.setArtifactPinned(environmentId, id, version, pinned)
+    if (stopOnDenial(result)) return
+    when (result) {
+        is HostCallResult.Success -> {
+            cache.writeDetail(result.value, now = nowMs())
+            notePinned(result.value)
+            val updated = result.value.artifact
+            val cachedList = cache.readList()
+            if (cachedList != null) {
+                cache.writeList(
+                    cachedList.value.map { if (it.artifactId == id) updated else it },
+                    now = nowMs(),
+                )
+            }
+            mutableState.update { prev ->
+                val nextList = when (val currentList = prev.list) {
+                    is ArtifactListState.Ready -> currentList.copy(
+                        records = currentList.records.map { if (it.artifactId == id) updated else it },
+                    )
+                    else -> currentList
+                }
+                val nextViewer = prev.viewer?.let { v ->
+                    if (v.artifact.artifactId != id || currentOpenSeq() != seq) {
+                        v
+                    } else {
+                        v.copy(
+                            artifact = updated,
+                            detail = result.value,
+                            detailSource = ArtifactSource.Live,
+                            pinBusy = false,
+                        )
+                    }
+                }
+                prev.copy(list = nextList, viewer = nextViewer)
+            }
+        }
+        is HostCallResult.Failure -> {
+            val message = if (result.error.isPinLimit) {
+                artifactPinLimitErrorMessage()
+            } else {
+                result.error.displayMessage ?: "Could not change the pin."
+            }
+            mutableState.update { prev ->
+                val v = prev.viewer
+                if (v == null || v.artifact.artifactId != id || currentOpenSeq() != seq) return@update prev
+                prev.copy(viewer = v.copy(pinBusy = false, pinMessage = message))
+            }
+        }
+    }
+}
+
+internal suspend fun ArtifactsController.runRename(state: ArtifactViewerState, title: String) {
+    mutableState.update { it.copy(actionBusy = true, actionError = null) }
+    val result = host.renameArtifact(environmentId, state.artifact.artifactId, title)
+    if (stopOnDenial(result)) return
+    mutableState.update { it.copy(actionBusy = false) }
+    when (result) {
+        is HostCallResult.Success -> {
+            cache.writeDetail(result.value, now = nowMs())
+            updateRecord(result.value.artifact)
+            mutableState.update { prev ->
+                val nextViewer = prev.viewer?.let { v ->
+                    if (v.artifact.artifactId == state.artifact.artifactId) {
+                        v.copy(detail = result.value)
+                    } else {
+                        v
+                    }
+                }
+                prev.copy(viewer = nextViewer, renameOpen = false)
+            }
+        }
+        is HostCallResult.Failure -> {
+            mutableState.update {
+                it.copy(actionError = result.error.displayMessage ?: "Could not rename artifact.")
+            }
+        }
+    }
+}
+
+internal suspend fun ArtifactsController.runStar(state: ArtifactViewerState) {
+    mutableState.update { it.copy(actionBusy = true, actionError = null) }
+    val result = host.setArtifactStarred(environmentId, state.artifact.artifactId, !state.artifact.starred)
+    if (stopOnDenial(result)) return
+    mutableState.update { it.copy(actionBusy = false) }
+    when (result) {
+        is HostCallResult.Success -> {
+            cache.writeDetail(result.value, now = nowMs())
+            updateRecord(result.value.artifact)
+        }
+        is HostCallResult.Failure -> {
+            mutableState.update {
+                it.copy(actionError = result.error.displayMessage ?: "Could not change the star.")
+            }
+        }
+    }
+}
+
+internal suspend fun ArtifactsController.runDelete(state: ArtifactViewerState, onDeleted: () -> Unit) {
+    mutableState.update { it.copy(actionBusy = true, actionError = null) }
+    val seq = currentOpenSeq()
+    val result = host.deleteArtifact(environmentId, state.artifact.artifactId, state.artifact.latestVersion)
+    if (stopOnDenial(result)) return
+    when (result) {
+        is HostCallResult.Success -> {
+            bumpReadSeq()
+            cache.remove(state.artifact.artifactId)
+            ArtifactNoticeStore.setNotice("Artifact deleted")
+            if (seq != currentOpenSeq()) return
+            mutableState.update { prev ->
+                val nextList = when (val currentList = prev.list) {
+                    is ArtifactListState.Ready -> currentList.copy(
+                        records = currentList.records.filter { it.artifactId != state.artifact.artifactId },
+                    )
+                    else -> currentList
+                }
+                prev.copy(
+                    actionBusy = false,
+                    list = nextList,
+                    sheet = null,
+                    confirmDelete = false,
+                    viewer = null,
+                )
+            }
+            onDeleted()
+        }
+        is HostCallResult.Failure -> {
+            if (seq != currentOpenSeq()) return
+            mutableState.update {
+                it.copy(
+                    actionBusy = false,
+                    actionError = result.error.displayMessage ?: "Could not delete artifact.",
+                )
+            }
+        }
+    }
+}
+
+internal suspend fun ArtifactsController.runRestore(
+    state: ArtifactViewerState,
+    version: Int,
+    connected: Boolean,
+) {
+    mutableState.update { it.copy(actionBusy = true, actionError = null) }
+    val result = host.restoreArtifactVersion(
+        environmentId = environmentId,
+        artifactId = state.artifact.artifactId,
+        version = version,
+        expectedVersion = state.artifact.latestVersion,
+    )
+    if (stopOnDenial(result)) return
+    mutableState.update { it.copy(actionBusy = false) }
+    when (result) {
+        is HostCallResult.Success -> {
+            updateRecord(result.value.artifact)
+            val detailResult = host.getArtifact(environmentId, state.artifact.artifactId)
+            if (stopOnDenial(detailResult)) return
+            when (detailResult) {
+                is HostCallResult.Success -> {
+                    cache.writeDetail(detailResult.value, now = nowMs())
+                    showVersionInternal(
+                        artifact = result.value.artifact,
+                        detail = detailResult.value,
+                        wanted = result.value.version.version,
+                        connected = connected,
+                    )
+                }
+                is HostCallResult.Failure -> {
+                    mutableState.update {
+                        it.copy(actionError = detailResult.error.displayMessage ?: "Could not load versions.")
+                    }
+                }
+            }
+        }
+        is HostCallResult.Failure -> {
+            val message = if (result.error.isVersionConflict) {
+                "This artifact changed. Refresh and try again."
+            } else {
+                result.error.displayMessage ?: "Could not restore this version."
+            }
+            mutableState.update { it.copy(actionError = message) }
+        }
+    }
+}
