@@ -251,6 +251,26 @@ final class Wave11ARemoteBrowserTests: XCTestCase {
         XCTAssertEqual(actions, [.down], "the mouse-up of the old session's click never reaches the new session")
     }
 
+    /// The service may replace its connection before the view model hears about it. The send itself is bound to
+    /// the session its first event went out on, so the mouse-up is refused there (S13a C-Gate round 2 P1).
+    func testClickInFlightIsRefusedByTheServiceBeforeTheSessionChangeIsAnnounced() async throws {
+        let (viewModel, service) = makeViewModel()
+        try await loadLive(viewModel)
+        _ = await viewModel.takeControl()
+        await service.setPausesInput(true)
+        XCTAssertTrue(viewModel.handle(.click(x: 50, y: 50, clickCount: 1), containerSize: container))
+        try await waitForFixture("mouse-down in flight", service: service) { await service.pausedInputCount() == 1 }
+        await service.replaceConnectionBeforeAnnouncing()
+        await service.setPausesInput(false)
+        await service.resumeInputs()
+        await viewModel.drainInputQueue()
+        let actions = await service.recordedInputs().compactMap { input -> RemoteBrowserMouseAction? in
+            if case let .mouse(action, _, _, _, _, _, _) = input.event { return action }
+            return nil
+        }
+        XCTAssertEqual(actions, [.down], "the replacement connection never receives the old session's mouse-up")
+    }
+
     func testClickInFlightCompletesWhenStopIsPressed() async throws {
         let (viewModel, service) = makeViewModel()
         try await loadLive(viewModel)

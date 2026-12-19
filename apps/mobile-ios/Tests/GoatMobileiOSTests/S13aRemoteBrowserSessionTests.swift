@@ -90,8 +90,10 @@ private actor OverlappingLoadsService: RemoteBrowserServiceProtocol {
     func releaseControl(surface: RemoteBrowserSurface, threadId: String, tabId: String?) async throws -> RemoteBrowserControlState? {
         try await base.releaseControl(surface: surface, threadId: threadId, tabId: tabId)
     }
-    func sendInput(surface: RemoteBrowserSurface, threadId: String, tabId: String?, event: RemoteBrowserInputEvent) async throws {
-        try await base.sendInput(surface: surface, threadId: threadId, tabId: tabId, event: event)
+    func sendInput(
+        surface: RemoteBrowserSurface, threadId: String, tabId: String?, event: RemoteBrowserInputEvent, session: UInt64?
+    ) async throws -> UInt64 {
+        try await base.sendInput(surface: surface, threadId: threadId, tabId: tabId, event: event, session: session)
     }
     func navigate(threadId: String, tabId: String?, url: String) async throws -> RemoteBrowserControlState? {
         try await base.navigate(threadId: threadId, tabId: tabId, url: url)

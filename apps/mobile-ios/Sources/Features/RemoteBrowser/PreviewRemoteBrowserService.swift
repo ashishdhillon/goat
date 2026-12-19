@@ -139,6 +139,12 @@ public actor PreviewRemoteBrowserService: RemoteBrowserServiceProtocol {
     }
 
     public func pushSessionState(_ state: RemoteBrowserSessionState) { sessionEvents.send(state) }
+    /// The connection is replaced but the session stream has not announced it yet, so the view model still
+    /// believes the old session is live (ordering tests).
+    public func replaceConnectionBeforeAnnouncing() {
+        sessionGeneration += 1
+        seqByTab = [:]
+    }
     public func capabilityCallCount() -> Int { capabilityCalls }
     public func recordedInputs() -> [RemoteBrowserRecordedInput] { inputs }
     public func navigations() -> [RemoteBrowserRecordedNavigation] { navigationLog }
@@ -284,14 +290,21 @@ public actor PreviewRemoteBrowserService: RemoteBrowserServiceProtocol {
         return controlState(tabId: tab)
     }
 
-    public func sendInput(surface: RemoteBrowserSurface, threadId: String, tabId: String?, event: RemoteBrowserInputEvent) async throws {
+    @discardableResult
+    public func sendInput(
+        surface: RemoteBrowserSurface, threadId: String, tabId: String?, event: RemoteBrowserInputEvent, session: UInt64?
+    ) async throws -> UInt64 {
         surfaceCalls.record("sendInput", surface)
         try requireOnline()
+        if let session, session != sessionGeneration { throw RemoteBrowserServiceError.disconnected }
+        // The event is written to the current connection now; a pause only delays the acknowledgement.
+        let sentOn = sessionGeneration
         if pausesInput {
             await withCheckedContinuation { pausedInputContinuations.append($0); signalTestEvent() }
         }
         inputs.append(RemoteBrowserRecordedInput(tabId: tabId, event: event))
         signalTestEvent()
+        return sentOn
     }
 
     public func navigate(threadId: String, tabId: String?, url: String) async throws -> RemoteBrowserControlState? {

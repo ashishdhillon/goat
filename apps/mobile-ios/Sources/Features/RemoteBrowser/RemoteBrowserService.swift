@@ -92,7 +92,14 @@ public protocol RemoteBrowserServiceProtocol: Sendable {
     func controlUpdates(surface: RemoteBrowserSurface, threadId: String, tabId: String?) -> AsyncStream<RemoteBrowserControlState?>
     func takeControl(surface: RemoteBrowserSurface, threadId: String, tabId: String?) async throws -> RemoteBrowserControlState?
     func releaseControl(surface: RemoteBrowserSurface, threadId: String, tabId: String?) async throws -> RemoteBrowserControlState?
-    func sendInput(surface: RemoteBrowserSurface, threadId: String, tabId: String?, event: RemoteBrowserInputEvent) async throws
+    /// Sends one input event and returns the session generation it went out on. With a non-nil session the event
+    /// goes out only on that generation: if the connection has been replaced, the send throws .disconnected
+    /// (checked against the connection used for the send, before anything is written to it). The rest of an
+    /// action (a click's mouse-up) passes the generation its first event returned.
+    @discardableResult
+    func sendInput(
+        surface: RemoteBrowserSurface, threadId: String, tabId: String?, event: RemoteBrowserInputEvent, session: UInt64?
+    ) async throws -> UInt64
     /// A reply whose tabId differs from the request means the host opened the address in a new tab.
     func navigate(threadId: String, tabId: String?, url: String) async throws -> RemoteBrowserControlState?
     func stopBrowserControl(surface: RemoteBrowserSurface, reason: String) async throws
