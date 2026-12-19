@@ -1,6 +1,7 @@
 package si.goat.mobile.features.newtask
 
 import kotlinx.coroutines.CoroutineScope
+import java.util.UUID
 import kotlinx.coroutines.launch
 import si.goat.mobile.core.ComposerSelection
 import si.goat.mobile.core.CoreValueResult
@@ -363,7 +364,13 @@ class NewTaskDraftController(
             ),
         )
         return when (result) {
-            is NewTaskFleetStartResult.Refused -> failure(result.message)
+            is NewTaskFleetStartResult.Refused -> {
+                // RN: a definite refusal rotates the command id, so editing the draft (removing an oversized file)
+                // and sending again is a new start, not an idempotency conflict.
+                store.update(requestId) { it.copy(commandId = UUID.randomUUID().toString()) }
+                failure(result.message)
+            }
+            // RN unknown_outcome: the start may have happened, so a retry keeps the id and cannot start it twice.
             is NewTaskFleetStartResult.UnknownOutcome -> failure(result.message)
             is NewTaskFleetStartResult.Started -> {
                 // RN submittedThreadParams(transport, created): the thread lives on the relaying host's side.
