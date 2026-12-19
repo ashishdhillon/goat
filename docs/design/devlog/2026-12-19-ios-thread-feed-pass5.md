@@ -1,0 +1,35 @@
+# iOS thread feed, parity pass 5 follow-up
+
+Lane S7, branch `goat2_nt_ios_s7_feed_pass5` from #6555's head `b7ccba87c0`, against `goat2_native_ios_trunk`. One commit per
+row, except the three media rows, which share one viewer file and land in one commit.
+
+| Row | RN | Native |
+|---|---|---|
+| P5A1-01 empty placeholder | Tests the presented feed (`ThreadFeed.tsx:965-969`) | Based on the resolved feed source, not `messages` |
+| P5A1-02 diff stat checkpoint | `setReviewSelectedSectionId(turn:<checkpointTurnCount>)` then `ThreadReview` with the thread only (`ThreadFeed.tsx:159-170`, `reviewModel.ts:506-510`) | `ThreadFeedCheckpoint.turnCount`; `ThreadReviewSelection` per thread; route unchanged, as in RN |
+| Biometric gate (in-thread) | None: `onRespondToApproval` sends the decision (`use-selected-thread-requests.ts:335-362`); biometrics only in `features/qr-approval` | Gate removed from `resolveInlineApproval`; `requiresBiometricApproval` kept on the model |
+| P5B1-04 workspace media | Images and video open the media viewer; only other files the file screen (`useThreadFeedMarkdown.tsx:196-206`) | `loadWorkspaceMedia(threadID:path:)` + `canLoadWorkspaceMedia` (throwing default; preview draws a PNG); alt text without a tap when no loader; prose media links open the viewer; the inline parser keeps schemeless and file: workspace links |
+| P5B1-05 gallery | Viewer pages the gallery, "n / total" (`MediaImagePreview.tsx:25-83`) | `ThreadMediaViewer` pages the paragraph's images |
+| P5B1-06 media actions, swipe | Actions in viewer and thumbnail; swipe to close (`state/mediaActions.ts:168-236`) | Copy URL or Copy relative path, Copy image, Save or share; thumbnail long-press; downward swipe closes |
+| P5B1-01 Mermaid tap | Exports a PNG, opens the media viewer (`MermaidCodeBlock.tsx:153-198`) | Renders the drawn diagram to a PNG and opens `ThreadMediaViewer` |
+| P5B1-02 kept-output chips | Fetches the kept item (`TurnArtifactChip.tsx:14-24`) | `loadKeptItemOutput(threadID:itemID:)` (throwing default; preview resolves the demo chip) wired to the chip's `resolveOutput` |
+| P5B1-03 artifact template | `::artifact-template{…}` card with Use template (`codexArtifactTemplates.ts:60-139`, `AssistantMarkdownBlocks.tsx:57-113`) | `ThreadArtifactTemplate` + card; Use template appends RN's prompt to the draft |
+| Files lane: soft breaks | FileMarkdownPreview omits `preserveSoftBreaks` | `parseCached(_:preserveSoftBreaks:)`, `ThreadMarkdownRendererView(markdown:preserveSoftBreaks:)`; feed default unchanged |
+
+## Hooks and limits
+
+- Composer focus after Use template needs a composer-lane hook; the draft is set.
+- `loadKeptItemOutput` omits RN's `revision` argument; `loadWorkspaceMedia` and `loadKeptItemOutput` need FFI bindings.
+- The file route line: GoatRoute.threadFile gains a line in #6561; this branch passes it once #6561 is on the trunk.
+- `ThreadReviewSelection` is read by the review screen when it registers.
+- The media gallery is the paragraph's images; RN's gallery may span the message.
+
+## Verification
+
+- `swift build --build-tests -Xswiftc -warnings-as-errors` exit 0; `swift test -j 4` exit 0: XCTest 713 tests, 13 skipped, 0 failures;
+  Swift Testing 125 passed; `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD` 0 findings.
+- `xcodebuild -scheme GoatMobileiOS -destination 'generic/platform=iOS Simulator'`: BUILD SUCCEEDED; with
+  `-warnings-as-errors` it fails only in `SettingsSuite/About/SettingsLegalPage.swift` (4) and
+  `SettingsSuite/Pages/SettingsMicrophoneAudio.swift` (1), trunk files from #6542; no file in this branch has an iOS SDK warning.
+- NOT RUN: simulator or device runs, VoiceOver, live client bindings.
+
