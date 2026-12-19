@@ -298,28 +298,10 @@ final class Wave11BDevicePreviewLogicTests: XCTestCase {
         XCTAssertTrue(detector.isShake(x: 2, y: 0, z: 0, timestampMs: 2_500))
     }
 
-    func testUnconfiguredClientRefusesEveryCall() async {
-        let client = UnconfiguredDevicePreviewClient()
-        do {
-            _ = try await client.loadSnapshot(threadId: "t")
-            XCTFail("expected bridgeUnavailable")
-        } catch {
-            XCTAssertEqual(error as? DevicePreviewError, .bridgeUnavailable(operation: "loadSnapshot"))
-        }
-        do {
-            try await client.send(.button(.home), deviceKey: "k")
-            XCTFail("expected bridgeUnavailable")
-        } catch {
-            XCTAssertEqual(error as? DevicePreviewError, .bridgeUnavailable(operation: "send"))
-        }
-        let reading = await client.liveAccess()
-        XCTAssertEqual(reading, .unavailable)
-    }
-
     func testDevicePreviewSourcesPassNativeDesignGate() throws {
         let directory = NativeDesignGateTests.sourcesDirectory.appendingPathComponent("Features/DevicePreview", isDirectory: true)
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }
-        XCTAssertEqual(files.count, 6)
+        XCTAssertEqual(files.count, 9)
         var violations: [String] = []
         for file in files {
             violations += try NativeDesignGateTests.violations(in: String(contentsOf: file, encoding: .utf8), path: file.lastPathComponent)
@@ -336,6 +318,24 @@ final class Wave11BDevicePreviewLogicTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(palette.foregroundMuted.contrastRatio(against: palette.sheet), 4.5)
             XCTAssertGreaterThanOrEqual(palette.foregroundMuted.contrastRatio(against: palette.groupedCard), 4.5)
             XCTAssertGreaterThanOrEqual(palette.foreground.contrastRatio(against: palette.card), 4.5)
+        }
+    }
+
+    /// The frosted bar is the card tint over whatever the device shows. Worst cases: a black or a white picture
+    /// (material blur ignored, as when a renderer skips it).
+    @MainActor
+    func testFrostedBarTintKeepsInkReadableOverAnyPicture() {
+        func blend(_ top: GoatHexColor, over bottom: GoatHexColor, alpha: Double) -> GoatHexColor {
+            func mix(_ a: UInt8, _ b: UInt8) -> UInt8 { UInt8((Double(a) * alpha + Double(b) * (1 - alpha)).rounded()) }
+            return GoatHexColor(red: mix(top.red, bottom.red), green: mix(top.green, bottom.green), blue: mix(top.blue, bottom.blue))
+        }
+        let alpha = DevicePreviewFloatingBarStyle.frostedTintOpacity
+        for (name, palette) in [("light", GoatColorPalette.light), ("dark", GoatColorPalette.dark)] {
+            for backdrop in [GoatHexColor(hex: 0x000000), GoatHexColor(hex: 0xFFFFFF)] {
+                let bar = blend(palette.card, over: backdrop, alpha: alpha)
+                XCTAssertGreaterThanOrEqual(palette.foreground.contrastRatio(against: bar), 4.5, "\(name) title over \(backdrop.hexString)")
+                XCTAssertGreaterThanOrEqual(palette.icon.contrastRatio(against: bar), 3.0, "\(name) icon over \(backdrop.hexString)")
+            }
         }
     }
 }

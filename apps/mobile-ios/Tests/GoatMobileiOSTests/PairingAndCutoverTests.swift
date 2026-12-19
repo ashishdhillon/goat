@@ -220,10 +220,12 @@ final class PairingAndCutoverTests: XCTestCase {
             identity: .preview,
             biometricAuthorizer: StubBiometricAuthorizer(outcome: .authorized)
         )
-        let threadsVM = ThreadsViewModel()
+        let threadsVM = ThreadListFixtures.viewModel()
 
         await workspace.refresh()
-        await threadsVM.executeSearch(using: client)
+        if let snapshot = workspace.snapshot {
+            await threadsVM.loadOlderThreads(snapshot: snapshot, client: client)
+        }
         workspace.openThread(id: "thr-ios-scaffold")
 
         // Unknown decision fails closed in WorkspaceViewModel
@@ -238,8 +240,7 @@ final class PairingAndCutoverTests: XCTestCase {
 
         let validMachineIDs = Set(workspace.snapshot?.machines.map(\.id) ?? [])
         threadsVM.invalidateForMachineChange(validMachineIDs: validMachineIDs)
-        await threadsVM.executeSearch(using: client)
-        XCTAssertFalse(threadsVM.pagedItems.contains(where: { $0.machineID == "mac-studio" }))
+        XCTAssertFalse(threadsVM.allThreads(snapshot: workspace.snapshot).contains(where: { $0.machineID == "mac-studio" }))
 
         // Attempting to load removed mac-studio thread under macbookpro2 fails cleanly (never leaks stale data)
         let crossMachineVM = workspace.detailViewModel(for: "thr-ios-scaffold")
@@ -276,10 +277,6 @@ final class PairingAndCutoverTests: XCTestCase {
         await assertNotAttached { _ = try await client.setThreadPinned(threadID: "t1", isPinned: true) }
         await assertNotAttached { _ = try await client.setThreadArchived(threadID: "t1", isArchived: true) }
         await assertNotAttached { try await client.answerDecision(decisionID: "d1", answer: "yes") }
-        await assertNotAttached { try await client.snoozeInboxItem(itemID: "d1", durationLabel: "1h") }
-        await assertNotAttached { try await client.unsnoozeInboxItem(itemID: "d1") }
-        await assertNotAttached { try await client.markInboxItemRead(itemID: "d1") }
-        await assertNotAttached { try await client.markAllInboxRead() }
         await assertNotAttached { _ = try await client.stopThreadRun(threadID: "t1") }
         await assertNotAttached { _ = try await client.queueOutboxMessage(threadID: "t1", text: "hi", attachments: []) }
         await assertNotAttached { _ = try await client.retryOutboxMessage(entryID: "o1") }

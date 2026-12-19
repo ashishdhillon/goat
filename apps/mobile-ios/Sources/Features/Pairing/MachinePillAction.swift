@@ -50,16 +50,3 @@ extension WorkspaceTab {
         }
     }
 }
-
-/// Library's own machine choice, registered by the Library tab: RN keeps a Library pick local
-/// (LibraryTabScreen.tsx:191-202) and checks Library's machine in its sheet (LibraryTabScreen.tsx:708).
-@MainActor
-public struct LibraryMachineChoice {
-    public let selectedID: () -> String?
-    public let choose: (String) -> Void
-
-    public init(selectedID: @escaping () -> String?, choose: @escaping (String) -> Void) {
-        self.selectedID = selectedID
-        self.choose = choose
-    }
-}

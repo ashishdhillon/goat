@@ -11,12 +11,16 @@ public struct WorkspaceTabHeader<CenterContent: View>: View {
     public let trailingAccessibilityLabel: String
     public let onAccountTap: () -> Void
     public let onTrailingTap: () -> Void
+    /// False hides the trailing button and keeps its slot, so the centre stays centred (a tab hides an action whose
+    /// destination is not registered).
+    public let trailingVisible: Bool
     @ViewBuilder public let center: () -> CenterContent
 
     public init(
         accountInitials: String,
         trailingSymbol: String,
         trailingAccessibilityLabel: String,
+        trailingVisible: Bool = true,
         onAccountTap: @escaping () -> Void,
         onTrailingTap: @escaping () -> Void,
         @ViewBuilder center: @escaping () -> CenterContent
@@ -24,6 +28,7 @@ public struct WorkspaceTabHeader<CenterContent: View>: View {
         self.accountInitials = accountInitials
         self.trailingSymbol = trailingSymbol
         self.trailingAccessibilityLabel = trailingAccessibilityLabel
+        self.trailingVisible = trailingVisible
         self.onAccountTap = onAccountTap
         self.onTrailingTap = onTrailingTap
         self.center = center
@@ -53,6 +58,7 @@ public struct WorkspaceTabHeader<CenterContent: View>: View {
             center()
                 .frame(maxWidth: .infinity, alignment: .center)
 
+            if trailingVisible {
             Button(action: onTrailingTap) {
                 ZStack(alignment: .trailing) {
                     Image(systemName: trailingSymbol)
@@ -63,7 +69,7 @@ public struct WorkspaceTabHeader<CenterContent: View>: View {
                             height: GoatTokens.Layout.headerActionButtonSize
                         )
                         // RN `WorkspaceTabHeaderButton` sits on `GlassSurface`.
-                        .workspaceFloatingGlass(palette, in: Circle(), interactive: true, elevated: false)
+                        .workspaceFloatingGlass(palette, in: Circle(), interactive: true)
                 }
                 .frame(
                     width: GoatTokens.Layout.minTouchTarget,
@@ -74,6 +80,11 @@ public struct WorkspaceTabHeader<CenterContent: View>: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(trailingAccessibilityLabel)
+            } else {
+                Color.clear
+                    .frame(width: GoatTokens.Layout.minTouchTarget, height: GoatTokens.Layout.minTouchTarget)
+                    .accessibilityHidden(true)
+            }
         }
         .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
         .frame(height: GoatTokens.Layout.workspaceHeaderHeight)
@@ -81,17 +92,23 @@ public struct WorkspaceTabHeader<CenterContent: View>: View {
     }
 }
 
-/// Exact RN `CompactBrandTitle` for the Threads tab header (`GoatBotGlyph` 15pt + `"GOAT"` 18pt bold `+0.72` tracking).
+/// RN `ThreadsTabTitle` (`ThreadsTabHeader.tsx:21-33`, `WorkspaceConnectionTitle.tsx:193-233`): the
+/// `CompactBrandTitle` wordmark (`GoatBotGlyph` 15pt + `"GOAT"` 18pt bold `+0.72` tracking) with a quiet status
+/// pill beside it only while the connection is not healthy. Only the pill is a button; it opens Environments.
 public struct WorkspaceCompactBrandTitle: View {
     @Environment(\.goatPalette) private var palette
     public let connectionSubtitle: String?
+    public let isDegraded: Bool
+    public let onStatusTap: (() -> Void)?
 
-    public init(connectionSubtitle: String? = nil) {
+    public init(connectionSubtitle: String? = nil, isDegraded: Bool = false, onStatusTap: (() -> Void)? = nil) {
         self.connectionSubtitle = connectionSubtitle
+        self.isDegraded = isDegraded
+        self.onStatusTap = onStatusTap
     }
 
     public var body: some View {
-        VStack(spacing: 1) {
+        HStack(spacing: 8) {
             HStack(spacing: 6) {
                 GoatBotGlyphView(size: 15, inkColor: palette.icon.color, eyeColor: palette.screen.color)
                 Text("GOAT")
@@ -100,15 +117,38 @@ public struct WorkspaceCompactBrandTitle: View {
                     .foregroundStyle(palette.foreground.color)
                     .lineLimit(1)
             }
+            .fixedSize()
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("GOAT, Threads")
             if let connectionSubtitle, !connectionSubtitle.isEmpty {
-                Text(connectionSubtitle)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(palette.foregroundMuted.color)
-                    .lineLimit(1)
+                Button {
+                    onStatusTap?()
+                } label: {
+                    HStack(spacing: 6) {
+                        if isDegraded {
+                            Image(systemName: "wifi.slash")
+                                .font(.system(size: 12))
+                                .foregroundStyle(palette.iconMuted.color)
+                                .accessibilityHidden(true)
+                        }
+                        Text(connectionSubtitle)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(palette.foregroundMuted.color)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 2)
+                    .background(palette.groupedCard.color, in: Capsule())
+                    .overlay(Capsule().strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(onStatusTap == nil)
+                .accessibilityLabel(connectionSubtitle)
+                .accessibilityHint("Opens environment settings")
+                .transition(.opacity)
             }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(connectionSubtitle.map { "GOAT, \($0)" } ?? "GOAT")
     }
 }
 
@@ -117,10 +157,14 @@ public struct WorkspaceSearchField: View {
     @Environment(\.goatPalette) private var palette
     public let placeholder: String
     @Binding public var text: String
+    /// RN `autoFocus`: the Threads field focuses as it opens (`ThreadsTabHeader.tsx:102-106`).
+    public let autoFocus: Bool
+    @FocusState private var isFocused: Bool
 
-    public init(_ placeholder: String, text: Binding<String>) {
+    public init(_ placeholder: String, text: Binding<String>, autoFocus: Bool = false) {
         self.placeholder = placeholder
         self._text = text
+        self.autoFocus = autoFocus
     }
 
     public var body: some View {
@@ -133,13 +177,20 @@ public struct WorkspaceSearchField: View {
                 .font(.system(size: 16, weight: .regular))
                 .foregroundStyle(palette.foreground.color)
                 .textFieldStyle(.plain)
+                .focused($isFocused)
+                // RN `returnKeyType="search"` + `onSubmitEditing={Keyboard.dismiss}` (`WorkspaceSearchField.tsx:52-55`).
+                .submitLabel(.search)
+                .onSubmit { isFocused = false }
+                .accessibilityLabel(placeholder)
                 #if os(iOS)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 #endif
             if !text.isEmpty {
                 Button {
+                    // RN clears and keeps the keyboard (`ThreadsTabHeader.tsx:109-112`).
                     text = ""
+                    isFocused = true
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 18))
@@ -165,6 +216,10 @@ public struct WorkspaceSearchField: View {
         )
         .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
         .padding(.bottom, 8)
+        // `.task` runs after the field is in the hierarchy, so the first focus request is not dropped.
+        .task {
+            if autoFocus { isFocused = true }
+        }
     }
 }
 

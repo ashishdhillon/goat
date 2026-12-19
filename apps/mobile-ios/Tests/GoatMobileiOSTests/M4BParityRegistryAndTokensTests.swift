@@ -3,19 +3,18 @@ import XCTest
 @testable import GoatMobileiOSCore
 
 final class M4BParityRegistryAndTokensTests: XCTestCase {
-    func testRouteRegistryExposesExactlyFiveDisjointParitySurfaces() {
+    func testRouteRegistryExposesExactlyFourDisjointParitySurfaces() {
         XCTAssertEqual(
             M4BRouteRegistry.allRoutes,
-            [.gitWrite, .notes, .memory, .mediaStudio, .liveView]
+            [.gitWrite, .notes, .memory, .mediaStudio]
         )
-        XCTAssertEqual(M4BRouteRegistry.descriptors.count, 5)
+        XCTAssertEqual(M4BRouteRegistry.descriptors.count, 4)
 
         let expectedPaths = [
             "m4b/git-write",
             "m4b/notes",
             "m4b/memory",
             "m4b/media-studio",
-            "m4b/live-view",
         ]
         XCTAssertEqual(M4BRouteRegistry.descriptors.map(\.routePath), expectedPaths)
 
@@ -24,7 +23,6 @@ final class M4BParityRegistryAndTokensTests: XCTestCase {
             "notes",
             "memory",
             "media_studio",
-            "live_view",
         ]
         XCTAssertEqual(M4BRouteRegistry.descriptors.map(\.domainKey), expectedDomainKeys)
 
@@ -40,26 +38,23 @@ final class M4BParityRegistryAndTokensTests: XCTestCase {
         XCTAssertEqual(M4BRouteRegistry.resolve(path: "  M4B/NOTES  "), .notes)
         XCTAssertEqual(M4BRouteRegistry.resolve(path: "m4b/memory"), .memory)
         XCTAssertEqual(M4BRouteRegistry.resolve(path: "m4b/media-studio"), .mediaStudio)
-        XCTAssertEqual(M4BRouteRegistry.resolve(path: "/m4b/live-view"), .liveView)
 
         XCTAssertEqual(M4BRouteRegistry.resolve(domainKey: "git_write"), .gitWrite)
         XCTAssertEqual(M4BRouteRegistry.resolve(domainKey: "NOTES"), .notes)
         XCTAssertEqual(M4BRouteRegistry.resolve(domainKey: "memory"), .memory)
         XCTAssertEqual(M4BRouteRegistry.resolve(domainKey: "media_studio"), .mediaStudio)
-        XCTAssertEqual(M4BRouteRegistry.resolve(domainKey: "live_view"), .liveView)
         XCTAssertNil(M4BRouteRegistry.resolve(domainKey: "terminal"))
     }
 
     func testSafetyGateMetadataFlagsDestructiveAndFailClosedDomains() {
         XCTAssertTrue(M4BRouteRegistry.descriptor(for: .gitWrite).hasSafetyGate)
-        XCTAssertTrue(M4BRouteRegistry.descriptor(for: .liveView).hasSafetyGate)
         XCTAssertFalse(M4BRouteRegistry.descriptor(for: .notes).hasSafetyGate)
         XCTAssertFalse(M4BRouteRegistry.descriptor(for: .memory).hasSafetyGate)
         XCTAssertFalse(M4BRouteRegistry.descriptor(for: .mediaStudio).hasSafetyGate)
     }
 
     @MainActor
-    func testPreviewClientsFactoryAndScreenFactoryConstructAllFiveSurfaces() async throws {
+    func testPreviewClientsFactoryAndScreenFactoryConstructAllFourSurfaces() async throws {
         let clients = M4BParityClients.preview()
 
         let gitSnapshot = try await clients.gitWrite.loadSnapshot()
@@ -73,9 +68,6 @@ final class M4BParityRegistryAndTokensTests: XCTestCase {
 
         let mediaSnapshot = try await clients.mediaStudio.loadSnapshot(filter: MediaGalleryFilter())
         XCTAssertFalse(mediaSnapshot.assets.isEmpty)
-
-        let liveSessions = try await clients.liveView.listSessions()
-        XCTAssertFalse(liveSessions.isEmpty)
 
         for route in M4BRouteRegistry.allRoutes {
             let view = M4BScreenFactory.makeView(for: route, clients: clients, onBack: {})

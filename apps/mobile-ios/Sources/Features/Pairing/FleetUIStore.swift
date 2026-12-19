@@ -115,7 +115,7 @@ public final class FleetUIStore {
 public enum MachinesSheetPick: Sendable, Equatable {
     /// Bots, Inbox, Threads: the shared selection changed to this machine; the workspace focuses it.
     case shared(String)
-    /// Bots, Inbox, Threads: "All machines" (InboxTabScreen.tsx:1607 selectFleetMachine(null), ThreadListFilters.tsx:466-468).
+    /// Bots, Inbox, Threads: "All machines" (InboxTabScreen.tsx:1607, ThreadListFilters.tsx:466-468).
     case allMachines
     /// Library: the pick stays Library's own and only joins Recent (LibraryTabScreen.tsx:191-202,714-716).
     case libraryOnly(String)

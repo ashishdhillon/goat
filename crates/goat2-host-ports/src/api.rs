@@ -827,6 +827,12 @@ pub trait WsHost: Send + Sync + 'static {
     fn serves_bot_channels(&self) -> bool {
         false
     }
+    /// True when this host serves the loopback sidecar slot ops of `bot_channel`: sent as
+    /// `host_status.sidecars`. The unified `bot_channel` command carries them, so a host serves
+    /// them exactly when it serves that command.
+    fn serves_sidecars(&self) -> bool {
+        self.serves_bot_channels()
+    }
     /// True when this host resolves remote `@thread` composer context records
     /// (`ComposerContextRecord::Thread.machine`) through cross-host peer reads: sent as
     /// `host_status.remoteThreadContext`.
@@ -2410,6 +2416,21 @@ pub trait McpHost: Send + Sync + 'static {
             ErrorCode::Unavailable,
             "not_supported",
             "schedule.delivery_list is not supported here",
+            false,
+        )
+    }
+    /// `schedule.test_filter` (`goat_schedule_test_filter`): dry-run a webhook task's filters,
+    /// semantic classifier and template against a sample payload (B-06).
+    async fn schedule_test_filter(
+        &self,
+        caller: &Caller,
+        args: crate::mcp::schedule::ScheduleTestFilterArgs,
+    ) -> SurfaceResult {
+        let _ = (caller, args);
+        SurfaceResult::err(
+            ErrorCode::Unavailable,
+            "not_supported",
+            "schedule.test_filter is not supported here",
             false,
         )
     }
