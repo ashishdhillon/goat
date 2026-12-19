@@ -27,6 +27,14 @@ public struct GoatThreadRef: Sendable, Hashable {
     }
 }
 
+/// RN `GitConfirm`'s `confirmAction` (`GitConfirmSheet.tsx:31,66`, sent by `ThreadGitControls.tsx:279-283`).
+public enum GoatGitConfirmAction: String, Sendable, Hashable, CaseIterable {
+    case push
+    case createPR = "create_pr"
+    case commitPush = "commit_push"
+    case commitPushPR = "commit_push_pr"
+}
+
 /// What a pushed ThreadTerminal opens.
 public enum GoatTerminalTarget: Sendable, Hashable {
     case new
@@ -128,7 +136,7 @@ public enum GoatRoute: Sendable, Hashable {
     case threadPullRequests(GoatThreadRef)
     case gitCommit(GoatThreadRef)
     case gitBranches(GoatThreadRef)
-    case gitConfirm(GoatThreadRef)
+    case gitConfirm(GoatThreadRef, confirmAction: GoatGitConfirmAction? = nil)
     case settings
     case settingsEnvironmentDetail(environmentId: String)
     case settingsOpenSourceLicense(entryKey: String)
@@ -231,7 +239,7 @@ public enum GoatRoute: Sendable, Hashable {
              .threadAttachment(let ref, _), .threadSettingsSheet(let ref), .threadModelPicker(let ref),
              .threadQueue(let ref), .threadBackgroundWork(let ref), .threadAgents(let ref),
              .gitOverview(let ref), .threadPullRequests(let ref), .gitCommit(let ref),
-             .gitBranches(let ref), .gitConfirm(let ref):
+             .gitBranches(let ref), .gitConfirm(let ref, _):
             return ref
         default:
             return nil

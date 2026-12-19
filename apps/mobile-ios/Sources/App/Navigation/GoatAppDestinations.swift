@@ -16,6 +16,12 @@ import SwiftUI
 @MainActor
 public enum GoatAppDestinations {
     public static func register(into registry: GoatDestinationRegistry, workspace: WorkspaceViewModel) {
+        registry.register(.threadReview) { route in if case .threadReview(let ref) = route { ThreadReviewScreen(thread: ref, client: workspace.client) } }
+        registry.register(.threadReviewComment) { route in if case .threadReviewComment(let ref) = route { ThreadReviewCommentSheet(thread: ref, client: workspace.client) } }
+        registry.register(.gitOverview) { route in if case .gitOverview(let ref) = route { GitOverviewSheetView(thread: ref, client: workspace.client) } }
+        registry.register(.gitCommit) { route in if case .gitCommit(let ref) = route { GitCommitSheetView(thread: ref, client: workspace.client) } }
+        registry.register(.gitBranches) { route in if case .gitBranches(let ref) = route { GitBranchesSheetView(thread: ref, client: workspace.client) } }
+        registry.register(.gitConfirm) { route in if case .gitConfirm(let ref, let action) = route { GitConfirmSheetView(thread: ref, confirmAction: action, client: workspace.client) } }
         registerSettings(into: registry, workspace: workspace)
     }
 

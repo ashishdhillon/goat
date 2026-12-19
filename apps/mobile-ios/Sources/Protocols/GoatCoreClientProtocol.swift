@@ -75,6 +75,17 @@ public protocol GoatCoreClientProtocol: Sendable {
     func loadPullRequestDetail(prID: String) async throws -> PrDetailItem
     func setPullRequestWatched(prID: String, watched: Bool) async throws -> PrSummaryItem
     func performPullRequestAction(prID: String, action: PrActionKind) async throws -> PrDetailItem
+
+    // Thread Review & Git (RN `ReviewSheet`, `ReviewCommentComposerSheet`, `GitOverviewSheet`, `GitCommitSheet`, `GitBranchesSheet`, `GitConfirmSheet`)
+    func loadThreadReview(thread: GoatThreadRef) async throws -> ThreadReviewSnapshot
+    func appendReviewCommentDraft(thread: GoatThreadRef, formattedComment: String) async throws
+    func loadThreadGitStatus(thread: GoatThreadRef) async throws -> ThreadGitStatusSnapshot
+    func loadThreadGitBranches(thread: GoatThreadRef, cursor: String?) async throws -> ThreadGitBranchPage
+    func runThreadGitAction(thread: GoatThreadRef, input: ThreadGitActionRequest) async throws -> ThreadGitActionOutcome
+    func pullThreadGitBranch(thread: GoatThreadRef) async throws -> ThreadGitActionOutcome
+    func createThreadGitBranch(thread: GoatThreadRef, branchName: String) async throws -> ThreadGitStatusSnapshot
+    func checkoutThreadGitBranch(thread: GoatThreadRef, branchName: String) async throws -> ThreadGitStatusSnapshot
+    func createThreadGitWorktree(thread: GoatThreadRef, input: ThreadGitCreateWorktreeInput) async throws -> ThreadGitStatusSnapshot
 }
 
 public extension GoatCoreClientProtocol {
@@ -86,6 +97,43 @@ public extension GoatCoreClientProtocol {
     /// Convenience overload matching M2-B signature when machine scope is implicit.
     func loadThreadDetail(threadID: String) async throws -> ThreadDetailSnapshot {
         try await loadThreadDetail(threadID: threadID, machineID: nil)
+    }
+
+    // Default fail-closed implementations so existing conformers stay source-compatible until M3-INT attaches live RPCs.
+    func loadThreadReview(thread: GoatThreadRef) async throws -> ThreadReviewSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "loadThreadReview(\(thread.threadId))")
+    }
+
+    func appendReviewCommentDraft(thread: GoatThreadRef, formattedComment: String) async throws {
+        throw GoatCoreError.coreBindingNotAttached(operation: "appendReviewCommentDraft(\(thread.threadId))")
+    }
+
+    func loadThreadGitStatus(thread: GoatThreadRef) async throws -> ThreadGitStatusSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "loadThreadGitStatus(\(thread.threadId))")
+    }
+
+    func loadThreadGitBranches(thread: GoatThreadRef, cursor: String?) async throws -> ThreadGitBranchPage {
+        throw GoatCoreError.coreBindingNotAttached(operation: "loadThreadGitBranches(\(thread.threadId))")
+    }
+
+    func runThreadGitAction(thread: GoatThreadRef, input: ThreadGitActionRequest) async throws -> ThreadGitActionOutcome {
+        throw GoatCoreError.coreBindingNotAttached(operation: "runThreadGitAction(\(input.action.rawValue))")
+    }
+
+    func pullThreadGitBranch(thread: GoatThreadRef) async throws -> ThreadGitActionOutcome {
+        throw GoatCoreError.coreBindingNotAttached(operation: "pullThreadGitBranch(\(thread.threadId))")
+    }
+
+    func createThreadGitBranch(thread: GoatThreadRef, branchName: String) async throws -> ThreadGitStatusSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "createThreadGitBranch(\(branchName))")
+    }
+
+    func checkoutThreadGitBranch(thread: GoatThreadRef, branchName: String) async throws -> ThreadGitStatusSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "checkoutThreadGitBranch(\(branchName))")
+    }
+
+    func createThreadGitWorktree(thread: GoatThreadRef, input: ThreadGitCreateWorktreeInput) async throws -> ThreadGitStatusSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "createThreadGitWorktree(\(input.newBranch))")
     }
 }
 

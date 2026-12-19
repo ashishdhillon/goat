@@ -287,4 +287,49 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         try await ensureCutoverAllowed(operation: "performing pull request action")
         return try await underlying.performPullRequestAction(prID: prID, action: action)
     }
+
+    public func loadThreadReview(thread: GoatThreadRef) async throws -> ThreadReviewSnapshot {
+        try await ensureCutoverAllowed(operation: "loading thread review")
+        return try await underlying.loadThreadReview(thread: thread)
+    }
+
+    public func appendReviewCommentDraft(thread: GoatThreadRef, formattedComment: String) async throws {
+        try await ensureCutoverAllowed(operation: "saving review comment")
+        try await underlying.appendReviewCommentDraft(thread: thread, formattedComment: formattedComment)
+    }
+
+    public func loadThreadGitStatus(thread: GoatThreadRef) async throws -> ThreadGitStatusSnapshot {
+        try await ensureCutoverAllowed(operation: "loading git status")
+        return try await underlying.loadThreadGitStatus(thread: thread)
+    }
+
+    public func loadThreadGitBranches(thread: GoatThreadRef, cursor: String?) async throws -> ThreadGitBranchPage {
+        try await ensureCutoverAllowed(operation: "loading git branches")
+        return try await underlying.loadThreadGitBranches(thread: thread, cursor: cursor)
+    }
+
+    public func runThreadGitAction(thread: GoatThreadRef, input: ThreadGitActionRequest) async throws -> ThreadGitActionOutcome {
+        try await ensureCutoverAllowed(operation: "running git action")
+        return try await underlying.runThreadGitAction(thread: thread, input: input)
+    }
+
+    public func pullThreadGitBranch(thread: GoatThreadRef) async throws -> ThreadGitActionOutcome {
+        try await ensureCutoverAllowed(operation: "pulling latest branch")
+        return try await underlying.pullThreadGitBranch(thread: thread)
+    }
+
+    public func createThreadGitBranch(thread: GoatThreadRef, branchName: String) async throws -> ThreadGitStatusSnapshot {
+        try await ensureCutoverAllowed(operation: "creating branch")
+        return try await underlying.createThreadGitBranch(thread: thread, branchName: branchName)
+    }
+
+    public func checkoutThreadGitBranch(thread: GoatThreadRef, branchName: String) async throws -> ThreadGitStatusSnapshot {
+        try await ensureCutoverAllowed(operation: "checking out branch")
+        return try await underlying.checkoutThreadGitBranch(thread: thread, branchName: branchName)
+    }
+
+    public func createThreadGitWorktree(thread: GoatThreadRef, input: ThreadGitCreateWorktreeInput) async throws -> ThreadGitStatusSnapshot {
+        try await ensureCutoverAllowed(operation: "creating worktree")
+        return try await underlying.createThreadGitWorktree(thread: thread, input: input)
+    }
 }

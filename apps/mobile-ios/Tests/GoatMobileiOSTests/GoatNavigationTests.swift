@@ -261,6 +261,16 @@ final class GoatNavigationTests: XCTestCase {
         XCTAssertEqual(parse("goat2://threads/mac-studio/thr-1"), .detail(.thread(.existing(ref))))
         XCTAssertEqual(parse("goat2://threads/mac-studio/thr-1/files"), .route(.threadFiles(ref)))
         XCTAssertEqual(parse("goat2://threads/mac-studio/thr-1/files/src/a.swift"), .route(.threadFile(ref, path: "src/a.swift")))
+        XCTAssertEqual(parse("goat2://threads/mac-studio/thr-1/review"), .route(.threadReview(ref)))
+        XCTAssertEqual(parse("goat2://threads/mac-studio/thr-1/review-comment"), .route(.threadReviewComment(ref)))
+        XCTAssertEqual(parse("goat2://threads/mac-studio/thr-1/git"), .route(.gitOverview(ref)))
+        XCTAssertEqual(parse("goat2://threads/mac-studio/thr-1/git/commit"), .route(.gitCommit(ref)))
+        XCTAssertEqual(parse("goat2://threads/mac-studio/thr-1/git/branches"), .route(.gitBranches(ref)))
+        XCTAssertEqual(
+            parse("goat2://threads/mac-studio/thr-1/git-confirm?confirmAction=commit_push_pr"),
+            .route(.gitConfirm(ref, confirmAction: .commitPushPR))
+        )
+        XCTAssertEqual(parse("goat2://threads/mac-studio/thr-1/git-confirm"), .route(.gitConfirm(ref, confirmAction: nil)))
         XCTAssertEqual(parse("goat2://bot"), .detail(.goatBot()))
         XCTAssertEqual(
             parse("goat2://pull-requests/mac-studio/p1/goat/42"),

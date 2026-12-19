@@ -1,14 +1,8 @@
 import SwiftUI
 
-/// Entry-seam view factory that `M3-INT` plugs into shell navigation in <= 5 lines:
-///
-/// ```swift
-/// if let route = M4BRouteRegistry.resolve(path: path) {
-///     M4BScreenFactory.makeView(for: route, clients: m4bClients, onBack: onBack)
-/// }
-/// ```
+/// Entry-seam view factory for the remaining M4-B surfaces (`mediaStudio`, `liveView`).
 public enum M4BScreenFactory {
-    /// Builds the interactive SwiftUI screen for any `M4BRoute`.
+    /// Builds the interactive SwiftUI screen for any remaining `M4BRoute`.
     @MainActor
     @ViewBuilder
     public static func makeView(
@@ -17,12 +11,6 @@ public enum M4BScreenFactory {
         onBack: (() -> Void)? = nil
     ) -> some View {
         switch route {
-        case .gitWrite:
-            GitWriteScreen(client: clients.gitWrite, onBack: onBack)
-        case .notes:
-            NotesScreen(client: clients.notes, onBack: onBack)
-        case .memory:
-            MemoryScreen(client: clients.memory, onBack: onBack)
         case .mediaStudio:
             MediaStudioScreen(client: clients.mediaStudio, onBack: onBack)
         case .liveView:

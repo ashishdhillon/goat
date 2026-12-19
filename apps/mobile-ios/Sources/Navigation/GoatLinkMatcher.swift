@@ -112,7 +112,8 @@ enum GoatLinkMatcher {
         case .threadPullRequests: return ref().map { .threadPullRequests($0) }
         case .gitCommit: return ref().map { .gitCommit($0) }
         case .gitBranches: return ref().map { .gitBranches($0) }
-        case .gitConfirm: return ref().map { .gitConfirm($0) }
+        case .gitConfirm:
+            return ref().map { .gitConfirm($0, confirmAction: query["confirmAction"].flatMap(GoatGitConfirmAction.init(rawValue:))) }
         case .settings: return .settings
         case .settingsEnvironmentDetail: return p["environmentId"].map { .settingsEnvironmentDetail(environmentId: $0) }
         case .settingsOpenSourceLicense: return p["entryKey"].map { .settingsOpenSourceLicense(entryKey: $0) }
