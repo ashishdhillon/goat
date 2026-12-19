@@ -248,30 +248,9 @@ final class CutoverSQLiteAndRaceTests: XCTestCase {
     }
 
     @MainActor
-    func testThreadDetailAndWorkspaceBiometricRevalidationPreserveConcurrentDenial() async {
-        // 1. ThreadDetailViewModel concurrent denial during Face ID prompt
-        let client1 = PreviewGoatCoreClient()
-        let authorizer1 = PausableBiometricAuthorizer()
-        let detailVM = ThreadDetailViewModel(
-            threadID: "thr-keychain",
-            machineID: "mac-studio",
-            client: client1,
-            biometricAuthorizer: authorizer1
-        )
-        await detailVM.load()
-
-        let detailApprove = Task { @MainActor in
-            await detailVM.resolveInlineApproval(decisionID: "dec-1", action: .approve)
-        }
-        await authorizer1.waitUntilPromptShown()
-        try? await client1.resolveDecision(decisionID: "dec-1", action: .deny)
-        authorizer1.finish(with: .authorized)
-        await detailApprove.value
-
-        let afterDetail = try? await client1.loadThreadDetail(threadID: "thr-keychain", machineID: "mac-studio")
-        XCTAssertEqual(afterDetail?.messages.first?.inlineApproval?.resolutionLabel, "Denied")
-
-        // 2. WorkspaceViewModel concurrent denial during Face ID prompt
+    /// The thread approval path asks for no biometric confirmation (RN use-selected-thread-requests.ts:335-362), so only
+    /// the Workspace path's post-prompt revalidation is exercised here.
+    func testWorkspaceBiometricRevalidationPreservesConcurrentDenial() async {
         let client2 = PreviewGoatCoreClient()
         let authorizer2 = PausableBiometricAuthorizer()
         let workspaceVM = WorkspaceViewModel(client: client2, identity: .preview, biometricAuthorizer: authorizer2)

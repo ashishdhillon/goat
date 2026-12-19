@@ -463,8 +463,8 @@ final class Wave7DThreadFeedQualityTests: XCTestCase {
 
         // Pause resolveDecision to test concurrent double-submit guard
         client.armPauseOnNextResolve()
-        // Allow initial load (1) + post-biometric revalidation load (2), fail post-mutation refresh (3)
-        client.failLoadThreadDetailAfterCount = 2
+        // Allow the initial load (1), fail the post-mutation refresh (2); thread approvals take no biometric step.
+        client.failLoadThreadDetailAfterCount = 1
 
         let first = Task { @MainActor in
             await vm.resolveInlineApproval(decisionID: "dec-1", action: .approve)
