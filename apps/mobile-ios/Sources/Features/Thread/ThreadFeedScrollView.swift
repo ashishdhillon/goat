@@ -124,6 +124,11 @@ public struct ThreadFeedScrollView: View {
             navigator: navigator, thread: GoatThreadRef(environmentId: environmentID, threadId: viewModel.threadID)
         ))
         .environment(\.threadWorkspaceMediaLoader, ThreadFeedNavigation.workspaceMediaLoader(client: viewModel.client, threadID: viewModel.threadID))
+        // Use template puts RN's prompt in the draft (ThreadDetailScreen.tsx:1372-1381); focusing the composer needs a
+        // composer-lane hook.
+        .environment(\.threadUseArtifactTemplate, { [viewModel] template in
+            viewModel.draftText = template.appending(to: viewModel.draftText)
+        })
     }
 
     /// Holds the toggled row in place while the opened or closed rows lay out (RN pauses end-following for

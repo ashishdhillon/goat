@@ -109,6 +109,22 @@ public struct ThreadMarkdownRendererView: View {
                 case .paragraph(_, let text):
                     if let images = ThreadMarkdownImage.imagesOnly(in: text) {
                         ThreadMarkdownImageGallery(images: images)
+                    } else if let segments = ThreadArtifactTemplate.segments(in: text) {
+                        // RN splits artifact templates out as cards (AssistantMarkdownBlocks.tsx:186-196).
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                                switch segment {
+                                case .template(let template):
+                                    ThreadArtifactTemplateCard(template: template)
+                                case .markdown(let markdown):
+                                    ThreadInlineProseView(
+                                        source: markdown, baseFont: ThreadRNFeedStyle.bodyFont, baseColor: proseColor,
+                                        lineSpacing: ThreadRNFeedStyle.bodyLineSpacing, insideBorderedSurface: insideBorderedSurface,
+                                        onOpenThreadReference: onOpenThreadReference
+                                    )
+                                }
+                            }
+                        }
                     } else {
                         ThreadInlineProseView(
                             source: text,
