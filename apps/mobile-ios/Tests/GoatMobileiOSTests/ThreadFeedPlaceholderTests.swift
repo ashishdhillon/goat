@@ -40,4 +40,28 @@ final class ThreadFeedPlaceholderTests: XCTestCase {
         guard case .loaded(let filled) = full.loadState else { return XCTFail("thread did not load") }
         XCTAssertNil(ThreadFeedPlaceholderView.loadedContent(for: filled))
     }
+
+    /// P5A1-01: RN tests the presented feed (ThreadFeed.tsx:965), so work with no messages keeps the feed.
+    func testWorkWithoutMessagesKeepsTheFeed() async throws {
+        let client = PreviewGoatCoreClient(snapshot: TestGoatCoreClient.sampleSnapshot, page2Threads: [], messagesByThreadID: [:])
+        let model = ThreadDetailViewModel(threadID: "thr-keychain", client: client)
+        await model.load()
+        guard case .loaded(let empty) = model.loadState else { return XCTFail("thread did not load") }
+        let work = ThreadFeedSource(entries: [.activity(ThreadFeedActivity(
+            id: "t1", createdAt: Date(), runID: "r1", kind: .commandExecution, lifecycle: .completed,
+            action: .command, label: "Ran swift test"
+        ))])
+        let withWork = ThreadDetailSnapshot(
+            summary: empty.summary, messages: [], activeModelLabel: empty.activeModelLabel, composerConfig: empty.composerConfig,
+            availableModels: empty.availableModels, autocompleteItems: empty.autocompleteItems, outboxEntries: empty.outboxEntries,
+            isStreamingActive: false, isMachineOffline: empty.isMachineOffline, feed: work
+        )
+        XCTAssertNil(ThreadFeedPlaceholderView.loadedContent(for: withWork), "a feed with work stays visible")
+        let emptyFeed = ThreadDetailSnapshot(
+            summary: empty.summary, messages: [], activeModelLabel: empty.activeModelLabel, composerConfig: empty.composerConfig,
+            availableModels: empty.availableModels, autocompleteItems: empty.autocompleteItems, outboxEntries: empty.outboxEntries,
+            isStreamingActive: false, isMachineOffline: empty.isMachineOffline, feed: ThreadFeedSource(entries: [])
+        )
+        XCTAssertEqual(ThreadFeedPlaceholderView.loadedContent(for: emptyFeed)?.title, "No conversation yet")
+    }
 }

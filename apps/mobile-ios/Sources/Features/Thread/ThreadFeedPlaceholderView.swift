@@ -14,8 +14,13 @@ struct ThreadFeedPlaceholderView: View {
     static let syncing = (title: "Syncing conversation…", detail: "Loading recent messages from the host.")
 
     /// The placeholder a loaded thread shows instead of the feed, or nil when the feed has something to show.
+    /// RN tests the presented feed, not the messages (ThreadFeed.tsx:965-969), so work or retained entries keep it hidden.
     static func loadedContent(for detail: ThreadDetailSnapshot) -> (title: String, detail: String)? {
-        detail.messages.isEmpty && !detail.isStreamingActive ? empty : nil
+        guard !detail.isStreamingActive else { return nil }
+        let source = ThreadFeedSourceResolver.resolve(
+            feed: detail.feed, messages: detail.messages, isStreamingActive: detail.isStreamingActive
+        ).source
+        return source.entries.isEmpty && source.activeWorkStartedAt == nil && !source.runlessWorkActive ? empty : nil
     }
 
     var body: some View {
