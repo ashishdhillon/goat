@@ -81,6 +81,46 @@ final class S13aLiveSurfaceWiringTests: XCTestCase {
         XCTAssertEqual(LiveSurfaceDestinations.requests(for: nav).pendingCount, 0)
     }
 
+    /// The navigator probes builders (canDraw on every navigate) and SwiftUI rebuilds older layers, so building a
+    /// route screen must not claim a launch focus. Only the presented screen claims it, once.
+    func testBuildingRouteScreensNeverClaimsALaunchFocus() throws {
+        let nav = navigator()
+        LiveSurfaceDestinations.register(
+            into: nav.registry, navigator: nav,
+            clients: LiveSurfaceClients(device: PreviewDevicePreviewClient(), browser: PreviewRemoteBrowserService())
+        )
+        let actions = LiveSurfaceActions(thread: ref, navigator: nav)
+        let requests = LiveSurfaceDestinations.requests(for: nav)
+        XCTAssertTrue(actions.maximizeDevice(deviceKey: "first"))
+        XCTAssertTrue(actions.maximizeDevice(deviceKey: "second"), "the second open probes the builder again")
+        _ = nav.registry.view(for: .threadDevicePreview(ref))
+        _ = nav.registry.view(for: .threadDevicePreview(ref))
+        XCTAssertEqual(requests.pendingCount, 2, "builder probes and rebuilds leave both launches pending")
+
+        let first = LivePreviewFocusClaim()
+        let second = LivePreviewFocusClaim()
+        let route = GoatRoute.threadDevicePreview(ref)
+        XCTAssertEqual(first.resolve { requests.take(for: route, in: nav) }, .device(key: "first"))
+        XCTAssertEqual(first.resolve { requests.take(for: route, in: nav) }, .device(key: "first"),
+                       "a rebuilt lower layer keeps its own focus and never takes the upper layer's")
+        XCTAssertEqual(second.resolve { requests.take(for: route, in: nav) }, .device(key: "second"))
+        XCTAssertEqual(requests.pendingCount, 0)
+
+        nav.dismissPresentation()
+        XCTAssertEqual(nav.presentations.count, 1)
+        XCTAssertTrue(actions.maximizeDevice(deviceKey: "third"))
+        let third = LivePreviewFocusClaim()
+        XCTAssertEqual(third.resolve { requests.take(for: route, in: nav) }, .device(key: "third"),
+                       "after the upper layer is dismissed, a new identical layer gets its own focus")
+
+        XCTAssertTrue(actions.openBrowserPreview())
+        let screen = try XCTUnwrap(nav.registry.view(for: .threadBrowserPreview(ref)))
+        XCTAssertEqual(requests.pendingCount, 1, "building the screen claims nothing")
+        let renderer = ImageRenderer(content: screen.frame(width: 390, height: 844))
+        _ = renderer.cgImage
+        XCTAssertEqual(requests.pendingCount, 0, "evaluating the presented screen claims its launch focus")
+    }
+
     func testWorkLogCellOpensItsSourceThread() throws {
         let nav = navigator()
         LiveSurfaceDestinations.register(

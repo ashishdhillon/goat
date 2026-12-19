@@ -71,6 +71,22 @@ public final class LivePreviewLaunchRequests {
     }
 }
 
+/// A presented screen's one claim on its launch focus. The screen holds it in @State, so it survives rebuilds of
+/// the route view: the first body evaluation of the presented layer takes the focus and every later one reuses it.
+@MainActor
+final class LivePreviewFocusClaim {
+    private var isResolved = false
+    private var focus: LivePreviewFocus?
+
+    func resolve(_ take: () -> LivePreviewFocus?) -> LivePreviewFocus? {
+        if !isResolved {
+            focus = take()
+            isResolved = true
+        }
+        return focus
+    }
+}
+
 public enum LiveSurfaceDestinations {
     @MainActor private static var requestsByNavigator: [ObjectIdentifier: LivePreviewLaunchRequests] = [:]
 
@@ -91,20 +107,22 @@ public enum LiveSurfaceDestinations {
         if let device = clients.device {
             registry.register(.threadDevicePreview) { route in
                 if case .threadDevicePreview(let ref) = route {
-                    let focus = requests.take(for: route, in: navigator)
-                    LiveDevicePreviewRoute(
-                        ref: ref, client: device, focus: focus, onClose: { navigator.dismissPresentation() }
-                    )
+                    LivePreviewFocusedRoute(take: { requests.take(for: route, in: navigator) }) { focus in
+                        LiveDevicePreviewRoute(
+                            ref: ref, client: device, focus: focus, onClose: { navigator.dismissPresentation() }
+                        )
+                    }
                 }
             }
         }
         if let browser = clients.browser {
             registry.register(.threadBrowserPreview) { route in
                 if case .threadBrowserPreview(let ref) = route {
-                    let focus = requests.take(for: route, in: navigator)
-                    LiveBrowserPreviewRoute(
-                        ref: ref, service: browser, focus: focus, onClose: { navigator.dismissPresentation() }
-                    )
+                    LivePreviewFocusedRoute(take: { requests.take(for: route, in: navigator) }) { focus in
+                        LiveBrowserPreviewRoute(
+                            ref: ref, service: browser, focus: focus, onClose: { navigator.dismissPresentation() }
+                        )
+                    }
                 }
             }
         }

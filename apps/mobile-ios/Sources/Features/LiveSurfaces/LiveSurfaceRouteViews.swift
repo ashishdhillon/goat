@@ -10,6 +10,20 @@ enum LiveSurfaceThreadIds {
 }
 
 /// The ThreadDevicePreview route screen. Holds its view model for the life of the presented layer, so navigator
+/// A route screen that claims its launch focus when SwiftUI first evaluates it as a presented layer. Building the
+/// route view (navigator canDraw probes, rebuilds of lower layers) never claims anything. Presented layers nest, so
+/// first evaluation follows presentation order and each layer takes its own launch.
+struct LivePreviewFocusedRoute<Content: View>: View {
+    @State private var claim = LivePreviewFocusClaim()
+    let take: @MainActor () -> LivePreviewFocus?
+    @ViewBuilder let content: (LivePreviewFocus?) -> Content
+
+    var body: some View {
+        content(claim.resolve(take))
+    }
+}
+
+/// The ThreadDevicePreview route screen. Holds its view model for the life of the presented layer, so navigator
 /// updates never restart the stream. No header and no swipe dismissal (Stack.tsx:905-914).
 struct LiveDevicePreviewRoute: View {
     @State private var model: DevicePreviewViewModel
