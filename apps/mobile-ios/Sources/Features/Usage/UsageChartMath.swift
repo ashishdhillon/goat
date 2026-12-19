@@ -79,6 +79,48 @@ func usageChartSelection(columns: [UsageChartColumn], selectedKey: String?) -> U
     UsageChartSelection(inspected: columns.first { $0.key == selectedKey })
 }
 
+func groupUsageChartColumns(_ columns: [UsageChartColumn], maxColumns: Int = 120) -> [UsageChartColumn] {
+    guard maxColumns > 0, columns.count > maxColumns else { return columns }
+    let size = (columns.count + maxColumns - 1) / maxColumns
+    var result: [UsageChartColumn] = []
+    var end = columns.count
+    while end > 0 {
+        let start = max(0, end - size)
+        let slice = columns[start..<end]
+        var values: [UsageProviderKind: Double] = [:]
+        for column in slice {
+            for segment in column.segments { values[segment.provider, default: 0] += segment.value }
+        }
+        let first = columns[start]
+        let last = columns[end - 1]
+        result.append(UsageChartColumn(
+            key: "\(first.key)..\(last.key)", label: "\(first.label) – \(last.label)",
+            total: slice.reduce(0) { $0 + $1.total },
+            segments: UsageProviderKind.displayOrder.compactMap { provider in
+                guard let value = values[provider] else { return nil }
+                return UsageChartSegment(provider: provider, value: value)
+            }
+        ))
+        end = start
+    }
+    return result.reversed()
+}
+
+func usageDayHours(now: Date, timeZone: TimeZone) -> [Date] {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = timeZone
+    let start = calendar.startOfDay(for: now)
+    return (0..<24).map { start.addingTimeInterval(Double($0) * 3600) }
+}
+
+func formatUsageHour(_ date: Date, timeZone: TimeZone) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = timeZone
+    formatter.dateFormat = "h a"
+    return formatter.string(from: date)
+}
+
 /// `usageChartData.ts:15-34` plus `formatChartColumn`.
 public func buildChartColumns(
     keys: [String],

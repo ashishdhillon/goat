@@ -99,15 +99,27 @@ struct UsageChartCard: View {
         let useHourly = viewModel.range == .oneDay && (hourlyCoversDays(hourly: merged.hourly, daily: merged.daily) || merged.daily.isEmpty)
         let columns: [UsageChartColumn]
         if useHourly {
-            let buckets = merged.hourly
-            columns = buildChartColumns(keys: buckets.map(\.key), buckets: buckets, metric: viewModel.metric)
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let buckets = merged.hourly.map { bucket in
+                var bucket = bucket
+                let date = formatter.date(from: bucket.key) ?? ISO8601DateFormatter().date(from: bucket.key)
+                if let date { bucket.key = usageISO8601(date) }
+                return bucket
+            }
+            let hours = usageDayHours(now: viewModel.now, timeZone: viewModel.timeZone)
+            columns = zip(hours, buildChartColumns(keys: hours.map(usageISO8601), buckets: buckets, metric: viewModel.metric)).map { date, column in
+                var column = column
+                column.label = formatUsageHour(date, timeZone: viewModel.timeZone)
+                return column
+            }
         } else {
             let days = trimLeadingIdleDays(
                 enumerateUsageDays(sinceDay: window.sinceDay, untilDay: window.untilDay),
                 daily: merged.daily,
                 trim: viewModel.range == .all
             )
-            columns = buildChartColumns(keys: days, buckets: merged.daily, metric: viewModel.metric)
+            columns = groupUsageChartColumns(buildChartColumns(keys: days, buckets: merged.daily, metric: viewModel.metric))
         }
         let heatmap = viewModel.displayedChartKind == .heatmap
             ? buildUsageHeatmap(range: viewModel.range, metric: viewModel.metric, daily: merged.daily, now: viewModel.now, timeZone: viewModel.timeZone)
