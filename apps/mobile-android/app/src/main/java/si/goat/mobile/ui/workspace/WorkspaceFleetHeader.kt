@@ -15,6 +15,7 @@ import si.goat.mobile.core.WorkspaceSnapshot
 import si.goat.mobile.core.fleetMachines
 import si.goat.mobile.navigation.GoatNavigator
 import si.goat.mobile.navigation.GoatRouteName
+import si.goat.mobile.navigation.GoatRouteParams
 import si.goat.mobile.ui.components.fleet.FleetSwitcherSheet
 import si.goat.mobile.ui.components.fleet.MachinePill
 import si.goat.mobile.ui.features.pairing.openAddEnvironment
@@ -52,11 +53,23 @@ internal fun rememberWorkspaceFleet(): WorkspaceFleet {
 
 /**
  * RN's pairing entry, Add Environment (`openSettings(navigation, "SettingsEnvironmentNew")`), through lane A5's
- * `openAddEnvironment`; null while the page is unregistered.
+ * `openAddEnvironment`; null while the page is unregistered. The tab and header Pair buttons pass no intent,
+ * so with a saved machine RN shows Change machine (connectHubIntent.ts:6-16).
  */
 internal fun pairingEntry(navigator: GoatNavigator): (() -> Unit)? =
+    pairingEntryWithIntent(navigator)?.let { open -> { open(null) } }
+
+/**
+ * The same entry taking RN's `intent` param: "Pair another machine" passes `PAIRING_INTENT_ADD_SERVER`
+ * (SettingsEnvironmentsRouteScreen.tsx:271), which adds a machine instead of replacing the current one.
+ */
+internal fun pairingEntryWithIntent(navigator: GoatNavigator): ((String?) -> Unit)? =
     if (navigator.canOpen(GoatRouteName.SettingsEnvironmentNew)) {
-        { navigator.openAddEnvironment() }
+        { intent ->
+            navigator.openAddEnvironment(
+                if (intent == null) GoatRouteParams.None else GoatRouteParams(mapOf("intent" to intent)),
+            )
+        }
     } else {
         null
     }

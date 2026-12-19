@@ -39,6 +39,7 @@ internal class WorkspaceShellScenarios(
         phonesRequestPortrait()
         newThreadAndTheMachinePillGoThroughTheNavigator()
         unregisteredDestinationsHaveNoControlsAndHiddenTabsShowNoSheets()
+        libraryPairAnotherMachineAddsAServerAndTheTabPairButtonsChangeTheMachine()
         ShellEvidenceCaptures(ui, launch, removeWindowsExcept).captureAll()
     }
 
@@ -186,6 +187,29 @@ internal class WorkspaceShellScenarios(
         // Back returns to Bots, where the retained sheet shows again.
         back(controller)
         ui.assertShows("Quick prompt · Android Release Bot")
+        close(controller)
+    }
+
+    /**
+     * RN's "Pair another machine" opens Add Environment with intent add-server (SettingsEnvironmentsRouteScreen.tsx:271),
+     * so pairing adds a machine. The trunk passed no intent and, with a saved hub, landed on Change machine, which
+     * removes the current machine after pairing (pass-4 N5-105). Pair a machine in the account menu passes none, as RN
+     * (AccountMenuPopover.tsx:339-344), so it still changes the machine.
+     */
+    private fun libraryPairAnotherMachineAddsAServerAndTheTabPairButtonsChangeTheMachine() {
+        val controller = launch("goat2-preview://library")
+        ui.assertShows("Workspace library")
+        ui.click("Pair another machine")
+        ui.assertShows("then scan the QR code")
+        assertFalse("add-server never shows Change machine", ui.isShowing("Change machine"))
+        assertFalse(ui.isShowing("Your current machine is removed"))
+        // Add Environment opens over the Settings list (openSettings), so Back returns there, then Home.
+        back(controller)
+        ui.assertShows("Search settings")
+        back(controller)
+        ui.click("Account menu")
+        ui.click("Pair a machine")
+        ui.assertShows("Change machine")
         close(controller)
     }
 

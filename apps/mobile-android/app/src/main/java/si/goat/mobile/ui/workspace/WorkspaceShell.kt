@@ -193,7 +193,7 @@ private fun WorkspaceTabBody(
 ) {
     // Entry points whose RN route has no registered screen are hidden (null), never a substitute (pass-3 N1-03).
     // RN's pairing entry is Add Environment over Settings (BotsTabScreen.tsx:768-770).
-    val openPairing: (() -> Unit)? = pairingEntry(navigator)
+    val openPairing: ((String?) -> Unit)? = pairingEntryWithIntent(navigator)
     val openBot: ((BotSummary) -> Unit)? = botCardAction(navigator)
     // Only sections with a registered RN destination are navigable; RN's Library has no Archive section
     // (LibraryTabScreen.tsx:383-385), so the old switch to the Threads archive filter is gone.
@@ -364,16 +364,18 @@ internal fun TabContentHost(
     onRetryCutover: () -> Unit,
     isPreviewDemoActive: Boolean,
     onTogglePreviewDemo: (() -> Unit)?,
-    onOpenPairing: (() -> Unit)?,
+    onOpenPairing: ((intent: String?) -> Unit)?,
     onOpenThread: (String) -> Unit,
     onSelectBot: ((BotSummary) -> Unit)?,
     onSelectLibrarySection: (LibrarySectionId?) -> Unit,
     navigableLibrarySections: Set<LibrarySectionId>,
 ) {
+    // Tab Pair buttons pass no intent (BotsTabScreen.tsx:939, InboxTabScreen.tsx:917, LibraryTabScreen.tsx:305).
+    val pairNoIntent: (() -> Unit)? = onOpenPairing?.let { open -> { open(null) } }
     when (selectedTab) {
         WorkspaceTab.BOTS -> BotsScreen(
             coreClient = coreClient,
-            onOpenPairing = onOpenPairing,
+            onOpenPairing = pairNoIntent,
             onOpenThread = onOpenThread,
             onSelectBot = onSelectBot,
             viewModel = tabViewModels.bots,
@@ -381,14 +383,14 @@ internal fun TabContentHost(
 
         WorkspaceTab.THREADS -> ThreadsScreen(
             coreClient = coreClient,
-            onOpenPairing = onOpenPairing,
+            onOpenPairing = pairNoIntent,
             onOpenThread = onOpenThread,
             viewModel = tabViewModels.threads,
         )
 
         WorkspaceTab.INBOX -> InboxScreen(
             coreClient = coreClient,
-            onOpenPairing = onOpenPairing,
+            onOpenPairing = pairNoIntent,
             onOpenThread = onOpenThread,
             viewModel = tabViewModels.inbox,
         )

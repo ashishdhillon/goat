@@ -44,7 +44,8 @@ fun LibraryScreen(
     coreClient: GoatCoreClient,
     cutoverStateFlow: StateFlow<CutoverMigrationState>,
     onRetryCutover: () -> Unit,
-    onOpenPairing: (() -> Unit)?,
+    // RN `openSettings(navigation, "SettingsEnvironmentNew", { intent })`; null while that page is unregistered.
+    onOpenPairing: ((intent: String?) -> Unit)?,
     isPreviewDemoActive: Boolean = false,
     onTogglePreviewDemo: (() -> Unit)? = null,
     selectedSectionOverride: LibrarySectionId? = null,
@@ -97,7 +98,7 @@ fun LibraryScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(shape)
-                        .then(if (onOpenPairing != null) Modifier.clickable(role = Role.Button, onClick = onOpenPairing) else Modifier),
+                        .then(if (onOpenPairing != null) Modifier.clickable(role = Role.Button) { onOpenPairing(null) } else Modifier),
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),

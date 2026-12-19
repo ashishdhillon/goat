@@ -142,7 +142,7 @@ internal fun ConnectedMachinesCard(
     onSwitchHost: (String) -> Unit,
     onDisconnectHost: (String) -> Unit,
     onRemoveHost: (String) -> Unit,
-    onOpenPairing: (() -> Unit)?,
+    onOpenPairing: ((intent: String?) -> Unit)?,
 ) {
     val colors = GoatTheme.colors
     Surface(
@@ -178,7 +178,8 @@ internal fun ConnectedMachinesCard(
             // Shown only while the pairing route is registered.
             if (onOpenPairing != null) {
                 Button(
-                    onClick = onOpenPairing,
+                    // RN "Pair another machine" adds a machine (SettingsEnvironmentsRouteScreen.tsx:271).
+                    onClick = { onOpenPairing(PAIRING_INTENT_ADD_SERVER) },
                     shape = RoundedCornerShape(GoatTokens.CardRadius),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.primary,
@@ -349,3 +350,6 @@ private fun LibrarySectionIcon(
         )
     }
 }
+
+/** RN's `intent: "add-server"` for Add Environment (connectHubIntent.ts:4): pair another machine, keep the current one. */
+const val PAIRING_INTENT_ADD_SERVER = "add-server"
