@@ -39,6 +39,19 @@ final class ThreadsViewModelTests: XCTestCase {
         XCTAssertFalse(vm.isSearchPresented)
     }
 
+    /// Pass 4 dead control: terminal rows must not render inert, so the Terminals entry point waits for ThreadTerminal.
+    func testTerminalsEntryPointWaitsForTheThreadTerminalRoute() {
+        let vm = F.viewModel()
+        vm.toggleTerminals()
+        XCTAssertFalse(vm.showsTerminalsChip(terminalRouteAvailable: false))
+        XCTAssertFalse(vm.showsTerminalsRoster(terminalRouteAvailable: false), "the list shows instead of inert rows")
+        XCTAssertTrue(vm.showsTerminalsChip(terminalRouteAvailable: true))
+        XCTAssertTrue(vm.showsTerminalsRoster(terminalRouteAvailable: true))
+        vm.toggleTerminals()
+        vm.openSearch(topRowID: nil)
+        XCTAssertFalse(vm.showsTerminalsChip(terminalRouteAvailable: true), "RN hides the chip while searching")
+    }
+
     func testResetKeepsTheProjectWhileTerminalsAreShown() {
         let vm = F.viewModel()
         vm.selectProject("goat")

@@ -127,6 +127,16 @@ public final class ThreadsViewModel {
         tabFilter.selection = showsTerminals ? .all : .terminals
     }
 
+    /// RN shows the chip on the phone and hides it while searching unless selected (`HomeScreen.tsx:248-256`). Its rows
+    /// open ThreadTerminal, so the entry point waits until a screen draws that route.
+    public func showsTerminalsChip(terminalRouteAvailable: Bool) -> Bool {
+        terminalRouteAvailable && (!isSearchPresented || showsTerminals)
+    }
+
+    public func showsTerminalsRoster(terminalRouteAvailable: Bool) -> Bool {
+        terminalRouteAvailable && showsTerminals
+    }
+
     /// Distinct projects of the listed threads, most recent first (RN `homeProjectFilterOptions`).
     public func projectOptions(from threads: [ThreadSummary]) -> [String] {
         var seen = Set<String>()

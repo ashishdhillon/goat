@@ -47,7 +47,7 @@ public struct ThreadsTabView: View {
                 ThreadsSearchField(text: $viewModel.searchQuery)
             }
             filterRow
-            if viewModel.showsTerminals {
+            if viewModel.showsTerminalsRoster(terminalRouteAvailable: destinations.openTerminal != nil) {
                 terminals
             } else {
                 list(layout)
@@ -59,6 +59,10 @@ public struct ThreadsTabView: View {
         .onChange(of: layout.priorityThreadIDs) { _, ids in viewModel.notePriorityRows(ids) }
         .onChange(of: viewModel.searchQuery) { _, _ in Task { await viewModel.runSearch(using: workspace.client) } }
         .onChange(of: workspace.pendingThreadsComposeNonce) { _, _ in consumeCompose() }
+        .task(id: destinations.openTerminal != nil) {
+            // Without the ThreadTerminal route there is no roster, so a session's Terminals choice reads as All.
+            if destinations.openTerminal == nil && viewModel.showsTerminals { viewModel.toggleTerminals() }
+        }
         .onChange(of: machines.map(\.id)) { _, ids in viewModel.invalidateForMachineChange(validMachineIDs: Set(ids)) }
         .task(id: threads.map(\.id)) { await viewModel.loadLifecycle(threads: threads, client: workspace.client) }
         .task(id: viewModel.nextSnoozeWake(threads: threads)) {
@@ -88,16 +92,15 @@ public struct ThreadsTabView: View {
 
     private var filterRow: some View {
         let selectedName = viewModel.selectedMachineID.map { id in machines.first { $0.id == id }?.name ?? id }
-        // RN hides the Terminals chip while searching unless it is selected (`HomeScreen.tsx:248-256`).
-        let showsChip = !viewModel.isSearchPresented || viewModel.showsTerminals
+        let terminalRoute = destinations.openTerminal != nil
         return ThreadsFilterRow(
             machines: machines,
             selectedMachineName: selectedName,
             needsYouCount: workspace.needsYouCount,
             terminalsCount: viewModel.terminalsLoaded
                 ? ThreadsTerminalsModel.chipCount(viewModel.scopedTerminalSessions(connectedMachineIDs: connectedMachineIDs)) : nil,
-            showsTerminalsChip: showsChip,
-            terminalsSelected: viewModel.showsTerminals,
+            showsTerminalsChip: viewModel.showsTerminalsChip(terminalRouteAvailable: terminalRoute),
+            terminalsSelected: viewModel.showsTerminalsRoster(terminalRouteAvailable: terminalRoute),
             projects: viewModel.projectOptions(from: threads),
             selectedProject: viewModel.selectedProjectName,
             showsReset: viewModel.showsResetFilters,
