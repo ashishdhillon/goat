@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::super::actions::run_direct_command;
-use super::super::android_env::find_android_sdk;
+use super::super::android_env::{AndroidTool, discover_android_sdk};
 use super::{
     AvdFolderSnapshot, AvdFolderView, CleanupTool, CleanupToolRunner, MAX_AVD_FOLDER_ENTRIES,
     TOOL_TIMEOUT, ToolOutput,
@@ -402,9 +402,12 @@ impl CleanupToolRunner for SystemCleanupToolRunner {
             CleanupTool::Simctl => ("xcrun".to_owned(), vec!["simctl"]),
             CleanupTool::Adb => ("adb".to_owned(), Vec::new()),
             CleanupTool::AvdManager => {
-                let path = find_android_sdk()
-                    .and_then(|sdk| sdk.avdmanager)
-                    .ok_or_else(|| "the Android SDK AVD tool was not found".to_owned())?;
+                let discovery = discover_android_sdk();
+                let path = discovery
+                    .sdk
+                    .as_ref()
+                    .and_then(|sdk| sdk.avdmanager.clone())
+                    .ok_or_else(|| discovery.missing_tool_message(AndroidTool::AvdManager))?;
                 (path.to_string_lossy().into_owned(), Vec::new())
             }
         };

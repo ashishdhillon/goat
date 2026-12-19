@@ -351,12 +351,20 @@ pub async fn list_devices_with_avds(
         details.push(bound_diagnostics(&msg));
     }
 
+    let discovery = super::android_env::discover_android_sdk();
     let mut android_discovery_incomplete = false;
     // An adb server setting GOAT cannot follow is a refusal on every list, never a quiet fall back to 5037.
     if android_available && let Err(message) = super::android_env::adb_server_addr() {
         android_discovery_incomplete = true;
         details.push(message);
     }
+    append_missing_android_tool_details(
+        &hub_list.errors,
+        android_available,
+        avds_available,
+        &discovery,
+        &mut details,
+    );
     if android_available && needs_own_adb_listing(&hub_list.errors) {
         if let Some((found, notes)) = super::android_adb::list_adb_devices(host_id).await {
             for device in found {
@@ -377,7 +385,12 @@ pub async fn list_devices_with_avds(
         } else {
             android_discovery_incomplete = true;
             details.push("Could not list Android devices (adb devices -l).".into());
-            if let Some(problem) = super::android_adb::adb_server_problem().await
+            if discovery.sdk.is_none() {
+                let msg = discovery.missing_tool_message(super::android_env::AndroidTool::Adb);
+                if !details.contains(&msg) {
+                    details.push(msg);
+                }
+            } else if let Some(problem) = super::android_adb::adb_server_problem().await
                 && !details.contains(&problem)
             {
                 details.push(problem);
@@ -414,6 +427,18 @@ pub async fn list_devices_with_avds(
                 details.push(bound_diagnostics(&format!(
                     "Could not list Android virtual devices (exit {code:?}): {error}"
                 )));
+                if discovery
+                    .sdk
+                    .as_ref()
+                    .and_then(|s| s.emulator.as_ref())
+                    .is_none()
+                {
+                    let msg =
+                        discovery.missing_tool_message(super::android_env::AndroidTool::Emulator);
+                    if !details.contains(&msg) {
+                        details.push(msg);
+                    }
+                }
             }
         }
     }
@@ -446,13 +471,30 @@ fn needs_own_adb_listing(errors: &[HubErrorEntry]) -> bool {
 /// Appends actionable missing-tool diagnostics to host status details when Android discovery
 /// failed because a required tool was not found (#6582).
 fn append_missing_android_tool_details(
-    _hub_errors: &[HubErrorEntry],
-    _android_available: bool,
-    _avds_available: bool,
-    _discovery: &super::android_env::AndroidSdkDiscovery,
-    _details: &mut Vec<String>,
+    hub_errors: &[HubErrorEntry],
+    android_available: bool,
+    avds_available: bool,
+    discovery: &super::android_env::AndroidSdkDiscovery,
+    details: &mut Vec<String>,
 ) {
-    // Red-first stub keeping the old behavior (no extra missing-tool detail).
+    if android_available
+        && avds_available
+        && hub_errors
+            .iter()
+            .any(|e| e.message.starts_with(AVDMANAGER_LIST_FAILED))
+        && discovery
+            .sdk
+            .as_ref()
+            .and_then(|s| s.avdmanager.as_ref())
+            .is_none()
+    {
+        let msg = bound_diagnostics(
+            &discovery.missing_tool_message(super::android_env::AndroidTool::AvdManager),
+        );
+        if !details.contains(&msg) {
+            details.push(msg);
+        }
+    }
 }
 
 /// Whether adb's output says it could not reach or start its server.

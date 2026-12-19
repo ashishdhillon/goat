@@ -1037,7 +1037,9 @@ mod tests {
         let missing = AndroidSdkDiscovery {
             sdk: None,
             env_hints: vec![("ANDROID_HOME", None), ("ANDROID_SDK_ROOT", None)],
-            adb_tried: vec![PathBuf::from("/Users/mini/Library/Android/sdk/platform-tools/adb")],
+            adb_tried: vec![PathBuf::from(
+                "/Users/mini/Library/Android/sdk/platform-tools/adb",
+            )],
             emulator_tried: Vec::new(),
             avdmanager_tried: Vec::new(),
             path_dir_count: 2,
@@ -1045,7 +1047,9 @@ mod tests {
         };
         let avail = android_platform_availability_from(&missing);
         assert!(!avail.available);
-        let reason = avail.reason.expect("unavailable Android must include reason");
+        let reason = avail
+            .reason
+            .expect("unavailable Android must include reason");
         assert!(reason.contains("adb"), "{reason}");
         assert!(
             reason.contains("/Users/mini/Library/Android/sdk/platform-tools/adb"),

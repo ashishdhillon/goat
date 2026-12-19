@@ -11,10 +11,8 @@ fn touch(path: &Path) {
 }
 
 fn env_map(pairs: Vec<(&str, OsString)>) -> impl Fn(&str) -> Option<OsString> {
-    let map: HashMap<String, OsString> = pairs
-        .into_iter()
-        .map(|(k, v)| (k.to_owned(), v))
-        .collect();
+    let map: HashMap<String, OsString> =
+        pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
     move |key: &str| map.get(key).cloned().filter(|v| !v.is_empty())
 }
 
@@ -252,7 +250,12 @@ fn mac_mini_custom_home_sdk_reports_places_tried_and_works_via_env_or_path() {
         "must report unset ANDROID_SDK_ROOT: {msg}"
     );
     assert!(
-        msg.contains(&home.join("Library/Android/sdk").to_string_lossy().into_owned()),
+        msg.contains(
+            &home
+                .join("Library/Android/sdk")
+                .to_string_lossy()
+                .into_owned()
+        ),
         "must list macOS default SDK path tried: {msg}"
     );
     assert!(
@@ -347,9 +350,7 @@ fn default_per_os_install_locations_work_on_macos_linux_and_windows() {
     touch(&win_sdk.join("emulator/emulator.exe"));
     touch(&win_sdk.join("cmdline-tools/14.0/bin/avdmanager.bat"));
     let win_env = env_map(vec![("LOCALAPPDATA", win_local.as_os_str().to_owned())]);
-    let found_win = discover_android_sdk_with(&win_env, &win_ctx())
-        .sdk
-        .unwrap();
+    let found_win = discover_android_sdk_with(&win_env, &win_ctx()).sdk.unwrap();
     assert_eq!(found_win.root, win_sdk);
     assert_eq!(found_win.adb, win_sdk.join("platform-tools/adb.exe"));
     assert_eq!(
@@ -410,7 +411,11 @@ fn missing_avdmanager_and_emulator_messages_name_tool_and_places_tried() {
     let avd_msg = found.missing_tool_message(AndroidTool::AvdManager);
     assert!(avd_msg.contains("avdmanager"), "{avd_msg}");
     assert!(
-        avd_msg.contains(&sdk.join("cmdline-tools/latest/bin/avdmanager").to_string_lossy().into_owned()),
+        avd_msg.contains(
+            &sdk.join("cmdline-tools/latest/bin/avdmanager")
+                .to_string_lossy()
+                .into_owned()
+        ),
         "{avd_msg}"
     );
     assert!(
@@ -440,4 +445,201 @@ fn unsafe_relative_path_and_homebrew_prefix_are_ignored() {
     let found = discover_android_sdk_with(&get, &ctx);
     assert!(found.sdk.is_none());
     assert_eq!(found.path_dir_count, 0);
+}
+
+#[test]
+fn adb_server_addr_follows_the_environment_adb_reads() {
+    let env = |pairs: &'static [(&'static str, &'static str)]| {
+        move |key: &str| {
+            pairs
+                .iter()
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| OsString::from(value))
+        }
+    };
+    let ok = |pairs| adb_server_addr_from(env(pairs)).unwrap();
+    assert_eq!(ok(&[]), "127.0.0.1:5037");
+    assert_eq!(ok(&[("ANDROID_ADB_SERVER_PORT", "")]), "127.0.0.1:5037");
+    assert_eq!(
+        ok(&[("ANDROID_ADB_SERVER_PORT", "15037")]),
+        "127.0.0.1:15037"
+    );
+    assert_eq!(
+        ok(&[("ANDROID_ADB_SERVER_PORT", " 15037 ")]),
+        "127.0.0.1:15037"
+    );
+    // adb reads ADB_SERVER_SOCKET first.
+    assert_eq!(
+        ok(&[
+            ("ADB_SERVER_SOCKET", "tcp:localhost:15038"),
+            ("ANDROID_ADB_SERVER_PORT", "15037")
+        ]),
+        "127.0.0.1:15038"
+    );
+    assert_eq!(
+        ok(&[("ADB_SERVER_SOCKET", "tcp::15039")]),
+        "127.0.0.1:15039"
+    );
+    assert_eq!(
+        ok(&[("ADB_SERVER_SOCKET", "tcp:[::1]:15040")]),
+        "[::1]:15040"
+    );
+    // Values GOAT cannot follow are refused by name, never replaced by 5037.
+    for (name, value) in [
+        ("ANDROID_ADB_SERVER_PORT", "abc"),
+        ("ANDROID_ADB_SERVER_PORT", "0"),
+        ("ANDROID_ADB_SERVER_PORT", "65536"),
+        ("ADB_SERVER_SOCKET", "tcp:192.168.1.5:5037"),
+        ("ADB_SERVER_SOCKET", "local:/tmp/adb"),
+        ("ADB_SERVER_SOCKET", "tcp:localhost:x"),
+    ] {
+        let err = adb_server_addr_from(env(Box::leak(Box::new([(name, value)])))).unwrap_err();
+        assert!(
+            err.contains(name) && err.contains(value),
+            "{name}={value}: {err}"
+        );
+    }
+}
+
+#[test]
+fn emulator_version_and_args() {
+    assert_eq!(
+        build_emulator_extra_args(
+            Some("-snapshot 'my snapshot' -verbose -name 'hello world'"),
+            false,
+            false,
+            None,
+            &[],
+            Some(16)
+        ),
+        "-verbose -name 'hello world' -no-audio -cores 4 -no-snapshot-save"
+    );
+    assert_eq!(
+        parse_emulator_version("INFO | Android emulator version 36.4.9.0"),
+        Some((36, 4, 9))
+    );
+    assert_eq!(
+        software_gpu_flag_for_emulator_version(Some((36, 4, 8))),
+        "-gpu swiftshader_indirect"
+    );
+    assert_eq!(
+        software_gpu_flag_for_emulator_version(None),
+        "-gpu software"
+    );
+    assert_eq!(
+        build_emulator_extra_args(
+            Some("-snapshot foo -verbose"),
+            true,
+            false,
+            None,
+            &[],
+            Some(16)
+        ),
+        "-verbose -gpu host -no-audio -cores 4 -no-snapshot-save"
+    );
+}
+
+/// QEMU runs one host thread per guest core; an AVD with `hw.cpu.ncore=8` measured 803% CPU.
+#[test]
+fn emulator_args_cap_cores_at_four_and_at_host_cores_unless_operator_set_them() {
+    let args = |existing, cores| build_emulator_extra_args(existing, true, false, None, &[], cores);
+    assert_eq!(
+        args(None, Some(16)),
+        "-gpu host -no-audio -cores 4 -no-snapshot-save"
+    );
+    assert_eq!(
+        args(None, Some(2)),
+        "-gpu host -no-audio -cores 2 -no-snapshot-save"
+    );
+    assert_eq!(
+        args(None, Some(0)),
+        "-gpu host -no-audio -cores 1 -no-snapshot-save"
+    );
+    assert_eq!(
+        args(None, None),
+        "-gpu host -no-audio -cores 4 -no-snapshot-save"
+    );
+    // The operator's own value wins, even above the cap and however it is quoted.
+    assert_eq!(
+        args(Some("-cores 8 -gpu swangle"), Some(16)),
+        "-cores 8 -gpu swangle -no-audio -no-snapshot-save"
+    );
+    assert_eq!(
+        args(Some("\"-cores\" 6"), Some(16)),
+        "\"-cores\" 6 -gpu host -no-audio -no-snapshot-save"
+    );
+    assert_eq!(
+        args(Some("'-cores' 6"), Some(16)),
+        "'-cores' 6 -gpu host -no-audio -no-snapshot-save"
+    );
+    assert_eq!(
+        args(Some("\\-cores 6"), Some(16)),
+        "\\-cores 6 -gpu host -no-audio -no-snapshot-save"
+    );
+}
+
+/// QEMU's audio backend keeps a host thread polling even while the guest is silent.
+#[test]
+fn emulator_args_disable_audio_unless_operator_chose_an_audio_backend() {
+    let args = |existing| build_emulator_extra_args(existing, false, false, None, &[], Some(4));
+    assert_eq!(args(None), "-no-audio -cores 4 -no-snapshot-save");
+    assert_eq!(
+        args(Some("-no-audio")),
+        "-no-audio -cores 4 -no-snapshot-save"
+    );
+    assert_eq!(
+        args(Some("-audio pa")),
+        "-audio pa -cores 4 -no-snapshot-save"
+    );
+    assert_eq!(
+        args(Some("'-audio' none")),
+        "'-audio' none -cores 4 -no-snapshot-save"
+    );
+}
+
+#[test]
+fn discovery_skips_invalid_hints_and_supports_physical_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sdk = tmp.path().join("Android/Sdk");
+    std::fs::create_dir_all(sdk.join("platform-tools")).unwrap();
+    std::fs::write(sdk.join("platform-tools/adb"), "").unwrap();
+    let get = |key: &str| match key {
+        "HOME" => Some(tmp.path().as_os_str().to_owned()),
+        "ANDROID_HOME" => Some("/missing".into()),
+        _ => None,
+    };
+    let found = find_android_sdk_with(&get, "linux").unwrap();
+    assert_eq!(found.root, sdk);
+    assert!(found.emulator.is_none() && found.avdmanager.is_none());
+}
+
+#[test]
+fn existing_java_and_gpu_camera_rules() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("bin")).unwrap();
+    std::fs::write(tmp.path().join("bin/java"), "").unwrap();
+    let get = |key: &str| (key == "JAVA_HOME").then(|| tmp.path().as_os_str().to_owned());
+    assert_eq!(
+        find_android_java_home_with(&get, "linux"),
+        Some(tmp.path().to_path_buf())
+    );
+    assert_eq!(
+        software_gpu_flag_for_emulator_version(Some((36, 4, 9))),
+        "-gpu software"
+    );
+    assert_eq!(
+        software_gpu_flag_for_emulator_version(Some((37, 0, 0))),
+        "-gpu software"
+    );
+    assert_eq!(
+        build_emulator_extra_args(
+            Some("-gpu guest -camera-front webcam0"),
+            false,
+            true,
+            None,
+            &["-camera-front emulated", "-camera-back emulated"],
+            Some(4)
+        ),
+        "-gpu guest -camera-front webcam0 -camera-back emulated -no-audio -cores 4 -no-snapshot-save"
+    );
 }
