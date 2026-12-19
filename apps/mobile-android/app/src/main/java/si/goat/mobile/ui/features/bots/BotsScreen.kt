@@ -39,13 +39,15 @@ import si.goat.mobile.ui.components.GoatSearchField
 import si.goat.mobile.ui.components.GoatStateCard
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
+import si.goat.mobile.ui.workspace.LocalWorkspacePaneVisible
 
 @Composable
 fun BotsScreen(
     coreClient: GoatCoreClient,
-    onOpenPairing: () -> Unit,
+    onOpenPairing: (() -> Unit)?,
     onOpenThread: (String) -> Unit,
-    onSelectBot: (BotSummary) -> Unit = { bot -> onOpenThread("bot:${bot.id}") },
+    // Null leaves bot cards without a tap target (the shell passes null until GoatBot is registered).
+    onSelectBot: ((BotSummary) -> Unit)? = null,
     viewModel: BotsViewModel? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -54,7 +56,8 @@ fun BotsScreen(
     val colors = GoatTheme.colors
 
     val quickPromptBot = state.quickPromptBot
-    if (quickPromptBot != null) {
+    // A retained tab hidden behind another keeps its sheet state but not its window (WorkspaceTabPanes).
+    if (quickPromptBot != null && LocalWorkspacePaneVisible.current) {
         BotQuickPromptSheet(
             bot = quickPromptBot,
             promptText = state.quickPromptText,
@@ -157,7 +160,7 @@ fun BotsScreen(
             ) { bot ->
                 BotRosterCard(
                     bot = bot,
-                    onOpenThread = { onSelectBot(bot) },
+                    onOpenThread = onSelectBot?.let { select -> { select(bot) } },
                     onQuickPrompt = { activeViewModel.openQuickPrompt(bot) },
                 )
             }
@@ -191,7 +194,7 @@ private fun BotsEmptyOrErrorState(
     connectionState: CoreConnectionState,
     feedbackMessage: String?,
     onDismissFeedback: () -> Unit,
-    onOpenPairing: () -> Unit,
+    onOpenPairing: (() -> Unit)?,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -233,10 +236,11 @@ private fun BotsEmptyOrErrorState(
                 icon = if (isError) Icons.Outlined.ErrorOutline else Icons.Outlined.SmartToy,
                 headline = headline,
                 detail = detail,
-                primaryLabel = stringResource(R.string.action_pair_machine),
-                onPrimaryClick = onOpenPairing,
-                secondaryLabel = if (isError) "Retry" else null,
-                onSecondaryClick = if (isError) onRetry else null,
+                // Pairing shows only while its route is registered; Retry then takes the primary slot.
+                primaryLabel = if (onOpenPairing != null) stringResource(R.string.action_pair_machine) else if (isError) "Retry" else null,
+                onPrimaryClick = onOpenPairing ?: if (isError) onRetry else null,
+                secondaryLabel = if (isError && onOpenPairing != null) "Retry" else null,
+                onSecondaryClick = if (isError && onOpenPairing != null) onRetry else null,
             )
         }
     }

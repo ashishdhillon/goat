@@ -6,7 +6,11 @@ import androidx.activity.BackEventCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.material3.Text
@@ -31,6 +35,9 @@ import si.goat.mobile.navigation.GoatRoute
 import si.goat.mobile.navigation.GoatRouteName
 import si.goat.mobile.navigation.GoatThreadRef
 import si.goat.mobile.ui.theme.GoatNativeTheme
+import si.goat.mobile.ui.workspace.WorkspaceHomeBackRouter
+import si.goat.mobile.ui.workspace.WorkspaceTab
+import si.goat.mobile.ui.workspace.WorkspaceTabPanes
 
 /**
  * The navigator inside the running app (debug demo launch): routes survive activity recreation, Back pops
@@ -84,7 +91,54 @@ class WorkspaceNavigationRobolectricTest {
         aSheetHidesEverythingUnderItFromAccessibilityAndOnlyTheSheetFollowsTheGesture()
         backReachesThePageBeforeThePopAndHomeLastWhateverTheCompositionOrder()
         afterRecreationBackClosesTheDiffBeforeThePullRequestsPage()
+        aTabsOwnBackRunsBeforeTheReturnToBotsAndAHiddenTabsNever()
         WorkspaceShellScenarios(ui, ::launch, ::removeWindowsExcept).runAll()
+    }
+
+    /**
+     * Home's Back order (WorkspaceRootScreen.android.tsx:84-94): the selected tab's own handler first (its search,
+     * ThreadsTabHeader.tsx:68-78, drawn inside the tab's pane), then the return to Bots. A retained hidden tab's
+     * handler never runs, although it was registered last.
+     */
+    private fun aTabsOwnBackRunsBeforeTheReturnToBotsAndAHiddenTabsNever() {
+        val controller = launch()
+        val activity = controller.get()
+        val router = WorkspaceHomeBackRouter()
+        var selected by mutableStateOf(WorkspaceTab.THREADS)
+        var searchOpen by mutableStateOf(true)
+        var libraryBacks = 0
+        activity.setContent {
+            val owner = checkNotNull(LocalOnBackPressedDispatcherOwner.current)
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(router) {
+                owner.onBackPressedDispatcher.addCallback(lifecycleOwner, router)
+                onDispose { router.remove() }
+            }
+            SideEffect {
+                router.selectedTab = selected
+                router.onFallback = { selected = it }
+                router.refresh()
+            }
+            GoatNativeTheme(darkTheme = false, dynamicColor = false) {
+                WorkspaceTabPanes(selected, setOf(WorkspaceTab.THREADS, WorkspaceTab.LIBRARY), router) { tab ->
+                    if (tab == WorkspaceTab.THREADS) BackHandler(enabled = searchOpen) { searchOpen = false }
+                    if (tab == WorkspaceTab.LIBRARY) BackHandler { libraryBacks++ }
+                    Text("Pane $tab")
+                }
+            }
+        }
+        ui.settle()
+        val dispatcher = activity.onBackPressedDispatcher
+        dispatcher.onBackPressed()
+        ui.settle()
+        assertFalse("Back closes the selected tab's search first", searchOpen)
+        assertEquals(WorkspaceTab.THREADS, selected)
+        dispatcher.onBackPressed()
+        ui.settle()
+        assertEquals(WorkspaceTab.BOTS, selected)
+        assertEquals("the hidden Library pane's handler never ran", 0, libraryBacks)
+        controller.pause().stop().destroy()
+        removeWindowsExcept(keep = null)
     }
 
     private fun aSheetHidesEverythingUnderItFromAccessibilityAndOnlyTheSheetFollowsTheGesture() {

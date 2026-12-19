@@ -35,7 +35,7 @@ import si.goat.mobile.ui.theme.GoatTheme
 @Composable
 fun ThreadsScreen(
     coreClient: GoatCoreClient,
-    onOpenPairing: () -> Unit,
+    onOpenPairing: (() -> Unit)?,
     onOpenThread: (String) -> Unit,
     viewModel: ThreadsViewModel? = null,
     modifier: Modifier = Modifier,
@@ -191,7 +191,7 @@ private fun ThreadsEmptyState(
     isLoading: Boolean,
     feedbackMessage: String?,
     onDismissFeedback: () -> Unit,
-    onOpenPairing: () -> Unit,
+    onOpenPairing: (() -> Unit)?,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -201,14 +201,16 @@ private fun ThreadsEmptyState(
         isLoading = isLoading,
     )
     val pairLabel = stringResource(R.string.action_pair_machine)
+    // Pairing shows only while its route is registered (the shell passes null until then).
+    val showPairing = presentation.showPairing && onOpenPairing != null
     val (primaryLabel, onPrimaryClick, secondaryLabel, onSecondaryClick) = when {
-        presentation.showRetry && presentation.showPairing && presentation.retryIsPrimary ->
+        presentation.showRetry && showPairing && presentation.retryIsPrimary ->
             ThreadsActionSlots("Retry", onRetry, pairLabel, onOpenPairing)
-        presentation.showRetry && presentation.showPairing ->
+        presentation.showRetry && showPairing ->
             ThreadsActionSlots(pairLabel, onOpenPairing, "Retry", onRetry)
         presentation.showRetry ->
             ThreadsActionSlots("Retry", onRetry, null, null)
-        presentation.showPairing ->
+        showPairing ->
             ThreadsActionSlots(pairLabel, onOpenPairing, null, null)
         else -> ThreadsActionSlots(null, null, null, null)
     }

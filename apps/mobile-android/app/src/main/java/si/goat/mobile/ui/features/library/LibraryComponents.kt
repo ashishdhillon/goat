@@ -142,7 +142,7 @@ internal fun ConnectedMachinesCard(
     onSwitchHost: (String) -> Unit,
     onDisconnectHost: (String) -> Unit,
     onRemoveHost: (String) -> Unit,
-    onOpenPairing: () -> Unit,
+    onOpenPairing: (() -> Unit)?,
 ) {
     val colors = GoatTheme.colors
     Surface(
@@ -175,18 +175,21 @@ internal fun ConnectedMachinesCard(
                 }
             }
 
-            Button(
-                onClick = onOpenPairing,
-                shape = RoundedCornerShape(GoatTokens.CardRadius),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.primary,
-                    contentColor = colors.onPrimary,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(GoatTokens.MinTouchTarget),
-            ) {
-                Text(text = "Pair another machine")
+            // Shown only while the pairing route is registered.
+            if (onOpenPairing != null) {
+                Button(
+                    onClick = onOpenPairing,
+                    shape = RoundedCornerShape(GoatTokens.CardRadius),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primary,
+                        contentColor = colors.onPrimary,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(GoatTokens.MinTouchTarget),
+                ) {
+                    Text(text = "Pair another machine")
+                }
             }
         }
     }

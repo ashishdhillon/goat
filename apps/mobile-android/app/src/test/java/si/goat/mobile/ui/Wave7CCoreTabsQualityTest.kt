@@ -39,7 +39,8 @@ import si.goat.mobile.ui.features.threads.resolveThreadsConnectionBanner
 import si.goat.mobile.ui.features.threads.resolveThreadsEmptyPresentation
 import si.goat.mobile.ui.theme.GoatTokens
 import si.goat.mobile.ui.workspace.WorkspaceTab
-import si.goat.mobile.ui.workspace.isLibrarySectionNavigable
+import si.goat.mobile.navigation.GoatRouteName
+import si.goat.mobile.ui.workspace.workspaceNavigableLibrarySections
 import java.io.File
 
 /**
@@ -404,13 +405,10 @@ class Wave7CCoreTabsQualityTest {
     @Test
     fun p0_7_tabViewModelsAreHoistedAtShellScopeAndNoDeadLibraryChevrons() =
         runTest(UnconfinedTestDispatcher()) {
-            // Only Library sections with real destinations are navigable.
-            assertTrue(isLibrarySectionNavigable(LibrarySectionId.PULL_REQUESTS))
-            assertTrue(isLibrarySectionNavigable(LibrarySectionId.ARCHIVE))
-            assertFalse(isLibrarySectionNavigable(LibrarySectionId.NOTES))
-            assertFalse(isLibrarySectionNavigable(LibrarySectionId.ARTIFACTS))
-            assertFalse(isLibrarySectionNavigable(LibrarySectionId.MEDIA_STUDIO))
-            assertFalse(isLibrarySectionNavigable(LibrarySectionId.USAGE))
+            // Only Library sections with a registered destination are navigable. Archive used to switch the
+            // Threads filter, a substitute RN does not have (LibraryTabScreen.tsx:383-385, pass-3 N1-03).
+            assertEquals(setOf(LibrarySectionId.PULL_REQUESTS), workspaceNavigableLibrarySections { true })
+            assertEquals(emptySet<LibrarySectionId>(), workspaceNavigableLibrarySections { it != GoatRouteName.PullRequests })
 
             // Hoisted ViewModels mutate state in place cleanly.
             val client = PreviewGoatCoreClient()

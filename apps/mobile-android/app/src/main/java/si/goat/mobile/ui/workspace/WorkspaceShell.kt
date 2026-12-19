@@ -56,15 +56,11 @@ import si.goat.mobile.ui.features.bots.BotsScreen
 import si.goat.mobile.ui.features.inbox.FailClosedInboxBiometricAuthorizer
 import si.goat.mobile.ui.features.inbox.InboxBiometricAuthorizer
 import si.goat.mobile.ui.features.inbox.InboxScreen
-import si.goat.mobile.ui.features.library.DEFAULT_NAVIGABLE_LIBRARY_SECTIONS
 import si.goat.mobile.ui.features.library.LibraryScreen
 import si.goat.mobile.ui.adaptive.AdaptiveWorkspaceRoot
 import si.goat.mobile.ui.features.thread.ThreadDraftStore
 import si.goat.mobile.ui.features.threads.ThreadsScreen
 import si.goat.mobile.ui.theme.GoatTheme
-
-internal fun isLibrarySectionNavigable(sectionId: LibrarySectionId): Boolean =
-    sectionId in DEFAULT_NAVIGABLE_LIBRARY_SECTIONS
 
 /**
  * Bottom clearance the floating dock needs below a tab's list (RN WorkspaceFloatingDockClearanceContext,
@@ -160,22 +156,25 @@ fun GoatWorkspaceApp(
         }
     }
 
+    // One machine selection for the shell and every tab body (RN fleetModel.ts useFleetUiState).
     Box(modifier.fillMaxSize()) {
-        AdaptiveWorkspaceRoot(
-            navigator = navigator,
-            coreClient = coreClient,
-            inboxBadgeCount = snapshot.needsYouCount,
-            onStartNewTask = hooks.startNewTask,
-            sidebar = withHeader,
-            homeContent = { tab -> if (tab != WorkspaceTab.THREADS) withHeader(tab) },
-            compactContent = {
-                GoatNavigationHost(navigator = navigator) {
-                    WorkspacePhoneHome(navigator, snapshot, hooks, header, tabBody)
-                }
-            },
-        )
-        WorkspaceFleetSheet(fleetSheetOpen, { fleetSheetOpen = false }, snapshot, fleet, navigator)
-        WorkspaceAccountMenu(menuOpen, { menuOpen = false }, navigator, snapshot, hooks)
+        CompositionLocalProvider(LocalWorkspaceFleet provides fleet) {
+            AdaptiveWorkspaceRoot(
+                navigator = navigator,
+                coreClient = coreClient,
+                inboxBadgeCount = snapshot.needsYouCount,
+                onStartNewTask = hooks.startNewTask,
+                sidebar = withHeader,
+                homeContent = { tab -> if (tab != WorkspaceTab.THREADS) withHeader(tab) },
+                compactContent = {
+                    GoatNavigationHost(navigator = navigator) {
+                        WorkspacePhoneHome(navigator, snapshot, hooks, header, tabBody)
+                    }
+                },
+            )
+            WorkspaceFleetSheet(fleetSheetOpen, { fleetSheetOpen = false }, snapshot, fleet, navigator)
+            WorkspaceAccountMenu(menuOpen, { menuOpen = false }, navigator, snapshot, hooks)
+        }
     }
 }
 
@@ -192,19 +191,18 @@ private fun WorkspaceTabBody(
     onTogglePreviewDemo: (() -> Unit)?,
     openThread: (String) -> Unit,
 ) {
-    // RN's pairing entry is Add Environment over Settings (BotsTabScreen.tsx:768-770); closed until registered.
-    val openPairing: () -> Unit = {
-        if (navigator.canOpen(GoatRouteName.Settings) && navigator.canOpen(GoatRouteName.SettingsEnvironmentNew)) {
-            navigator.openSettings(checkNotNull(GoatRoute.settingsPageRoute(GoatRouteName.SettingsEnvironmentNew)))
-        }
+    // Entry points whose RN route has no registered screen are hidden (null), never a substitute (pass-3 N1-03).
+    // RN's pairing entry is Add Environment over Settings (BotsTabScreen.tsx:768-770).
+    val openPairing: (() -> Unit)? = pairingEntry(navigator)
+    // RN opens the bot's GoatBot conversation (BotsTabScreen.tsx:495-510).
+    val openBot: ((BotSummary) -> Unit)? = if (navigator.canOpen(GoatRouteName.GoatBot)) {
+        { bot -> navigator.selectDetail(GoatRoute.GoatBot(botId = bot.id)) }
+    } else {
+        null
     }
-    // RN opens the bot's GoatBot conversation (BotsTabScreen.tsx:495-510); nothing while it is unregistered.
-    val openBot: (BotSummary) -> Unit = { bot ->
-        val route = GoatRoute.GoatBot(botId = bot.id)
-        if (navigator.canDraw(route)) navigator.selectDetail(route)
-    }
-    // Only sections with a registered RN destination open anything; RN's Library has no Archive section
+    // Only sections with a registered RN destination are navigable; RN's Library has no Archive section
     // (LibraryTabScreen.tsx:383-385), so the old switch to the Threads archive filter is gone.
+    val navigableLibrarySections = workspaceNavigableLibrarySections(navigator::canOpen)
     val onSelectLibrarySection: (LibrarySectionId?) -> Unit = { section ->
         if (section == LibrarySectionId.PULL_REQUESTS) navigator.navigate(GoatRoute.PullRequests)
     }
@@ -220,6 +218,7 @@ private fun WorkspaceTabBody(
         onOpenThread = openThread,
         onSelectBot = openBot,
         onSelectLibrarySection = onSelectLibrarySection,
+        navigableLibrarySections = navigableLibrarySections,
     )
 }
 
@@ -266,13 +265,16 @@ private fun WorkspacePhoneHome(
     val imeVisible = WindowInsets.isImeVisible
     val navInset: Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Box(Modifier.fillMaxSize().background(GoatTheme.colors.screen)) {
-        Column(Modifier.fillMaxSize()) {
-            header(selectedTab)
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                CompositionLocalProvider(
-                    LocalWorkspaceDockClearance provides workspaceDockClearance(navInset, composer != null, imeVisible),
-                ) {
-                    WorkspaceTabPanes(selected = selectedTab, visited = visited, backRouter = router, pane = tabBody)
+        // Each tab draws its header inside its retained pane, as RN's tab screens do (BotsTabScreen.tsx:757,
+        // ThreadsTabHeader.tsx:40): a header's own Back handler (Threads search, ThreadsTabHeader.tsx:68-78) then
+        // goes through that tab's dispatcher, ahead of the return to Bots, and its state is kept per tab.
+        CompositionLocalProvider(
+            LocalWorkspaceDockClearance provides workspaceDockClearance(navInset, composer != null, imeVisible),
+        ) {
+            WorkspaceTabPanes(selected = selectedTab, visited = visited, backRouter = router) { tab ->
+                Column(Modifier.fillMaxSize()) {
+                    header(tab)
+                    Box(Modifier.weight(1f).fillMaxWidth()) { tabBody(tab) }
                 }
             }
         }
@@ -367,10 +369,11 @@ internal fun TabContentHost(
     onRetryCutover: () -> Unit,
     isPreviewDemoActive: Boolean,
     onTogglePreviewDemo: (() -> Unit)?,
-    onOpenPairing: () -> Unit,
+    onOpenPairing: (() -> Unit)?,
     onOpenThread: (String) -> Unit,
-    onSelectBot: (BotSummary) -> Unit,
+    onSelectBot: ((BotSummary) -> Unit)?,
     onSelectLibrarySection: (LibrarySectionId?) -> Unit,
+    navigableLibrarySections: Set<LibrarySectionId>,
 ) {
     when (selectedTab) {
         WorkspaceTab.BOTS -> BotsScreen(
@@ -403,7 +406,7 @@ internal fun TabContentHost(
             isPreviewDemoActive = isPreviewDemoActive,
             onTogglePreviewDemo = onTogglePreviewDemo,
             onSelectSectionCallback = onSelectLibrarySection,
-            navigableSections = DEFAULT_NAVIGABLE_LIBRARY_SECTIONS,
+            navigableSections = navigableLibrarySections,
             viewModel = tabViewModels.library,
         )
     }

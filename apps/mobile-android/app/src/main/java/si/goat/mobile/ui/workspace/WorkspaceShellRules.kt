@@ -4,6 +4,7 @@ import android.content.pm.ActivityInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import si.goat.mobile.core.HostConnectionSummary
+import si.goat.mobile.core.LibrarySectionId
 import si.goat.mobile.navigation.GoatRouteName
 
 /** What the dock's composer row offers (RN WorkspaceMuseDock.tsx:147-171). */
@@ -42,6 +43,13 @@ fun workspaceDockClearance(navigationBarInset: Dp, showsComposer: Boolean, imeVi
  * there is nothing to return to and the system may leave the app. All four tabs are always enabled.
  */
 fun androidFallbackBackTab(current: WorkspaceTab): WorkspaceTab? = WorkspaceTab.BOTS.takeIf { current != it }
+
+/**
+ * Library sections that open a screen: only those whose RN route is registered. RN's Library has no Archive
+ * section (LibraryTabScreen.tsx:383-385), so Archive never opens anything (pass-3 N1-03).
+ */
+fun workspaceNavigableLibrarySections(canOpen: (GoatRouteName) -> Boolean): Set<LibrarySectionId> =
+    if (canOpen(GoatRouteName.PullRequests)) setOf(LibrarySectionId.PULL_REQUESTS) else emptySet()
 
 /** The account menu rows, in RN order and groups (AccountMenuPopover.tsx:294-346). */
 enum class AccountMenuRow { ACCOUNT, PAIRED_HOSTS, PULL_REQUESTS, MEDIA_STUDIO, USAGE, SETTINGS, PAIR_MACHINE }

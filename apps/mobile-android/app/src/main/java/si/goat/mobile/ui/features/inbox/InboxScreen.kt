@@ -35,7 +35,7 @@ import si.goat.mobile.ui.theme.GoatTheme
 @Composable
 fun InboxScreen(
     coreClient: GoatCoreClient,
-    onOpenPairing: () -> Unit,
+    onOpenPairing: (() -> Unit)?,
     onOpenThread: (String) -> Unit,
     viewModel: InboxViewModel? = null,
     modifier: Modifier = Modifier,
@@ -154,7 +154,7 @@ private fun InboxEmptyState(
     isLoading: Boolean,
     feedbackMessage: String?,
     onDismissFeedback: () -> Unit,
-    onOpenPairing: () -> Unit,
+    onOpenPairing: (() -> Unit)?,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -164,14 +164,16 @@ private fun InboxEmptyState(
         isLoading = isLoading,
     )
     val pairLabel = stringResource(R.string.action_pair_machine)
+    // Pairing shows only while its route is registered (the shell passes null until then).
+    val showPairing = presentation.showPairing && onOpenPairing != null
     val (primaryLabel, onPrimaryClick, secondaryLabel, onSecondaryClick) = when {
-        presentation.showRetry && presentation.showPairing && presentation.retryIsPrimary ->
+        presentation.showRetry && showPairing && presentation.retryIsPrimary ->
             Quad("Retry", onRetry, pairLabel, onOpenPairing)
-        presentation.showRetry && presentation.showPairing ->
+        presentation.showRetry && showPairing ->
             Quad(pairLabel, onOpenPairing, "Retry", onRetry)
         presentation.showRetry ->
             Quad("Retry", onRetry, null, null)
-        presentation.showPairing ->
+        showPairing ->
             Quad(pairLabel, onOpenPairing, null, null)
         else -> Quad(null, null, null, null)
     }

@@ -2,6 +2,7 @@ package si.goat.mobile.ui.features.library
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,6 +22,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CoroutineScope
@@ -41,7 +44,7 @@ fun LibraryScreen(
     coreClient: GoatCoreClient,
     cutoverStateFlow: StateFlow<CutoverMigrationState>,
     onRetryCutover: () -> Unit,
-    onOpenPairing: () -> Unit,
+    onOpenPairing: (() -> Unit)?,
     isPreviewDemoActive: Boolean = false,
     onTogglePreviewDemo: (() -> Unit)? = null,
     selectedSectionOverride: LibrarySectionId? = null,
@@ -85,12 +88,16 @@ fun LibraryScreen(
 
         if (state.connectionState is CoreConnectionState.Unbound) {
             item(key = "library-unbound-notice", contentType = "notice") {
+                // Opens pairing only while its route is registered; otherwise a plain notice.
+                val shape = RoundedCornerShape(GoatTokens.CardRadius)
                 Surface(
-                    onClick = onOpenPairing,
-                    shape = RoundedCornerShape(GoatTokens.CardRadius),
+                    shape = shape,
                     color = colors.groupedCard,
                     border = BorderStroke(GoatTokens.BorderWidth, colors.border),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(shape)
+                        .then(if (onOpenPairing != null) Modifier.clickable(role = Role.Button, onClick = onOpenPairing) else Modifier),
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),

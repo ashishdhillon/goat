@@ -38,6 +38,7 @@ internal class WorkspaceShellScenarios(
         aVisitedTabKeepsItsScrollPosition()
         phonesRequestPortrait()
         newThreadAndTheMachinePillGoThroughTheNavigator()
+        unregisteredDestinationsHaveNoControlsAndHiddenTabsShowNoSheets()
         ShellEvidenceCaptures(ui, launch, removeWindowsExcept).captureAll()
     }
 
@@ -139,7 +140,7 @@ internal class WorkspaceShellScenarios(
         val before = scrollTabList(by = 400f)
         assertTrue("the Library list scrolled", before > 0f)
         // The hidden Bots pane (visited at launch) is silent to accessibility while Library shows.
-        assertFalse(ui.describeClickables().contains("Android Release Bot"))
+        assertFalse(ui.describeClickables().contains("Quick prompt"))
         ui.click("Bots")
         ui.click("Library")
         assertEquals(before, tabListOffset(), 0.5f)
@@ -159,6 +160,28 @@ internal class WorkspaceShellScenarios(
         ui.assertShows("What should we build")
         back(controller)
         ui.assertShows("Load older threads")
+        close(controller)
+    }
+
+    private fun unregisteredDestinationsHaveNoControlsAndHiddenTabsShowNoSheets() {
+        val controller = launch(null)
+        // GoatBot has no registered screen on this base: a bot card is not a tap target (pass-3 N1-03),
+        // while its Quick prompt, which needs no route, stays.
+        ui.assertShows("Android Release Bot")
+        assertFalse(ui.describeClickables().contains("Android Release Bot"))
+        ui.click("Quick prompt")
+        ui.assertShows("Quick prompt · Android Release Bot")
+        // A warm tab link while the sheet is open: the hidden Bots pane keeps the sheet's state, not its window.
+        controller.newIntent(Intent(Intent.ACTION_VIEW, Uri.parse("goat2-preview://library")))
+        ui.settle()
+        ui.assertShows("Workspace library")
+        assertFalse(ui.describeClickables().contains("Task prompt"))
+        // Library: only sections with a registered route are tap targets; RN's Library has no Archive section.
+        assertTrue(ui.describeClickables().contains("Pull Requests"))
+        assertFalse(ui.describeClickables().contains("Archive"))
+        // Back returns to Bots, where the retained sheet shows again.
+        back(controller)
+        ui.assertShows("Quick prompt · Android Release Bot")
         close(controller)
     }
 

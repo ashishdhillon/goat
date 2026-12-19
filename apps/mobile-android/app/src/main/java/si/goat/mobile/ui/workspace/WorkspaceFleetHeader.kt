@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 import si.goat.mobile.core.FleetPreferences
 import si.goat.mobile.core.FleetSelectionState
@@ -33,6 +34,13 @@ internal class WorkspaceFleet(private val store: FleetSelectionStore) {
         selection = store.state
     }
 }
+
+/**
+ * The shell's machine selection, shared with tab bodies: RN's Inbox filters by it and Library and the account
+ * menu read it (InboxTabScreen.tsx:430, LibraryTabScreen.tsx:154, AccountMenuPopover.tsx:157). Null outside
+ * the workspace shell.
+ */
+internal val LocalWorkspaceFleet = staticCompositionLocalOf<WorkspaceFleet?> { null }
 
 @Composable
 internal fun rememberWorkspaceFleet(): WorkspaceFleet {
