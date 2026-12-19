@@ -15,6 +15,34 @@ final class ThreadFeedLinkTests: XCTestCase {
         XCTAssertEqual(ThreadFeedLink.classify("src/a.swift#L9"), .file(path: "src/a.swift", line: 9))
     }
 
+    func testRNVectors() {
+        // apps/mobile/src/lib/markdownLinks.test.ts:7-13,18-20,26-27,34-35,49-57,82-90
+        // packages/goat2-client/src/shared/fileLinks.test.ts:86-91,110-116
+        let cases: [(String, ThreadFeedLink)] = [
+            ("src/", .file(path: "src/", line: nil)),
+            ("docs/My Folder/", .file(path: "docs/My Folder/", line: nil)),
+            ("//cdn.example.com/clip.mp4?sig=a%2fb#t=2", .web(URL(string: "https://cdn.example.com/clip.mp4?sig=a%2fb#t=2")!)),
+            ("/tmp/clip%23one.mp4#t=2", .file(path: "/tmp/clip#one.mp4", line: nil)),
+            ("file:///Users/alex/project/src/main.ts#L42C7", .file(path: "/Users/alex/project/src/main.ts", line: 42)),
+            ("file://server/share/src/main.ts#L42C7", .file(path: "\\\\server\\share\\src\\main.ts", line: 42)),
+            ("apps/mobile/src/index.ts:10", .file(path: "apps/mobile/src/index.ts", line: 10)),
+            ("AGENTS.md", .file(path: "AGENTS.md", line: nil)),
+            ("docs/My%20Folder/checklist.xml", .file(path: "docs/My Folder/checklist.xml", line: nil)),
+            ("/chat/settings", .unsupported),
+            ("file:///D:/Programme/t3code/OpenInPicker.tsx#L69", .file(path: "D:/Programme/t3code/OpenInPicker.tsx", line: 69)),
+            ("file://localhost/home/me/notes.md", .file(path: "/home/me/notes.md", line: nil)),
+            ("src/main.ts:12:5", .file(path: "src/main.ts", line: 12)),
+            ("src/main.ts#L18C2", .file(path: "src/main.ts", line: 18)),
+            ("src/main.ts:3#L18C2", .file(path: "src/main.ts", line: 3)),
+            ("src/main.ts:0", .file(path: "src/main.ts", line: nil)),
+            ("src/main.ts:42-64", .file(path: "src/main.ts", line: 42)),
+            ("src/main.ts#L42-L64", .file(path: "src/main.ts", line: 42)),
+        ]
+        for (input, expected) in cases {
+            XCTAssertEqual(ThreadFeedLink.classify(input), expected, "vector: \(input)")
+        }
+    }
+
     @MainActor
     func testFileNavigationRequiresRegisteredDestination() throws {
         let registry = GoatDestinationRegistry()
