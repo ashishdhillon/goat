@@ -127,6 +127,15 @@ struct UsageViewModelStateTests {
         #expect(abs(mergeUsage([a, b]).totals.unpricedShare - 0.14) < 0.000001)
     }
 
+    @Test func incompatibleContractTakesPrecedenceOverOtherStatus() {
+        let older = UsageEnvironmentRecord(id: "a", label: "Studio", enabled: true, connected: false,
+                                           error: "failed", contractMismatch: .serverBehind, hasSummary: true)
+        #expect(usageEnvironmentSubtitle(older) == "Studio runs an older server version and is excluded from totals.")
+        var newer = older
+        newer.contractMismatch = .clientBehind
+        #expect(usageEnvironmentSubtitle(newer) == "This client is older than the server on Studio; its usage is excluded from totals.")
+    }
+
     @Test func missingCostBreakdownIsAttributedToOther() {
         let source = UsageEnvironmentRecord(id: "a", label: "A", enabled: true, connected: true,
             totals: UsageTotals(costUsd: 5))
