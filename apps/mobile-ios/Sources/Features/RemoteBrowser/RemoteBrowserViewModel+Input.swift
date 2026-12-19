@@ -146,7 +146,7 @@ extension RemoteBrowserViewModel {
             for event in events {
                 self.log(event.diagnosticLabel)
                 do {
-                    try await self.service.sendInput(threadId: self.threadId, tabId: tab, event: event)
+                    try await self.service.sendInput(surface: self.surface, threadId: self.threadId, tabId: tab, event: event)
                 } catch {
                     if self.targetEpoch == epoch {
                         let message = Self.message(for: error, fallback: "")

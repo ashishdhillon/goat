@@ -9,7 +9,7 @@ extension RemoteBrowserViewModel {
 
     @discardableResult
     public func takeControl() async -> Bool {
-        guard loadState == .live, isForeground else {
+        guard loadState == .live, isForeground, !(surface == .desktop && browserStoppedNotice != nil) else {
             errorMessage = "Live view is not active."
             return false
         }
@@ -46,7 +46,7 @@ extension RemoteBrowserViewModel {
                 guard targetEpoch == takeTargetEpoch, controlEpoch == takeControlEpoch else { return false }
             }
             do {
-                let state = try await service.takeControl(threadId: threadId, tabId: tab)
+                let state = try await service.takeControl(surface: surface, threadId: threadId, tabId: tab)
                 let isGrant = state?.controller == .you
                 let resolvedTab = state?.tabId ?? tab
                 guard targetEpoch == takeTargetEpoch, controlEpoch == takeControlEpoch else {
@@ -90,7 +90,7 @@ extension RemoteBrowserViewModel {
         let released = await enqueueControl { [self] in
             let fresh = { self.targetEpoch == releaseTargetEpoch && self.controlEpoch == releaseControlEpoch }
             do {
-                let state = try await service.releaseControl(threadId: threadId, tabId: leaseTab)
+                let state = try await service.releaseControl(surface: surface, threadId: threadId, tabId: leaseTab)
                 pendingReleases[Self.releaseKey(leaseTab)] = nil
                 if activeLease?.epoch == releaseTargetEpoch { activeLease = nil }
                 let reconciled = pendingReleases.isEmpty ? true : await reconcilePendingReleases()
@@ -133,13 +133,13 @@ extension RemoteBrowserViewModel {
             return await enqueueControl { await self.releaseOrRecord(tabId: lease.tabId) }
         }
         do {
-            try await service.stopBrowserControl(reason: Self.stopReason)
-            browserStoppedNotice = Self.browserStoppedMessage
+            try await service.stopBrowserControl(surface: surface, reason: surface.stopReason)
+            browserStoppedNotice = surface == .browser ? Self.browserStoppedMessage : "Computer use stopped"
             log("stop browser control")
             let released = await releaseTask.value
             if !released { errorMessage = "Stopped, but control may still be held." }
         } catch {
-            errorMessage = Self.message(for: error, fallback: "Could not stop browser control.")
+            errorMessage = Self.message(for: error, fallback: surface.stopFailure)
             log("stop failed: \(Self.message(for: error, fallback: "unknown"))")
         }
         isStopping = false
@@ -160,7 +160,7 @@ extension RemoteBrowserViewModel {
     func releaseOrRecord(tabId: String?) async -> Bool {
         for attempt in 0..<2 {
             do {
-                let state = try await service.releaseControl(threadId: threadId, tabId: tabId)
+                let state = try await service.releaseControl(surface: surface, threadId: threadId, tabId: tabId)
                 pendingReleases[Self.releaseKey(tabId)] = nil
                 if let state, state.tabId == activeTabId { control = state }
                 return true
@@ -188,7 +188,7 @@ extension RemoteBrowserViewModel {
     func reconcilePendingReleases() async -> Bool {
         for key in pendingReleases.keys.sorted() {
             do {
-                _ = try await service.releaseControl(threadId: threadId, tabId: key.isEmpty ? nil : key)
+                _ = try await service.releaseControl(surface: surface, threadId: threadId, tabId: key.isEmpty ? nil : key)
                 pendingReleases[key] = nil
             } catch {
                 if Self.isSessionClosed(error) {

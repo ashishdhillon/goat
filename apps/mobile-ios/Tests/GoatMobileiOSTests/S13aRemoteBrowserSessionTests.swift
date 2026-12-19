@@ -58,3 +58,71 @@ final class S13aRemoteBrowserSessionTests: XCTestCase {
         XCTAssertEqual(afterTeardown, 2)
     }
 }
+
+private actor OverlappingLoadsService: RemoteBrowserServiceProtocol {
+    nonisolated let base = PreviewRemoteBrowserService()
+    private var calls = 0
+    private var held: CheckedContinuation<Void, Never>?
+
+    nonisolated func sessionStates() -> AsyncStream<RemoteBrowserSessionState> { base.sessionStates() }
+    func capabilities() async throws -> RemoteBrowserCapabilities {
+        calls += 1
+        if calls == 1 {
+            await withCheckedContinuation { held = $0 }
+            return RemoteBrowserCapabilities(wire: [])
+        }
+        return .all
+    }
+    func hasHeldLoad() -> Bool { held != nil }
+    func releaseOldLoad() { held?.resume(); held = nil }
+    func liveAccess(surface: RemoteBrowserSurface) async throws -> RemoteBrowserLiveAccess { .watchAndControl }
+    func listTabs(threadId: String) async throws -> [RemoteBrowserTab] { try await base.listTabs(threadId: threadId) }
+    nonisolated func tabUpdates(threadId: String) -> AsyncStream<[RemoteBrowserTab]> { base.tabUpdates(threadId: threadId) }
+    nonisolated func frames(surface: RemoteBrowserSurface, threadId: String, tabId: String?) -> AsyncStream<RemoteBrowserFrameEvent> {
+        base.frames(surface: surface, threadId: threadId, tabId: tabId)
+    }
+    nonisolated func controlUpdates(surface: RemoteBrowserSurface, threadId: String, tabId: String?) -> AsyncStream<RemoteBrowserControlState?> {
+        base.controlUpdates(surface: surface, threadId: threadId, tabId: tabId)
+    }
+    func takeControl(surface: RemoteBrowserSurface, threadId: String, tabId: String?) async throws -> RemoteBrowserControlState? {
+        try await base.takeControl(surface: surface, threadId: threadId, tabId: tabId)
+    }
+    func releaseControl(surface: RemoteBrowserSurface, threadId: String, tabId: String?) async throws -> RemoteBrowserControlState? {
+        try await base.releaseControl(surface: surface, threadId: threadId, tabId: tabId)
+    }
+    func sendInput(surface: RemoteBrowserSurface, threadId: String, tabId: String?, event: RemoteBrowserInputEvent) async throws {
+        try await base.sendInput(surface: surface, threadId: threadId, tabId: tabId, event: event)
+    }
+    func navigate(threadId: String, tabId: String?, url: String) async throws -> RemoteBrowserControlState? {
+        try await base.navigate(threadId: threadId, tabId: tabId, url: url)
+    }
+    func stopBrowserControl(surface: RemoteBrowserSurface, reason: String) async throws {
+        try await base.stopBrowserControl(surface: surface, reason: reason)
+    }
+}
+
+extension S13aRemoteBrowserSessionTests {
+    func testOlderLoadCannotOverwriteNewGeneration() async {
+        let service = OverlappingLoadsService()
+        let model = RemoteBrowserViewModel(service: service, threadId: "thread")
+        let oldLoad = Task { await model.load() }
+        for _ in 0..<10_000 {
+            if await service.hasHeldLoad() { break }
+            await Task.yield()
+        }
+        let held = await service.hasHeldLoad()
+        XCTAssertTrue(held)
+        await service.base.pushSessionState(.connected(generation: 2))
+        for _ in 0..<10_000 {
+            if model.loadState == .live { break }
+            await Task.yield()
+        }
+        XCTAssertEqual(model.loadState, .live)
+        XCTAssertEqual(model.capabilities, .all)
+        await service.releaseOldLoad()
+        await oldLoad.value
+        XCTAssertEqual(model.loadState, .live)
+        XCTAssertEqual(model.capabilities, .all, "older generation must not overwrite the new load")
+        model.teardown()
+    }
+}

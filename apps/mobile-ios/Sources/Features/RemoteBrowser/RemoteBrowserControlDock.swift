@@ -34,12 +34,12 @@ struct RemoteBrowserControlDock: View {
             // line when the phone is too narrow for both groups.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
-                    historyButtons
+                    if viewModel.surface == .browser { historyButtons }
                     Spacer(minLength: 0)
                     controlButtons
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    historyButtons
+                    if viewModel.surface == .browser { historyButtons }
                     HStack(spacing: 8) {
                         Spacer(minLength: 0)
                         controlButtons
@@ -63,7 +63,7 @@ struct RemoteBrowserControlDock: View {
     }
 
     private var notices: [String] {
-        [viewModel.statusNotice, viewModel.stopDisclosure, viewModel.browserStoppedNotice].compactMap { $0 }
+        [viewModel.statusNotice, viewModel.stopDisclosure, viewModel.surface == .browser ? viewModel.browserStoppedNotice : nil].compactMap { $0 }
     }
 
     private var historyButtons: some View {
@@ -84,7 +84,7 @@ struct RemoteBrowserControlDock: View {
         HStack(spacing: 8) {
             if viewModel.showsStop {
                 GoatSecondaryButton(
-                    viewModel.isStopping ? "Stopping..." : "Stop browser control",
+                    viewModel.isStopping ? "Stopping..." : viewModel.surface.stopLabel,
                     systemImage: "stop.fill",
                     isDestructive: true,
                     isDisabled: viewModel.isStopping
@@ -186,7 +186,7 @@ struct RemoteBrowserControlDock: View {
         HStack(spacing: 8) {
             well(isEnabled: true) {
                 if isEditingText {
-                    TextField("Type into the browser...", text: $viewModel.textDraft)
+                    TextField(viewModel.surface.textPlaceholder, text: $viewModel.textDraft)
                         .textFieldStyle(.plain)
                         .font(.body)
                         .foregroundStyle(palette.foreground.color)
@@ -197,8 +197,8 @@ struct RemoteBrowserControlDock: View {
                 } else {
                     restingField(
                         text: viewModel.textDraft,
-                        placeholder: "Type into the browser...",
-                        accessibilityLabel: "Type into the browser...",
+                        placeholder: viewModel.surface.textPlaceholder,
+                        accessibilityLabel: viewModel.surface.textPlaceholder,
                         truncation: .tail
                     ) {
                         isEditingText = true

@@ -82,18 +82,18 @@ public enum RemoteBrowserSessionState: Equatable, Sendable {
 public protocol RemoteBrowserServiceProtocol: Sendable {
     func sessionStates() -> AsyncStream<RemoteBrowserSessionState>
     func capabilities() async throws -> RemoteBrowserCapabilities
-    func liveAccess() async throws -> RemoteBrowserLiveAccess
+    func liveAccess(surface: RemoteBrowserSurface) async throws -> RemoteBrowserLiveAccess
     func listTabs(threadId: String) async throws -> [RemoteBrowserTab]
     func tabUpdates(threadId: String) -> AsyncStream<[RemoteBrowserTab]>
     /// Stays open across a reconnect, like the RN frames atom (switchMap over the session): it reports
     /// unavailable("disconnected") while the session is gone and resumes frames when it returns.
-    func frames(threadId: String, tabId: String?) -> AsyncStream<RemoteBrowserFrameEvent>
+    func frames(surface: RemoteBrowserSurface, threadId: String, tabId: String?) -> AsyncStream<RemoteBrowserFrameEvent>
     /// nil means the session closed and the host dropped every lease on it.
-    func controlUpdates(threadId: String, tabId: String?) -> AsyncStream<RemoteBrowserControlState?>
-    func takeControl(threadId: String, tabId: String?) async throws -> RemoteBrowserControlState?
-    func releaseControl(threadId: String, tabId: String?) async throws -> RemoteBrowserControlState?
-    func sendInput(threadId: String, tabId: String?, event: RemoteBrowserInputEvent) async throws
+    func controlUpdates(surface: RemoteBrowserSurface, threadId: String, tabId: String?) -> AsyncStream<RemoteBrowserControlState?>
+    func takeControl(surface: RemoteBrowserSurface, threadId: String, tabId: String?) async throws -> RemoteBrowserControlState?
+    func releaseControl(surface: RemoteBrowserSurface, threadId: String, tabId: String?) async throws -> RemoteBrowserControlState?
+    func sendInput(surface: RemoteBrowserSurface, threadId: String, tabId: String?, event: RemoteBrowserInputEvent) async throws
     /// A reply whose tabId differs from the request means the host opened the address in a new tab.
     func navigate(threadId: String, tabId: String?, url: String) async throws -> RemoteBrowserControlState?
-    func stopBrowserControl(reason: String) async throws
+    func stopBrowserControl(surface: RemoteBrowserSurface, reason: String) async throws
 }

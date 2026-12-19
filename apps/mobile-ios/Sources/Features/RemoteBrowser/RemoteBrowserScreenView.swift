@@ -48,7 +48,7 @@ public struct RemoteBrowserScreenView: View {
 
     private var header: some View {
         ZStack {
-            Text("Browser")
+            Text(viewModel.surface.title)
                 .font(.headline)
                 .foregroundStyle(palette.foreground.color)
                 .lineLimit(1)
@@ -148,7 +148,7 @@ public struct RemoteBrowserScreenView: View {
                 .aspectRatio(frame.height > 0 ? CGFloat(frame.width) / CGFloat(frame.height) : 16 / 10, contentMode: .fit)
                 .goatCardStyle(palette, radius: 12)
             } else if let reason = viewModel.unavailableReason {
-                statusView(symbol: reason.symbolName, message: reason.message)
+                statusView(symbol: reason.symbolName(for: viewModel.surface), message: reason.message(for: viewModel.surface))
             } else {
                 loadingIndicator
             }
@@ -171,6 +171,9 @@ public struct RemoteBrowserScreenView: View {
                 .foregroundStyle(palette.foregroundMuted.color)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 320)
+            if viewModel.surface == .desktop, viewModel.unavailableReason == .stopped {
+                Text("Resume on desktop").font(.footnote).foregroundStyle(palette.foregroundMuted.color)
+            }
         }
         .padding(.horizontal, 24)
     }
