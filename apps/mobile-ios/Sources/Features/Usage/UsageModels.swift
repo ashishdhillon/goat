@@ -260,6 +260,7 @@ public struct UsageEnvironmentRecord: Sendable, Equatable, Identifiable {
     public var providers: [UsageProviderAmount]
     public var models: [UsageModelRow]
     public var limits: [UsageLimitAccount]
+    public var chatGPTUsageAccounts: [String]
 
     public init(
         id: String,
@@ -277,7 +278,8 @@ public struct UsageEnvironmentRecord: Sendable, Equatable, Identifiable {
         totals: UsageTotals = .zero,
         providers: [UsageProviderAmount] = [],
         models: [UsageModelRow] = [],
-        limits: [UsageLimitAccount] = []
+        limits: [UsageLimitAccount] = [],
+        chatGPTUsageAccounts: [String] = []
     ) {
         self.id = id
         self.label = label
@@ -295,6 +297,7 @@ public struct UsageEnvironmentRecord: Sendable, Equatable, Identifiable {
         self.providers = providers
         self.models = models
         self.limits = limits
+        self.chatGPTUsageAccounts = chatGPTUsageAccounts
     }
 
     public var fleetEnvironment: FleetTabEnvironment {

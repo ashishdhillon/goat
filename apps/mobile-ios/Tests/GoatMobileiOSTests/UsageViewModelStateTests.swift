@@ -8,6 +8,19 @@ struct UsageViewModelStateTests {
     private let now = Date(timeIntervalSince1970: 1_797_694_440)
     private var zone: TimeZone { TimeZone(secondsFromGMT: 0)! }
 
+    @Test func chatGPTUsageFollowsEnvironmentSelection() {
+        let a = UsageEnvironmentRecord(id: "a", label: "A", enabled: true, connected: true,
+                                       chatGPTUsageAccounts: ["Codex on A"])
+        let b = UsageEnvironmentRecord(id: "b", label: "B", enabled: true, connected: true,
+                                       chatGPTUsageAccounts: ["Codex on B", "Codex on A"])
+        let vm = model(snapshot: UsageSnapshot(environments: [a, b]))
+        #expect(vm.chatGPTUsageAccounts == ["Codex on A", "Codex on B"])
+        vm.toggleEnvironment("a")
+        #expect(vm.chatGPTUsageAccounts == ["Codex on B", "Codex on A"])
+        vm.toggleEnvironment("b")
+        #expect(vm.chatGPTUsageAccounts.isEmpty)
+    }
+
     private func model(snapshot: UsageSnapshot = .noEnvironments) -> UsageViewModel {
         UsageViewModel(service: nil, now: now, timeZone: zone, initialSnapshot: snapshot)
     }

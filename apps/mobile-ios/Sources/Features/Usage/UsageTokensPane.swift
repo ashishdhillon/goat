@@ -4,6 +4,7 @@ struct UsageTokensPane: View {
     @Environment(\.goatPalette) private var palette
     @Bindable var viewModel: UsageViewModel
     var onSelectMachine: (UsageMachineLedgerRow) -> Void
+    var onManageChatGPTUsage: () -> Void
 
     var body: some View {
         List {
@@ -117,6 +118,18 @@ struct UsageTokensPane: View {
 
     @ViewBuilder
     private var content: some View {
+        if !viewModel.chatGPTUsageAccounts.isEmpty {
+            Section {
+                HStack {
+                    Text("ChatGPT shared usage")
+                    Spacer()
+                    Button("Manage usage", action: onManageChatGPTUsage)
+                }
+                Text("\(viewModel.chatGPTUsageAccounts.joined(separator: ", ")). Open ChatGPT with the account you connected.")
+                    .font(GoatTokens.Typography.caption)
+                    .foregroundStyle(palette.foregroundMuted.color)
+            }
+        }
         if !viewModel.snapshot.duplicateSources.isEmpty {
             Section {
                 Text("Counted once across environments sharing a transcript directory: \(viewModel.snapshot.duplicateSources.joined(separator: ", "))")

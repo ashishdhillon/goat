@@ -90,6 +90,10 @@ public final class UsageViewModel {
 
     public var mergedTokens: Int { merged.totals.totalTokens }
     public var mergedCostUsd: Double { merged.totals.costUsd }
+    public var chatGPTUsageAccounts: [String] {
+        var seen = Set<String>()
+        return selectedEnvironments.flatMap(\.chatGPTUsageAccounts).filter { seen.insert($0).inserted }
+    }
     public var showsCostBreakdown: Bool { mergedCostUsd > 0 }
 
     public var tokensPhase: UsageTokensPhase {

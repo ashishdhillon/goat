@@ -9,19 +9,22 @@ public struct UsageScreenView: View {
     private let onStartThread: () -> Void
     private let onOpenUsageAccount: (String) -> Void
     private let onSelectMachine: (UsageMachineLedgerRow) -> Void
+    private let onManageChatGPTUsage: () -> Void
 
     public init(
         viewModel: UsageViewModel,
         onOpenConnections: @escaping () -> Void = {},
         onStartThread: @escaping () -> Void = {},
         onOpenUsageAccount: @escaping (String) -> Void = { _ in },
-        onSelectMachine: @escaping (UsageMachineLedgerRow) -> Void
+        onSelectMachine: @escaping (UsageMachineLedgerRow) -> Void,
+        onManageChatGPTUsage: @escaping () -> Void
     ) {
         self.viewModel = viewModel
         self.onOpenConnections = onOpenConnections
         self.onStartThread = onStartThread
         self.onOpenUsageAccount = onOpenUsageAccount
         self.onSelectMachine = onSelectMachine
+        self.onManageChatGPTUsage = onManageChatGPTUsage
     }
 
     public var body: some View {
@@ -49,7 +52,7 @@ public struct UsageScreenView: View {
             case .limits:
                 UsageLimitsPane(viewModel: viewModel, onOpenUsageAccount: onOpenUsageAccount)
             case .usage:
-                UsageTokensPane(viewModel: viewModel, onSelectMachine: onSelectMachine)
+                UsageTokensPane(viewModel: viewModel, onSelectMachine: onSelectMachine, onManageChatGPTUsage: onManageChatGPTUsage)
             }
         }
         .background(palette.screen.color)
@@ -126,7 +129,7 @@ struct UsageEnvironmentMenu: View {
 #if DEBUG
 #Preview {
     NavigationStack {
-        UsageScreenView(viewModel: UsageViewModel(service: PreviewUsageService()), onSelectMachine: { _ in })
+        UsageScreenView(viewModel: UsageViewModel(service: PreviewUsageService()), onSelectMachine: { _ in }, onManageChatGPTUsage: {})
     }
 }
 #endif
