@@ -25,6 +25,8 @@ class PreviewGoatCoreClient(
         return CoreActionResult.Accepted
     }
 
+    override val pairingHost: si.goat.mobile.core.pairing.PairingHost = si.goat.mobile.core.pairing.PreviewPairingHost()
+
     private val sequence = AtomicInteger(100)
     private var loadedExtraPage = false
 

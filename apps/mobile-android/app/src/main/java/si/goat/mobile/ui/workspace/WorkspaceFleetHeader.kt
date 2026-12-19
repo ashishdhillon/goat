@@ -14,10 +14,10 @@ import si.goat.mobile.core.FleetSelectionStore
 import si.goat.mobile.core.WorkspaceSnapshot
 import si.goat.mobile.core.fleetMachines
 import si.goat.mobile.navigation.GoatNavigator
-import si.goat.mobile.navigation.GoatRoute
 import si.goat.mobile.navigation.GoatRouteName
 import si.goat.mobile.ui.components.fleet.FleetSwitcherSheet
 import si.goat.mobile.ui.components.fleet.MachinePill
+import si.goat.mobile.ui.features.pairing.openAddEnvironment
 
 /** Lane A2's fleet selection (RN fleetModel.ts:523-812), observable by the shell. */
 internal class WorkspaceFleet(private val store: FleetSelectionStore) {
@@ -50,10 +50,13 @@ internal fun rememberWorkspaceFleet(): WorkspaceFleet {
     }
 }
 
-/** RN's pairing entry, Add Environment over Settings; null while either screen is unregistered. */
+/**
+ * RN's pairing entry, Add Environment (`openSettings(navigation, "SettingsEnvironmentNew")`), through lane A5's
+ * `openAddEnvironment`; null while the page is unregistered.
+ */
 internal fun pairingEntry(navigator: GoatNavigator): (() -> Unit)? =
-    if (navigator.canOpen(GoatRouteName.Settings) && navigator.canOpen(GoatRouteName.SettingsEnvironmentNew)) {
-        { navigator.openSettings(checkNotNull(GoatRoute.settingsPageRoute(GoatRouteName.SettingsEnvironmentNew))) }
+    if (navigator.canOpen(GoatRouteName.SettingsEnvironmentNew)) {
+        { navigator.openAddEnvironment() }
     } else {
         null
     }

@@ -31,6 +31,7 @@ import si.goat.mobile.features.newtask.startNewTask
 import si.goat.mobile.navigation.GoatThreadDraft
 import si.goat.mobile.navigation.GoatThreadTarget
 import si.goat.mobile.navigation.LocalGoatNavigator
+import si.goat.mobile.ui.features.pairing.registerPairingDestinations
 import si.goat.mobile.ui.features.thread.ThreadDetailScreen
 import si.goat.mobile.ui.features.thread.ThreadDraftStore
 
@@ -67,6 +68,7 @@ internal fun GoatDestinationRegistry.registerWorkspaceDestinations(
         )
     }
     registerNewTaskDestinations(coreClient)
+    registerPairingDestinations(coreClient)
     register(GoatRouteName.PullRequests) {
         PullRequestsDestination(coreClient, lastOpenedThreadId)
     }

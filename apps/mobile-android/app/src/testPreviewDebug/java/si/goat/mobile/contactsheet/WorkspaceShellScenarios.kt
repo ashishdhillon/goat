@@ -72,8 +72,9 @@ internal class WorkspaceShellScenarios(
         ui.assertShows("GOAT")
         ui.assertShows("paired hosts online")
         ui.assertShows("Pull requests")
-        // Settings, Usage, Account and Pair a machine wait for their screens (unregistered).
-        assertFalse(ui.describeClickables().contains("Pair a machine"))
+        // Settings (pass-3 N1-04) and Pair a machine (lane A5) are registered; Usage and Account wait for theirs.
+        assertTrue(ui.describeClickables().contains("Settings"))
+        assertTrue(ui.describeClickables().contains("Pair a machine"))
         assertFalse(ui.describeClickables().contains("Usage"))
         back(controller)
         assertFalse(ui.describeClickables().contains("Close account menu"))

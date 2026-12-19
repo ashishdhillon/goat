@@ -27,5 +27,8 @@ internal val WALK: List<WalkStep> = listOf(
     // RN's Library has no Archive section, so the walk no longer opens the Threads archive from it (pass-3 N1-03).
     { ui, _, back -> back(); back(); ui.assertShows("Workspace library") },
     { ui, shot, _ -> ui.click("Account menu"); ui.assertShows("Pull requests"); shot("14-account-menu") },
-    { ui, _, back -> back(); ui.assertShows("Workspace library") },
+    // Pair a machine opens lane A5's Add Environment over Settings. The demo has a saved hub, so RN titles the
+    // pairing page "Change machine" (connectHubIntent.ts:6-16).
+    { ui, shot, _ -> ui.click("Pair a machine"); ui.assertShows("Change machine"); shot("15-pairing") },
+    { ui, _, back -> back(); back(); ui.assertShows("Workspace library") },
 )
