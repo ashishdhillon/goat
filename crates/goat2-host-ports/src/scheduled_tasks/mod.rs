@@ -10,6 +10,8 @@
 
 pub mod edit;
 pub mod gateway_sync;
+#[cfg(test)]
+mod gateway_sync_tests;
 pub mod guards;
 pub mod quiet_endings;
 pub mod run_log;
