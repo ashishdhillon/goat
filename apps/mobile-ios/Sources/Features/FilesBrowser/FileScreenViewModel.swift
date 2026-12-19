@@ -6,7 +6,7 @@ import Observation
 final class FileScreenViewModel {
     enum Action: Equatable { case preview, source, wordWrap, selectText, copyPath, copyContents, copyPreview, refresh }
     enum State { case loading, directory, content(GoatFileContent), image(Data), failed(String) }
-    let threadID: String?
+    let scope: FilesScope
     let client: any GoatCoreClientProtocol
     let path: String
     let presentation: FilePresentation
@@ -24,8 +24,8 @@ final class FileScreenViewModel {
 
     func closeImage() { imagePresented = false }
 
-    init(threadID: String?, client: any GoatCoreClientProtocol, path: String, line: Int?) {
-        self.threadID = threadID
+    init(scope: FilesScope, client: any GoatCoreClientProtocol, path: String, line: Int?) {
+        self.scope = scope
         self.client = client
         self.path = path
         presentation = FilePresentation(path: path, line: line)
@@ -49,10 +49,10 @@ final class FileScreenViewModel {
     func load() async {
         state = .loading
         do {
-            if try await client.fileKind(threadID: threadID, path: path) == .directory {
+            if try await client.fileKind(scope: scope, path: path) == .directory {
                 state = .directory
             } else if presentation.isImage {
-                let url = try await client.fileAssetURL(threadID: threadID, path: path)
+                let url = try await client.fileAssetURL(scope: scope, path: path)
                 if url.isFileURL {
                     state = .image(try Data(contentsOf: url))
                 } else {
@@ -63,7 +63,7 @@ final class FileScreenViewModel {
                     state = .image(data)
                 }
             } else {
-                state = .content(try await client.loadFileContent(threadID: threadID, path: path))
+                state = .content(try await client.loadFileContent(scope: scope, path: path))
             }
         } catch { state = .failed(error.localizedDescription) }
     }

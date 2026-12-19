@@ -107,7 +107,9 @@ enum GoatLinkMatcher {
         case .threadReviewComment: return ref().map { .threadReviewComment($0) }
         case .projectFiles:
             guard let environmentId = p["environmentId"], let projectId = p["projectId"] else { return nil }
-            return .projectFiles(environmentId: environmentId, projectId: projectId)
+            return .projectFiles(
+                environmentId: environmentId, projectId: projectId, cwd: query["cwd"], projectName: query["projectName"]
+            )
         case .threadFiles: return ref().map { .threadFiles(filesContext($0)) }
         case .threadFile:
             guard let ref = ref(), let path = p["path"] else { return nil }

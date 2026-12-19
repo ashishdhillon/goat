@@ -65,15 +65,20 @@ public protocol GoatCoreClientProtocol: Sendable {
 
     // MARK: Files host operations (s6b)
     /// RN `useWorkspaceNewFolder.tsx:23-25,62` creates a workspace directory.
-    func createDirectory(threadID: String?, path: String) async throws
+    func createDirectory(scope: FilesScope, path: String) async throws
     /// RN `ThreadFilesRouteScreen.tsx:615,976-985` reads text and its truncation flag.
-    func loadFileContent(threadID: String?, path: String) async throws -> GoatFileContent
+    func loadFileContent(scope: FilesScope, path: String) async throws -> GoatFileContent
     /// RN `ThreadFilesRouteScreen.tsx:636-649` resolves an image asset URL.
-    func fileAssetURL(threadID: String?, path: String) async throws -> URL
+    func fileAssetURL(scope: FilesScope, path: String) async throws -> URL
     /// RN `ThreadFilesRouteScreen.tsx:557-562,619` distinguishes directories from files.
-    func fileKind(threadID: String?, path: String) async throws -> FileEntryKind
+    func fileKind(scope: FilesScope, path: String) async throws -> FileEntryKind
     /// RN `useWorkspaceNewFolder.tsx:23-25` requires filesystem:write.
-    func canWriteFiles(threadID: String?) async throws -> Bool
+    func canWriteFiles(scope: FilesScope) async throws -> Bool
+    /// RN `useFileTreeEntries.ts` / `FileTreeBrowser.tsx` read the tree of the screen's scope (project or thread folder).
+    func loadFilesSnapshot(scope: FilesScope, dirPath: String) async throws -> FilesSnapshot
+    func setDirectoryExpanded(scope: FilesScope, dirPath: String, expanded: Bool) async throws -> FilesSnapshot
+    func searchFiles(scope: FilesScope, query: String, limit: Int) async throws -> [FileSearchMatchItem]
+    func invalidateFilePath(scope: FilesScope, path: String) async throws -> FilesSnapshot
 
     func loadTerminalSnapshot(threadID: String?) async throws -> TerminalSnapshot
     func selectTerminalSession(sessionID: String) async throws -> TerminalSnapshot
@@ -100,24 +105,45 @@ public protocol GoatCoreClientProtocol: Sendable {
 }
 
 public extension GoatCoreClientProtocol {
-    func createDirectory(threadID: String?, path: String) async throws {
+    func createDirectory(scope: FilesScope, path: String) async throws {
         throw GoatCoreError.coreBindingNotAttached(operation: "createDirectory")
     }
 
-    func loadFileContent(threadID: String?, path: String) async throws -> GoatFileContent {
+    func loadFileContent(scope: FilesScope, path: String) async throws -> GoatFileContent {
         throw GoatCoreError.coreBindingNotAttached(operation: "loadFileContent")
     }
 
-    func fileAssetURL(threadID: String?, path: String) async throws -> URL {
+    func fileAssetURL(scope: FilesScope, path: String) async throws -> URL {
         throw GoatCoreError.coreBindingNotAttached(operation: "fileAssetURL")
     }
 
-    func fileKind(threadID: String?, path: String) async throws -> FileEntryKind {
+    func fileKind(scope: FilesScope, path: String) async throws -> FileEntryKind {
         throw GoatCoreError.coreBindingNotAttached(operation: "fileKind")
     }
 
-    func canWriteFiles(threadID: String?) async throws -> Bool {
+    func canWriteFiles(scope: FilesScope) async throws -> Bool {
         throw GoatCoreError.coreBindingNotAttached(operation: "canWriteFiles")
+    }
+
+    /// A thread-only scope is what the thread-keyed calls serve; any other scope needs a bound client.
+    func loadFilesSnapshot(scope: FilesScope, dirPath: String) async throws -> FilesSnapshot {
+        guard scope.isThreadOnly else { throw GoatCoreError.coreBindingNotAttached(operation: "loadFilesSnapshot(scope:)") }
+        return try await loadFilesSnapshot(threadID: scope.threadId, dirPath: dirPath)
+    }
+
+    func setDirectoryExpanded(scope: FilesScope, dirPath: String, expanded: Bool) async throws -> FilesSnapshot {
+        guard scope.isThreadOnly else { throw GoatCoreError.coreBindingNotAttached(operation: "setDirectoryExpanded(scope:)") }
+        return try await setDirectoryExpanded(threadID: scope.threadId, dirPath: dirPath, expanded: expanded)
+    }
+
+    func searchFiles(scope: FilesScope, query: String, limit: Int) async throws -> [FileSearchMatchItem] {
+        guard scope.isThreadOnly else { throw GoatCoreError.coreBindingNotAttached(operation: "searchFiles(scope:)") }
+        return try await searchFiles(threadID: scope.threadId, query: query, limit: limit)
+    }
+
+    func invalidateFilePath(scope: FilesScope, path: String) async throws -> FilesSnapshot {
+        guard scope.isThreadOnly else { throw GoatCoreError.coreBindingNotAttached(operation: "invalidateFilePath(scope:)") }
+        return try await invalidateFilePath(threadID: scope.threadId, path: path)
     }
 
 

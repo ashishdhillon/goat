@@ -57,7 +57,7 @@ public struct FilesBrowserView: View {
             NewFolderSheet(viewModel: viewModel, location: viewModel.context?.projectName ?? "Workspace")
         }
         .navigationDestination(item: $openedPath) { path in
-            FileScreen(viewModel: FileScreenViewModel(threadID: viewModel.threadID, client: viewModel.client, path: path, line: nil))
+            FileScreen(viewModel: FileScreenViewModel(scope: viewModel.scope, client: viewModel.client, path: path, line: nil))
         }
         .task(id: ObjectIdentifier(viewModel)) {
             if case .idle = viewModel.treeState {

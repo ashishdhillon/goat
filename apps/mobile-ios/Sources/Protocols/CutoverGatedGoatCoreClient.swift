@@ -229,29 +229,49 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         return try await underlying.invalidateFilePath(threadID: threadID, path: path)
     }
 
-    public func createDirectory(threadID: String?, path: String) async throws {
+    public func createDirectory(scope: FilesScope, path: String) async throws {
         try await ensureCutoverAllowed(operation: "creating a directory")
-        try await underlying.createDirectory(threadID: threadID, path: path)
+        try await underlying.createDirectory(scope: scope, path: path)
     }
 
-    public func loadFileContent(threadID: String?, path: String) async throws -> GoatFileContent {
+    public func loadFileContent(scope: FilesScope, path: String) async throws -> GoatFileContent {
         try await ensureCutoverAllowed(operation: "reading a file")
-        return try await underlying.loadFileContent(threadID: threadID, path: path)
+        return try await underlying.loadFileContent(scope: scope, path: path)
     }
 
-    public func fileAssetURL(threadID: String?, path: String) async throws -> URL {
+    public func fileAssetURL(scope: FilesScope, path: String) async throws -> URL {
         try await ensureCutoverAllowed(operation: "loading a file asset")
-        return try await underlying.fileAssetURL(threadID: threadID, path: path)
+        return try await underlying.fileAssetURL(scope: scope, path: path)
     }
 
-    public func fileKind(threadID: String?, path: String) async throws -> FileEntryKind {
+    public func fileKind(scope: FilesScope, path: String) async throws -> FileEntryKind {
         try await ensureCutoverAllowed(operation: "checking a file")
-        return try await underlying.fileKind(threadID: threadID, path: path)
+        return try await underlying.fileKind(scope: scope, path: path)
     }
 
-    public func canWriteFiles(threadID: String?) async throws -> Bool {
+    public func canWriteFiles(scope: FilesScope) async throws -> Bool {
         try await ensureCutoverAllowed(operation: "checking file permissions")
-        return try await underlying.canWriteFiles(threadID: threadID)
+        return try await underlying.canWriteFiles(scope: scope)
+    }
+
+    public func loadFilesSnapshot(scope: FilesScope, dirPath: String) async throws -> FilesSnapshot {
+        try await ensureCutoverAllowed(operation: "loading files")
+        return try await underlying.loadFilesSnapshot(scope: scope, dirPath: dirPath)
+    }
+
+    public func setDirectoryExpanded(scope: FilesScope, dirPath: String, expanded: Bool) async throws -> FilesSnapshot {
+        try await ensureCutoverAllowed(operation: "expanding a folder")
+        return try await underlying.setDirectoryExpanded(scope: scope, dirPath: dirPath, expanded: expanded)
+    }
+
+    public func searchFiles(scope: FilesScope, query: String, limit: Int) async throws -> [FileSearchMatchItem] {
+        try await ensureCutoverAllowed(operation: "searching files")
+        return try await underlying.searchFiles(scope: scope, query: query, limit: limit)
+    }
+
+    public func invalidateFilePath(scope: FilesScope, path: String) async throws -> FilesSnapshot {
+        try await ensureCutoverAllowed(operation: "refreshing files")
+        return try await underlying.invalidateFilePath(scope: scope, path: path)
     }
 
     public func loadTerminalSnapshot(threadID: String?) async throws -> TerminalSnapshot {

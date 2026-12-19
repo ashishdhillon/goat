@@ -24,7 +24,7 @@ final class FilesSnapshotTests: XCTestCase {
                 try render(AnyView(NavigationStack { FilesBrowserView(viewModel: model) }.environment(\.goatPalette, palette)), size: size, scheme: scheme, to: directory.appendingPathComponent("s6b-files-tree-\(device)-\(theme)-headless@2x.png"))
             }
             for mode in [FilePresentation.Mode.preview, .source] {
-                let model = FileScreenViewModel(threadID: "preview", client: PreviewGoatCoreClient(), path: "README.md", line: nil)
+                let model = FileScreenViewModel(scope: .thread("preview"), client: PreviewGoatCoreClient(), path: "README.md", line: nil)
                 await model.load()
                 model.mode = mode
                 let name = mode == .preview ? "markdown" : "source"

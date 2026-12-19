@@ -17,6 +17,7 @@ import SwiftUI
 public enum GoatAppDestinations {
     public static func register(into registry: GoatDestinationRegistry, workspace: WorkspaceViewModel) {
         registry.register(.threadFiles) { route in if case .threadFiles(let context) = route { FilesRouteScreen(context: context, client: workspace.client) } }
+        registry.register(.projectFiles) { route in if case .projectFiles(let environmentId, let projectId, let cwd, let projectName) = route { FilesRouteScreen(context: GoatFilesContext(environmentId: environmentId, projectId: projectId, cwd: cwd, projectName: projectName), client: workspace.client) } }
         registry.register(.threadFile) { route in if case .threadFile(let context, let path, let line) = route { FileRouteScreen(context: context, path: path, line: line, client: workspace.client) } }
         registry.register(.threadTerminal) { route in if case .threadTerminal(let ref, let target) = route { TerminalRouteScreen(ref: ref, target: target, client: workspace.client) } }
     }

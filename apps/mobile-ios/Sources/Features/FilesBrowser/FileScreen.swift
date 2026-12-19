@@ -66,7 +66,7 @@ struct FileScreen: View {
         switch viewModel.state {
         case .loading: ProgressView("Loading file...")
         case .directory:
-            DirectoryFileScreen(threadID: viewModel.threadID, path: viewModel.path, client: viewModel.client)
+            DirectoryFileScreen(scope: viewModel.scope, path: viewModel.path, client: viewModel.client)
         case .failed(let message):
             GoatErrorStateView(title: "File unavailable", message: message, onRetry: { Task { await viewModel.load() } })
         case .image(let data):

@@ -20,7 +20,7 @@ final class FilesPresentationTests: XCTestCase {
 
     @MainActor
     func testImagePresentationRequiresLoadedImageAndCanClose() {
-        let model = FileScreenViewModel(threadID: nil, client: PreviewGoatCoreClient(), path: "a.png", line: nil)
+        let model = FileScreenViewModel(scope: .thread(nil), client: PreviewGoatCoreClient(), path: "a.png", line: nil)
         model.openImage()
         XCTAssertFalse(model.imagePresented)
         model.state = .image(Data([1]))
@@ -87,7 +87,7 @@ final class FilesPresentationTests: XCTestCase {
     @MainActor
     func testPreviewImageAndTreeErrorRecovery() async {
         let client = PreviewGoatCoreClient()
-        let image = FileScreenViewModel(threadID: "thread", client: client, path: "assets/goat-icon.png", line: nil)
+        let image = FileScreenViewModel(scope: .thread("thread"), client: client, path: "assets/goat-icon.png", line: nil)
         await image.load()
         if case .image(let data) = image.state {
             XCTAssertGreaterThan(data.count, 100)
@@ -130,14 +130,14 @@ final class FilesPresentationTests: XCTestCase {
 
     @MainActor
     func testActionsFollowModeAndContentState() {
-        let model = FileScreenViewModel(threadID: nil, client: PreviewGoatCoreClient(), path: "README.md", line: nil)
+        let model = FileScreenViewModel(scope: .thread(nil), client: PreviewGoatCoreClient(), path: "README.md", line: nil)
         XCTAssertEqual(model.actions, [.preview, .source, .copyPath])
         model.mode = .source
         model.state = .content(GoatFileContent(contents: "hello", truncated: false))
         XCTAssertEqual(model.actions, [.preview, .source, .wordWrap, .selectText, .copyPath, .copyContents])
         model.state = .content(GoatFileContent(contents: "hello", truncated: true))
         XCTAssertEqual(model.actions.last, .copyPreview)
-        let image = FileScreenViewModel(threadID: nil, client: PreviewGoatCoreClient(), path: "a.png", line: nil)
+        let image = FileScreenViewModel(scope: .thread(nil), client: PreviewGoatCoreClient(), path: "a.png", line: nil)
         XCTAssertEqual(image.actions, [.copyPath, .refresh])
     }
 

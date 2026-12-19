@@ -235,7 +235,7 @@ extension PreviewGoatCoreClient {
         }
     }
 
-    public func fileKind(threadID: String?, path: String) async throws -> FileEntryKind {
+    public func fileKind(scope: FilesScope, path: String) async throws -> FileEntryKind {
         try checkForcedError()
         try Self.validateRelativePath(path, allowEmpty: false)
         return try lock.withLock {
@@ -246,12 +246,12 @@ extension PreviewGoatCoreClient {
         }
     }
 
-    public func canWriteFiles(threadID: String?) async throws -> Bool {
+    public func canWriteFiles(scope: FilesScope) async throws -> Bool {
         try checkForcedError()
         return true
     }
 
-    public func createDirectory(threadID: String?, path: String) async throws {
+    public func createDirectory(scope: FilesScope, path: String) async throws {
         try checkForcedError()
         try Self.validateRelativePath(path, allowEmpty: false)
         let parts = path.split(separator: "/").map(String.init)
@@ -277,7 +277,7 @@ extension PreviewGoatCoreClient {
         }
     }
 
-    public func loadFileContent(threadID: String?, path: String) async throws -> GoatFileContent {
+    public func loadFileContent(scope: FilesScope, path: String) async throws -> GoatFileContent {
         try checkForcedError()
         try Self.validateRelativePath(path, allowEmpty: false)
         return try lock.withLock {
@@ -289,7 +289,7 @@ extension PreviewGoatCoreClient {
         }
     }
 
-    public func fileAssetURL(threadID: String?, path: String) async throws -> URL {
+    public func fileAssetURL(scope: FilesScope, path: String) async throws -> URL {
         try checkForcedError()
         try Self.validateRelativePath(path, allowEmpty: false)
         guard path == "assets/goat-icon.png", let url = Bundle.module.url(forResource: "PreviewFile", withExtension: "png") else {
@@ -309,5 +309,23 @@ extension PreviewGoatCoreClient {
             || path.split(separator: "/").contains("..") {
             throw GoatCoreError.rpcFailure(message: "Invalid workspace path '\(path)': traversal rejected.")
         }
+    }
+
+    // MARK: - Scoped tree (previews show the same fixture tree for a project or a thread)
+
+    public func loadFilesSnapshot(scope: FilesScope, dirPath: String) async throws -> FilesSnapshot {
+        try await loadFilesSnapshot(threadID: scope.threadId, dirPath: dirPath)
+    }
+
+    public func setDirectoryExpanded(scope: FilesScope, dirPath: String, expanded: Bool) async throws -> FilesSnapshot {
+        try await setDirectoryExpanded(threadID: scope.threadId, dirPath: dirPath, expanded: expanded)
+    }
+
+    public func searchFiles(scope: FilesScope, query: String, limit: Int) async throws -> [FileSearchMatchItem] {
+        try await searchFiles(threadID: scope.threadId, query: query, limit: limit)
+    }
+
+    public func invalidateFilePath(scope: FilesScope, path: String) async throws -> FilesSnapshot {
+        try await invalidateFilePath(threadID: scope.threadId, path: path)
     }
 }

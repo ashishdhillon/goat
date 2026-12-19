@@ -331,6 +331,30 @@ public struct FilesSnapshot: Sendable, Equatable {
 }
 
 /// Text returned by the workspace file reader, including whether the host truncated it.
+/// The workspace a Files screen shows: the machine and, optionally, the thread, project and folder (RN ThreadFiles /
+/// ProjectFiles params, `ThreadFilesRouteScreen.tsx:248-266`, pushed by `LibraryTabScreen.tsx:560-565`).
+public struct FilesScope: Sendable, Hashable {
+    public let environmentId: String
+    public let threadId: String?
+    public let projectId: String?
+    public let cwd: String?
+
+    public init(environmentId: String, threadId: String? = nil, projectId: String? = nil, cwd: String? = nil) {
+        self.environmentId = environmentId
+        self.threadId = threadId
+        self.projectId = projectId
+        self.cwd = cwd
+    }
+
+    /// A thread's own workspace, the scope the thread-keyed file calls already serve.
+    public static func thread(_ threadID: String?, environmentId: String = "") -> FilesScope {
+        FilesScope(environmentId: environmentId, threadId: threadID)
+    }
+
+    /// True when the scope names nothing beyond the thread.
+    public var isThreadOnly: Bool { projectId == nil && cwd == nil }
+}
+
 public struct GoatFileContent: Sendable, Equatable {
     public let contents: String
     public let truncated: Bool

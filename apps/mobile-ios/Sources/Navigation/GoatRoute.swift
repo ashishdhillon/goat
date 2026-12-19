@@ -161,7 +161,8 @@ public enum GoatRoute: Sendable, Hashable {
     case threadBrowserPreview(GoatThreadRef)
     case threadReview(GoatThreadRef)
     case threadReviewComment(GoatThreadRef)
-    case projectFiles(environmentId: String, projectId: String)
+    /// RN ProjectFiles: the Files tree of a project's folder (`Stack.tsx:942-949`, pushed by `LibraryTabScreen.tsx:560-565`).
+    case projectFiles(environmentId: String, projectId: String, cwd: String? = nil, projectName: String? = nil)
     case threadFiles(GoatFilesContext)
     case threadFile(GoatFilesContext, path: String, line: Int? = nil)
     case threadMcpApp(GoatThreadRef, itemId: String)
