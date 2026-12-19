@@ -104,6 +104,7 @@ public struct MediaStudioPlatformImage: View {
     public let imageData: Data?
     public let urlString: String?
     public let contentMode: ContentMode
+    public let urlGeneration: UInt64
     public let resolveURL: (@MainActor (String) async -> URL?)?
 
     @State private var resolvedURL: URL?
@@ -112,11 +113,13 @@ public struct MediaStudioPlatformImage: View {
         imageData: Data? = nil,
         urlString: String? = nil,
         contentMode: ContentMode = .fill,
+        urlGeneration: UInt64 = 0,
         resolveURL: (@MainActor (String) async -> URL?)? = nil
     ) {
         self.imageData = imageData
         self.urlString = urlString
         self.contentMode = contentMode
+        self.urlGeneration = urlGeneration
         self.resolveURL = resolveURL
     }
 
@@ -161,12 +164,13 @@ public struct MediaStudioPlatformImage: View {
                             palette.groupedCard.color
                         }
                     }
+                    .id(remoteURL)
                 }
             } else {
                 palette.groupedCard.color
             }
         }
-        .task(id: urlString) {
+        .task(id: "\(urlString ?? "")|\(urlGeneration)") {
             guard imageData == nil,
                   Self.validURL(from: urlString) == nil,
                   let path = urlString?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -207,15 +211,18 @@ public struct MediaStudioPlatformImage: View {
 public struct MediaStudioTile: View {
     @Environment(\.goatPalette) private var palette
     public let item: MediaLibraryItem
+    public let urlGeneration: UInt64
     public let resolveURL: (@MainActor (String) async -> URL?)?
     public let onTap: () -> Void
 
     public init(
         item: MediaLibraryItem,
+        urlGeneration: UInt64 = 0,
         resolveURL: (@MainActor (String) async -> URL?)? = nil,
         onTap: @escaping () -> Void
     ) {
         self.item = item
+        self.urlGeneration = urlGeneration
         self.resolveURL = resolveURL
         self.onTap = onTap
     }
@@ -232,6 +239,7 @@ public struct MediaStudioTile: View {
                             imageData: item.previewImageData,
                             urlString: item.thumbUrl ?? item.url,
                             contentMode: .fill,
+                            urlGeneration: urlGeneration,
                             resolveURL: resolveURL
                         )
                         .allowsHitTesting(false)

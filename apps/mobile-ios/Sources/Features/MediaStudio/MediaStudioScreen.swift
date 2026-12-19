@@ -383,6 +383,7 @@ public struct MediaStudioScreen: View {
                     ForEach(column) { item in
                         MediaStudioTile(
                             item: item,
+                            urlGeneration: viewModel.mediaURLGeneration,
                             resolveURL: { path in await viewModel.resolveFileURL(path: path) }
                         ) {
                             viewModel.handleTileTap(item)
@@ -432,8 +433,10 @@ private struct MediaStudioViewerPresentation: ViewModifier {
                 items: viewModel.items,
                 initialId: initialId,
                 capabilities: viewModel.capabilities,
+                urlGeneration: viewModel.mediaURLGeneration,
                 findItem: { id in viewModel.item(withId: id) },
                 resolveURL: { path in await viewModel.resolveFileURL(path: path) },
+                onShareFile: { item in try await viewModel.prepareShareFile(for: item) },
                 onClose: { viewModel.viewerItemId = nil },
                 onToggleSaved: { item in
                     Task { await viewModel.toggleSaved(itemId: item.id) }

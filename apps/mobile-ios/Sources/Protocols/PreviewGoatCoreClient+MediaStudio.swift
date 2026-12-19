@@ -52,4 +52,19 @@ extension PreviewGoatCoreClient {
         try checkForcedError()
         return try await mediaStudioBacking.resolveMediaFileURL(environmentId: environmentId, path: path)
     }
+
+    public func downloadMediaFile(
+        environmentId: String,
+        path: String,
+        fileName: String?,
+        mimeType: String?
+    ) async throws -> MediaDownloadedFile {
+        try checkForcedError()
+        return try await mediaStudioBacking.downloadMediaFile(
+            environmentId: environmentId,
+            path: path,
+            fileName: fileName,
+            mimeType: mimeType
+        )
+    }
 }

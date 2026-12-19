@@ -1,7 +1,5 @@
-import AVKit
 import Foundation
 import SwiftUI
-import UniformTypeIdentifiers
 #if canImport(UIKit) && !os(macOS)
 import UIKit
 #elseif canImport(AppKit)
@@ -15,8 +13,10 @@ public struct MediaStudioViewer: View {
     public let items: [MediaLibraryItem]
     public let initialId: String
     public let capabilities: MediaCapabilitiesResponse?
+    public let urlGeneration: UInt64
     public let findItem: (String) -> MediaLibraryItem?
     public let resolveURL: (@MainActor (String) async -> URL?)?
+    public let onShareFile: (@MainActor (MediaLibraryItem) async throws -> MediaDownloadedFile)?
     public let onClose: () -> Void
     public let onToggleSaved: (MediaLibraryItem) -> Void
     public let onDelete: (MediaLibraryItem) -> Void
@@ -28,9 +28,14 @@ public struct MediaStudioViewer: View {
     @State private var showingBefore = false
     @State private var copied = false
     @State private var copyResetTask: Task<Void, Never>?
+    @State private var shareTask: Task<Void, Never>?
+    @State private var isPreparingShare = false
+    @State private var shareFileToPresent: MediaDownloadedFile?
     @State private var isShareErrorPresented = false
     @State private var isDeleteConfirmPresented = false
     @State private var resolvedURLs: [String: URL] = [:]
+    @State private var lastResolvedGeneration: UInt64 = 0
+    @State private var isResolvingURLs = false
     @State private var gesture = ViewerGestureState()
     @GestureState private var isPinchGestureActive = false
     @GestureState private var isDragGestureActive = false
@@ -39,8 +44,10 @@ public struct MediaStudioViewer: View {
         items: [MediaLibraryItem],
         initialId: String,
         capabilities: MediaCapabilitiesResponse? = nil,
+        urlGeneration: UInt64 = 0,
         findItem: @escaping (String) -> MediaLibraryItem?,
         resolveURL: (@MainActor (String) async -> URL?)? = nil,
+        onShareFile: (@MainActor (MediaLibraryItem) async throws -> MediaDownloadedFile)? = nil,
         onClose: @escaping () -> Void,
         onToggleSaved: @escaping (MediaLibraryItem) -> Void,
         onDelete: @escaping (MediaLibraryItem) -> Void,
@@ -48,14 +55,25 @@ public struct MediaStudioViewer: View {
         onReuse: @escaping (MediaLibraryItem) -> Void
     ) {
         self.items = items; self.initialId = initialId; self.capabilities = capabilities
-        self.findItem = findItem; self.resolveURL = resolveURL
+        self.urlGeneration = urlGeneration
+        self.findItem = findItem; self.resolveURL = resolveURL; self.onShareFile = onShareFile
         self.onClose = onClose; self.onToggleSaved = onToggleSaved; self.onDelete = onDelete; self.onEdit = onEdit; self.onReuse = onReuse
         self._selectedId = State(initialValue: initialId)
+        self._lastResolvedGeneration = State(initialValue: urlGeneration)
     }
 
     private var currentIndex: Int? { items.firstIndex(where: { $0.id == selectedId }) ?? (items.isEmpty ? nil : 0) }
     private var currentItem: MediaLibraryItem? { currentIndex.map { items[$0] } }
     private var sourceItem: MediaLibraryItem? { currentItem?.sourceItemId.flatMap(findItem) }
+    private var resolutionKey: MediaViewerResolutionKey {
+        MediaViewerResolutionKey.make(
+            selectedId: selectedId,
+            showingBefore: showingBefore,
+            urlGeneration: urlGeneration,
+            current: currentItem,
+            source: sourceItem
+        )
+    }
     private var scrimOpacity: Double { ImageLightboxPhysics.scrimOpacity(forVerticalTranslation: gesture.dragDismissOffset) }
     private var chromeOpacity: Double { max(0.0, 1.0 - min(abs(Double(gesture.dragDismissOffset)) / 120.0, 1.0)) }
     private var settleAnimation: Animation? { reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86) }
@@ -92,11 +110,14 @@ public struct MediaStudioViewer: View {
             gesture.isHorizontalPagingDrag = false
             if gesture.isPanning { gesture.isPanning = false; gesture.basePan = gesture.panOffset }
         }
-        .onDisappear { copyResetTask?.cancel() }
-        .task(id: "\(selectedId)-\(showingBefore)") {
+        .onDisappear { copyResetTask?.cancel(); shareTask?.cancel() }
+        .task(id: resolutionKey) {
             await resolveCurrentItemURLs()
         }
         .accessibilityAction(.escape) { onClose() }
+        .sheet(item: $shareFileToPresent) { file in
+            MediaStudioShareSheet(file: file)
+        }
         .alert("Unable to share", isPresented: $isShareErrorPresented) {
             Button("OK", role: .cancel) {}
         } message: { Text("Please try again.") }
@@ -204,8 +225,10 @@ public struct MediaStudioViewer: View {
 
     @ViewBuilder
     private func videoStage(item: MediaLibraryItem, isCurrent: Bool) -> some View {
-        if let url = resolvedMediaURL(for: item, allowHTTP: true) {
+        if let url = resolvedMediaURL(for: item) {
             MediaStudioVideoStageView(url: url, isActive: isCurrent).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if isResolvingURLs && hasRelativeMediaPath(item) {
+            ProgressView().tint(Color.white).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let data = item.previewImageData, let (img, _) = decodedImageAndSize(from: data) {
             ZStack {
                 img.resizable().scaledToFit()
@@ -226,7 +249,7 @@ public struct MediaStudioViewer: View {
     private func imageContent(for item: MediaLibraryItem) -> some View {
         if let data = item.previewImageData, let (decoded, _) = decodedImageAndSize(from: data) {
             decoded.resizable().scaledToFit()
-        } else if let url = resolvedMediaURL(for: item, allowHTTP: true) {
+        } else if let url = resolvedMediaURL(for: item) {
             if url.isFileURL, let data = try? Data(contentsOf: url), let (decoded, _) = decodedImageAndSize(from: data) {
                 decoded.resizable().scaledToFit()
             } else {
@@ -238,7 +261,10 @@ public struct MediaStudioViewer: View {
                     @unknown default: EmptyView()
                     }
                 }
+                .id(url)
             }
+        } else if isResolvingURLs && hasRelativeMediaPath(item) {
+            ProgressView().tint(Color.white)
         } else {
             Text("Media unavailable").font(.system(size: 14)).foregroundStyle(Color.white)
         }
@@ -298,19 +324,49 @@ public struct MediaStudioViewer: View {
         .padding(.vertical, 4)
     }
 
-    @ViewBuilder
     private func shareButton(for item: MediaLibraryItem) -> some View {
-        if let shareURL = resolvedMediaURL(for: item, allowHTTP: false) {
-            ShareLink(item: shareURL) { viewerIcon("square.and.arrow.up") }
-                .buttonStyle(.plain).accessibilityLabel("Share")
-        } else if let data = item.previewImageData {
-            ShareLink(
-                item: MediaStudioShareImageData(data: data),
-                preview: SharePreview(item.fileName.isEmpty ? "Media" : item.fileName)
-            ) { viewerIcon("square.and.arrow.up") }
-                .buttonStyle(.plain).accessibilityLabel("Share")
-        } else {
-            viewerButton(label: "Share", icon: "square.and.arrow.up") { isShareErrorPresented = true }
+        Button {
+            startShare(for: item)
+        } label: {
+            if isPreparingShare {
+                ProgressView().tint(Color.white).goatMinTouchTarget()
+            } else {
+                viewerIcon("square.and.arrow.up")
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(isPreparingShare)
+        .accessibilityLabel("Share")
+    }
+
+    private func startShare(for item: MediaLibraryItem) {
+        shareTask?.cancel()
+        isPreparingShare = true
+        shareTask = Task {
+            defer { isPreparingShare = false }
+            do {
+                let file: MediaDownloadedFile
+                if let onShareFile {
+                    file = try await onShareFile(item)
+                } else if let data = item.previewImageData, !data.isEmpty {
+                    let dir = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("goat-media-share", isDirectory: true)
+                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                    let name = item.fileName.isEmpty ? "\(item.id).png" : item.fileName
+                    let dest = dir.appendingPathComponent(name)
+                    try data.write(to: dest, options: .atomic)
+                    file = MediaDownloadedFile(localFileURL: dest, fileName: name, mimeType: item.mimeType ?? "image/png")
+                } else {
+                    throw MediaStudioClientError.invalidInput(reason: "Media unavailable")
+                }
+                guard !Task.isCancelled, file.localFileURL.isFileURL else {
+                    if !Task.isCancelled { isShareErrorPresented = true }
+                    return
+                }
+                shareFileToPresent = file
+            } catch {
+                if !Task.isCancelled { isShareErrorPresented = true }
+            }
         }
     }
 
@@ -360,43 +416,61 @@ public struct MediaStudioViewer: View {
         if let nextItem { selectedId = nextItem.id } else { onClose() }
     }
 
-    private func resolvedMediaURL(for item: MediaLibraryItem, allowHTTP: Bool) -> URL? {
+    private func resolvedMediaURL(for item: MediaLibraryItem) -> URL? {
         if let raw = item.url {
-            if let cached = resolvedURLs[raw], isAllowedScheme(cached, allowHTTP: allowHTTP) { return cached }
-            if let direct = validURL(raw, allowHTTP: allowHTTP) { return direct }
+            if let cached = resolvedURLs[raw], isAllowedScheme(cached) { return cached }
+            if let direct = validURL(raw) { return direct }
         }
-        if allowHTTP, let thumb = item.thumbUrl {
-            if let cached = resolvedURLs[thumb], isAllowedScheme(cached, allowHTTP: true) { return cached }
-            if let direct = validURL(thumb, allowHTTP: true) { return direct }
+        if let thumb = item.thumbUrl {
+            if let cached = resolvedURLs[thumb], isAllowedScheme(cached) { return cached }
+            if let direct = validURL(thumb) { return direct }
         }
         return nil
     }
 
+    private func hasRelativeMediaPath(_ item: MediaLibraryItem) -> Bool {
+        (item.url?.hasPrefix("/") == true) || (item.thumbUrl?.hasPrefix("/") == true)
+    }
+
     private func resolveCurrentItemURLs() async {
-        guard let resolveURL else { return }
+        let forceRefresh = urlGeneration != lastResolvedGeneration
         var candidates: [String] = []
-        if let current = currentItem {
-            if let u = current.url, u.hasPrefix("/") { candidates.append(u) }
-            if let t = current.thumbUrl, t.hasPrefix("/") { candidates.append(t) }
+        for path in [currentItem?.url, currentItem?.thumbUrl, sourceItem?.url, sourceItem?.thumbUrl].compactMap({ $0 }) {
+            if path.hasPrefix("/") && !candidates.contains(path) { candidates.append(path) }
         }
-        if let source = sourceItem {
-            if let u = source.url, u.hasPrefix("/") { candidates.append(u) }
-            if let t = source.thumbUrl, t.hasPrefix("/") { candidates.append(t) }
+        if forceRefresh {
+            let activeSet = Set(candidates)
+            resolvedURLs = resolvedURLs.filter { activeSet.contains($0.key) }
         }
-        for path in candidates where resolvedURLs[path] == nil {
-            if let resolved = await resolveURL(path) {
+        guard let resolveURL else {
+            if forceRefresh { lastResolvedGeneration = urlGeneration }
+            return
+        }
+        let toResolve = forceRefresh ? candidates : candidates.filter { resolvedURLs[$0] == nil }
+        guard !toResolve.isEmpty else {
+            if forceRefresh { lastResolvedGeneration = urlGeneration }
+            return
+        }
+        isResolvingURLs = true
+        defer { isResolvingURLs = false }
+        for path in toResolve {
+            guard !Task.isCancelled else { return }
+            if let resolved = await resolveURL(path), isAllowedScheme(resolved) {
                 resolvedURLs[path] = resolved
+            } else if forceRefresh {
+                resolvedURLs.removeValue(forKey: path)
             }
         }
+        if forceRefresh { lastResolvedGeneration = urlGeneration }
     }
 
-    private func isAllowedScheme(_ url: URL, allowHTTP: Bool) -> Bool {
+    private func isAllowedScheme(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased() else { return false }
-        return scheme == "https" || scheme == "file" || (allowHTTP && scheme == "http")
+        return scheme == "https" || scheme == "http" || scheme == "file"
     }
 
-    private func validURL(_ raw: String?, allowHTTP: Bool) -> URL? {
-        guard let raw, let url = URL(string: raw), isAllowedScheme(url, allowHTTP: allowHTTP) else { return nil }
+    private func validURL(_ raw: String?) -> URL? {
+        guard let raw, let url = URL(string: raw), isAllowedScheme(url) else { return nil }
         return url
     }
 
@@ -410,85 +484,5 @@ public struct MediaStudioViewer: View {
         #else
         return nil
         #endif
-    }
-}
-
-private struct ViewerGestureState {
-    enum DragOutcome { case none, dismiss, snapBack }
-
-    var zoomScale: CGFloat = ImageLightboxPhysics.minZoomScale
-    var panOffset: CGSize = .zero
-    var dragDismissOffset: CGFloat = 0
-    var baseScale: CGFloat = ImageLightboxPhysics.minZoomScale
-    var basePan: CGSize = .zero
-    var isPinching = false, isPanning = false, isVerticalDismissDragging = false, isHorizontalPagingDrag = false
-
-    var isZoomed: Bool { zoomScale > ImageLightboxPhysics.minZoomScale + ImageLightboxPhysics.zoomResetEpsilon }
-
-    mutating func resetZoom() { setZoom(ImageLightboxPhysics.minZoomScale) }
-    mutating func resetAll() { resetZoom(); dragDismissOffset = 0 }
-    mutating func setZoom(_ scale: CGFloat) { zoomScale = scale; panOffset = .zero; baseScale = scale; basePan = .zero }
-
-    mutating func updatePinch(_ magnification: CGFloat, viewportSize: CGSize, fittedSize: CGSize?) {
-        if !isPinching { isPinching = true; baseScale = zoomScale }
-        zoomScale = ImageLightboxPhysics.clampedZoomScale(baseScale * magnification)
-        panOffset = ImageLightboxPhysics.clampedPanOffset(panOffset, zoomScale: zoomScale, viewportSize: viewportSize, fittedContentSize: fittedSize)
-    }
-
-    mutating func endPinchNeedsReset() -> Bool {
-        isPinching = false; baseScale = zoomScale; basePan = panOffset
-        return !isZoomed
-    }
-
-    mutating func updateDrag(_ translation: CGSize, allowPan: Bool, viewportSize: CGSize, fittedSize: CGSize?) {
-        if allowPan && isZoomed {
-            if isVerticalDismissDragging { isVerticalDismissDragging = false; dragDismissOffset = 0 }
-            isHorizontalPagingDrag = false
-            if !isPanning { isPanning = true; basePan = panOffset }
-            let proposed = CGSize(width: basePan.width + translation.width, height: basePan.height + translation.height)
-            panOffset = ImageLightboxPhysics.clampedPanOffset(proposed, zoomScale: zoomScale, viewportSize: viewportSize, fittedContentSize: fittedSize)
-        } else if !isHorizontalPagingDrag {
-            if !isVerticalDismissDragging {
-                if abs(translation.height) > abs(translation.width) { isVerticalDismissDragging = true }
-                else { isHorizontalPagingDrag = true; return }
-            }
-            dragDismissOffset = ImageLightboxPhysics.rubberBandTranslation(rawTranslation: translation.height)
-        }
-    }
-
-    mutating func endDrag(translation: CGFloat, predictedEnd: CGFloat) -> DragOutcome {
-        isHorizontalPagingDrag = false
-        if isPanning { isPanning = false; basePan = panOffset; return .none }
-        guard isVerticalDismissDragging else { return .none }
-        isVerticalDismissDragging = false
-        return ImageLightboxPhysics.shouldDismiss(verticalTranslation: translation, predictedEndTranslation: predictedEnd, zoomScale: zoomScale) ? .dismiss : .snapBack
-    }
-}
-
-private struct MediaStudioVideoStageView: View {
-    let url: URL
-    let isActive: Bool
-    @State private var player: AVPlayer?
-
-    var body: some View {
-        VideoPlayer(player: player)
-            .onAppear { loadIfNeeded(url: url) }
-            .onChange(of: url) { _, next in player?.pause(); player = nil; loadIfNeeded(url: next) }
-            .onChange(of: isActive) { _, active in
-                if active { player?.play() } else { player?.pause() }
-            }
-            .onDisappear { player?.pause() }
-    }
-
-    private func loadIfNeeded(url: URL) {
-        if player == nil { player = AVPlayer(url: url) }
-        if isActive { player?.play() }
-    }
-}
-
-private struct MediaStudioShareImageData: Transferable, Sendable {
-    let data: Data
-    static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(exportedContentType: .image) { $0.data }
     }
 }

@@ -358,6 +358,20 @@ private actor SpyMediaStudioClient: MediaStudioClientProtocol {
     func resolveMediaFileURL(environmentId: String, path: String) async throws -> URL {
         try await inner.resolveMediaFileURL(environmentId: environmentId, path: path)
     }
+
+    func downloadMediaFile(
+        environmentId: String,
+        path: String,
+        fileName: String?,
+        mimeType: String?
+    ) async throws -> MediaDownloadedFile {
+        try await inner.downloadMediaFile(
+            environmentId: environmentId,
+            path: path,
+            fileName: fileName,
+            mimeType: mimeType
+        )
+    }
 }
 
 // MARK: - Wave 7G-iOS M4-B Domain Surfaces Quality Tests

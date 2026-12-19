@@ -86,6 +86,7 @@ public struct MediaLibraryItem: Identifiable, Sendable, Equatable, Hashable {
     public var saved: Bool
     public let createdAtMs: Int64
     public let fileName: String
+    public let mimeType: String?
     public let inputPath: String
     public let url: String?
     public let thumbUrl: String?
@@ -109,6 +110,7 @@ public struct MediaLibraryItem: Identifiable, Sendable, Equatable, Hashable {
         saved: Bool = false,
         createdAtMs: Int64 = 0,
         fileName: String = "",
+        mimeType: String? = nil,
         inputPath: String = "",
         url: String? = nil,
         thumbUrl: String? = nil,
@@ -130,6 +132,7 @@ public struct MediaLibraryItem: Identifiable, Sendable, Equatable, Hashable {
         self.saved = saved
         self.createdAtMs = createdAtMs
         self.fileName = fileName
+        self.mimeType = mimeType
         self.inputPath = inputPath
         self.url = url
         self.thumbUrl = thumbUrl
@@ -149,6 +152,20 @@ public struct MediaLibraryPage: Sendable, Equatable {
         self.items = items
         self.nextCursor = nextCursor
         self.total = total
+    }
+}
+
+/// Local media file downloaded through the paired host transport for sharing (`mobileMediaShare.ts`).
+public struct MediaDownloadedFile: Sendable, Equatable, Identifiable {
+    public var id: String { localFileURL.absoluteString }
+    public let localFileURL: URL
+    public let fileName: String
+    public let mimeType: String?
+
+    public init(localFileURL: URL, fileName: String, mimeType: String? = nil) {
+        self.localFileURL = localFileURL
+        self.fileName = fileName
+        self.mimeType = mimeType
     }
 }
 

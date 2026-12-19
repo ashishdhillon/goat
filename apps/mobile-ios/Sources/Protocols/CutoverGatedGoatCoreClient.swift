@@ -422,4 +422,19 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         try await ensureCutoverAllowed(operation: "loading media file")
         return try await underlying.resolveMediaFileURL(environmentId: environmentId, path: path)
     }
+
+    public func downloadMediaFile(
+        environmentId: String,
+        path: String,
+        fileName: String?,
+        mimeType: String?
+    ) async throws -> MediaDownloadedFile {
+        try await ensureCutoverAllowed(operation: "downloading media file")
+        return try await underlying.downloadMediaFile(
+            environmentId: environmentId,
+            path: path,
+            fileName: fileName,
+            mimeType: mimeType
+        )
+    }
 }

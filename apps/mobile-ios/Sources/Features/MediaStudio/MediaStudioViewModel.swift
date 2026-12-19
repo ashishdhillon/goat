@@ -35,6 +35,8 @@ public final class MediaStudioViewModel {
 
     public internal(set) var busyProviderId: String?
     public internal(set) var providerErrorMessage: String?
+    /// Monotonically increases whenever library refresh invalidates expiring media URLs.
+    public private(set) var mediaURLGeneration: UInt64 = 0
 
     private var listEpoch: UInt64 = 0
     private var listTask: Task<Void, Never>?
@@ -133,6 +135,12 @@ public final class MediaStudioViewModel {
             status = .idle
             capabilitiesStatus = .idle
         }
+    }
+
+    /// Clears cached host-resolved URLs and bumps `mediaURLGeneration` so open tiles/viewer re-resolve.
+    public func invalidateResolvedURLs() {
+        resolvedFileURLsByPath.removeAll()
+        mediaURLGeneration &+= 1
     }
 
     /// Resolves a host-relative `/api/media-gen/file/...` path through the paired host transport (`environmentMediaUri.ts`).
@@ -308,6 +316,7 @@ public final class MediaStudioViewModel {
             loadingMore = false
             // Renew cached file links when the library refreshes so expiring host links stay fresh.
             resolvedFileURLsByPath.removeAll()
+            mediaURLGeneration &+= 1
         } catch is CancellationError {
             if expectedEpoch == listEpoch && status == .loading {
                 status = previousStatus == .idle ? .idle : previousStatus

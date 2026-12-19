@@ -101,6 +101,7 @@ public struct MediaStudioPromptCapsule: View {
                     imageData: reference.previewImageData,
                     urlString: reference.previewUrl,
                     contentMode: .fill,
+                    urlGeneration: viewModel.mediaURLGeneration,
                     resolveURL: { path in await viewModel.resolveFileURL(path: path) }
                 )
                 .frame(width: 32, height: 32)

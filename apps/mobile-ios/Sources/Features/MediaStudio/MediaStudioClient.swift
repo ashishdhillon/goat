@@ -33,6 +33,12 @@ public protocol MediaStudioClientProtocol: Sendable {
     func saveMediaProviderKey(environmentId: String, provider: String, apiKey: String) async throws -> MediaCapabilitiesResponse
     func deleteMediaProviderKey(environmentId: String, provider: String) async throws -> MediaCapabilitiesResponse
     func resolveMediaFileURL(environmentId: String, path: String) async throws -> URL
+    func downloadMediaFile(
+        environmentId: String,
+        path: String,
+        fileName: String?,
+        mimeType: String?
+    ) async throws -> MediaDownloadedFile
 }
 
 /// Adapter connecting `GoatCoreClientProtocol` into `MediaStudioClientProtocol`.
@@ -81,6 +87,20 @@ public struct GoatCoreMediaStudioClient: MediaStudioClientProtocol {
 
     public func resolveMediaFileURL(environmentId: String, path: String) async throws -> URL {
         try await core.resolveMediaFileURL(environmentId: environmentId, path: path)
+    }
+
+    public func downloadMediaFile(
+        environmentId: String,
+        path: String,
+        fileName: String?,
+        mimeType: String?
+    ) async throws -> MediaDownloadedFile {
+        try await core.downloadMediaFile(
+            environmentId: environmentId,
+            path: path,
+            fileName: fileName,
+            mimeType: mimeType
+        )
     }
 }
 
@@ -300,6 +320,78 @@ public actor PreviewMediaStudioClient: MediaStudioClientProtocol {
             try data.write(to: fileURL, options: .atomic)
         }
         return fileURL
+    }
+
+    public func downloadMediaFile(
+        environmentId: String,
+        path: String,
+        fileName: String?,
+        mimeType: String?
+    ) async throws -> MediaDownloadedFile {
+        try requireOnline()
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("goat-media-share", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        if let direct = URL(string: path), direct.isFileURL,
+           FileManager.default.fileExists(atPath: direct.path)
+        {
+            let resolvedName = Self.sanitizedDownloadName(
+                preferred: fileName ?? direct.lastPathComponent,
+                fallbackStem: "media",
+                mimeType: mimeType
+            )
+            let dest = dir.appendingPathComponent(resolvedName)
+            if dest != direct {
+                if FileManager.default.fileExists(atPath: dest.path) {
+                    try FileManager.default.removeItem(at: dest)
+                }
+                try FileManager.default.copyItem(at: direct, to: dest)
+            }
+            return MediaDownloadedFile(localFileURL: dest, fileName: resolvedName, mimeType: mimeType)
+        }
+
+        if let item = itemsById.values.first(where: { $0.url == path || $0.thumbUrl == path }),
+           let data = item.previewImageData
+        {
+            let resolvedMime = mimeType ?? item.mimeType ?? (item.kind == .video ? "video/mp4" : "image/png")
+            let resolvedName = Self.sanitizedDownloadName(
+                preferred: fileName ?? item.fileName,
+                fallbackStem: item.id,
+                mimeType: resolvedMime
+            )
+            let dest = dir.appendingPathComponent(resolvedName)
+            try data.write(to: dest, options: .atomic)
+            return MediaDownloadedFile(localFileURL: dest, fileName: resolvedName, mimeType: resolvedMime)
+        }
+
+        throw MediaStudioClientError.itemNotFound(id: path)
+    }
+
+    private static func sanitizedDownloadName(preferred: String?, fallbackStem: String, mimeType: String?) -> String {
+        let raw = (preferred ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = URL(fileURLWithPath: raw).lastPathComponent
+        let ext = Self.fileExtension(for: mimeType)
+        if !base.isEmpty && base != "/" && base != "." {
+            if URL(fileURLWithPath: base).pathExtension.isEmpty, let ext {
+                return "\(base).\(ext)"
+            }
+            return base
+        }
+        return "\(fallbackStem).\(ext ?? "bin")"
+    }
+
+    private static func fileExtension(for mimeType: String?) -> String? {
+        switch mimeType?.lowercased() {
+        case "image/png": return "png"
+        case "image/jpeg", "image/jpg": return "jpg"
+        case "image/webp": return "webp"
+        case "image/gif": return "gif"
+        case "video/mp4": return "mp4"
+        case "video/quicktime": return "mov"
+        case "video/webm": return "webm"
+        default: return nil
+        }
     }
 
     private func requireOnline() throws {
