@@ -97,6 +97,15 @@ final class ThreadsTabSnapshotTests: XCTestCase {
         let loadingVM = viewModel(expanded: false)
         shots.append(("empty-loading", AnyView(ThreadsTabView(workspace: WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview), destinations: destinations, viewModel: loadingVM))))
 
+        // Today's trunk: only registered routes, so no Terminals chip and no Scan QR code (pass 4 rule).
+        let trunkVM = viewModel(expanded: false)
+        let trunkWorkspace = await loadedWorkspace(PreviewGoatCoreClient(), vm: trunkVM)
+        shots.append(("list-registered-routes-only", AnyView(ThreadsTabView(workspace: trunkWorkspace, viewModel: trunkVM))))
+        let trunkHubVM = viewModel(expanded: false)
+        let trunkHubWorkspace = await loadedWorkspace(
+            PreviewGoatCoreClient(snapshot: emptySnapshot(machines: []), page2Threads: [], messagesByThreadID: [:]), vm: trunkHubVM)
+        shots.append(("empty-connect-hub-registered-routes-only", AnyView(ThreadsTabView(workspace: trunkHubWorkspace, viewModel: trunkHubVM))))
+
         let rows = listVM.layout(threads: listVM.allThreads(snapshot: listWorkspace.snapshot), selectedThreadID: nil).rows
         if let card = rows.first(where: { $0.id == "thr-page2-push" }), let slim = rows.first(where: { $0.id == "thr-pen-route" }) {
             shots.append(("swipe-revealed", AnyView(ThreadsSwipeEvidence(rows: [card, slim], lifecycle: listVM.lifecycle))))
