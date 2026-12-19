@@ -68,8 +68,11 @@ internal class WorkspaceShellScenarios(
 
     private fun accountMenuShowsRegisteredRowsAndClosesWhenARowOpens() {
         val controller = launch(null)
+        // The avatar opens RN's account menu (AccountMenuPopover.tsx:109-355), not Add Environment, which the
+        // trunk's avatar opened straight away.
         ui.click("Account menu")
         ui.assertShows("GOAT")
+        assertFalse(ui.isShowing("Change machine"))
         ui.assertShows("paired hosts online")
         ui.assertShows("Pull requests")
         // Settings (pass-3 N1-04) and Pair a machine (lane A5) are registered; Usage and Account wait for theirs.
