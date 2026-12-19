@@ -311,7 +311,7 @@ public struct PullRequestDetailView: View {
                 }
                 .disabled(viewModel.isPerformingAction)
             }
-            if let entry, capabilities?.deleteBranch == true, !isOpen {
+            if entry != nil, capabilities?.deleteBranch == true, !isOpen {
                 Button(role: .destructive) { viewModel.requestConfirmation(for: .deleteBranch) } label: {
                     Label("Delete branch", systemImage: "trash")
                 }

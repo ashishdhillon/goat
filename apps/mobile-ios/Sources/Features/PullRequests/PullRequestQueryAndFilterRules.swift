@@ -566,7 +566,7 @@ public enum PullRequestStackMergeEvaluator {
         guard supportsStackActions else {
             return PullRequestStackMergeEvaluation(layers: [], heads: [], blockedReason: "This environment can display stacks but cannot merge them.", canMergeSingle: false)
         }
-        guard stack.isFresh else {
+        guard stack.isFresh && isStackLoaded && stackLoadError == nil else {
             return PullRequestStackMergeEvaluation(layers: [], heads: [], blockedReason: "Refresh the stack before merging.", canMergeSingle: false)
         }
         guard let pos = stack.layers.firstIndex(where: { $0.number == number }) else {

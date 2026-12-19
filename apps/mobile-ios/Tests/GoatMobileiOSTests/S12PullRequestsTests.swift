@@ -382,6 +382,9 @@ final class S12PullRequestsTests: XCTestCase {
         let stale = PullRequestStackMergeEvaluator.evaluate(stack: PullRequestStackRecord(number: 10, baseBranch: "main", layers: [l1, l2], isFresh: false), number: 11, singular: "pull request", supportsStackActions: true, isStackLoaded: true, stackLoadError: nil)
         XCTAssertEqual(stale.blockedReason, "Refresh the stack before merging.")
 
+        let failedRefresh = PullRequestStackMergeEvaluator.evaluate(stack: freshStack, number: 11, singular: "pull request", supportsStackActions: true, isStackLoaded: false, stackLoadError: "offline")
+        XCTAssertEqual(failedRefresh.blockedReason, "Refresh the stack before merging.")
+
         let draftLower = PullRequestStackLayer(projectId: "p", repository: "r", number: 10, headBranch: "b1", headSha: "sha1", state: .open, isDraft: true, position: 1, total: 2)
         let draftEval = PullRequestStackMergeEvaluator.evaluate(stack: PullRequestStackRecord(number: 10, baseBranch: "main", layers: [draftLower, l2], isFresh: true), number: 11, singular: "pull request", supportsStackActions: true, isStackLoaded: true, stackLoadError: nil)
         XCTAssertEqual(draftEval.blockedReason, "Mark every layer being merged ready for review.")

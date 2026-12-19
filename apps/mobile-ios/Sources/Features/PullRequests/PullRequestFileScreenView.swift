@@ -187,7 +187,7 @@ public struct PullRequestFileScreenView: View {
                 GoatPrimaryButton("Show test files") { coordinator.preferences.setHideTestFiles(false) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity).padding(24)
-        } else if visibleFiles.isEmpty && withheldFiles.isEmpty {
+        } else if visibleFiles.isEmpty && withheldFiles.isEmpty && nextCursor == nil && moreError == nil {
             Text("No text changes available.")
                 .font(GoatTokens.Typography.body).foregroundStyle(palette.foregroundMuted.color)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

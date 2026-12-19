@@ -387,6 +387,9 @@ public final class PullRequestDetailViewModel {
             showFeedback(Self.actionSuccessMessage(for: action), isError: false)
         } catch {
             showFeedback(Self.errorMessage(error, fallback: "The provider couldn't complete this action."), isError: true)
+            if case .mergeStack = action {
+                await loadAll()
+            }
         }
     }
 
