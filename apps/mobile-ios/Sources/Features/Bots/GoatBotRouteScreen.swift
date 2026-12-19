@@ -22,8 +22,10 @@ public struct GoatBotRouteScreen: View {
 
     public init(route: GoatRoute, workspace: WorkspaceViewModel) {
         var botID: String?
-        if case .goatBot(let botId, _) = route {
+        var rosterMachineID: String?
+        if case .goatBot(let botId, let rosterEnvironmentId) = route {
             botID = botId
+            rosterMachineID = rosterEnvironmentId
         }
         let state = GoatBotRouteState()
         _state = State(initialValue: state)
@@ -34,6 +36,10 @@ public struct GoatBotRouteScreen: View {
             navigation: Self.navigation(workspace: workspace, state: state, openURL: Self.openExternal)
         )
         model.requestedBotID = botID
+        // P7T1a-13: the roster named the machine the member lives on (RN rosterEnvironmentId).
+        model.requestedMachineName = rosterMachineID.flatMap { id in
+            workspace.snapshot?.machines.first { $0.id == id }?.name ?? id
+        }
         model.triggerSources = Self.triggerSources(workspace.snapshot)
         _viewModel = State(initialValue: model)
     }
@@ -57,15 +63,26 @@ public struct GoatBotRouteScreen: View {
     }
 
     /// What the chat's controls open. Home shows the bot Home sheet, Open thread selects the thread the way RN's
-    /// `onSelectThread` does (GoatBotScreen.tsx:1286), Open PR hands the link to the system, and Channels opens its
-    /// Settings page only once that page is registered. Artifacts keep the screen's default until the artifact viewer
-    /// route is registered.
+    /// `onSelectThread` does (GoatBotScreen.tsx:1286), Open PR hands the link to the system, an artifact opens the
+    /// artifact viewer on its machine (GoatBotNativeFeed.tsx:690-698), and Channels shows and opens its Settings page
+    /// only once that page is registered.
     static func navigation(
         workspace: WorkspaceViewModel,
         state: GoatBotRouteState,
         openURL: @escaping @MainActor (URL) -> Void
     ) -> GoatBotFullNavigation {
         GoatBotFullNavigation(
+            openArtifact: { [weak workspace] artifact in
+                // RN opens nothing without the chat's machine (environmentId === null).
+                guard let workspace, workspace.navigator.canOpen(.artifactViewer),
+                      let machine = workspace.snapshot?.machines.first(where: { $0.name == artifact.machineLabel }) else { return }
+                workspace.navigator.navigate(ArtifactViewerDestination.route(for: ArtifactViewerRoute(
+                    machineID: machine.id,
+                    machineLabel: artifact.machineLabel,
+                    artifactID: artifact.artifactID,
+                    version: artifact.version
+                )))
+            },
             openThread: { [weak workspace] threadID in workspace?.openThread(id: threadID) },
             openURL: openURL,
             openHome: { [weak state] in state?.isHomePresented = true },
@@ -73,7 +90,8 @@ public struct GoatBotRouteScreen: View {
                 guard let navigator = workspace?.navigator, navigator.canOpen(.settingsChannels),
                       let route = GoatRoute.settingsPageRoute(.settingsChannels) else { return }
                 _ = navigator.openSettings(route)
-            }
+            },
+            channelsAvailable: { [weak workspace] in workspace?.navigator.canOpen(.settingsChannels) ?? false }
         )
     }
 

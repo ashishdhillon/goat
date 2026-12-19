@@ -8,19 +8,23 @@ public struct GoatBotFullNavigation {
     public var openURL: @MainActor (URL) -> Void
     public var openHome: @MainActor () -> Void
     public var openChannels: @MainActor () -> Void
+    /// Whether Settings › Channels can open; the Home sheet's Channels action shows only then (P7T1a-05).
+    public var channelsAvailable: @MainActor () -> Bool
 
     public init(
         openArtifact: @escaping @MainActor (GoatBotArtifactRef) -> Void = { _ in },
         openThread: @escaping @MainActor (String) -> Void = { _ in },
         openURL: @escaping @MainActor (URL) -> Void = { _ in },
         openHome: @escaping @MainActor () -> Void = {},
-        openChannels: @escaping @MainActor () -> Void = {}
+        openChannels: @escaping @MainActor () -> Void = {},
+        channelsAvailable: @escaping @MainActor () -> Bool = { true }
     ) {
         self.openArtifact = openArtifact
         self.openThread = openThread
         self.openURL = openURL
         self.openHome = openHome
         self.openChannels = openChannels
+        self.channelsAvailable = channelsAvailable
     }
 }
 
@@ -148,6 +152,8 @@ public final class GoatBotFullViewModel {
     var dismissedTriggerMinLength = 0
     /// The bot the route asked for (RN `botId`); nil opens the main bot, the first listed.
     public var requestedBotID: String?
+    /// The machine the roster named for that bot (RN `rosterEnvironmentId`, as its machine name).
+    public var requestedMachineName: String?
 
     /// P6G3-05: the route named a bot the loaded list does not have (RN "This bot isn't available.").
     public var botUnavailable: Bool {
@@ -175,12 +181,14 @@ public final class GoatBotFullViewModel {
             let listed = try await service.listBots()
             bots = listed
             // A named bot never falls back to another one (GoatBotRouteScreen.tsx:266-274).
-            let target = requestedBotID.map { id in listed.first { $0.id == id } } ?? listed.first
+            let target = requestedBotID.map { id in
+                listed.first { $0.id == id && (requestedMachineName == nil || $0.machineName == requestedMachineName) }
+            } ?? listed.first
             guard let first = target else {
                 loadPhase = .loaded
                 return
             }
-            open(botID: first.id)
+            open(bot: first)
         } catch {
             loadPhase = .failed(Self.message(for: error))
         }
@@ -189,6 +197,11 @@ public final class GoatBotFullViewModel {
     /// Opens a bot's main chat and its Home (the roster's entry point).
     public func open(botID: String) {
         guard let target = bots.first(where: { $0.id == botID }) else { return }
+        open(bot: target)
+    }
+
+    /// Opens this bot (two machines can list the same id; the roster's machine picks between them).
+    func open(bot target: GoatBotFullBot) {
         bot = target
         chats = target.chats
         homeGeneration += 1
