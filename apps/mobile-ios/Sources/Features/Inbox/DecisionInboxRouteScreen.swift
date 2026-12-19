@@ -1,53 +1,73 @@
 import SwiftUI
 
-/// The shipping decision history service. Targets come from the workspace client's machines (RN
-/// `savedConnectionsById` / `selectedTargets`, SettingsDecisionInboxRouteScreen.tsx:62-71); GoatCoreClientProtocol has no
-/// decision-items call yet, so each machine's list fails closed with `coreBindingNotAttached` and the screen shows its
-/// standard per-machine error until the transport lands.
-public struct ClientDecisionHistoryService: DecisionHistoryService {
-    private let client: any GoatCoreClientProtocol
+/// Decision list call a GOAT client provides once the decision-items transport lands (RN
+/// `serverEnvironment.decisionItems`, SettingsDecisionInboxRouteScreen.tsx:131). A client that conforms gets the call
+/// forwarded; the default fails closed with `coreBindingNotAttached`.
+public protocol DecisionHistoryClientCalls: Sendable {
+    func decisionHistoryItems(environmentID: String, includeClosed: Bool, limit: Int) async throws -> DecisionHistoryPage
+}
 
-    public init(client: any GoatCoreClientProtocol) {
-        self.client = client
+public extension DecisionHistoryClientCalls {
+    func decisionHistoryItems(environmentID: String, includeClosed: Bool, limit: Int) async throws -> DecisionHistoryPage {
+        throw GoatCoreError.coreBindingNotAttached(operation: "loadDecisions(\(environmentID))")
+    }
+}
+
+private struct UnattachedDecisionHistoryCalls: DecisionHistoryClientCalls {}
+
+/// The shipping decision history service. Targets are the machines the workspace already knows (the native
+/// counterpart of RN's local `savedConnectionsById` / `selectedTargets`, SettingsDecisionInboxRouteScreen.tsx:62-71),
+/// so a network failure never reads as "no machines". Each machine's list forwards to the client's decision call.
+public struct ClientDecisionHistoryService: DecisionHistoryService {
+    private let calls: any DecisionHistoryClientCalls
+    private let machines: @MainActor @Sendable () -> [MachineSummary]
+
+    public init(client: any GoatCoreClientProtocol, machines: @escaping @MainActor @Sendable () -> [MachineSummary]) {
+        calls = (client as? any DecisionHistoryClientCalls) ?? UnattachedDecisionHistoryCalls()
+        self.machines = machines
     }
 
     public func loadTargets() async -> DecisionHistoryTargets {
-        guard let snapshot = try? await client.loadWorkspaceSnapshot() else {
-            return DecisionHistoryTargets(hasPairedMachines: false, environments: [])
-        }
+        let known = await machines()
         return DecisionHistoryTargets(
-            hasPairedMachines: !snapshot.machines.isEmpty,
-            environments: snapshot.machines.map { DecisionHistoryEnvironment(id: $0.id, label: $0.name) }
+            hasPairedMachines: !known.isEmpty,
+            environments: known.map { DecisionHistoryEnvironment(id: $0.id, label: $0.name) }
         )
     }
 
     public func loadDecisions(environmentID: String, includeClosed: Bool, limit: Int) async throws -> DecisionHistoryPage {
-        throw GoatCoreError.coreBindingNotAttached(operation: "loadDecisions(\(environmentID))")
+        try await calls.decisionHistoryItems(environmentID: environmentID, includeClosed: includeClosed, limit: limit)
     }
 }
 
 /// The `SettingsDecisionInbox` route (RN `navigation.navigate("SettingsDecisionInbox")` from the Inbox clock,
 /// InboxTabScreen.tsx:384-387): DecisionHistoryScreenView (#6528) on the workspace's data source. The preview client
-/// gets the preview service; any other client gets the shipping one. Pair machine opens Add Environment once that
-/// screen is registered.
+/// gets the preview service; any other client gets the shipping one. Pair machine shows only once Add Environment
+/// is registered.
 public struct DecisionInboxRouteScreen: View {
     @State private var viewModel: DecisionHistoryViewModel
     private let navigator: GoatNavigator
 
-    public init(client: any GoatCoreClientProtocol, navigator: GoatNavigator) {
-        _viewModel = State(initialValue: DecisionHistoryViewModel(service: Self.service(for: client)))
-        self.navigator = navigator
+    public init(workspace: WorkspaceViewModel) {
+        _viewModel = State(initialValue: DecisionHistoryViewModel(service: Self.service(for: workspace)))
+        navigator = workspace.navigator
     }
 
-    static func service(for client: any GoatCoreClientProtocol) -> any DecisionHistoryService {
-        client is PreviewGoatCoreClient ? PreviewDecisionHistoryService() : ClientDecisionHistoryService(client: client)
+    static func service(for workspace: WorkspaceViewModel) -> any DecisionHistoryService {
+        if workspace.client is PreviewGoatCoreClient { return PreviewDecisionHistoryService() }
+        return ClientDecisionHistoryService(client: workspace.client) { [weak workspace] in
+            workspace?.snapshot?.machines ?? []
+        }
     }
 
     public var body: some View {
-        DecisionHistoryScreenView(viewModel: viewModel) {
-            guard navigator.canOpen(.settingsEnvironmentNew),
-                  let route = GoatRoute.settingsPageRoute(.settingsEnvironmentNew) else { return }
-            navigator.openSettings(route)
-        }
+        DecisionHistoryScreenView(viewModel: viewModel, onPairMachine: pairMachine)
+    }
+
+    private var pairMachine: (() -> Void)? {
+        guard navigator.canOpen(.settingsEnvironmentNew),
+              let route = GoatRoute.settingsPageRoute(.settingsEnvironmentNew) else { return nil }
+        let navigator = navigator
+        return { navigator.openSettings(route) }
     }
 }

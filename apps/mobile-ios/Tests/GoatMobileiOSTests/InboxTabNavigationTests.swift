@@ -49,4 +49,19 @@ final class InboxTabNavigationTests: XCTestCase {
         XCTAssertNil(workspace.activePairingViewModel)
         XCTAssertTrue(workspace.navigator.path.isEmpty)
     }
+
+    /// The empty pill is hidden, not disabled, while Add Environment is unregistered; Pair machine on Decision inbox
+    /// is hidden the same way.
+    func testUnavailableAddEnvironmentControlsAreHidden() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let tab = try String(contentsOf: root.appendingPathComponent("Sources/Features/Inbox/InboxTabView.swift"), encoding: .utf8)
+        XCTAssertTrue(tab.contains("if !(machines.isEmpty && !routes.addEnvironmentAvailable()) {"))
+        XCTAssertFalse(tab.contains(".disabled(machines.isEmpty"))
+        let history = try String(
+            contentsOf: root.appendingPathComponent("Sources/Features/ReviewAndDecisions/DecisionHistoryScreenView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(history.contains("if let onPairMachine {"))
+    }
 }

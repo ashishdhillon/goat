@@ -206,7 +206,9 @@ public struct InboxTabView: View {
         let machineName = machineFilter.flatMap { id in machines.first { $0.id == id }?.name }
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                // RN compact MachinePill (InboxTabScreen.tsx:906-919): the shared native machine pill.
+                // RN compact MachinePill (InboxTabScreen.tsx:906-919): the shared native machine pill. With no machine
+                // it leads only to Add Environment, so it is hidden until that screen is registered.
+                if !(machines.isEmpty && !routes.addEnvironmentAvailable()) {
                 WorkspaceMachinePill(
                     machine: nil,
                     machines: machines,
@@ -220,7 +222,7 @@ public struct InboxTabView: View {
                         routes.openMachines?()
                     }
                 }
-                .disabled(machines.isEmpty && !routes.addEnvironmentAvailable())
+                }
 
                 ForEach(InboxKindFilter.allCases) { filter in
                     let count = filter == .all

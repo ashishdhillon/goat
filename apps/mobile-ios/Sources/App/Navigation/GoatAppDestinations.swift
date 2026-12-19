@@ -34,7 +34,7 @@ public enum GoatAppDestinations {
             }
         }
         registry.register(.settingsDecisionInbox) { [weak workspace] _ in
-            if let workspace { DecisionInboxRouteScreen(client: workspace.client, navigator: workspace.navigator) }
+            if let workspace { DecisionInboxRouteScreen(workspace: workspace) }
         }
     }
 
