@@ -401,7 +401,7 @@ final class ThreadReviewTests: XCTestCase {
     }
 
     func testParserDecodesGitOctalUtf8AndEscapedQuotedPaths() {
-        // UTF-8 bytes for "한글" are E1? No: 한 = 0xED 0x95 0x9C (\355\225\234), 글 = 0xEA 0xB8 0x80 (\352\270\200)
+        // UTF-8 bytes: 한 = 0xED 0x95 0x9C (\355\225\234), 글 = 0xEA 0xB8 0x80 (\352\270\200)
         let quotedDiff = #"""
         diff --git "a/docs/\355\225\234\352\270\200 \"quote\"\\file.swift" "b/docs/\355\225\234\352\270\200 \"quote\"\\file.swift"
         --- "a/docs/\355\225\234\352\270\200 \"quote\"\\file.swift"
@@ -417,37 +417,33 @@ final class ThreadReviewTests: XCTestCase {
             id: "turn:9",
             kind: .turn,
             title: "Turn 9",
-            turnNumber: 9,
             diff: quotedDiff,
             files: [
-                ThreadReviewFileMetadata(path: #"docs/한글 "quote"\file.swift"#, additions: 1, deletions: 0),
-                ThreadReviewFileMetadata(path: "docs/한글.test.swift", previousPath: "old.swift", additions: 0, deletions: 0),
-            ],
-            fileCount: 2,
-            additions: 1,
-            deletions: 0
+                ThreadReviewFileStat(path: #"docs/한글 "quote"\file.swift"#, additions: 1, deletions: 0),
+                ThreadReviewFileStat(path: "docs/한글.test.swift", additions: 0, deletions: 0),
+            ]
         )
 
-        let parsed = ThreadReviewDiffParser.parseSection(section)
-        XCTAssertEqual(parsed.files.map(\.path), [
+        let parsed = ReviewDiffParser.parse(diff: section.diff, section: section)
+        guard case .files(let files, let fileCount, let additions, let deletions, _) = parsed else {
+            return XCTFail("Expected .files, got \(parsed)")
+        }
+        XCTAssertEqual(fileCount, 2)
+        XCTAssertEqual(additions, 1)
+        XCTAssertEqual(deletions, 0)
+        XCTAssertEqual(files.map(\.path), [
             #"docs/한글 "quote"\file.swift"#,
             "docs/한글.test.swift",
         ])
-        XCTAssertEqual(parsed.files[1].previousPath, "old.swift")
+        XCTAssertEqual(files[1].previousPath, "old.swift")
+        XCTAssertFalse(ReviewChangedFileClassifier.isTestFile(files[0].path))
+        XCTAssertTrue(ReviewChangedFileClassifier.isTestFile(files[1].path))
 
-        let filtered = ReviewFileVisibilityFilter.apply(files: parsed.files, hideTestFiles: true)
-        XCTAssertEqual(filtered.hiddenTestFileCount, 1)
-        XCTAssertEqual(filtered.visibleFiles.map(\.path), [#"docs/한글 "quote"\file.swift"#])
-
-        let firstLine = parsed.files[0].rows.compactMap { row -> ReviewRenderableLineRow? in
-            if case .line(let line) = row { return line }
-            return nil
-        }
         let target = ReviewCommentTarget(
             sectionId: "turn:9",
             sectionTitle: "Turn 9",
-            filePath: parsed.files[0].path,
-            lines: firstLine,
+            filePath: files[0].path,
+            lines: files[0].lineRows,
             startIndex: 0,
             endIndex: 0
         )
