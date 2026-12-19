@@ -58,6 +58,12 @@ final class S13aRemoteBrowserFloatTests: XCTestCase {
         input.connected = false
         model.update(input)
         XCTAssertTrue(model.cards.allSatisfy { $0.frame == nil && $0.cursor == nil })
+        input.connected = true
+        model.update(input)
+        XCTAssertNil(model.cards[0].frame)
+        input.frames["a"]?.seq = 2
+        model.update(input)
+        XCTAssertEqual(model.cards[0].frame?.seq, 2)
     }
 
     func testInvalidAndHiddenCursorNeverShown() {
@@ -74,3 +80,37 @@ final class S13aRemoteBrowserFloatTests: XCTestCase {
         XCTAssertNil(model.cards[0].cursor)
     }
 }
+
+#if canImport(SwiftUI)
+import ImageIO
+import SwiftUI
+
+@MainActor
+final class S13aRemoteBrowserFloatSnapshotTests: XCTestCase {
+    func testRenderLightAndDark() throws {
+        guard let path = ProcessInfo.processInfo.environment["GOAT_SNAPSHOT_DIR"], !path.isEmpty else {
+            throw XCTSkip("Set GOAT_SNAPSHOT_DIR to render browser float snapshots")
+        }
+        let directory = URL(fileURLWithPath: path, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var model = RemoteBrowserThreadFloatModel()
+        var input = RemoteBrowserThreadFloatInput(threadKey: "snapshot")
+        input.tabs = [.init(id: "tab", owner: .agent)]
+        input.machine = "Mac"
+        model.update(input)
+        for (name, palette, scheme) in [("light", GoatColorPalette.light, ColorScheme.light), ("dark", .dark, .dark)] {
+            let view = RemoteBrowserThreadFloat(model: model, onOpen: { _ in }, onRelease: { _ in })
+                .environment(\.goatPalette, palette)
+                .environment(\.colorScheme, scheme)
+                .environment(\.remoteBrowserHeadlessRender, true)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.cgImage)
+            let url = directory.appendingPathComponent("browser-float-\(name).png")
+            let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, image, nil)
+            XCTAssertTrue(CGImageDestinationFinalize(destination))
+        }
+    }
+}
+#endif
