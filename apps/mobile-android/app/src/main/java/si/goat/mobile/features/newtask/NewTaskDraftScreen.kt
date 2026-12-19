@@ -54,6 +54,7 @@ import si.goat.mobile.core.NewTaskProject
 import si.goat.mobile.core.NewTaskWorkspaceMode
 import si.goat.mobile.navigation.GoatRoute
 import si.goat.mobile.navigation.GoatRouteName
+import si.goat.mobile.navigation.GoatRouteParams
 import si.goat.mobile.navigation.GoatThreadDraft
 import si.goat.mobile.navigation.GoatThreadTarget
 import si.goat.mobile.navigation.LocalGoatNavigator
@@ -88,10 +89,11 @@ fun NewTaskDraftScreen(draft: GoatThreadDraft, coreClient: GoatCoreClient, flow:
         store.activeRequestId = requestId
         onDispose { if (store.activeRequestId == requestId) store.activeRequestId = null }
     }
-    // RN useInitialNewTaskProject: a draft whose project is gone returns to the project chooser.
+    // RN useInitialNewTaskProject: a draft whose project is gone returns to the project chooser, which hands the
+    // chosen project to this same draft (draftId), so its text stays.
     LaunchedEffect(project == null, catalog.hasLoadedProjects, isTop) {
         if (project == null && catalog.attached && catalog.hasLoadedProjects && isTop) {
-            navigator.replace(GoatRoute.NewTaskProject())
+            navigator.replace(GoatRoute.NewTaskProject(params = GoatRouteParams(mapOf("draftId" to requestId))))
         }
     }
     LaunchedEffect(project?.ref) {

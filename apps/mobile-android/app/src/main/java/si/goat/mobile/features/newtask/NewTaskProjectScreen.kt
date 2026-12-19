@@ -40,6 +40,7 @@ import si.goat.mobile.core.NewTaskProject
 import si.goat.mobile.navigation.GoatNavigator
 import si.goat.mobile.navigation.GoatRoute
 import si.goat.mobile.navigation.GoatRouteName
+import si.goat.mobile.navigation.GoatRouteParams
 import si.goat.mobile.navigation.GoatThreadDraft
 import si.goat.mobile.navigation.GoatThreadTarget
 import si.goat.mobile.navigation.LocalGoatNavigator
@@ -66,16 +67,20 @@ fun NewTaskProjectScreen(route: GoatRoute.NewTaskProject, coreClient: GoatCoreCl
         ?.let { (it as? GoatRoute.Thread)?.target as? GoatThreadTarget.Draft }?.draft
         ?.takeIf { !route.defaultMachine && route.params["draftId"] == null }
     val connectedIds = catalog.connectedEnvironments.mapTo(HashSet()) { it.environmentId }
-    val selectedEnvironmentId = draftBelow?.environmentId
-        ?: if (route.defaultMachine) catalog.connectedEnvironments.firstOrNull()?.environmentId else null
-    val startTarget = catalog.connectedEnvironments.firstOrNull { it.environmentId == selectedEnvironmentId }
-        ?: catalog.connectedEnvironments.firstOrNull()
+    val chooser = projectChooserScope(catalog, route, draftBelow)
+    // The machine being chosen counts as reachable, so its copy of a project is the one picked (RN :413-415).
+    chooser.choosingOn?.let { connectedIds += it.environmentId }
+    val preferredEnvironmentId = chooser.preferredEnvironmentId
+    val startTarget = chooser.startTarget
     val labels = catalog.environments.associate { it.environmentId to it.label }
-    val rows = buildProjectPickerRows(pickableProjectScopes(catalog), labels) {
-        projectScopeSelectionTarget(it, selectedEnvironmentId, connectedIds).environmentId
+    val rows = buildProjectPickerRows(chooser.pickable(pickableProjectScopes(catalog)), labels) {
+        projectScopeSelectionTarget(it, preferredEnvironmentId, connectedIds).environmentId
     }
     val visibleRows = filterProjectPickerRows(rows, search)
     val canAddProject = catalog.hasReadyEnvironment && navigator.canOpen(GoatRouteName.AddProject)
+    val addProject = GoatRoute.AddProject(
+        chooser.addProjectEnvironmentId?.let { GoatRouteParams(mapOf("environmentId" to it)) } ?: GoatRouteParams.None,
+    )
 
     fun selectProject(project: NewTaskProject) {
         if (draftBelow != null) {
@@ -85,7 +90,7 @@ fun NewTaskProjectScreen(route: GoatRoute.NewTaskProject, coreClient: GoatCoreCl
             navigator.navigate(GoatRoute.Thread(GoatThreadTarget.Draft(draftBelow.copy(environmentId = project.environmentId, projectId = project.id))))
             return
         }
-        navigator.selectDetail(GoatRoute.Thread(GoatThreadTarget.Draft(GoatThreadDraft(environmentId = project.environmentId, projectId = project.id))))
+        navigator.selectDetail(GoatRoute.Thread(GoatThreadTarget.Draft(chosenProjectDraft(route, store, project))))
     }
 
     PromptLinkEffect(route, catalog, workspace.threads, store, navigator) { alert = it }
@@ -93,9 +98,10 @@ fun NewTaskProjectScreen(route: GoatRoute.NewTaskProject, coreClient: GoatCoreCl
     Column(Modifier.fillMaxSize().background(colors.screen)) {
         NewTaskScreenHeader(
             title = "Choose project",
+            subtitle = chooser.subtitle,
             onBack = { navigator.goBack() },
             actions = if (canAddProject) {
-                listOf(NewTaskHeaderAction(Icons.Rounded.Add, "Add project") { navigator.push(GoatRoute.AddProject) })
+                listOf(NewTaskHeaderAction(Icons.Rounded.Add, "Add project") { navigator.push(addProject) })
             } else {
                 emptyList()
             },
@@ -129,7 +135,7 @@ fun NewTaskProjectScreen(route: GoatRoute.NewTaskProject, coreClient: GoatCoreCl
             }
             when {
                 rows.isEmpty() -> item("empty") {
-                    ProjectEmptyCard(catalog, startTarget?.label, navigator, canAddProject)
+                    ProjectEmptyCard(catalog, startTarget?.label, navigator, addProject.takeIf { canAddProject })
                 }
                 visibleRows.isEmpty() -> item("no-match") {
                     EmptyMessage("No matching projects", "Try a project name, folder or machine.")
@@ -142,7 +148,7 @@ fun NewTaskProjectScreen(route: GoatRoute.NewTaskProject, coreClient: GoatCoreCl
                                 title = row.title,
                                 subtitle = row.subtitle,
                                 leading = { Icon(Icons.Outlined.Folder, null, tint = colors.foregroundMuted, modifier = Modifier.size(22.dp)) },
-                                onClick = { selectProject(projectScopeSelectionTarget(row.projects, selectedEnvironmentId, connectedIds)) },
+                                onClick = { selectProject(projectScopeSelectionTarget(row.projects, preferredEnvironmentId, connectedIds)) },
                             )
                         }
                     }
@@ -174,7 +180,7 @@ fun NewTaskProjectScreen(route: GoatRoute.NewTaskProject, coreClient: GoatCoreCl
 }
 
 @Composable
-private fun ProjectEmptyCard(catalog: NewTaskCatalog, startMachine: String?, navigator: GoatNavigator, canAddProject: Boolean) {
+private fun ProjectEmptyCard(catalog: NewTaskCatalog, startMachine: String?, navigator: GoatNavigator, addProject: GoatRoute?) {
     val colors = GoatTheme.colors
     val empty = deriveProjectEmptyState(catalog)
     val onMachine = startMachine != null && !empty.loading
@@ -190,7 +196,7 @@ private fun ProjectEmptyCard(catalog: NewTaskCatalog, startMachine: String?, nav
         )
         // RN Android: Add new project with a ready machine, else the hub entry (NewTaskRouteScreen.tsx:575-590).
         val (label, target) = if (catalog.hasReadyEnvironment) {
-            "Add new project" to GoatRoute.AddProject.takeIf { canAddProject }
+            "Add new project" to addProject
         } else {
             val hasHub = catalog.environments.isNotEmpty()
             (if (hasHub) "Change hub" else "Connect hub") to
