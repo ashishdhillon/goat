@@ -103,7 +103,7 @@ struct LegalDocumentWebView: UIViewRepresentable {
 
         init(model: SettingsLegalViewModel) { self.model = model }
 
-        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
             let url = navigationAction.request.url ?? model.documentURL
             if navigationAction.navigationType == .other || model.shouldStartLoad(url) {
                 decisionHandler(.allow)
@@ -116,15 +116,15 @@ struct LegalDocumentWebView: UIViewRepresentable {
             model.loadFinished(url: webView.url ?? model.documentURL)
         }
 
-        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
             model.loadFailed(description: error.localizedDescription)
         }
 
-        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
             model.loadFailed(description: error.localizedDescription)
         }
 
-        func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void) {
             if let http = navigationResponse.response as? HTTPURLResponse, let url = navigationResponse.response.url {
                 model.loadHTTPError(status: http.statusCode, url: url)
                 if http.statusCode >= 400 && LegalDocumentURL.isAllowed(url) {
