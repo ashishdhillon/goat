@@ -41,6 +41,7 @@ struct TerminalThemeSpec: Equatable {
 
     var backgroundColor: GoatHexColor { Self.hexColor(background) }
     var foregroundColor: GoatHexColor { Self.hexColor(foreground) }
+    var mutedForegroundColor: GoatHexColor { Self.hexColor(mutedForeground) }
 
     private static func hexColor(_ value: String) -> GoatHexColor {
         GoatHexColor(hex: UInt32(value.dropFirst(), radix: 16) ?? 0)

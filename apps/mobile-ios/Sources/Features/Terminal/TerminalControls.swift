@@ -6,8 +6,11 @@ import UIKit
 /// RN TerminalOverlayControls.tsx:36-69,208-258 and terminalInput.ts:18-24.
 struct TerminalKeyBar: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable var viewModel: TerminalViewModel
     @Binding var showCompose: Bool
+    /// RN colors the key bar from the terminal theme (`TerminalOverlayControls.tsx:221-240`), so it follows Light and Dark.
+    private var theme: TerminalThemeSpec { .make(dark: colorScheme == .dark) }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -16,8 +19,8 @@ struct TerminalKeyBar: View {
                     Button(key) { activate(key) }
                         .font(GoatTokens.Typography.mono)
                         .frame(minWidth: GoatTokens.Layout.minTouchTarget, minHeight: GoatTokens.Layout.minTouchTarget)
-                        .foregroundStyle(palette.terminalForeground.color)
-                        .background(isActive(key) ? palette.terminalMuted.color.opacity(0.35) : .clear)
+                        .foregroundStyle(theme.foregroundColor.color)
+                        .background(isActive(key) ? theme.mutedForegroundColor.color.opacity(0.35) : .clear)
                         .accessibilityAddTraits(isActive(key) ? .isSelected : [])
                 }
             }.padding(.horizontal, 8)

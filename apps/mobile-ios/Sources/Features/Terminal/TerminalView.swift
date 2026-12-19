@@ -36,9 +36,9 @@ public struct TerminalView: View {
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 0) {
-                        Text("Terminal").font(.headline).foregroundStyle(palette.terminalForeground.color)
+                        Text("Terminal").font(.headline).foregroundStyle(theme.foregroundColor.color)
                         if let cwd = viewModel.activeSession?.cwd {
-                            Text(cwd).font(.caption).foregroundStyle(palette.terminalMuted.color).lineLimit(1)
+                            Text(cwd).font(.caption).foregroundStyle(theme.mutedForegroundColor.color).lineLimit(1)
                         }
                     }
                 }
@@ -49,8 +49,11 @@ public struct TerminalView: View {
                             if viewModel.browseMode { keyboardVisible = false }
                         } label: { Image(systemName: viewModel.browseMode ? "keyboard" : "eye") }
                         .accessibilityLabel(viewModel.browseMode ? "Resume typing" : "Browse mode")
+                        .tint(palette.foreground.color)
                     }
-                    options
+                    // RN header items take native-stack's `colors.primary`, the primary text ink
+                    // (`useMobileNavigationTheme.ts:16`), as the thread header does.
+                    options.tint(palette.foreground.color)
                 }
             }
             .task(id: ObjectIdentifier(viewModel)) {
