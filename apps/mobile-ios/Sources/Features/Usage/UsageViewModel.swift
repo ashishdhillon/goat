@@ -22,6 +22,7 @@ public final class UsageViewModel {
     private let tabParam: String?
     private var choice: UsageTab?
     private var scopeIsFleet = false
+    private var reloadGeneration = 0
     public let now: Date
     public let timeZone: TimeZone
 
@@ -193,15 +194,20 @@ public final class UsageViewModel {
     }
 
     private func reload(_ service: any UsageServiceProtocol, refreshing: Bool) async {
+        reloadGeneration += 1
+        let generation = reloadGeneration
         if refreshing {
             isRefreshing = true
         } else {
             isLoading = true
         }
         do {
-            snapshot = try await service.loadUsage()
+            let result = try await service.loadUsage()
+            guard generation == reloadGeneration else { return }
+            snapshot = result
             loadError = nil
         } catch {
+            guard generation == reloadGeneration else { return }
             loadError = error.localizedDescription
         }
         isLoading = false
