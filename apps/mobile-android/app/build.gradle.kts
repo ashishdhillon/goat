@@ -67,6 +67,7 @@ android {
             applicationId = "si.goat.goat2.native"
             manifestPlaceholders["appName"] = "GOAT 2 Native"
             manifestPlaceholders["appScheme"] = "goat2-native"
+            manifestPlaceholders["rnAppScheme"] = "goat2-preview"
             buildConfigField("String", "GOAT_PEN_CHANNEL", "\"release\"")
             buildConfigField("String", "GOAT_APP_CHANNEL", "\"preview\"")
         }
@@ -77,6 +78,7 @@ android {
             applicationId = "si.goat.goat2.native.dev"
             manifestPlaceholders["appName"] = "GOAT 2 Native Dev"
             manifestPlaceholders["appScheme"] = "goat2-native-dev"
+            manifestPlaceholders["rnAppScheme"] = "goat2-dev"
             buildConfigField("String", "GOAT_PEN_CHANNEL", "\"dev\"")
             buildConfigField("String", "GOAT_APP_CHANNEL", "\"dev\"")
         }
@@ -87,6 +89,7 @@ android {
             applicationId = "si.goat.goat2.mobile"
             manifestPlaceholders["appName"] = "GOAT 2"
             manifestPlaceholders["appScheme"] = "goat2"
+            manifestPlaceholders["rnAppScheme"] = "goat2"
             buildConfigField("String", "GOAT_PEN_CHANNEL", "\"release\"")
             buildConfigField("String", "GOAT_APP_CHANNEL", "\"production\"")
         }

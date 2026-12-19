@@ -1,0 +1,100 @@
+package si.goat.mobile.ui.workspace
+
+import android.content.pm.ActivityInfo
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import si.goat.mobile.core.HostConnectionSummary
+import si.goat.mobile.navigation.GoatRouteName
+
+/** What the dock's composer row offers (RN WorkspaceMuseDock.tsx:147-171). */
+enum class DockComposer { MESSAGE_GOAT, NEW_THREAD, NEW_TERMINAL }
+
+/**
+ * The composer row for the selected tab, or null when the row is not shown: only Bots and Threads, never while
+ * Settings is open (WorkspaceMuseDock.tsx:147). The Terminals filter turns the Threads row into New terminal
+ * only when a launcher exists (:149-150). An action whose screen is not registered stays hidden (lane rule).
+ */
+fun resolveDockComposer(
+    tab: WorkspaceTab,
+    settingsOpen: Boolean,
+    canMessageGoat: Boolean,
+    canStartNewTask: Boolean,
+    terminalsFilterOn: Boolean,
+    canOpenTerminalLauncher: Boolean,
+): DockComposer? = when {
+    settingsOpen -> null
+    tab == WorkspaceTab.BOTS -> DockComposer.MESSAGE_GOAT.takeIf { canMessageGoat }
+    tab != WorkspaceTab.THREADS -> null
+    terminalsFilterOn && canOpenTerminalLauncher -> DockComposer.NEW_TERMINAL
+    canStartNewTask -> DockComposer.NEW_THREAD
+    else -> null
+}
+
+/**
+ * Bottom clearance lists leave for the floating dock (workspace-tabs-state.ts:154-159,
+ * WorkspaceRootScreen.android.tsx:183-209): 16 while the keyboard is up, else the dock's height.
+ */
+fun workspaceDockClearance(navigationBarInset: Dp, showsComposer: Boolean, imeVisible: Boolean): Dp =
+    if (imeVisible) 16.dp else maxOf(navigationBarInset, 12.dp) + (if (showsComposer) 124.dp else 74.dp) + 12.dp
+
+/**
+ * RN `androidFallbackBackTab` (workspace-tabs-state.ts:201-208): Back on another tab returns to Bots; on Bots
+ * there is nothing to return to and the system may leave the app. All four tabs are always enabled.
+ */
+fun androidFallbackBackTab(current: WorkspaceTab): WorkspaceTab? = WorkspaceTab.BOTS.takeIf { current != it }
+
+/** The account menu rows, in RN order and groups (AccountMenuPopover.tsx:294-346). */
+enum class AccountMenuRow { ACCOUNT, PAIRED_HOSTS, PULL_REQUESTS, MEDIA_STUDIO, USAGE, SETTINGS, PAIR_MACHINE }
+
+data class AccountMenuRows(val primary: List<AccountMenuRow>, val secondary: List<AccountMenuRow>)
+
+/**
+ * The rows the menu shows: RN's rows (Media Studio only with a machine, :314) minus those whose screen is not
+ * registered. Settings pages open over the Settings list (`openSettings`), so they also need `Settings`.
+ */
+fun accountMenuRows(canOpen: (GoatRouteName) -> Boolean, machineCount: Int): AccountMenuRows {
+    fun settingsPage(name: GoatRouteName) = canOpen(GoatRouteName.Settings) && canOpen(name)
+    val primary = buildList {
+        if (settingsPage(GoatRouteName.SettingsAccount)) add(AccountMenuRow.ACCOUNT)
+        if (settingsPage(GoatRouteName.SettingsEnvironments)) add(AccountMenuRow.PAIRED_HOSTS)
+        if (canOpen(GoatRouteName.PullRequests)) add(AccountMenuRow.PULL_REQUESTS)
+        if (machineCount > 0 && canOpen(GoatRouteName.MediaStudio)) add(AccountMenuRow.MEDIA_STUDIO)
+        if (settingsPage(GoatRouteName.SettingsUsage)) add(AccountMenuRow.USAGE)
+    }
+    val secondary = buildList {
+        if (canOpen(GoatRouteName.Settings)) add(AccountMenuRow.SETTINGS)
+        if (settingsPage(GoatRouteName.SettingsEnvironmentNew)) add(AccountMenuRow.PAIR_MACHINE)
+    }
+    return AccountMenuRows(primary, secondary)
+}
+
+/** The account menu's status line (AccountMenuPopover.tsx:165-176): no hosts, or online of paired. */
+sealed interface MachineStatus {
+    data object NoHosts : MachineStatus
+    data class Online(val online: Int, val total: Int) : MachineStatus
+}
+
+fun machineStatus(hosts: List<HostConnectionSummary>): MachineStatus =
+    if (hosts.isEmpty()) MachineStatus.NoHosts else MachineStatus.Online(hosts.count { it.isOnline }, hosts.size)
+
+/**
+ * Where the Media Studio row goes (AccountMenuPopover.tsx:155-162, 194-204): the selected machine, else the only
+ * machine, else null for the in-menu machine list.
+ */
+fun mediaStudioTarget(hosts: List<HostConnectionSummary>, selectedMachineId: String?): String? =
+    hosts.firstOrNull { it.id == selectedMachineId }?.id ?: hosts.singleOrNull()?.id
+
+/** The row's badge: the selected machine's name when there are several machines (:318-322). */
+fun mediaStudioBadge(hosts: List<HostConnectionSummary>, selectedMachineId: String?): String? =
+    if (hosts.size > 1) hosts.firstOrNull { it.id == selectedMachineId }?.name?.takeIf { it.isNotBlank() } else null
+
+/**
+ * RN's Android orientation rule (withAndroidTabletOrientation.cjs:13-20, app.config.ts:271): phones stay in
+ * portrait; multi-window and windows at least 600dp on their smallest side follow the user's rotation.
+ */
+fun phoneOrientation(smallestScreenWidthDp: Int, inMultiWindow: Boolean): Int =
+    if (inMultiWindow || smallestScreenWidthDp >= 600) {
+        ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+    } else {
+        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    }

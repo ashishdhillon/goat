@@ -13,41 +13,29 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
-import kotlinx.coroutines.flow.StateFlow
-import si.goat.mobile.CutoverMigrationState
 import si.goat.mobile.core.GoatCoreClient
-import si.goat.mobile.core.LibrarySectionId
-import si.goat.mobile.core.WorkspaceSnapshot
 import si.goat.mobile.ui.features.thread.ThreadDetailScreen
 import si.goat.mobile.ui.features.thread.ThreadDraftStore
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
 
-// Medium and expanded windows: navigation rail, list, and on expanded the split thread pane (lane 12H owns this layout).
+/**
+ * Medium and expanded windows: navigation rail, the tab list, and on expanded the split thread pane. Lane 12H
+ * (foldable and tablet) owns this layout; the shell passes the same header and tab panes as on a phone.
+ */
 @Composable
 internal fun AdaptiveRailWorkspace(
     windowLayout: WorkspaceWindowLayout,
-    snapshot: WorkspaceSnapshot,
     coreClient: GoatCoreClient,
-    tabViewModels: WorkspaceTabViewModels,
     draftStore: ThreadDraftStore,
-    cutoverState: CutoverMigrationState,
-    cutoverStateFlow: StateFlow<CutoverMigrationState>,
-    showTopCutoverAlert: Boolean,
-    workspaceNotice: String?,
-    onDismissWorkspaceNotice: () -> Unit,
-    onRetryCutover: () -> Unit,
+    needsYouCount: Int,
     selectedTab: WorkspaceTab,
     selectedThreadId: String?,
-    headerTrailingAction: (@Composable () -> Unit)?,
     isPreviewDemoActive: Boolean,
-    onTogglePreviewDemo: (() -> Unit)?,
     onSelectTab: (WorkspaceTab) -> Unit,
-    onOpenPairing: () -> Unit,
-    onOpenThread: (String) -> Unit,
-    onCreateNewThread: () -> Unit,
-    onSelectLibrarySection: (LibrarySectionId?) -> Unit,
+    onCreateNewThread: (() -> Unit)?,
+    header: @Composable () -> Unit,
+    content: @Composable () -> Unit,
 ) {
     val colors = GoatTheme.colors
     Row(
@@ -59,59 +47,22 @@ internal fun AdaptiveRailWorkspace(
         WorkspaceSideRail(
             usesWideRail = windowLayout.usesWideRail,
             selectedTab = selectedTab,
-            needsYouCount = snapshot.needsYouCount,
+            needsYouCount = needsYouCount,
             onSelectTab = onSelectTab,
             onCreateNewThread = onCreateNewThread,
         )
-
         VerticalDivider(thickness = GoatTokens.BorderWidth, color = colors.divider)
-
         Column(
             modifier = Modifier
                 .weight(if (windowLayout.showsSplitDetailPane) 0.44f else 1f)
                 .fillMaxHeight(),
         ) {
-            WorkspaceTabHeader(
-                title = stringResource(selectedTab.labelRes),
-                accountInitial = snapshot.accountInitial,
-                onOpenAccount = onOpenPairing,
-                trailingAction = headerTrailingAction,
-                subRow = if (showTopCutoverAlert || workspaceNotice != null) {
-                    {
-                        WorkspaceHeaderBanners(
-                            cutoverState = if (showTopCutoverAlert) cutoverState else null,
-                            workspaceNotice = workspaceNotice,
-                            onRetryCutover = onRetryCutover,
-                            onDismissNotice = onDismissWorkspaceNotice,
-                        )
-                    }
-                } else {
-                    null
-                },
-            )
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                TabContentHost(
-                    selectedTab = selectedTab,
-                    coreClient = coreClient,
-                    tabViewModels = tabViewModels,
-                    cutoverStateFlow = cutoverStateFlow,
-                    onRetryCutover = onRetryCutover,
-                    isPreviewDemoActive = isPreviewDemoActive,
-                    onTogglePreviewDemo = onTogglePreviewDemo,
-                    onOpenPairing = onOpenPairing,
-                    onOpenThread = onOpenThread,
-                    onSelectLibrarySection = onSelectLibrarySection,
-                )
-            }
+            header()
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) { content() }
         }
-
         if (windowLayout.showsSplitDetailPane) {
             VerticalDivider(thickness = GoatTokens.BorderWidth, color = colors.divider)
-            Box(
-                modifier = Modifier
-                    .weight(0.56f)
-                    .fillMaxHeight(),
-            ) {
+            Box(modifier = Modifier.weight(0.56f).fillMaxHeight()) {
                 val activeId = selectedThreadId
                 if (activeId != null) {
                     ThreadDetailScreen(
@@ -128,4 +79,3 @@ internal fun AdaptiveRailWorkspace(
         }
     }
 }
-

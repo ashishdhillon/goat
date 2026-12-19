@@ -59,9 +59,11 @@ class WorkspaceNavigationRobolectricTest {
         removeWindowsExcept(keep = null)
     }
 
-    private fun launch() = Robolectric.buildActivity(
+    private fun launch(link: String? = null) = Robolectric.buildActivity(
         MainActivity::class.java,
-        Intent(ApplicationProvider.getApplicationContext(), MainActivity::class.java).putExtra(DemoLaunch.EXTRA_DEMO, true),
+        Intent(ApplicationProvider.getApplicationContext(), MainActivity::class.java)
+            .putExtra(DemoLaunch.EXTRA_DEMO, true)
+            .apply { if (link != null) data = android.net.Uri.parse(link) },
     ).setup().also {
         ui.settle()
         it.get().window.decorView.findFocus()?.clearFocus()
@@ -79,6 +81,7 @@ class WorkspaceNavigationRobolectricTest {
         aSheetRouteOpensAtItsDetentAndBackOrTheScrimClosesIt()
         backReachesThePageBeforeThePopAndHomeLastWhateverTheCompositionOrder()
         afterRecreationBackClosesTheDiffBeforeThePullRequestsPage()
+        WorkspaceShellScenarios(ui, ::launch, ::removeWindowsExcept).runAll()
     }
 
     private fun backReachesThePageBeforeThePopAndHomeLastWhateverTheCompositionOrder() {
@@ -170,6 +173,7 @@ class WorkspaceNavigationRobolectricTest {
 
     private fun anOpenThreadSurvivesRecreationAndBackReturnsToTheList() {
         val controller = launch()
+        ui.click("Threads")
         ui.click("M3-B Android 4-screen interactive MVP")
         ui.assertShows("Open Files")
         // Rotation and a system dark-mode switch recreate the activity (pass-2 U1-37).
@@ -186,6 +190,7 @@ class WorkspaceNavigationRobolectricTest {
 
     private fun aCancelledBackGestureKeepsThePageAndACompletedOnePopsIt() {
         val controller = launch()
+        ui.click("Threads")
         ui.click("M3-B Android 4-screen interactive MVP")
         ui.assertShows("Open Files")
         val dispatcher = controller.get().onBackPressedDispatcher

@@ -38,10 +38,8 @@ import si.goat.mobile.ui.features.threads.ThreadsViewModel
 import si.goat.mobile.ui.features.threads.resolveThreadsConnectionBanner
 import si.goat.mobile.ui.features.threads.resolveThreadsEmptyPresentation
 import si.goat.mobile.ui.theme.GoatTokens
-import si.goat.mobile.ui.workspace.WorkspaceHeaderActionKind
 import si.goat.mobile.ui.workspace.WorkspaceTab
 import si.goat.mobile.ui.workspace.isLibrarySectionNavigable
-import si.goat.mobile.ui.workspace.resolveWorkspaceHeaderActionKind
 import java.io.File
 
 /**
@@ -53,29 +51,10 @@ class Wave7CCoreTabsQualityTest {
 
     // ---- P0-4: No duplicate Pairing triggers in top bar ----
 
+    // The per-tab trailing buttons are each tab's own (RN WorkspaceTabHeader.tsx:63-91); the shell's refresh,
+    // grouping and mark-all-read header buttons were removed with pass-2 U1-20..22.
     @Test
     fun p0_4_workspaceHeaderHasNoDuplicatePairingTriggers() {
-        assertEquals(
-            WorkspaceHeaderActionKind.REFRESH_BOTS,
-            resolveWorkspaceHeaderActionKind(WorkspaceTab.BOTS, hasUnreadInboxDone = false),
-        )
-        assertEquals(
-            WorkspaceHeaderActionKind.TOGGLE_THREAD_GROUPING,
-            resolveWorkspaceHeaderActionKind(WorkspaceTab.THREADS, hasUnreadInboxDone = false),
-        )
-        assertEquals(
-            WorkspaceHeaderActionKind.MARK_ALL_INBOX_READ,
-            resolveWorkspaceHeaderActionKind(WorkspaceTab.INBOX, hasUnreadInboxDone = true),
-        )
-        assertEquals(
-            WorkspaceHeaderActionKind.NONE,
-            resolveWorkspaceHeaderActionKind(WorkspaceTab.INBOX, hasUnreadInboxDone = false),
-        )
-        assertEquals(
-            WorkspaceHeaderActionKind.NONE,
-            resolveWorkspaceHeaderActionKind(WorkspaceTab.LIBRARY, hasUnreadInboxDone = true),
-        )
-
         val shell = source("ui/workspace/WorkspaceShell.kt")
         val headerCalls = Regex("""WorkspaceTabHeader\s*\([\s\S]*?\n\s*\)""").findAll(shell).toList()
         assertTrue("expected WorkspaceTabHeader usages in WorkspaceShell.kt", headerCalls.isNotEmpty())
@@ -465,10 +444,10 @@ class Wave7CCoreTabsQualityTest {
             libraryVm.setPreviewDemoActive(true)
             assertTrue(libraryVm.uiState.value.isPreviewDemoActive)
 
-            val shell = source("ui/workspace/WorkspaceShell.kt")
+            val shell = source("ui/workspace/WorkspaceTabViewModelsHolder.kt")
             val libraryComponents = source("ui/features/library/LibraryComponents.kt")
             assertTrue(
-                "P0-7: WorkspaceShell must hoist all 4 tab ViewModels above overlay/tab branches",
+                "P0-7: the shell must hoist all 4 tab ViewModels above overlay/tab branches (now above recreation)",
                 shell.contains("WorkspaceTabViewModels") &&
                     shell.contains("BotsViewModel(") &&
                     shell.contains("ThreadsViewModel(") &&

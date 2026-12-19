@@ -3,6 +3,7 @@ package si.goat.mobile.ui.workspace
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -71,4 +72,35 @@ private fun PullRequestsDestination(coreClient: GoatCoreClient, lastOpenedThread
             onJumpToDiff = { showingDiff = true },
         )
     }
+}
+
+/**
+ * Dock and header pieces other lanes own, each set with one line here once its screen exists. Unset pieces
+ * stay hidden (lane rule: no entry point without a registered screen).
+ */
+internal class WorkspaceComposerHooks(
+    /** Thread lane (A3): RN `handleStartNewTask` (AdaptiveWorkspaceLayout.tsx:504-566), the dock's New thread. */
+    val startNewTask: (() -> Unit)? = null,
+    /** Terminal lane: RN `NewTerminalSheet` (WorkspaceRootScreen.android.tsx:51-52, 172), the dock's New terminal. */
+    val openTerminalLauncher: (() -> Unit)? = null,
+    /** Tab bodies (A2): the Threads tab's Terminals filter (threadsTabFilter.ts:10). */
+    val terminalsFilterOn: Boolean = false,
+    /** Tab bodies (A2): the fleet selection (FleetSelectionStore) for the account menu's Media Studio row. */
+    val selectedMachineId: String? = null,
+)
+
+@Composable
+internal fun rememberWorkspaceComposerHooks(): WorkspaceComposerHooks = remember { WorkspaceComposerHooks() }
+
+/**
+ * Each tab's header title and trailing button (RN BotsTabScreen.tsx:758-777, ThreadsTabHeader.tsx:25-90,
+ * InboxTabScreen.tsx:367-390, LibraryTabScreen.tsx:322). Lane A2 returns its composables here; null draws the
+ * plain tab title and an empty trailing slot.
+ */
+internal object WorkspaceTabHeaderSlots {
+    @Suppress("UNUSED_PARAMETER") // A2 reads the tab and its view models when it fills these in.
+    fun title(tab: WorkspaceTab, tabs: WorkspaceTabViewModels): (@Composable () -> Unit)? = null
+
+    @Suppress("UNUSED_PARAMETER") // A2 reads the tab and its view models when it fills these in.
+    fun trailing(tab: WorkspaceTab, tabs: WorkspaceTabViewModels): (@Composable () -> Unit)? = null
 }

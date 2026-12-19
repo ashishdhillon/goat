@@ -1,0 +1,95 @@
+package si.goat.mobile.ui.workspace
+
+import android.content.pm.ActivityInfo
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import si.goat.mobile.core.ConnectionRouteKind
+import si.goat.mobile.core.HostConnectionSummary
+import si.goat.mobile.navigation.GoatNavigationState
+import si.goat.mobile.navigation.GoatRouteName
+
+/** RN Android shell rules (WorkspaceMuseDock.tsx, AccountMenuPopover.tsx, workspace-tabs-state.ts). */
+class WorkspaceShellRulesTest {
+    private fun host(id: String, online: Boolean, name: String = id) =
+        HostConnectionSummary(id, name, ConnectionRouteKind.PEN_RELAY, "", isActive = false, isOnline = online)
+
+    @Test
+    fun theComposerRowFollowsTheTabSettingsAndRegisteredActions() {
+        fun composer(tab: WorkspaceTab, settings: Boolean = false, goat: Boolean = true, task: Boolean = true, terminals: Boolean = false, launcher: Boolean = true) =
+            resolveDockComposer(tab, settings, goat, task, terminals, launcher)
+        assertEquals(DockComposer.MESSAGE_GOAT, composer(WorkspaceTab.BOTS))
+        assertEquals(DockComposer.NEW_THREAD, composer(WorkspaceTab.THREADS))
+        assertEquals(DockComposer.NEW_TERMINAL, composer(WorkspaceTab.THREADS, terminals = true))
+        // The Terminals filter without a launcher keeps New thread (WorkspaceMuseDock.tsx:149-150).
+        assertEquals(DockComposer.NEW_THREAD, composer(WorkspaceTab.THREADS, terminals = true, launcher = false))
+        assertNull(composer(WorkspaceTab.INBOX))
+        assertNull(composer(WorkspaceTab.LIBRARY))
+        assertNull(composer(WorkspaceTab.BOTS, settings = true))
+        // Unregistered actions stay hidden.
+        assertNull(composer(WorkspaceTab.BOTS, goat = false))
+        assertNull(composer(WorkspaceTab.THREADS, task = false))
+    }
+
+    @Test
+    fun dockClearanceMatchesRn() {
+        assertEquals(16.dp, workspaceDockClearance(48.dp, showsComposer = true, imeVisible = true))
+        assertEquals(48.dp + 124.dp + 12.dp, workspaceDockClearance(48.dp, showsComposer = true, imeVisible = false))
+        assertEquals(12.dp + 74.dp + 12.dp, workspaceDockClearance(0.dp, showsComposer = false, imeVisible = false))
+    }
+
+    @Test
+    fun backOnAnotherTabReturnsToBotsAndBotsLetsTheSystemLeave() {
+        assertEquals(WorkspaceTab.BOTS, androidFallbackBackTab(WorkspaceTab.INBOX))
+        assertEquals(WorkspaceTab.BOTS, androidFallbackBackTab(WorkspaceTab.THREADS))
+        assertEquals(WorkspaceTab.BOTS, androidFallbackBackTab(WorkspaceTab.LIBRARY))
+        assertNull(androidFallbackBackTab(WorkspaceTab.BOTS))
+    }
+
+    @Test
+    fun accountMenuShowsRnRowsInOrderOnlyForRegisteredScreens() {
+        val all = accountMenuRows({ true }, machineCount = 2)
+        assertEquals(
+            listOf(AccountMenuRow.ACCOUNT, AccountMenuRow.PAIRED_HOSTS, AccountMenuRow.PULL_REQUESTS, AccountMenuRow.MEDIA_STUDIO, AccountMenuRow.USAGE),
+            all.primary,
+        )
+        assertEquals(listOf(AccountMenuRow.SETTINGS, AccountMenuRow.PAIR_MACHINE), all.secondary)
+        // Media Studio needs a machine (AccountMenuPopover.tsx:314).
+        assertEquals(false, AccountMenuRow.MEDIA_STUDIO in accountMenuRows({ true }, machineCount = 0).primary)
+        val trunkToday = accountMenuRows({ it == GoatRouteName.PullRequests || it == GoatRouteName.Thread }, machineCount = 3)
+        assertEquals(listOf(AccountMenuRow.PULL_REQUESTS), trunkToday.primary)
+        assertEquals(emptyList<AccountMenuRow>(), trunkToday.secondary)
+        // A Settings page opens over the Settings list, so it needs both screens.
+        val pageOnly = accountMenuRows({ it == GoatRouteName.SettingsUsage }, machineCount = 0)
+        assertEquals(emptyList<AccountMenuRow>(), pageOnly.primary)
+    }
+
+    @Test
+    fun statusMediaTargetAndBadgeFollowTheMachines() {
+        assertEquals(MachineStatus.NoHosts, machineStatus(emptyList()))
+        assertEquals(MachineStatus.Online(1, 2), machineStatus(listOf(host("a", true), host("b", false))))
+        assertEquals("a", mediaStudioTarget(listOf(host("a", true)), selectedMachineId = null))
+        assertNull(mediaStudioTarget(listOf(host("a", true), host("b", true)), selectedMachineId = null))
+        assertEquals("b", mediaStudioTarget(listOf(host("a", true), host("b", true)), selectedMachineId = "b"))
+        assertEquals("Studio", mediaStudioBadge(listOf(host("a", true), host("b", true, "Studio")), "b"))
+        assertNull(mediaStudioBadge(listOf(host("a", true, "Studio")), "a"))
+    }
+
+    @Test
+    fun phonesStayPortraitWhileTabletsAndMultiWindowRotate() {
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, phoneOrientation(411, inMultiWindow = false))
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_FULL_USER, phoneOrientation(600, inMultiWindow = false))
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_FULL_USER, phoneOrientation(411, inMultiWindow = true))
+    }
+
+    @Test
+    fun deliveredLinksAreHandedOverOnceInOrder() {
+        val state = GoatNavigationState()
+        state.deliverLink("goat2://inbox")
+        state.deliverLink("goat2://threads")
+        assertEquals(2, state.pendingLinkCount)
+        assertEquals(listOf("goat2://inbox", "goat2://threads"), state.takePendingLinks())
+        assertEquals(emptyList<String>(), state.takePendingLinks())
+    }
+}

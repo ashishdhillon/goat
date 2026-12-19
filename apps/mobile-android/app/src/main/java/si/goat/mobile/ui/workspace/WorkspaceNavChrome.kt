@@ -20,9 +20,6 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -41,54 +38,13 @@ import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
 
 @Composable
-internal fun WorkspaceBottomNavBar(
-    selectedTab: WorkspaceTab,
-    needsYouCount: Int,
-    onSelectTab: (WorkspaceTab) -> Unit,
-) {
-    val colors = GoatTheme.colors
-    NavigationBar(
-        containerColor = colors.navSurface,
-        tonalElevation = 0.dp,
-    ) {
-        WorkspaceTab.FIXED_ORDER.forEach { tab ->
-            val selected = tab == selectedTab
-            val showBadge = tab.showsAttentionBadge(needsYouCount)
-            NavigationBarItem(
-                selected = selected,
-                onClick = { onSelectTab(tab) },
-                icon = {
-                    TabIconWithAttentionBadge(
-                        iconRes = tab.iconRes,
-                        showBadge = showBadge,
-                        badgeCount = needsYouCount,
-                    )
-                },
-                label = {
-                    Text(
-                        text = stringResource(tab.labelRes),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                },
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = colors.foreground,
-                    selectedTextColor = colors.foreground,
-                    unselectedIconColor = colors.foregroundMuted,
-                    unselectedTextColor = colors.foregroundMuted,
-                    indicatorColor = colors.navSelectedIndicator,
-                ),
-            )
-        }
-    }
-}
-
-@Composable
 internal fun WorkspaceSideRail(
     usesWideRail: Boolean,
     selectedTab: WorkspaceTab,
     needsYouCount: Int,
     onSelectTab: (WorkspaceTab) -> Unit,
-    onCreateNewThread: () -> Unit,
+    // The dock composer's New thread hook; null hides the button until the draft owner sets it.
+    onCreateNewThread: (() -> Unit)?,
 ) {
     val colors = GoatTheme.colors
     val railWidth = if (usesWideRail) 96.dp else 80.dp
@@ -100,8 +56,10 @@ internal fun WorkspaceSideRail(
         containerColor = colors.navSurface,
         header = {
             Spacer(modifier = Modifier.height(12.dp))
-            NewThreadFab(onClick = onCreateNewThread)
-            Spacer(modifier = Modifier.height(12.dp))
+            if (onCreateNewThread != null) {
+                NewThreadFab(onClick = onCreateNewThread)
+                Spacer(modifier = Modifier.height(12.dp))
+            }
         },
     ) {
         WorkspaceTab.FIXED_ORDER.forEach { tab ->
@@ -190,7 +148,7 @@ internal fun TabIconWithAttentionBadge(
 
 @Composable
 internal fun SplitDetailEmptyPane(
-    onStartThread: () -> Unit,
+    onStartThread: (() -> Unit)?,
 ) {
     val colors = GoatTheme.colors
     Column(
@@ -211,6 +169,7 @@ internal fun SplitDetailEmptyPane(
             style = MaterialTheme.typography.bodyMedium,
             color = colors.foregroundMuted,
         )
+        if (onStartThread == null) return@Column
         Spacer(modifier = Modifier.height(20.dp))
         Button(
             onClick = onStartThread,

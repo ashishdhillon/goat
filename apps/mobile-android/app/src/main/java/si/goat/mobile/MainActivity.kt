@@ -1,5 +1,6 @@
 package si.goat.mobile
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -13,6 +14,7 @@ import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.navigation.GoatShellViewModel
 import si.goat.mobile.ui.theme.GoatNativeTheme
 import si.goat.mobile.ui.workspace.GoatWorkspaceApp
+import si.goat.mobile.ui.workspace.phoneOrientation
 
 class MainActivity : ComponentActivity() {
     /**
@@ -28,11 +30,18 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        applyOrientation()
 
         val app = application as GoatNativeApplication
-        val demoClient = DemoLaunch.clientFor(intent, app.coreClient.penChannel)
+        val demoClient = shell.demoClient
+            ?: DemoLaunch.clientFor(intent, app.coreClient.penChannel)?.also { shell.demoClient = it }
         activeCoreClient = demoClient ?: app.coreClient
         val client = activeCoreClient
+        // RN opens the launch link once per process (App.tsx:231-257, getInitialURL), not again on recreation.
+        if (!shell.launchLinkTaken) {
+            shell.launchLinkTaken = true
+            intent?.dataString?.let(shell.navigation::deliverLink)
+        }
         setContent {
             val preferences by client.preferences.collectAsStateWithLifecycle()
             val darkTheme = when (preferences.themeMode) {
@@ -56,5 +65,22 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    /** A link delivered to the running app (launchMode singleTask). */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.dataString?.let(shell.navigation::deliverLink)
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        applyOrientation()
+    }
+
+    /** RN's Android rule (withAndroidTabletOrientation.cjs:13-20): phones portrait, tablets and multi-window free. */
+    private fun applyOrientation() {
+        requestedOrientation = phoneOrientation(resources.configuration.smallestScreenWidthDp, isInMultiWindowMode)
     }
 }
