@@ -182,11 +182,10 @@ enum ThreadFeedNavigation {
     ) -> ((ThreadFeedCheckpoint) -> Void)? {
         if let caller { return caller }
         guard let navigator, navigator.canOpen(.threadReview) else { return nil }
-        // RN selects the checkpoint's review section, then opens the review (ThreadFeed.tsx:159-170).
+        // RN selects the checkpoint's review section, then opens the review (ThreadFeed.tsx:159-170). A checkpoint without
+        // its turn count names no section, so an earlier selection is cleared rather than reused.
         return { checkpoint in
-            if let turnCount = checkpoint.turnCount {
-                ThreadReviewSelection.shared.select(sectionID: "turn:\(turnCount)", for: thread)
-            }
+            ThreadReviewSelection.shared.select(sectionID: checkpoint.turnCount.map { "turn:\($0)" }, for: thread)
             _ = navigator.navigate(.threadReview(thread))
         }
     }
