@@ -80,17 +80,21 @@ public struct WorkspaceShellView: View {
             // Machines sheet (lane S1b). Library lists no "All machines" row (LibraryTabScreen.tsx:711).
             let surface = viewModel.selectedTab.machinePillSurface
             let fleetUI = viewModel.fleetUI
+            let sheet = MachinesSheetConfiguration.make(
+                surface: surface,
+                machines: viewModel.snapshot?.machines ?? [],
+                threads: viewModel.snapshot?.threads ?? [],
+                sharedSelection: fleetUI.selectedEnvironmentId,
+                librarySelection: viewModel.librarySelectedMachineID?(),
+                activeMachineID: viewModel.snapshot?.activeMachine?.id
+            )
             FleetSwitcherSheetView(
-                machines: FleetMachineSummary.fleet(
-                    from: viewModel.snapshot?.machines ?? [],
-                    threads: viewModel.snapshot?.threads ?? []
-                ),
-                selectedEnvironmentId: surface.allowsAllMachines
-                    ? fleetUI.selectedEnvironmentId
-                    : viewModel.librarySelectedMachineID?() ?? viewModel.snapshot?.activeMachine?.id,
+                machines: sheet.machines,
+                selectedEnvironmentId: sheet.selectedEnvironmentId,
                 pinnedIds: fleetUI.pinnedIds,
                 recentIds: fleetUI.recentIds,
-                allowAllOption: surface.allowsAllMachines,
+                allowAllOption: sheet.allowAllOption,
+                preserveOrder: sheet.preserveOrder,
                 onSelectMachine: { environmentID in
                     switch fleetUI.recordPick(environmentID, from: surface) {
                     case .shared(let machineID):
