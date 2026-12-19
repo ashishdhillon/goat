@@ -71,9 +71,7 @@ public struct MediaStudioPromptCapsule: View {
                 guard !newItems.isEmpty else { return }
                 let picked = newItems
                 selectedPhotoItems = []
-                Task {
-                    await handlePickedPhotos(picked)
-                }
+                handlePickedPhotos(picked)
             }
         #else
         capsuleContent
@@ -289,31 +287,14 @@ public struct MediaStudioPromptCapsule: View {
     }
 
     #if canImport(PhotosUI) && os(iOS)
-    private func handlePickedPhotos(_ items: [PhotosPickerItem]) async {
-        let slots = viewModel.remainingPhotoPickerSlots
-        guard slots > 0 else {
-            viewModel.capsuleHint = "Could not add image"
-            return
-        }
-        if items.count > slots {
-            viewModel.capsuleHint = "Could not add image"
-        }
-        for item in items.prefix(slots) {
-            guard viewModel.remainingPhotoPickerSlots > 0 else {
-                viewModel.capsuleHint = "Could not add image"
-                break
+    private func handlePickedPhotos(_ items: [PhotosPickerItem]) {
+        _ = viewModel.enqueueReferenceUploads(items) { item in
+            guard let rawData = try await item.loadTransferable(type: Data.self),
+                  let normalized = Self.normalizeImageData(rawData)
+            else {
+                return nil
             }
-            do {
-                guard let rawData = try await item.loadTransferable(type: Data.self),
-                      let normalized = Self.normalizeImageData(rawData)
-                else {
-                    viewModel.capsuleHint = "Could not add image"
-                    continue
-                }
-                _ = await viewModel.uploadReference(data: normalized.data, mimeType: normalized.mimeType)
-            } catch {
-                viewModel.capsuleHint = "Could not add image"
-            }
+            return MediaStudioPickedImage(data: normalized.data, mimeType: normalized.mimeType)
         }
     }
 
@@ -352,12 +333,13 @@ public enum MediaStudioPromptInlineWrap {
 
     public static func layout(
         fixedItemSizes: [CGSize],
-        trailingSizeForWidth: (CGFloat) -> CGSize,
+        trailingSizeForWidth: (CGFloat?) -> CGSize,
         containerWidth: CGFloat,
         spacing: CGFloat = 4,
         trailingMinWidth: CGFloat = 120
     ) -> Result {
-        let maxWidth = containerWidth.isFinite && containerWidth > 0 ? containerWidth : .greatestFiniteMagnitude
+        let isBounded = containerWidth.isFinite
+        let maxWidth: CGFloat = isBounded ? max(0, containerWidth) : .infinity
         struct RowItem {
             let index: Int
             let x: CGFloat
@@ -373,10 +355,10 @@ public enum MediaStudioPromptInlineWrap {
         var current = Row()
 
         for (index, size) in fixedItemSizes.enumerated() {
-            let clampedWidth = min(size.width, maxWidth)
-            let itemSize = CGSize(width: clampedWidth, height: size.height)
+            let clampedWidth = isBounded ? min(max(0, size.width), maxWidth) : max(0, size.width)
+            let itemSize = CGSize(width: clampedWidth, height: max(0, size.height))
             let nextX = current.items.isEmpty ? 0 : current.width + spacing
-            if !current.items.isEmpty && nextX + itemSize.width > maxWidth {
+            if isBounded && !current.items.isEmpty && nextX + itemSize.width > maxWidth {
                 rows.append(current)
                 current = Row()
             }
@@ -387,28 +369,20 @@ public enum MediaStudioPromptInlineWrap {
         }
 
         let trailingIndex = fixedItemSizes.count
-        let remaining = current.items.isEmpty
-            ? maxWidth
-            : maxWidth - current.width - spacing
-        let effectiveMin = min(trailingMinWidth, maxWidth)
-
-        if !current.items.isEmpty && remaining < effectiveMin {
-            rows.append(current)
-            current = Row()
+        let effectiveMin = isBounded ? min(trailingMinWidth, maxWidth) : trailingMinWidth
+        if isBounded && !current.items.isEmpty {
+            let remaining = maxWidth - current.width - spacing
+            if remaining < effectiveMin {
+                rows.append(current)
+                current = Row()
+            }
         }
 
         let trailingX = current.items.isEmpty ? 0 : current.width + spacing
-        let proposedTrailingWidth: CGFloat = {
-            if maxWidth.isFinite {
-                return max(effectiveMin, maxWidth - trailingX)
-            }
-            return trailingMinWidth
-        }()
+        let proposedTrailingWidth: CGFloat? = isBounded ? max(effectiveMin, maxWidth - trailingX) : nil
         let measuredTrailing = trailingSizeForWidth(proposedTrailingWidth)
-        let trailingSize = CGSize(
-            width: maxWidth.isFinite ? proposedTrailingWidth : max(trailingMinWidth, measuredTrailing.width),
-            height: measuredTrailing.height
-        )
+        let trailingWidth = proposedTrailingWidth ?? max(trailingMinWidth, max(0, measuredTrailing.width))
+        let trailingSize = CGSize(width: trailingWidth, height: max(0, measuredTrailing.height))
         current.items.append(RowItem(index: trailingIndex, x: trailingX, size: trailingSize))
         current.width = trailingX + trailingSize.width
         current.height = max(current.height, trailingSize.height)
@@ -426,7 +400,7 @@ public enum MediaStudioPromptInlineWrap {
             y += row.height + spacing
         }
         let totalHeight = rows.isEmpty ? 0 : y - spacing
-        let totalWidth = maxWidth.isFinite ? maxWidth : widestRow
+        let totalWidth = isBounded ? maxWidth : widestRow
         return Result(frames: frames, totalSize: CGSize(width: totalWidth, height: totalHeight))
     }
 }
@@ -440,12 +414,18 @@ struct MediaStudioPromptInlineWrapLayout: Layout {
         guard !subviews.isEmpty else { return .zero }
         let width = proposal.width ?? .infinity
         let computed = compute(width: width, subviews: subviews)
-        return CGSize(width: proposal.width ?? computed.totalSize.width, height: computed.totalSize.height)
+        let resolvedWidth: CGFloat
+        if let proposed = proposal.width, proposed.isFinite {
+            resolvedWidth = max(0, proposed)
+        } else {
+            resolvedWidth = computed.totalSize.width
+        }
+        return CGSize(width: resolvedWidth, height: computed.totalSize.height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard !subviews.isEmpty else { return }
-        let computed = compute(width: bounds.width, subviews: subviews)
+        let computed = compute(width: max(0, bounds.width), subviews: subviews)
         for (index, subview) in subviews.enumerated() where computed.frames.indices.contains(index) {
             let frame = computed.frames[index]
             subview.place(

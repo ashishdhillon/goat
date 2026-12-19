@@ -123,37 +123,81 @@ public extension MediaStudioViewModel {
     /// in `pickComposerImages` (`apps/mobile/src/lib/composerImages.ts:987,1038`).
     static let maxPhotoPickerReferences = 100
 
-    /// Remaining slots available for the multi-select photo picker.
+    /// Remaining slots available for the multi-select photo picker (accounting for in-flight uploads).
     var remainingPhotoPickerSlots: Int {
-        max(0, Self.maxPhotoPickerReferences - draft.references.count)
+        max(0, Self.maxPhotoPickerReferences - (draft.references.count + reservedReferenceSlots))
     }
 
-    /// Uploads a batch of picked photos sequentially, matching RN `pickPhotos` (`MobileMediaPromptCapsule.tsx:76-87`).
-    /// Continues through remaining valid images if an individual item fails, setting `capsuleHint = "Could not add image"`.
+    /// Uploads a batch of picked photos sequentially via `enqueueReferenceUploads`, matching RN `pickPhotos`
+    /// (`MobileMediaPromptCapsule.tsx:76-87`).
     @discardableResult
     func uploadReferences(_ pickedImages: [MediaStudioPickedImage]) async -> Bool {
-        guard !pickedImages.isEmpty else { return true }
-        let slots = remainingPhotoPickerSlots
-        guard slots > 0 else {
-            capsuleHint = "Could not add image"
-            return false
+        let task = enqueueReferenceUploads(pickedImages) { $0 }
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
         }
-        var allSucceeded = pickedImages.count <= slots
-        if !allSucceeded {
-            capsuleHint = "Could not add image"
-        }
-        for image in pickedImages.prefix(slots) {
-            guard remainingPhotoPickerSlots > 0 else {
-                capsuleHint = "Could not add image"
-                allSucceeded = false
-                break
+    }
+
+    /// Runs a tracked, cancellable reference-upload batch on `MediaStudioViewModel`, cancelled automatically
+    /// by `dispose()`. Enforces `maxPhotoPickerReferences` per item so early decode/upload failures do not
+    /// starve trailing valid items of remaining slots.
+    @discardableResult
+    func enqueueReferenceUploads<Item: Sendable>(
+        _ items: [Item],
+        resolve: @escaping @Sendable (Item) async throws -> MediaStudioPickedImage?
+    ) -> Task<Bool, Never> {
+        let token = UUID()
+        let task = Task { @MainActor [weak self] () -> Bool in
+            defer { self?.uploadTasks.removeValue(forKey: token) }
+            guard let self, !Task.isCancelled, !self.disposed else { return false }
+            guard !items.isEmpty else { return true }
+            guard self.remainingPhotoPickerSlots > 0 else {
+                self.capsuleHint = "Could not add image"
+                return false
             }
-            let ok = await uploadReference(data: image.data, mimeType: image.mimeType, previewURL: image.previewURL)
-            if !ok {
-                allSucceeded = false
+
+            var allSucceeded = true
+            for item in items {
+                guard !Task.isCancelled, !self.disposed else { return false }
+                guard self.remainingPhotoPickerSlots > 0 else {
+                    self.capsuleHint = "Could not add image"
+                    allSucceeded = false
+                    break
+                }
+                let picked: MediaStudioPickedImage?
+                do {
+                    picked = try await resolve(item)
+                } catch is CancellationError {
+                    return false
+                } catch {
+                    if !Task.isCancelled && !self.disposed {
+                        self.capsuleHint = "Could not add image"
+                    }
+                    allSucceeded = false
+                    continue
+                }
+                guard !Task.isCancelled, !self.disposed else { return false }
+                guard let picked else {
+                    self.capsuleHint = "Could not add image"
+                    allSucceeded = false
+                    continue
+                }
+                let ok = await self.uploadReference(
+                    data: picked.data,
+                    mimeType: picked.mimeType,
+                    previewURL: picked.previewURL
+                )
+                if !ok {
+                    if Task.isCancelled || self.disposed { return false }
+                    allSucceeded = false
+                }
             }
+            return allSucceeded
         }
-        return allSucceeded
+        uploadTasks[token] = task
+        return task
     }
 
     // MARK: - Providers Sheet Mutations
