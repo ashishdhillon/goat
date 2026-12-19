@@ -36,7 +36,7 @@ final class S8cNewTaskDraftStoreTests: XCTestCase {
         XCTAssertEqual(restored.record("one")?.text, "hello")
         XCTAssertNil(restored.record("one")?.workspace.branch)
         XCTAssertGreaterThan(try XCTUnwrap(restored.record("one")?.revision), revision)
-        let pending = try restored.beginSubmission("one", threadId: "t", commandId: "c", messageId: "m", createdAt: Date(timeIntervalSince1970: 10))
+        let pending = try restored.beginSubmission("one", threadId: "t", commandId: "c", messageId: "m", createdAt: Date(timeIntervalSince1970: 10.125))
         XCTAssertEqual(store().record("one")?.pendingSubmission, pending)
         restored.update("one") { $0.text = "newer" }
         restored.completeSubmission("one", messageId: "m")
@@ -45,6 +45,7 @@ final class S8cNewTaskDraftStoreTests: XCTestCase {
         _ = try restored.beginSubmission("one", threadId: "t2", commandId: "c2", messageId: "m2", createdAt: Date())
         restored.completeSubmission("one", messageId: "m2")
         XCTAssertNil(store().record("one"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(URL(string: uri)).path))
         XCTAssertEqual(store().record("two")?.text, "other")
     }
 
