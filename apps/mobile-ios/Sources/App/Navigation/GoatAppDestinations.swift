@@ -28,6 +28,9 @@ public enum GoatAppDestinations {
                 )
             }
         }
+        registry.register(.goatBot) { [weak workspace] route in
+            if let workspace { GoatBotRouteScreen(route: route, client: workspace.client) }
+        }
     }
 
     /// Settings rows that open another lane's screen (Decision inbox, Add Environment) go through the navigator,

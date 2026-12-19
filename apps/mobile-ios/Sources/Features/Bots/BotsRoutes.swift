@@ -39,8 +39,6 @@ public struct BotsTabRoutes {
     public var openThread: (_ threadID: String, _ machineID: String) -> Void
     public var refresh: () async -> Void
     public var createBot: (NewBotRequest) async throws -> BotCreateResult
-    /// Whether the GoatBot screen is registered yet; bot taps fall back to the bot's conversation until it is.
-    public var canOpenGoatBot: () -> Bool = { true }
 
     public init(
         openMachines: @escaping () -> Void,
@@ -69,7 +67,7 @@ public struct BotsTabRoutes {
     @MainActor
     public static func attached(to workspace: WorkspaceViewModel) -> BotsTabRoutes {
         let navigator = workspace.navigator
-        var routes = BotsTabRoutes(
+        return BotsTabRoutes(
             openMachines: { workspace.isMachinePickerPresented = true },
             openAddEnvironment: {
                 if navigator.canOpen(.settingsEnvironmentNew),
@@ -100,8 +98,6 @@ public struct BotsTabRoutes {
                 throw GoatCoreError.coreBindingNotAttached(operation: "createBot")
             }
         )
-        routes.canOpenGoatBot = { navigator.canOpen(.goatBot) }
-        return routes
     }
 }
 

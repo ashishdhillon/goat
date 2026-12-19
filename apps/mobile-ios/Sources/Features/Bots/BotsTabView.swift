@@ -169,13 +169,8 @@ public struct BotsTabView: View {
 
     private func consumePendingCompose() {
         guard workspace.consumePendingBotsComposeRequest() else { return }
-        let bots = workspace.snapshot?.bots ?? []
-        let mainID = BotRosterEntry.entries(from: bots).first(where: { $0.kind == .main })?.id
-        guard let main = bots.first(where: { $0.id == mainID }) else {
-            if routes.canOpenGoatBot() { routes.openGoatBot(BotsDockRoute.goatBotID) }
-            return
-        }
-        openBot(main, isMain: true)
+        // RN Message GOAT pushes GoatBot with no member id (WorkspaceMuseDock.tsx:158-163).
+        routes.openGoatBot(BotsDockRoute.goatBotID)
     }
 
     private func openNewBot() {
@@ -223,24 +218,8 @@ public struct BotsTabView: View {
     @State private var newBotAlert: NewBotAlert?
 
     private func open(_ entry: BotRosterEntry) {
-        guard let bot = workspace.snapshot?.bots.first(where: { $0.id == entry.id }) else { return }
-        openBot(bot, isMain: entry.kind == .main)
-    }
-
-    private func openBot(_ bot: BotRosterItem, isMain: Bool) {
-        switch BotTapTarget.resolve(
-            goatBotAvailable: routes.canOpenGoatBot(),
-            isMain: isMain,
-            botID: bot.id,
-            conversationThreadID: bot.activeThreadID
-        ) {
-        case .goatBot(let botID):
-            routes.openGoatBot(botID)
-        case .conversation(let threadID):
-            routes.openThread(threadID, workspace.resolvedMachineID(for: bot, threadID: threadID) ?? "")
-        case .none:
-            break
-        }
+        // RN selects GoatBot for every bot: no member id for the main bot (BotsTabScreen.tsx:495-510).
+        routes.openGoatBot(entry.kind == .main ? nil : entry.id)
     }
 
     private func recover(_ recovery: BotsRecoveryControl?) {
