@@ -65,3 +65,11 @@ menu, Find in thread and the Board sheet. The fabricated second bar of Diff / Fi
 - Still open: P3D-01 (shell navigator not on the trunk at 7a72e94220), P3D-07 (lane 12B).
 - Observed at the head of this note: full swift test 433 executed, 5 skipped, 0 failures; filtered 71 / 2 / 0; iOS Simulator build with
   warnings as errors BUILD SUCCEEDED; snapshot test 1 / 0.
+
+## 2026-12-19 navigator wiring
+- Merged the trunk with the shell navigator (#6525, caa2c82fcc). `ThreadDetailView` now gets
+  `ThreadChromeDestinations.routed(through:thread:)` from `WorkspaceRouteRegistrations.swift`; each control exists while
+  `navigator.canOpen(<route>)` is true (New task: `registry.canDraw(.thread(.draft))`). Trunk registers only `.thread` (existing
+  threads), so routed controls stay hidden until their lanes register ThreadFiles, ThreadTerminal, ThreadReview, GitOverview.
+- Observed: full swift test 635 executed, 8 skipped, 0 failures; filtered 93 / 2 / 0; iOS Simulator build with warnings as errors
+  BUILD SUCCEEDED; discipline 0; snapshot 1 / 0.
