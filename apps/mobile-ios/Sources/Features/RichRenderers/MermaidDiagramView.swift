@@ -831,6 +831,8 @@ public struct MermaidDiagramView: View {
 
     @State private var showSource: Bool = false
     @State private var didCopy: Bool = false
+    @State private var expandedDiagram: URL?
+    @Environment(\.goatHaptics) private var haptics
 
     public init(
         source: String,
@@ -869,7 +871,21 @@ public struct MermaidDiagramView: View {
                         fullscreen: false
                     )
                 } else if !parsed.isFallback {
-                    offlineDiagramPreview(parsed: parsed)
+                    // RN opens the diagram full screen on tap (MermaidCodeBlock.tsx:153-198).
+                    Button {
+                        haptics?.selectionTick()
+                        expandedDiagram = MermaidDiagramExport.png(offlineDiagramPreview(parsed: parsed), palette: palette, colorScheme: colorScheme)
+                    } label: {
+                        offlineDiagramPreview(parsed: parsed).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Mermaid diagram")
+                    .accessibilityHint("Opens the diagram full screen")
+                    .threadMediaViewer(
+                        isPresented: Binding(get: { expandedDiagram != nil }, set: { if !$0 { expandedDiagram = nil } }),
+                        items: expandedDiagram.map { [MermaidDiagramExport.viewerItem($0)] } ?? [], index: 0,
+                        loader: ThreadMediaLoader(loadWorkspace: nil)
+                    )
                 } else {
                     fallbackPreview(parsed: parsed)
                 }
