@@ -12,17 +12,20 @@
 //! 1. journal a [PendingRotation] (digests only) in `<dataDir>/secrets/pending-rotations.json`
 //!    (owner-only, written whole and renamed into place);
 //! 2. under the routine write lock, register the new secret on the live gateway, then store its
-//!    digest on the routine ([ScheduledTaskService::rotate_webhook_secret]);
+//!    digest and this request as the routine's applied rotation in one transaction
+//!    ([ScheduledTaskService::rotate_webhook_secret]);
 //! 3. the command admission records the scrubbed receipt;
 //! 4. the admission clears the journal entry ([finish]) and answers with the live secret.
 //!
 //! A retry of the same clientRequestId after a crash:
-//! - Case A, crashed before the digest of step 2 was stored: the routine still has the old digest,
-//!   so the entry is an orphan; it is dropped and the retry rotates once (the gateway takes the
-//!   retry's secret, replacing one it may have taken but nobody saw).
-//! - Case B, crashed after step 2: the routine has the journalled new digest, so the retry finishes
-//!   without minting a second secret and answers `webhookSecretOnce: None`,
-//!   `secretAlreadyRevealed: true` (the gateway already holds that secret).
+//! - Case A, step 2's transaction never landed (a crash, or a gateway or store failure): the routine
+//!   does not name this request as applied, so the entry is an orphan; the retry replaces it and
+//!   rotates once (the gateway takes the retry's secret, replacing one it may have taken but nobody
+//!   saw). A failure keeps the entry, so nothing is lost before the retry decides.
+//! - Case B, step 2 landed: the routine names this request as applied (or a later rotation marked
+//!   the entry swapped), so the retry finishes without minting a second secret and answers
+//!   `webhookSecretOnce: None`, `secretAlreadyRevealed: true` (the gateway already holds that
+//!   secret), even when a desktop save changed the secret since.
 //! - Case C, a repeat after step 3: the receipt answers (scrubbed) before this module runs.
 
 use std::path::{Path, PathBuf};
@@ -31,6 +34,7 @@ use std::sync::Mutex;
 use goat2_contracts::RotateWebhookTokenResult;
 use serde::{Deserialize, Serialize};
 
+use super::service::WebhookSecretRotation;
 use super::{ScheduleError, ScheduledTaskService, TaskRecord, digest_webhook_secret};
 
 /// The journal's file name inside `<dataDir>/secrets`. The file secret store lists only `.bin`
@@ -76,10 +80,11 @@ pub enum Recovery {
     Orphan,
 }
 
-/// Classify a journal entry against the routine's current id and secret digest.
-pub fn classify(entry: &PendingRotation, task_id: &str, current_digest: Option<&str>) -> Recovery {
+/// Classify a journal entry against the routine and the request id of the rotation last applied
+/// to it (stored with its digest, [ScheduledTaskService::rotate_webhook_secret]).
+pub fn classify(entry: &PendingRotation, task_id: &str, applied: Option<&str>) -> Recovery {
     if entry.task_id == task_id
-        && (entry.swapped || current_digest == Some(entry.new_secret_digest.as_str()))
+        && (entry.swapped || applied == Some(entry.client_request_id.as_str()))
     {
         Recovery::AlreadyRotated
     } else {
@@ -215,79 +220,69 @@ pub fn rotate_webhook_token(
     if owned_by_another(&entries, client_request_id, task_id) {
         return Err(RotateError::ConflictingRequest);
     }
-    let task = svc
-        .get_task(task_id)?
-        .ok_or_else(|| ScheduleError::NotFound(format!("scheduled task '{task_id}' not found")))?;
-    if !task.schedule.is_webhook() {
-        return Err(ScheduleError::InvalidRequest(format!(
-            "scheduled task '{task_id}' is not a webhook task"
-        ))
-        .into());
-    }
-    if task.schedule.webhook_signature().is_none() {
-        return Err(ScheduleError::InvalidRequest(format!(
-            "scheduled task '{task_id}' authenticates with its URL token; it has no signing secret to rotate"
-        ))
-        .into());
-    }
-    if let Some(entry) = entries
-        .iter()
-        .find(|e| e.client_request_id == client_request_id)
-        && classify(entry, task_id, task.webhook_secret_digest.as_deref())
-            == Recovery::AlreadyRotated
-    {
-        return Ok(RotateWebhookTokenResult {
-            task: task.to_view().into(),
+    // Under the routine write lock: classify this request against the routine's applied rotation,
+    // and journal a new secret before the gateway or the routine sees it. A refusal after the
+    // journal write keeps the entry; the retry's classification decides from what landed.
+    let rotation =
+        svc.rotate_webhook_secret::<RotateError>(task_id, client_request_id, |task, applied| {
+            // The routine naming this request as applied settles it even without a journal entry.
+            if applied == Some(client_request_id)
+                || entries
+                    .iter()
+                    .find(|e| e.client_request_id == client_request_id)
+                    .is_some_and(|entry| {
+                        classify(entry, task_id, applied) == Recovery::AlreadyRotated
+                    })
+            {
+                return Ok(None);
+            }
+            let secret = mint_signing_secret(task);
+            let now = now_ms();
+            // This request's own entry is an orphan here (Case A). Another request's entry for this
+            // routine that the routine names as applied did rotate before its receipt landed: keep it,
+            // marked swapped, so its retry answers without a secret. Other entries for this routine
+            // never rotated: drop them.
+            entries.retain_mut(|e| {
+                if e.client_request_id == client_request_id
+                    || now.saturating_sub(e.created_at_ms) > MAX_AGE_MS
+                {
+                    return false;
+                }
+                if e.task_id != task_id {
+                    return true;
+                }
+                if applied == Some(e.client_request_id.as_str()) {
+                    e.swapped = true;
+                }
+                e.swapped
+            });
+            entries.push(PendingRotation {
+                client_request_id: client_request_id.to_owned(),
+                task_id: task_id.to_owned(),
+                new_secret_digest: digest_webhook_secret(&secret),
+                old_secret_digest: task.webhook_secret_digest.clone(),
+                created_at_ms: now,
+                swapped: false,
+            });
+            if entries.len() > MAX_ENTRIES {
+                let excess = entries.len() - MAX_ENTRIES;
+                entries.drain(..excess);
+            }
+            save(&path, &entries).map_err(|_| RotateError::Journal)?;
+            Ok(Some(secret))
+        })?;
+    Ok(match rotation {
+        WebhookSecretRotation::Applied(view) => RotateWebhookTokenResult {
+            task: view.into(),
             webhook_secret_once: None,
             secret_already_revealed: true,
-        });
-    }
-    let secret = mint_signing_secret(&task);
-    let digest = digest_webhook_secret(&secret);
-    let now = now_ms();
-    // This request's own entry is an orphan here (Case A). Another request's entry for this routine
-    // whose secret the routine holds did rotate before its receipt landed: keep it, marked swapped,
-    // so its retry answers without a secret. Other entries for this routine never rotated: drop them.
-    let current = task.webhook_secret_digest.as_deref();
-    entries.retain_mut(|e| {
-        if e.client_request_id == client_request_id
-            || now.saturating_sub(e.created_at_ms) > MAX_AGE_MS
-        {
-            return false;
-        }
-        if e.task_id != task_id {
-            return true;
-        }
-        if current == Some(e.new_secret_digest.as_str()) {
-            e.swapped = true;
-        }
-        e.swapped
-    });
-    entries.push(PendingRotation {
-        client_request_id: client_request_id.to_owned(),
-        task_id: task_id.to_owned(),
-        new_secret_digest: digest.clone(),
-        old_secret_digest: task.webhook_secret_digest.clone(),
-        created_at_ms: now,
-        swapped: false,
-    });
-    if entries.len() > MAX_ENTRIES {
-        let excess = entries.len() - MAX_ENTRIES;
-        entries.drain(..excess);
-    }
-    save(&path, &entries).map_err(|_| RotateError::Journal)?;
-    match svc.rotate_webhook_secret(task_id, &secret) {
-        Ok(view) => Ok(RotateWebhookTokenResult {
+        },
+        WebhookSecretRotation::Rotated { view, secret } => RotateWebhookTokenResult {
             task: view.into(),
             webhook_secret_once: Some(secret),
             secret_already_revealed: false,
-        }),
-        Err(e) => {
-            entries.retain(|e| e.client_request_id != client_request_id);
-            let _ = save(&path, &entries);
-            Err(e.into())
-        }
-    }
+        },
+    })
 }
 
 /// Clear the journal entry of `client_request_id` once its scrubbed receipt is recorded.

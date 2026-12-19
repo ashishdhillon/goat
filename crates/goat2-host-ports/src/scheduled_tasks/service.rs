@@ -30,6 +30,23 @@ use crate::scheduled_tasks::{
 };
 use goat2_host_gateway::gateway::store::PendingWebhook;
 
+/// What [ScheduledTaskService::rotate_webhook_secret] did.
+pub enum WebhookSecretRotation {
+    /// This request had already rotated the routine: nothing was minted (no secret to show).
+    Applied(TaskView),
+    /// A new secret: on the live gateway and stored (as a digest) with the request as applied.
+    Rotated { view: TaskView, secret: String },
+}
+
+impl std::fmt::Debug for WebhookSecretRotation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Applied(_) => "WebhookSecretRotation::Applied",
+            Self::Rotated { .. } => "WebhookSecretRotation::Rotated",
+        })
+    }
+}
+
 /// Host-owned scheduled task registry, persistence facade, and shared runner state.
 pub struct ScheduledTaskService {
     store: Arc<Mutex<ScheduleStore>>,
@@ -397,43 +414,59 @@ impl ScheduledTaskService {
         Ok(updated.to_view())
     }
 
-    /// Give a signed webhook routine a new signing secret (`rotate_scheduled_task_webhook_token`,
-    /// W2-B09). Under the routine write lock the live gateway takes `new_secret` first and only then
-    /// does the routine store its digest (the plaintext never reaches this store), so a rotation
-    /// that reports success never leaves the gateway on the old secret. The URL token stays as it
-    /// is ([Self::rotate_webhook_token] rotates it). Refuses a routine without a signature.
-    pub fn rotate_webhook_secret(
+    /// Rotate a signed webhook routine's signing secret for request `request_id`
+    /// (`rotate_scheduled_task_webhook_token`, W2-B09), all under the routine write lock that every
+    /// routine write takes. `prepare` sees the routine and the request id of the rotation last applied
+    /// to it: `None` means this request already rotated it ([WebhookSecretRotation::Applied]);
+    /// `Some(secret)` is the new secret, journalled by the caller. The live gateway takes it first,
+    /// then one transaction stores its digest with `request_id` as the applied rotation, so a rotation
+    /// that reports success never leaves the gateway on the old secret, and a later desktop secret
+    /// change never makes this request's retry rotate again. The URL token stays as it is
+    /// ([Self::rotate_webhook_token] rotates it). Refuses a routine without a signature.
+    pub fn rotate_webhook_secret<E: From<ScheduleError>>(
         &self,
         id: &str,
-        new_secret: &str,
-    ) -> Result<TaskView, ScheduleError> {
+        request_id: &str,
+        prepare: impl FnOnce(&TaskRecord, Option<&str>) -> Result<Option<String>, E>,
+    ) -> Result<WebhookSecretRotation, E> {
         let _writes = self.webhook_write_guard();
         let task = self.owned_webhook_task(id, None)?;
         if task.schedule.webhook_signature().is_none() {
             return Err(ScheduleError::InvalidRequest(format!(
                 "scheduled task '{id}' authenticates with its URL token; it has no signing secret to rotate"
-            )));
+            ))
+            .into());
         }
+        let applied = self
+            .store
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .applied_webhook_secret_rotation(id)?;
+        let Some(new_secret) = prepare(&task, applied.as_deref())? else {
+            return Ok(WebhookSecretRotation::Applied(task.to_view()));
+        };
         if let Some(sync) = self.webhook_sync.get() {
-            sync.sync(&task.id, Some(&task), Some(new_secret))
+            sync.sync(&task.id, Some(&task), Some(&new_secret))
                 .map_err(|reason| {
                     ScheduleError::Internal(format!(
                         "the webhook endpoint did not take the new secret ({reason}); rotate it again"
                     ))
                 })?;
         }
-        let now_ms = self.now_ms();
-        let mut store = self.store.lock().unwrap_or_else(|p| p.into_inner());
-        let mut current = store
-            .get_task(id)?
-            .ok_or_else(|| ScheduleError::NotFound(format!("scheduled task '{id}' not found")))?;
-        current.webhook_secret_digest = Some(super::digest_webhook_secret(new_secret));
-        if let Some(sig) = current.schedule.webhook_signature_mut() {
+        let mut rotated = task;
+        rotated.webhook_secret_digest = Some(super::digest_webhook_secret(&new_secret));
+        if let Some(sig) = rotated.schedule.webhook_signature_mut() {
             sig.secret_set = true;
         }
-        current.updated_at_ms = now_ms;
-        store.update_task(&current)?;
-        Ok(current.to_view())
+        rotated.updated_at_ms = self.now_ms();
+        self.store
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .apply_webhook_secret_rotation(&rotated, request_id)?;
+        Ok(WebhookSecretRotation::Rotated {
+            view: rotated.to_view(),
+            secret: new_secret,
+        })
     }
 
     /// Give a webhook routine a new URL token; the gateway drops the old one at once.

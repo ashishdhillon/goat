@@ -11,6 +11,9 @@ use goat2_contracts::{ModelSelection, RuntimeMode};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 const SQLITE_BUSY_TIMEOUT_MS: u64 = 5000;
+
+#[path = "store_rotations.rs"]
+mod rotations;
 const SQLITE_WAL_AUTOCHECKPOINT_PAGES: u32 = 1000;
 const SQLITE_INCREMENTAL_VACUUM_PAGES: u32 = 256;
 const SCHEDULE_MAINTENANCE_WRITE_INTERVAL: u64 = 64;
@@ -129,6 +132,10 @@ CREATE TABLE IF NOT EXISTS webhook_orphan_failures (
 CREATE TABLE IF NOT EXISTS webhook_capture_arms (
     task_id TEXT PRIMARY KEY NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
     armed_at_ms INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS webhook_secret_rotations (
+    task_id TEXT PRIMARY KEY NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
+    request_id TEXT NOT NULL
 );
 ";
 

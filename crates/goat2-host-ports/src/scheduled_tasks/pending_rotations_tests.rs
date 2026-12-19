@@ -134,7 +134,7 @@ fn retry_after_an_orphan_entry_rotates_once() {
     )
     .unwrap();
     assert_eq!(
-        classify(&pending(dir.path()).unwrap()[0], &id, old.as_deref()),
+        classify(&pending(dir.path()).unwrap()[0], &id, None),
         Recovery::Orphan
     );
 
@@ -343,8 +343,9 @@ fn the_gateway_takes_the_new_secret_before_the_digest_is_stored() {
     );
 }
 
-/// A gateway that refuses the new secret leaves the routine and the journal as they were, and the
-/// same request's retry rotates once when the gateway is back.
+/// A gateway that refuses the new secret leaves the routine as it was and keeps the journal entry
+/// (an orphan: the routine never named the request as applied); the same request's retry replaces
+/// it and rotates once when the gateway is back.
 #[test]
 fn a_gateway_refusal_rotates_nothing_and_the_retry_rotates_once() {
     let dir = tempfile::tempdir().unwrap();
@@ -365,7 +366,9 @@ fn a_gateway_refusal_rotates_nothing_and_the_retry_rotates_once() {
         svc.get_task(&id).unwrap().unwrap().webhook_secret_digest,
         before
     );
-    assert!(pending(dir.path()).unwrap().is_empty());
+    let kept = pending(dir.path()).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].client_request_id, "req-r");
 
     gateway
         .refuse
@@ -460,4 +463,94 @@ fn a_standard_webhooks_routine_gets_a_decodable_whsec_secret() {
     );
     goat2_host_gateway::gateway::webhooks::decode_standard_webhooks_secret(&secret)
         .expect("the gateway decodes the minted secret");
+}
+
+/// Review r7 P1-1: request X rotated and stopped before its receipt; a desktop save then set a new
+/// secret (#6383 update_task). X's retry finishes without minting and never overwrites that secret.
+#[test]
+fn a_desktop_secret_change_after_a_swap_never_makes_the_retry_mint_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = service(dir.path());
+    let id = webhook_task(&svc);
+    let gateway = with_gateway(&svc);
+    rotate_webhook_token(dir.path(), &svc, "req-x", &id).unwrap(); // swapped, no finish()
+    svc.update_task(crate::scheduled_tasks::UpdateTaskRequest {
+        id: id.clone(),
+        webhook_secret: Some(Some("desktop-secret".to_owned())),
+        ..Default::default()
+    })
+    .unwrap();
+    let desktop = svc.get_task(&id).unwrap().unwrap().webhook_secret_digest;
+    assert_eq!(desktop, Some(digest_webhook_secret("desktop-secret")));
+    let syncs = gateway.calls.lock().unwrap().len();
+
+    let retry = rotate_webhook_token(dir.path(), &svc, "req-x", &id).unwrap();
+    assert_eq!(retry.webhook_secret_once, None);
+    assert!(retry.secret_already_revealed);
+    assert_eq!(
+        svc.get_task(&id).unwrap().unwrap().webhook_secret_digest,
+        desktop,
+        "the retry never replaces the desktop's newer secret"
+    );
+    assert_eq!(
+        gateway.calls.lock().unwrap().len(),
+        syncs,
+        "nothing reached the gateway"
+    );
+}
+
+/// Review r7 P1-2: the store refuses the rotation after the gateway took the new secret. The digest
+/// and the applied rotation roll back together, the journal entry stays, and the same request's
+/// retry rotates once, putting the gateway on the secret it reveals.
+#[test]
+fn a_store_failure_after_the_gateway_keeps_the_journal_and_the_retry_rotates_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = service(dir.path());
+    let id = webhook_task(&svc);
+    let gateway = with_gateway(&svc);
+    let before = svc.get_task(&id).unwrap().unwrap().webhook_secret_digest;
+    let db = rusqlite::Connection::open(
+        dir.path()
+            .join(crate::scheduled_tasks::SCHEDULED_TASKS_DB_FILE),
+    )
+    .unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER fail_rotation BEFORE INSERT ON webhook_secret_rotations
+         BEGIN SELECT RAISE(ABORT, 'injected store failure'); END;",
+    )
+    .unwrap();
+
+    let err = rotate_webhook_token(dir.path(), &svc, "req-f", &id).unwrap_err();
+    assert!(matches!(err, RotateError::Schedule(_)), "{err:?}");
+    assert_eq!(
+        gateway.calls.lock().unwrap().len(),
+        1,
+        "the gateway took the first secret"
+    );
+    assert_eq!(
+        svc.get_task(&id).unwrap().unwrap().webhook_secret_digest,
+        before,
+        "the digest rolled back with the applied rotation"
+    );
+    let kept = pending(dir.path()).unwrap();
+    assert!(
+        kept.iter().any(|e| e.client_request_id == "req-f"),
+        "the journal entry stays for the retry"
+    );
+
+    db.execute_batch("DROP TRIGGER fail_rotation;").unwrap();
+    let out = rotate_webhook_token(dir.path(), &svc, "req-f", &id).unwrap();
+    let secret = out.webhook_secret_once.expect("the retry rotates once");
+    let calls = gateway.calls.lock().unwrap().clone();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(
+        calls[1].2.as_deref(),
+        Some(secret.as_str()),
+        "the gateway ends on the revealed secret"
+    );
+    assert_eq!(
+        svc.get_task(&id).unwrap().unwrap().webhook_secret_digest,
+        Some(digest_webhook_secret(&secret))
+    );
+    assert_eq!(pending(dir.path()).unwrap().len(), 1);
 }
