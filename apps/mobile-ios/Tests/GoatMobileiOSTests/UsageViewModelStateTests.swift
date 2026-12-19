@@ -148,3 +148,20 @@ private actor DelayedUsageService: UsageServiceProtocol {
 
     func consumeResetCredit(accountID: String) async throws -> UsageResetCreditOutcome { .reset }
 }
+
+@Suite(.serialized)
+@MainActor
+struct UsageDefaultsTests {
+    @Test func usageChoicesLeaveUserDefaultsUnchanged() {
+        let before = UserDefaults.standard.dictionaryRepresentation() as NSDictionary
+        let model = UsageViewModel()
+        model.selectRange(.all)
+        model.selectMetric(.cost)
+        model.selectChartKind(.line)
+        model.tapDay("2026-12-19")
+        model.selectAllMachines()
+        model.selectTab(.usage)
+        let after = UserDefaults.standard.dictionaryRepresentation() as NSDictionary
+        #expect(before == after)
+    }
+}
