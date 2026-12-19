@@ -16,6 +16,13 @@ public final class TerminalViewModel {
     }
 
     public let threadID: String?
+    public let environmentID: String?
+    public let routeTarget: GoatTerminalTarget?
+    public private(set) var access = TerminalAccess(canRead: false, canOperate: false, isMac: false)
+    public var browseMode = false
+    public var pendingModifier = TerminalPendingModifier()
+    public var closeFailed = false
+    public var textSize = TerminalTextSize().value
     public let client: any GoatCoreClientProtocol
     public let ansiCache = TerminalAnsiParseCache()
 
@@ -44,9 +51,12 @@ public final class TerminalViewModel {
         }
     }
 
-    public init(threadID: String? = nil, client: any GoatCoreClientProtocol) {
+    public init(threadID: String? = nil, client: any GoatCoreClientProtocol,
+                environmentID: String? = nil, target: GoatTerminalTarget? = nil) {
         self.threadID = threadID
         self.client = client
+        self.environmentID = environmentID
+        self.routeTarget = target
     }
 
     public var snapshot: TerminalSnapshot? {
@@ -85,6 +95,82 @@ public final class TerminalViewModel {
             guard gen == loadGeneration else { return }
             loadState = .failed(error.localizedDescription)
         }
+    }
+
+    /// RN ThreadTerminalRouteScreen.tsx:117-140 resolves a no-ID route from the first list.
+    public func loadRoute() async {
+        guard let environmentID, let target = routeTarget else {
+            await load()
+            guard let id = activeSession?.environmentID else { return }
+            do { access = try await client.terminalAccess(environmentID: id) }
+            catch { loadState = .failed(error.localizedDescription) }
+            return
+        }
+        loadState = .loading
+        do {
+            access = try await client.terminalAccess(environmentID: environmentID)
+            guard access.canRead || access.canOperate else { loadState = .failed("Terminal access unavailable"); return }
+            let listed = access.canRead ? try await client.loadTerminalSnapshot(threadID: threadID)
+                : TerminalSnapshot(revision: 0, activeSessionID: nil, sessions: [])
+            let result: TerminalSnapshot
+            if case .projectScript(let id) = target {
+                guard access.canOperate else { loadState = .failed("Terminal operation unavailable"); return }
+                result = try await client.runTerminalProjectScript(threadID: threadID, scriptID: id)
+            } else if let id = terminalRouteID(target: target, sessions: listed.sessions, canOperate: access.canOperate) {
+                if access.canOperate {
+                    result = try await client.openTerminal(threadID: threadID, terminalID: id)
+                } else if listed.sessions.contains(where: { $0.sessionID == id }) {
+                    result = TerminalSnapshot(revision: listed.revision, activeSessionID: id,
+                                              resizeDebounceMs: listed.resizeDebounceMs, sessions: listed.sessions)
+                } else {
+                    loadState = .failed("Terminal access unavailable")
+                    return
+                }
+            } else { loadState = .failed("Terminal unavailable"); return }
+            loadState = .loaded(Self.clampedSnapshot(result))
+        } catch { loadState = .failed(error.localizedDescription) }
+    }
+
+    /// RN TerminalHeader.tsx:91-109,125-145 opens a named session.
+    public func openSession(_ id: String) async {
+        guard access.canOperate else { return }
+        do { loadState = .loaded(Self.clampedSnapshot(try await client.openTerminal(threadID: threadID, terminalID: id))) }
+        catch { bannerMessage = error.localizedDescription }
+    }
+
+    /// RN terminalInput.ts:52-74 applies a modifier to the next PTY write, including paste.
+    @discardableResult
+    public func writeTerminal(_ text: String) async -> Bool {
+        guard !text.isEmpty else { return false }
+        guard access.canOperate, let session = activeSession, session.status.isInteractive else {
+            bannerMessage = "Terminal input is unavailable while the session is disconnected."
+            return false
+        }
+        let payload = pendingModifier.consume(text)
+        userInputSequence &+= 1
+        await enqueueSessionOperation(sessionID: session.sessionID, kind: .input(payload: payload, restoreDraft: nil))
+        return bannerMessage == nil
+    }
+
+    /// RN TerminalHeader.tsx:71-88 adjusts the persistent size in half-point steps.
+    public func adjustTextSize(_ amount: Double) {
+        let size = TerminalTextSize()
+        size.adjust(by: amount)
+        textSize = size.value
+    }
+
+    /// RN ThreadTerminalRouteScreen.tsx:600 fits the shared PTY to the phone.
+    public func fitTerminal(cols: Int, rows: Int) async {
+        guard access.canOperate, let id = activeSession?.sessionID else { return }
+        do { replaceSession(try await client.resizeTerminal(sessionID: id, cols: cols, rows: rows)) }
+        catch { bannerMessage = error.localizedDescription }
+    }
+
+    /// RN terminalClose.ts:38-57 reports close failures separately from input errors.
+    public func closeTerminal() async {
+        guard access.canOperate, let id = activeSession?.sessionID else { return }
+        do { loadState = .loaded(Self.clampedSnapshot(try await client.closeTerminalSession(sessionID: id))) }
+        catch { closeFailed = true }
     }
 
     public func selectSession(_ sessionID: String) async {

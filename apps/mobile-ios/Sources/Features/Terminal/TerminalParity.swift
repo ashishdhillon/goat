@@ -19,18 +19,23 @@ public func nextOpenTerminalId(listed: [String], active: String?) -> String {
     return "term-\(index)"
 }
 
+/// Clipboard writes strip unsafe control bytes and normalize line endings (terminalInput.ts:76-79).
+public func terminalPlainPaste(_ text: String) -> String {
+    let normalized = text.replacingOccurrences(of: "\r\n", with: "\r")
+        .replacingOccurrences(of: "\n", with: "\r")
+    return String(String.UnicodeScalarView(normalized.unicodeScalars.map { scalar in
+        let code = scalar.value
+        return (code <= 8 || code == 11 || code == 12 || (14...31).contains(code) || code == 127)
+            ? UnicodeScalar(32)! : scalar
+    }))
+}
+
 /// Compose sends a sanitized bracketed paste (terminalInput.ts:81-96).
 public func terminalBracketedPaste(_ text: String, sendEnter: Bool) -> String {
     guard !text.isEmpty else { return "" }
     let stripped = text.replacingOccurrences(of: "\u{1b}[200~", with: "")
         .replacingOccurrences(of: "\u{1b}[201~", with: "")
-    let normalized = stripped.replacingOccurrences(of: "\r\n", with: "\r")
-        .replacingOccurrences(of: "\n", with: "\r")
-    let clean = String(String.UnicodeScalarView(normalized.unicodeScalars.map { scalar in
-        let code = scalar.value
-        return (code <= 8 || code == 11 || code == 12 || (14...31).contains(code) || code == 127)
-            ? UnicodeScalar(32)! : scalar
-    }))
+    let clean = terminalPlainPaste(stripped)
     return "\u{1b}[200~\(clean)\u{1b}[201~" + (sendEnter ? "\r" : "")
 }
 
@@ -89,5 +94,30 @@ public struct TerminalPendingModifier {
         let controls: [UInt32: UInt32] = [64: 0, 91: 27, 92: 28, 93: 29, 94: 30, 95: 31, 63: 127]
         if let control = controls[value] { return String(UnicodeScalar(control)!) }
         return input
+    }
+}
+
+/// A route with no ID chooses a running terminal or the default; scripts use their own path
+/// (ThreadTerminalRouteScreen.tsx:123-140, terminalRouteHelpers.ts:32-45 and terminalMenu.ts:140-149).
+public func terminalRouteID(target: GoatTerminalTarget, sessions: [TerminalSessionItem]?, canOperate: Bool) -> String? {
+    switch target {
+    case .existing(let id): return id
+    case .projectScript: return nil
+    case .new:
+        let live = sessions?.filter { $0.status == .running || $0.status == .starting }
+        let preferred = live?.first { $0.sessionID == "term-1" } ?? live?.first
+        return preferred?.sessionID ?? (!canOperate ? sessions?.first?.sessionID : nil) ?? "term-1"
+    }
+}
+
+/// RN terminalMenu.ts:44-65 names the status shown under each session.
+public func terminalMenuStatus(_ status: TerminalStatus) -> String {
+    switch status {
+    case .running: return "Ready"
+    case .starting: return "Starting"
+    case .exited: return "Exited"
+    case .error: return "Error"
+    case .closed: return "Not started"
+    case .reconnecting: return "Reconnecting"
     }
 }

@@ -71,6 +71,16 @@ public protocol GoatCoreClientProtocol: Sendable {
     func reconnectTerminalSession(sessionID: String) async throws -> TerminalSessionItem
     func closeTerminalSession(sessionID: String) async throws -> TerminalSnapshot
 
+    // MARK: Terminal host operations (s6b)
+    /// RN ThreadTerminalRouteScreen.tsx:117-129 checks read and operation access.
+    func terminalAccess(environmentID: String) async throws -> TerminalAccess
+    /// RN ThreadTerminalRouteScreen.tsx:123-140 opens the resolved terminal ID.
+    func openTerminal(threadID: String?, terminalID: String) async throws -> TerminalSnapshot
+    /// RN ThreadTerminalRouteScreen.tsx:203,600 resizes the shared PTY grid.
+    func resizeTerminal(sessionID: String, cols: Int, rows: Int) async throws -> TerminalSessionItem
+    /// RN ThreadRouteScreen.tsx:883-950 stages and launches the selected project script.
+    func runTerminalProjectScript(threadID: String?, scriptID: String) async throws -> TerminalSnapshot
+
     func loadPullRequests(filter: PrFilter) async throws -> PrSnapshot
     func loadPullRequestDetail(prID: String) async throws -> PrDetailItem
     func setPullRequestWatched(prID: String, watched: Bool) async throws -> PrSummaryItem
@@ -87,6 +97,20 @@ public extension GoatCoreClientProtocol {
     func loadThreadDetail(threadID: String) async throws -> ThreadDetailSnapshot {
         try await loadThreadDetail(threadID: threadID, machineID: nil)
     }
+    func terminalAccess(environmentID: String) async throws -> TerminalAccess {
+        throw GoatCoreError.coreBindingNotAttached(operation: "terminalAccess")
+    }
+    func openTerminal(threadID: String?, terminalID: String) async throws -> TerminalSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "openTerminal")
+    }
+    func resizeTerminal(sessionID: String, cols: Int, rows: Int) async throws -> TerminalSessionItem {
+        throw GoatCoreError.coreBindingNotAttached(operation: "resizeTerminal")
+    }
+    func runTerminalProjectScript(threadID: String?, scriptID: String) async throws -> TerminalSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "runTerminalProjectScript")
+    }
+
+
 }
 
 /// Honest production default used before `M1-INT` UniFFI + `M2-A` `GoatMobileKit` are linked into the app target.

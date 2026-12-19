@@ -15,5 +15,7 @@ import SwiftUI
 /// Debug), and entry points that RN only shows for working screens stay hidden.
 @MainActor
 public enum GoatAppDestinations {
-    public static func register(into registry: GoatDestinationRegistry, workspace: WorkspaceViewModel) {}
+    public static func register(into registry: GoatDestinationRegistry, workspace: WorkspaceViewModel) {
+        registry.register(.threadTerminal) { route in if case .threadTerminal(let ref, let target) = route { TerminalRouteScreen(ref: ref, target: target, client: workspace.client) } }
+    }
 }
