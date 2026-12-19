@@ -93,4 +93,34 @@ final class MediaStudioPass7ParityTests: XCTestCase {
         XCTAssertTrue(capsuleSource.contains("maxSelectionCount:"))
         XCTAssertFalse(capsuleSource.contains("PhotosPickerItem?"))
     }
+
+    @MainActor
+    func testP7T2a13DeleteFromViewerDismissesEvenWithMultipleItems() async throws {
+        let client = PreviewMediaStudioClient()
+        let vm = MediaStudioViewModel(environmentId: "env-mac-studio", client: client)
+        await vm.loadInitial()
+        XCTAssertGreaterThan(vm.items.count, 1)
+
+        let target = try XCTUnwrap(vm.items.first)
+        vm.handleTileTap(target)
+        XCTAssertEqual(vm.viewerItemId, target.id)
+
+        // Matches RN `MobileMediaStudioScreen.tsx:357-360`: dismiss viewer immediately (`setViewerId(null)`)
+        // and remove the item even when multiple items remain in the library.
+        let deleteTask = vm.deleteFromViewer(target)
+        XCTAssertNil(vm.viewerItemId, "Confirming delete in viewer must dismiss the viewer even when >1 items remain")
+        await deleteTask.value
+        XCTAssertFalse(vm.items.contains(where: { $0.id == target.id }))
+        XCTAssertGreaterThan(vm.items.count, 0)
+
+        let mediaStudioDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/Features/MediaStudio")
+        let screenSource = try String(contentsOf: mediaStudioDir.appendingPathComponent("MediaStudioScreen.swift"), encoding: .utf8)
+        let viewerSource = try String(contentsOf: mediaStudioDir.appendingPathComponent("MediaStudioViewer.swift"), encoding: .utf8)
+        XCTAssertTrue(screenSource.contains("deleteFromViewer("))
+        XCTAssertFalse(viewerSource.contains("if let nextItem { selectedId = nextItem.id }"))
+    }
 }

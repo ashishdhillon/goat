@@ -528,6 +528,15 @@ public final class MediaStudioViewModel {
         viewerItemId = nil
     }
 
+    /// Deletes an item from the fullscreen viewer and dismisses immediately (`MobileMediaStudioScreen.tsx:357-360`).
+    @discardableResult
+    public func deleteFromViewer(_ item: MediaLibraryItem) -> Task<Void, Never> {
+        viewerItemId = nil
+        return Task { @MainActor [weak self] in
+            await self?.remove(itemId: item.id)
+        }
+    }
+
     public func applyStarterPrompt(_ prompt: String) {
         capsuleHint = nil
         draft.prompt = prompt
