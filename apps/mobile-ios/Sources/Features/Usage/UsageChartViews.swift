@@ -65,6 +65,16 @@ struct UsageChartCard: View {
                 }
                 .font(GoatTokens.Typography.caption)
                 .foregroundStyle(palette.foregroundMuted.color)
+                HStack {
+                    ForEach(usageProviderBands(series.columns)) { band in
+                        HStack(spacing: 4) {
+                            Circle().fill(usageProviderInk(band.provider, palette: palette)).frame(width: 8, height: 8)
+                            Text(band.provider.label)
+                        }
+                    }
+                }
+                .font(GoatTokens.Typography.caption)
+                .foregroundStyle(palette.foregroundMuted.color)
             } else {
                 Text("No activity in this window.")
                     .font(GoatTokens.Typography.body)
@@ -138,25 +148,31 @@ struct UsageColumnChart: View {
 
     var body: some View {
         let selection = usageChartSelection(columns: columns, selectedKey: selectedDayKey)
-        Chart(columns) { column in
+        Chart {
             if kind == .line {
-                LineMark(
-                    x: .value("When", column.key),
-                    y: .value(metric.label, column.total)
-                )
-                .foregroundStyle(palette.foreground.color)
-                .interpolationMethod(.linear)
-                if selection.inspected?.key == column.key {
+                ForEach(usageProviderBands(columns)) { band in
+                    ForEach(band.points) { point in
+                        AreaMark(x: .value("When", point.key), yStart: .value("Bottom", point.bottom),
+                                 yEnd: .value("Top", point.top), series: .value("Provider", band.provider.rawValue))
+                            .foregroundStyle(usageProviderInk(band.provider, palette: palette).opacity(0.3))
+                        LineMark(x: .value("When", point.key), y: .value(metric.label, point.top),
+                                 series: .value("Provider", band.provider.rawValue))
+                            .foregroundStyle(usageProviderInk(band.provider, palette: palette))
+                    }
+                }
+                if let column = selection.inspected {
                     PointMark(x: .value("When", column.key), y: .value(metric.label, column.total))
                         .foregroundStyle(palette.foreground.color)
                 }
             } else {
+                ForEach(columns) { column in
                 ForEach(column.segments) { segment in
                     BarMark(
                         x: .value("When", column.key),
                         y: .value(metric.label, segment.value)
                     )
-                    .foregroundStyle(providerInk(segment.provider).opacity(selection.opacity(for: column)))
+                    .foregroundStyle(usageProviderInk(segment.provider, palette: palette).opacity(selection.opacity(for: column)))
+                }
                 }
             }
         }
@@ -183,7 +199,9 @@ struct UsageColumnChart: View {
         .accessibilityLabel(metric == .cost ? "Raw token cost" : "Processed tokens")
     }
 
-    private func providerInk(_ provider: UsageProviderKind) -> Color {
+}
+
+private func usageProviderInk(_ provider: UsageProviderKind, palette: GoatColorPalette) -> Color {
         let index = UsageProviderKind.displayOrder.firstIndex(of: provider) ?? 0
         let inks = [
             palette.foreground.color,
@@ -197,7 +215,6 @@ struct UsageColumnChart: View {
             palette.prOpen.color,
         ]
         return inks[index % inks.count]
-    }
 }
 
 struct UsageHeatmapGrid: View {
