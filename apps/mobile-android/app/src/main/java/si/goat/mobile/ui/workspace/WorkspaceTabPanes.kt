@@ -113,9 +113,8 @@ private class PaneLifecycleOwner : LifecycleOwner {
 }
 
 /**
- * Back on Home, in a fixed order whatever the composition order (WorkspaceRootScreen.android.tsx:84-94,
- * AccountMenuPopover.tsx:222): an open account menu or shell overlay closes first; then the selected tab's own
- * handlers (its search, ThreadsTabHeader.tsx:68, LibraryTabScreen.tsx:232); then another tab returns to Bots
+ * Back on the phone Home, in a fixed order whatever the composition order (WorkspaceRootScreen.android.tsx:84-94):
+ * the selected tab's own handlers (its search, ThreadsTabHeader.tsx:68, LibraryTabScreen.tsx:232); then another tab returns to Bots
  * (workspace-tabs-state.ts:201-208). On Bots with nothing open it is disabled and the system leaves the app.
  */
 class WorkspaceHomeBackRouter : OnBackPressedCallback(false) {
@@ -124,8 +123,6 @@ class WorkspaceHomeBackRouter : OnBackPressedCallback(false) {
     private var forwarding: OnBackPressedDispatcher? = null
 
     var selectedTab: WorkspaceTab = WorkspaceTab.BOTS
-    /** Closes the topmost shell overlay (account menu, pairing page); null when none is open. */
-    var closeOverlay: (() -> Unit)? = null
     var onFallback: (WorkspaceTab) -> Unit = {}
 
     fun paneOwner(tab: WorkspaceTab, lifecycleOwner: LifecycleOwner): OnBackPressedDispatcherOwner {
@@ -142,13 +139,13 @@ class WorkspaceHomeBackRouter : OnBackPressedCallback(false) {
     }
 
     fun refresh() {
-        isEnabled = closeOverlay != null || enabledPanes[selectedTab] == true || androidFallbackBackTab(selectedTab) != null
+        isEnabled = enabledPanes[selectedTab] == true || androidFallbackBackTab(selectedTab) != null
     }
 
     private fun selectedPane(): OnBackPressedDispatcher? = dispatchers[selectedTab]?.takeIf { it.hasEnabledCallbacks() }
 
     override fun handleOnBackStarted(backEvent: BackEventCompat) {
-        forwarding = if (closeOverlay == null) selectedPane() else null
+        forwarding = selectedPane()
         forwarding?.dispatchOnBackStarted(backEvent)
     }
 
@@ -164,9 +161,7 @@ class WorkspaceHomeBackRouter : OnBackPressedCallback(false) {
     override fun handleOnBackPressed() {
         val pane = forwarding
         forwarding = null
-        val overlay = closeOverlay
         when {
-            overlay != null -> overlay()
             pane != null -> pane.onBackPressed()
             selectedPane() != null -> selectedPane()?.onBackPressed()
             else -> androidFallbackBackTab(selectedTab)?.let(onFallback)

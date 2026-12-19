@@ -1,10 +1,10 @@
 package si.goat.mobile.ui.workspace
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -58,6 +58,7 @@ import si.goat.mobile.ui.features.inbox.InboxBiometricAuthorizer
 import si.goat.mobile.ui.features.inbox.InboxScreen
 import si.goat.mobile.ui.features.library.DEFAULT_NAVIGABLE_LIBRARY_SECTIONS
 import si.goat.mobile.ui.features.library.LibraryScreen
+import si.goat.mobile.ui.adaptive.AdaptiveWorkspaceRoot
 import si.goat.mobile.ui.features.thread.ThreadDraftStore
 import si.goat.mobile.ui.features.threads.ThreadsScreen
 import si.goat.mobile.ui.theme.GoatTheme
@@ -72,10 +73,11 @@ internal fun isLibrarySectionNavigable(sectionId: LibrarySectionId): Boolean =
 val LocalWorkspaceDockClearance = staticCompositionLocalOf { 0.dp }
 
 /**
- * The workspace (RN `Home` with `WorkspaceRootScreen.android.tsx`) inside the navigation host: the tab header,
- * the retained tab panes, the floating dock and the account menu on phones, the rail on wide windows.
- * Navigation state lives in [navigation] (an activity ViewModel in the app), the tab view models in
- * [WorkspaceTabViewModelsHolder], so both survive rotation and a system dark-mode switch.
+ * The workspace (RN `Home` with `WorkspaceRootScreen.android.tsx`) for every window size. Lane A10's
+ * [AdaptiveWorkspaceRoot] draws the rail, list and detail column on wide windows and this shell's phone layout
+ * (the navigation host with the tab header, retained tab panes and the floating dock) on compact ones. The
+ * account menu sits over both. Navigation state lives in [navigation] (an activity ViewModel in the app), the tab
+ * view models in [WorkspaceTabViewModelsHolder], so both survive rotation and a system dark-mode switch.
  */
 @Composable
 fun GoatWorkspaceApp(
@@ -100,13 +102,13 @@ fun GoatWorkspaceApp(
     }
     LaunchedEffect(tabs, isPreviewDemoActive) { tabs.library.setPreviewDemoActive(isPreviewDemoActive) }
 
-    // The split pane's thread on wide windows, and the thread the pull request diff reads.
-    var selectedThreadId by rememberSaveable { mutableStateOf<String?>(null) }
+    // The thread the pull request diff reads: the last one opened.
+    var lastOpenedThreadId by rememberSaveable { mutableStateOf<String?>(null) }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val registry = remember(coreClient, draftStore, isPreviewDemoActive) {
         GoatDestinationRegistry().apply {
-            registerWorkspaceDestinations(coreClient, draftStore, isPreviewDemoActive) { selectedThreadId }
+            registerWorkspaceDestinations(coreClient, draftStore, isPreviewDemoActive) { lastOpenedThreadId }
         }
     }
     val navigator = remember(navigation, registry) {
@@ -126,51 +128,108 @@ fun GoatWorkspaceApp(
         }
     }
 
-    GoatNavigationHost(navigator = navigator, modifier = modifier) {
-        WorkspaceHome(
+    val snapshot by coreClient.workspace.collectAsStateWithLifecycle()
+    val hooks = rememberWorkspaceComposerHooks(navigator, coreClient)
+    var menuOpen by rememberSaveable { mutableStateOf(false) }
+    val openThread: (String) -> Unit = { threadId ->
+        if (threadId.isNotBlank()) {
+            lastOpenedThreadId = threadId
+            navigator.selectDetail(GoatRoute.Thread(GoatThreadTarget.Existing(threadRefFor(threadId, snapshot))))
+        }
+    }
+    SideEffect { holder.openThread = openThread }
+    val tabBody: @Composable (WorkspaceTab) -> Unit = { tab ->
+        WorkspaceTabBody(tab, navigator, coreClient, tabs, cutoverStateFlow, onRetryCutover, isPreviewDemoActive, onTogglePreviewDemo, openThread)
+    }
+    val header: @Composable (WorkspaceTab) -> Unit = { tab ->
+        WorkspaceTabHeader(
+            title = stringResource(tab.labelRes),
+            accountInitial = snapshot.accountInitial,
+            onOpenAccount = { menuOpen = true },
+            trailingAction = WorkspaceTabHeaderSlots.trailing(tab, tabs),
+            titleSlot = WorkspaceTabHeaderSlots.title(tab, tabs),
+        )
+    }
+    val withHeader: @Composable (WorkspaceTab) -> Unit = { tab ->
+        Column(Modifier.fillMaxSize().background(GoatTheme.colors.screen)) {
+            header(tab)
+            Box(Modifier.weight(1f).fillMaxWidth()) { tabBody(tab) }
+        }
+    }
+
+    Box(modifier.fillMaxSize()) {
+        AdaptiveWorkspaceRoot(
             navigator = navigator,
             coreClient = coreClient,
-            tabs = tabs,
-            holder = holder,
-            draftStore = draftStore,
-            cutoverStateFlow = cutoverStateFlow,
-            onRetryCutover = onRetryCutover,
-            isPreviewDemoActive = isPreviewDemoActive,
-            onTogglePreviewDemo = onTogglePreviewDemo,
-            selectedThreadId = selectedThreadId,
-            onSelectThreadId = { selectedThreadId = it },
+            inboxBadgeCount = snapshot.needsYouCount,
+            onStartNewTask = hooks.startNewTask,
+            sidebar = withHeader,
+            homeContent = { tab -> if (tab != WorkspaceTab.THREADS) withHeader(tab) },
+            compactContent = {
+                GoatNavigationHost(navigator = navigator) {
+                    WorkspacePhoneHome(navigator, snapshot, hooks, header, tabBody)
+                }
+            },
         )
+        WorkspaceAccountMenu(menuOpen, { menuOpen = false }, navigator, snapshot, hooks)
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** One tab's body, with RN's entry points: threads, bots, pairing and Library sections through the navigator. */
 @Composable
-private fun WorkspaceHome(
+private fun WorkspaceTabBody(
+    tab: WorkspaceTab,
     navigator: GoatNavigator,
     coreClient: GoatCoreClient,
     tabs: WorkspaceTabViewModels,
-    holder: WorkspaceTabViewModelsHolder,
-    draftStore: ThreadDraftStore,
     cutoverStateFlow: StateFlow<CutoverMigrationState>,
     onRetryCutover: () -> Unit,
     isPreviewDemoActive: Boolean,
     onTogglePreviewDemo: (() -> Unit)?,
-    selectedThreadId: String?,
-    onSelectThreadId: (String) -> Unit,
+    openThread: (String) -> Unit,
 ) {
-    val snapshot by coreClient.workspace.collectAsStateWithLifecycle()
-    val hooks = rememberWorkspaceComposerHooks(navigator, coreClient)
-    val selectedTab = navigator.selectedTab
-    var menuOpen by rememberSaveable { mutableStateOf(false) }
-    var pickingMachine by rememberSaveable { mutableStateOf(false) }
-    val closeMenu = {
-        menuOpen = false
-        pickingMachine = false
+    // RN's pairing entry is Add Environment over Settings (BotsTabScreen.tsx:768-770); closed until registered.
+    val openPairing: () -> Unit = {
+        if (navigator.canOpen(GoatRouteName.Settings) && navigator.canOpen(GoatRouteName.SettingsEnvironmentNew)) {
+            navigator.openSettings(checkNotNull(GoatRoute.settingsPageRoute(GoatRouteName.SettingsEnvironmentNew)))
+        }
     }
-    // RN closes the popover when its screen loses focus (AccountMenuPopover.tsx:120-127).
-    val covered = navigator.stack.isNotEmpty()
-    LaunchedEffect(covered) { if (covered) closeMenu() }
+    // RN opens the bot's GoatBot conversation (BotsTabScreen.tsx:495-510); nothing while it is unregistered.
+    val openBot: (BotSummary) -> Unit = { bot ->
+        val route = GoatRoute.GoatBot(botId = bot.id)
+        if (navigator.canDraw(route)) navigator.selectDetail(route)
+    }
+    // Only sections with a registered RN destination open anything; RN's Library has no Archive section
+    // (LibraryTabScreen.tsx:383-385), so the old switch to the Threads archive filter is gone.
+    val onSelectLibrarySection: (LibrarySectionId?) -> Unit = { section ->
+        if (section == LibrarySectionId.PULL_REQUESTS) navigator.navigate(GoatRoute.PullRequests)
+    }
+    TabContentHost(
+        selectedTab = tab,
+        coreClient = coreClient,
+        tabViewModels = tabs,
+        cutoverStateFlow = cutoverStateFlow,
+        onRetryCutover = onRetryCutover,
+        isPreviewDemoActive = isPreviewDemoActive,
+        onTogglePreviewDemo = onTogglePreviewDemo,
+        onOpenPairing = openPairing,
+        onOpenThread = openThread,
+        onSelectBot = openBot,
+        onSelectLibrarySection = onSelectLibrarySection,
+    )
+}
 
+/** The phone layout (RN WorkspaceRootScreen.android.tsx:126-175): header, retained tab panes and the dock. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WorkspacePhoneHome(
+    navigator: GoatNavigator,
+    snapshot: WorkspaceSnapshot,
+    hooks: WorkspaceComposerHooks,
+    header: @Composable (WorkspaceTab) -> Unit,
+    tabBody: @Composable (WorkspaceTab) -> Unit,
+) {
+    val selectedTab = navigator.selectedTab
     val router = remember { WorkspaceHomeBackRouter() }
     val homeBack = checkNotNull(LocalOnBackPressedDispatcherOwner.current)
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -178,158 +237,99 @@ private fun WorkspaceHome(
         homeBack.onBackPressedDispatcher.addCallback(lifecycleOwner, router)
         onDispose { router.remove() }
     }
-    // Read here, not only inside the layout below, so this scope recomposes and the router sees the change.
-    val overlayCloser: (() -> Unit)? = when {
-        menuOpen -> closeMenu
-        else -> null
-    }
     SideEffect {
         router.selectedTab = selectedTab
-        router.closeOverlay = overlayCloser
         router.onFallback = { navigator.selectTab(it) }
         router.refresh()
     }
-
-    BoxWithConstraints(Modifier.fillMaxSize().background(GoatTheme.colors.screen)) {
-        val windowLayout = WorkspaceWindowLayout.fromWidth(maxWidth)
-        val openThread: (String) -> Unit = { threadId ->
-            if (threadId.isNotBlank()) {
-                onSelectThreadId(threadId)
-                // Wide windows show the thread in the split pane beside the list (lane 12H owns that layout).
-                if (!windowLayout.showsSplitDetailPane) {
-                    navigator.selectDetail(GoatRoute.Thread(GoatThreadTarget.Existing(threadRefFor(threadId, snapshot))))
+    val composer = resolveDockComposer(
+        tab = selectedTab,
+        settingsOpen = navigator.isSettingsOpen,
+        canMessageGoat = navigator.canDraw(GoatRoute.GoatBot()),
+        canStartNewTask = hooks.startNewTask != null,
+        terminalsFilterOn = hooks.terminalsFilterOn,
+        canOpenTerminalLauncher = hooks.openTerminalLauncher != null,
+    )
+    val onComposer: () -> Unit = {
+        when (composer) {
+            DockComposer.MESSAGE_GOAT -> navigator.selectDetail(GoatRoute.GoatBot())
+            DockComposer.NEW_THREAD -> hooks.startNewTask?.invoke()
+            DockComposer.NEW_TERMINAL -> hooks.openTerminalLauncher?.invoke()
+            null -> Unit
+        }
+    }
+    val visited = remember { LinkedHashSet<WorkspaceTab>() }.apply { add(selectedTab) }
+    val imeVisible = WindowInsets.isImeVisible
+    val navInset: Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    Box(Modifier.fillMaxSize().background(GoatTheme.colors.screen)) {
+        Column(Modifier.fillMaxSize()) {
+            header(selectedTab)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                CompositionLocalProvider(
+                    LocalWorkspaceDockClearance provides workspaceDockClearance(navInset, composer != null, imeVisible),
+                ) {
+                    WorkspaceTabPanes(selected = selectedTab, visited = visited, backRouter = router, pane = tabBody)
                 }
             }
         }
-        SideEffect { holder.openThread = openThread }
-
-        val composer = resolveDockComposer(
-            tab = selectedTab,
-            settingsOpen = navigator.isSettingsOpen,
-            canMessageGoat = navigator.canDraw(GoatRoute.GoatBot()),
-            canStartNewTask = hooks.startNewTask != null,
-            terminalsFilterOn = hooks.terminalsFilterOn,
-            canOpenTerminalLauncher = hooks.openTerminalLauncher != null,
-        )
-        val onComposer: () -> Unit = {
-            when (composer) {
-                DockComposer.MESSAGE_GOAT -> navigator.selectDetail(GoatRoute.GoatBot())
-                DockComposer.NEW_THREAD -> hooks.startNewTask?.invoke()
-                DockComposer.NEW_TERMINAL -> hooks.openTerminalLauncher?.invoke()
-                null -> Unit
-            }
-        }
-        val visited = remember { LinkedHashSet<WorkspaceTab>() }.apply { add(selectedTab) }
-        // Only sections with a registered RN destination open anything; RN's Library has no Archive section
-        // (LibraryTabScreen.tsx:383-385), so the old switch to the Threads archive filter is gone.
-        val onSelectLibrarySection: (LibrarySectionId?) -> Unit = { section ->
-            if (section == LibrarySectionId.PULL_REQUESTS) navigator.navigate(GoatRoute.PullRequests)
-        }
-        // RN's pairing entry is Add Environment over Settings (BotsTabScreen.tsx:768-770); closed until registered.
-        val openPairing: () -> Unit = {
-            if (navigator.canOpen(GoatRouteName.Settings) && navigator.canOpen(GoatRouteName.SettingsEnvironmentNew)) {
-                navigator.openSettings(checkNotNull(GoatRoute.settingsPageRoute(GoatRouteName.SettingsEnvironmentNew)))
-            }
-        }
-        // RN opens the bot's GoatBot conversation (BotsTabScreen.tsx:495-510); nothing while it is unregistered.
-        val openBot: (BotSummary) -> Unit = { bot ->
-            val route = GoatRoute.GoatBot(botId = bot.id)
-            if (navigator.canDraw(route)) navigator.selectDetail(route)
-        }
-        val header: @Composable () -> Unit = {
-            WorkspaceTabHeader(
-                title = stringResource(selectedTab.labelRes),
-                accountInitial = snapshot.accountInitial,
-                onOpenAccount = { menuOpen = true },
-                trailingAction = WorkspaceTabHeaderSlots.trailing(selectedTab, tabs),
-                titleSlot = WorkspaceTabHeaderSlots.title(selectedTab, tabs),
-            )
-        }
-        val panes: @Composable () -> Unit = {
-            WorkspaceTabPanes(selected = selectedTab, visited = visited, backRouter = router) { tab ->
-                TabContentHost(
-                    selectedTab = tab,
-                    coreClient = coreClient,
-                    tabViewModels = tabs,
-                    cutoverStateFlow = cutoverStateFlow,
-                    onRetryCutover = onRetryCutover,
-                    isPreviewDemoActive = isPreviewDemoActive,
-                    onTogglePreviewDemo = onTogglePreviewDemo,
-                    onOpenPairing = openPairing,
-                    onOpenThread = openThread,
-                    onSelectBot = openBot,
-                    onSelectLibrarySection = onSelectLibrarySection,
-                )
-            }
-        }
-
-        if (windowLayout.usesNavigationRail) {
-            AdaptiveRailWorkspace(
-                windowLayout = windowLayout,
-                coreClient = coreClient,
-                draftStore = draftStore,
+        // RN unmounts the dock while the keyboard is up (WorkspaceMuseDock.tsx:143).
+        if (!imeVisible) {
+            WorkspaceMuseDock(
+                selectedTab = selectedTab.takeUnless { navigator.isSettingsOpen },
                 needsYouCount = snapshot.needsYouCount,
-                selectedTab = selectedTab,
-                selectedThreadId = selectedThreadId,
-                isPreviewDemoActive = isPreviewDemoActive,
+                composer = composer,
+                onComposer = onComposer,
                 onSelectTab = { navigator.selectTab(it) },
-                onCreateNewThread = hooks.startNewTask,
-                header = header,
-                content = panes,
-            )
-        } else {
-            val imeVisible = WindowInsets.isImeVisible
-            val navInset: Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-            Box(Modifier.fillMaxSize()) {
-                Column(Modifier.fillMaxSize()) {
-                    header()
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
-                        CompositionLocalProvider(
-                            LocalWorkspaceDockClearance provides workspaceDockClearance(navInset, composer != null, imeVisible),
-                        ) { panes() }
-                    }
-                }
-                // RN unmounts the dock while the keyboard is up (WorkspaceMuseDock.tsx:143).
-                if (!imeVisible) {
-                    WorkspaceMuseDock(
-                        selectedTab = selectedTab.takeUnless { navigator.isSettingsOpen },
-                        needsYouCount = snapshot.needsYouCount,
-                        composer = composer,
-                        onComposer = onComposer,
-                        onSelectTab = { navigator.selectTab(it) },
-                        modifier = Modifier.align(Alignment.BottomCenter),
-                    )
-                }
-            }
-        }
-
-        if (menuOpen) {
-            val hosts = snapshot.hosts
-            AccountMenuPopover(
-                rows = accountMenuRows(navigator::canOpen, hosts.size),
-                status = machineStatus(hosts),
-                hosts = hosts,
-                mediaStudioBadge = mediaStudioBadge(hosts, hooks.selectedMachineId),
-                pairedHostsBadge = hosts.size,
-                pickingMachine = pickingMachine,
-                onPickingMachineChange = { pickingMachine = it },
-                onClose = closeMenu,
-                onRow = { row ->
-                    val mediaTarget = mediaStudioTarget(hosts, hooks.selectedMachineId)
-                    if (row == AccountMenuRow.MEDIA_STUDIO && mediaTarget == null) {
-                        pickingMachine = true
-                    } else {
-                        closeMenu()
-                        openAccountMenuRow(navigator, row, mediaTarget)
-                    }
-                },
-                onPickMachine = { host ->
-                    closeMenu()
-                    navigator.navigate(GoatRoute.MediaStudio(host.id))
-                },
+                modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
     }
+}
+
+/** RN AccountMenuPopover over the whole workspace (AccountMenuPopover.tsx:109-355). */
+@Composable
+private fun WorkspaceAccountMenu(
+    open: Boolean,
+    onClose: () -> Unit,
+    navigator: GoatNavigator,
+    snapshot: WorkspaceSnapshot,
+    hooks: WorkspaceComposerHooks,
+) {
+    var pickingMachine by rememberSaveable { mutableStateOf(false) }
+    val close = {
+        pickingMachine = false
+        onClose()
+    }
+    // RN closes the popover when its screen loses focus (AccountMenuPopover.tsx:120-127).
+    val covered = navigator.stack.isNotEmpty()
+    LaunchedEffect(covered) { if (covered && open) close() }
+    if (!open) return
+    // Composed after the navigation host, so Back reaches the menu first; it closes the whole menu (:222).
+    BackHandler { close() }
+    val hosts = snapshot.hosts
+    AccountMenuPopover(
+        rows = accountMenuRows(navigator::canOpen, hosts.size),
+        status = machineStatus(hosts),
+        hosts = hosts,
+        mediaStudioBadge = mediaStudioBadge(hosts, hooks.selectedMachineId),
+        pairedHostsBadge = hosts.size,
+        pickingMachine = pickingMachine,
+        onPickingMachineChange = { pickingMachine = it },
+        onClose = close,
+        onRow = { row ->
+            val mediaTarget = mediaStudioTarget(hosts, hooks.selectedMachineId)
+            if (row == AccountMenuRow.MEDIA_STUDIO && mediaTarget == null) {
+                pickingMachine = true
+            } else {
+                close()
+                openAccountMenuRow(navigator, row, mediaTarget)
+            }
+        },
+        onPickMachine = { host ->
+            close()
+            navigator.navigate(GoatRoute.MediaStudio(host.id))
+        },
+    )
 }
 
 /** RN account menu row actions (AccountMenuPopover.tsx:206-212, 294-346). */
