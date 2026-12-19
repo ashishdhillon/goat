@@ -1,0 +1,121 @@
+package si.goat.mobile.core
+
+import si.goat.mobile.features.reviewdecisions.DecisionEnvironment
+import si.goat.mobile.features.reviewdecisions.DecisionHistoryPage
+import si.goat.mobile.features.reviewdecisions.DecisionHistoryQuery
+import si.goat.mobile.features.reviewdecisions.DecisionRecord
+import si.goat.mobile.features.reviewdecisions.ReviewFile
+
+/**
+ * Kind of pending item surfaced in the live Decisions route.
+ * RN truth: apps/mobile/src/features/decisions/DecisionsRouteScreen.tsx:251-281.
+ */
+enum class LiveDecisionKind {
+    DECISION,
+    APPROVAL,
+    USER_INPUT,
+    HANDOFF,
+    SECRET,
+}
+
+/**
+ * One pending request in the live Decisions inbox.
+ * RN truth: apps/mobile/src/features/decisions/DecisionsRouteScreen.tsx:205-299.
+ */
+data class LiveDecisionItem(
+    val id: String,
+    val environmentId: String,
+    val environmentLabel: String,
+    val threadId: String,
+    val threadTitle: String,
+    val kind: LiveDecisionKind,
+    val title: String,
+    val body: String? = null,
+    val record: DecisionRecord? = null,
+    val parentTitle: String? = null,
+    val canOperate: Boolean = true,
+)
+
+/**
+ * Per-thread load error surfaced on the live Decisions route.
+ * RN truth: apps/mobile/src/features/decisions/DecisionsRouteScreen.tsx:169-189.
+ */
+data class LiveDecisionError(
+    val environmentId: String,
+    val threadId: String,
+    val code: String? = null,
+    val message: String,
+)
+
+/**
+ * Live pending decision queue across connected environments.
+ * RN truth: apps/mobile/src/features/decisions/DecisionsRouteScreen.tsx:87-204.
+ */
+data class LiveDecisionInboxSnapshot(
+    val items: List<LiveDecisionItem> = emptyList(),
+    val errors: List<LiveDecisionError> = emptyList(),
+    val unlistedApprovals: Int = 0,
+)
+
+/**
+ * One diff section for inline review on a thread.
+ * RN truth: apps/mobile/src/features/review/reviewModel.ts:190-412.
+ */
+data class ThreadReviewSection(
+    val id: String,
+    val title: String,
+    val files: List<ReviewFile>,
+)
+
+/**
+ * Wave 12G review and decisions host calls. Defaults fail closed as not attached until the live
+ * client (`M3-INT`) overrides them.
+ */
+interface Wave12GReviewCoreCalls {
+    /** RN: apps/mobile/src/features/settings/settings-environment-filter.tsx:28-38,123-129. */
+    suspend fun loadDecisionHistoryEnvironments(): CoreValueResult<List<DecisionEnvironment>> =
+        reviewNotAttached()
+
+    /** RN: apps/mobile/src/features/settings/SettingsDecisionInboxRouteScreen.tsx:128-136. */
+    suspend fun loadDecisionHistory(query: DecisionHistoryQuery): CoreValueResult<DecisionHistoryPage> =
+        reviewNotAttached()
+
+    /** RN: apps/mobile/src/features/decisions/DecisionsRouteScreen.tsx:87-204. */
+    suspend fun loadLiveDecisionInbox(): CoreValueResult<LiveDecisionInboxSnapshot> =
+        reviewNotAttached()
+
+    /** RN: apps/mobile/src/features/decisions/DecisionsRouteScreen.tsx:100,270. */
+    suspend fun answerLiveDecision(
+        environmentId: String,
+        decisionId: String,
+        answer: String,
+    ): CoreActionResult = reviewActionNotAttached()
+
+    /** RN: apps/mobile/src/features/decisions/DecisionsRouteScreen.tsx:99,277. */
+    suspend fun respondLiveApproval(
+        environmentId: String,
+        threadId: String,
+        requestId: String,
+        decision: String,
+    ): CoreActionResult = reviewActionNotAttached()
+
+    /** RN: apps/mobile/src/features/decisions/DecisionsRouteScreen.tsx:340,385. */
+    suspend fun submitLiveUserInput(
+        environmentId: String,
+        threadId: String,
+        requestId: String,
+        answers: Map<String, String>,
+    ): CoreActionResult = reviewActionNotAttached()
+
+    /** RN: apps/mobile/src/features/review/reviewModel.ts:190-412. */
+    suspend fun loadThreadReviewSections(
+        environmentId: String,
+        threadId: String,
+    ): CoreValueResult<List<ThreadReviewSection>> = reviewNotAttached()
+}
+
+private fun reviewNotAttached(): CoreValueResult<Nothing> =
+    CoreValueResult.Failure(UnboundGoatCoreClient.DEFAULT_UNBOUND_REASON, isUnavailable = true)
+
+private fun reviewActionNotAttached(): CoreActionResult =
+    CoreActionResult.Unavailable(UnboundGoatCoreClient.DEFAULT_UNBOUND_REASON)

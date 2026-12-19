@@ -8,10 +8,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import si.goat.mobile.core.DiffScope
 import si.goat.mobile.core.GoatCoreClient
+import si.goat.mobile.features.agentawareness.registerAgentAwarenessDestinations
+import si.goat.mobile.features.cloudprojects.registerCloudProjectsDestinations
 import si.goat.mobile.features.diffviewer.DiffViewerScreen
 import si.goat.mobile.features.newtask.NewTaskDraftDestination
 import si.goat.mobile.features.newtask.registerNewTaskDestinations
 import si.goat.mobile.features.pullrequests.PullRequestsScreen
+import si.goat.mobile.features.reviewdecisions.registerReviewDecisionsDestinations
 import si.goat.mobile.navigation.GoatDestinationRegistry
 import si.goat.mobile.navigation.GoatRoute
 import si.goat.mobile.navigation.GoatRouteName
@@ -48,6 +51,9 @@ internal fun GoatDestinationRegistry.registerWorkspaceDestinations(
         )
     }
     registerNewTaskDestinations(coreClient)
+    registerAgentAwarenessDestinations(coreClient)
+    registerReviewDecisionsDestinations(coreClient)
+    registerCloudProjectsDestinations(coreClient)
     register(GoatRouteName.PullRequests) {
         PullRequestsDestination(coreClient, lastOpenedThreadId)
     }
