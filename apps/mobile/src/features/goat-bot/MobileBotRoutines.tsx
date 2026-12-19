@@ -356,7 +356,7 @@ function MobileRoutineRow(props: {
             : gt("Resume this trigger to run it on incoming deliveries.")}{" "}
           {row.workTrigger
             ? props.showCrudControls && props.canManage
-              ? gt("Rotate the URL and copy its new signing secret from Edit.")
+              ? gt("Rotate its signing secret from Edit.")
               : gt("Manage the URL and signing secret on web or desktop.")
             : null}
         </Text>

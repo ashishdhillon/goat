@@ -132,6 +132,7 @@ import type { RotateWebhookTokenResult } from "./RotateWebhookTokenResult.ts";
 import type { RunId } from "./RunId.ts";
 import type { ScheduledTaskRunResult } from "./ScheduledTaskRunResult.ts";
 import type { ScheduledTaskView } from "./ScheduledTaskView.ts";
+import type { ScheduledTaskWebhookDelivery } from "./ScheduledTaskWebhookDelivery.ts";
 import type { SessionClearedResult } from "./SessionClearedResult.ts";
 import type { SlackChannelResult } from "./SlackChannelResult.ts";
 import type { SshConnectResult } from "./SshConnectResult.ts";
@@ -587,6 +588,14 @@ scheduledTaskRun?: ScheduledTaskRunResult,
  * Result of `rotate_scheduled_task_webhook_token`.
  */
 scheduledTaskWebhookRotation?: RotateWebhookTokenResult,
+/**
+ * Result of `list_webhook_deliveries`.
+ */
+webhookDeliveries?: Array<ScheduledTaskWebhookDelivery>,
+/**
+ * Result of `test_webhook_task` and `replay_webhook_delivery`: the id of the queued request.
+ */
+webhookDeliveryId?: string,
 /**
  * Result of `list_bot_waits`.
  */

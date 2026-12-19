@@ -143,6 +143,14 @@ export const GOAT2_PHONE_LOCAL_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
   WS_METHODS.projectCloneCancel,
   WS_METHODS.projectCloneRetry,
   WS_METHODS.subscribeProjectClones,
+  // URL token rotation stays at the desktop; an owner phone rotates a signed routine's signing
+  // secret (scheduledTasks.rotateWebhookSecret, W2-B09) and creates, edits and deletes routines.
+  WS_METHODS.scheduledTasksRotateWebhookToken,
+  // Request history, a test send and a replay are LocalUiOnly on the host, like token rotation.
+  WS_METHODS.scheduledTasksListWebhookDeliveries,
+  WS_METHODS.scheduledTasksGetWebhookDelivery,
+  WS_METHODS.scheduledTasksTestWebhook,
+  WS_METHODS.scheduledTasksReplayWebhookDelivery,
   GLOBAL_SKILLS_WS_METHODS.globalRemove,
   WS_METHODS.sshHostPrepare,
   WS_METHODS.sshHostTrust,

@@ -347,6 +347,9 @@ fn nonlocal_scheduled_task_responses_strip_gate_script_and_timeout() {
         webhook_signature_secret_ref: None,
         gate_script: Some("TOP_LEVEL_GATE_CANARY_1122".into()),
         gate_timeout_ms: Some(15_000),
+        webhook_auth: Some("url_token".into()),
+        webhook_path: Some("/v1/hooks/sched_gate/WEBHOOK_TOKEN_CANARY_5531".into()),
+        capture_mode: Some(false),
     };
     let task_json = base_task("sched_gate_1", inline_json_prompt);
     let task_toml = base_task("sched_gate_2", inline_toml_prompt);
@@ -381,6 +384,10 @@ fn nonlocal_scheduled_task_responses_strip_gate_script_and_timeout() {
 
     let serialized = serde_json::to_string(&value).expect("serialize stripped response");
     assert!(!serialized.contains("TOP_LEVEL_GATE_CANARY_1122"));
+    assert!(
+        !serialized.contains("WEBHOOK_TOKEN_CANARY_5531"),
+        "a webhook routine's URL token never reaches a phone or temporary web socket"
+    );
     assert!(!serialized.contains(routine_canary));
     assert!(!serialized.contains(step_canary));
 }
@@ -573,6 +580,9 @@ fn phone_routine_writes_never_carry_team_routines_and_rotation_replies_are_redac
         webhook_signature_secret_ref: None,
         gate_script: Some("ROTATION_TOP_GATE_CANARY_8810".into()),
         gate_timeout_ms: Some(5_000),
+        webhook_auth: Some("hmac".into()),
+        webhook_path: Some("/v1/hooks/sched_hook/ROTATION_TOKEN_CANARY_7741".into()),
+        capture_mode: Some(false),
     };
     let mut value = goat2_contracts::CommandValue {
         scheduled_task_webhook_rotation: Some(Box::new(
@@ -588,6 +598,8 @@ fn phone_routine_writes_never_carry_team_routines_and_rotation_replies_are_redac
     let serialized = serde_json::to_string(&value).unwrap();
     assert!(!serialized.contains("ROTATION_GATE_CANARY_5531"));
     assert!(!serialized.contains("ROTATION_TOP_GATE_CANARY_8810"));
+    // The rotated task's ingress path carries its URL token: never to a phone (#6383).
+    assert!(!serialized.contains("ROTATION_TOKEN_CANARY_7741"));
     let rotated = &value
         .scheduled_task_webhook_rotation
         .as_deref()
@@ -624,4 +636,73 @@ fn phone_routine_binding_changes_stay_local_ui() {
         );
         assert!(!phone_frame_allowed_for_grant(&frame, Owner, &both));
     }
+}
+
+/// Labs (Pen Rust Phase 4a-1): the Pen implementation is a person's setting on a local UI; a phone never sets it, alone
+/// or beside a setting a phone may change.
+#[test]
+fn pen_impl_is_a_local_ui_setting() {
+    for frame in [
+        serde_json::json!({ "type": "update_settings", "reqId": "r", "clientRequestId": "c", "penImpl": "rust" }),
+        serde_json::json!({ "type": "update_settings", "reqId": "r", "clientRequestId": "c", "penImpl": "go",
+            "promptSuggestions": false }),
+    ] {
+        let frame: ClientFrame =
+            serde_json::from_value(frame).expect("decode penImpl update_settings");
+        assert_eq!(phone_frame_policy(&frame), PhoneFramePolicy::LocalUiOnly);
+        assert!(!phone_frame_allowed_for_scopes(
+            &frame,
+            &[
+                "settings:write",
+                "orchestration:read",
+                "orchestration:operate"
+            ]
+        ));
+    }
+}
+
+/// #6383 integration: webhook routines ship on the host (W1-A), so the phone boundary itself
+/// refuses a webhook schedule on create or update, with or without a signature, its secret or a
+/// secretRef; other phone routine writes keep the owner scopes.
+#[test]
+fn phone_routine_writes_never_carry_a_webhook_schedule() {
+    use goat2_contracts::PhoneTrustLevel::Owner;
+    let both = ["orchestration:operate", "settings:write"];
+    let webhooks = [
+        serde_json::json!({ "type": "webhook" }),
+        serde_json::json!({ "type": "webhook", "signature": { "header": "x-sig", "secretRef": "host-secret" } }),
+        serde_json::json!({ "type": "webhook", "signature": { "header": "x-sig", "secret": "plain" } }),
+    ];
+    for schedule in webhooks {
+        let create: ClientFrame = serde_json::from_value(serde_json::json!({
+            "type": "create_scheduled_task", "reqId": "r", "clientRequestId": "c",
+            "prompt": "p", "schedule": schedule.clone()
+        }))
+        .expect("decode create");
+        let update: ClientFrame = serde_json::from_value(serde_json::json!({
+            "type": "update_scheduled_task", "reqId": "r", "clientRequestId": "c",
+            "scheduledTaskId": "sched_1", "schedule": schedule.clone()
+        }))
+        .expect("decode update");
+        for frame in [create, update] {
+            assert_eq!(
+                phone_frame_policy(&frame),
+                PhoneFramePolicy::LocalUiOnly,
+                "{schedule}"
+            );
+            assert!(
+                !phone_frame_allowed_for_grant(&frame, Owner, &both),
+                "{schedule}"
+            );
+        }
+    }
+    let interval: ClientFrame = serde_json::from_value(serde_json::json!({
+        "type": "update_scheduled_task", "reqId": "r", "clientRequestId": "c",
+        "scheduledTaskId": "sched_1", "schedule": { "type": "interval", "everyMs": 60_000 }
+    }))
+    .expect("decode interval update");
+    assert_eq!(
+        phone_frame_policy(&interval),
+        PhoneFramePolicy::OwnerScopes(ROUTINE_WRITE_SCOPES)
+    );
 }

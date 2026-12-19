@@ -313,9 +313,10 @@ async fn mcp_schedule_describe_crud_idempotency_and_scheduler_status() {
     assert_eq!(mismatch["status"], "error");
     assert_eq!(mismatch["error"]["reason"], "idempotency_mismatch");
 
-    // 6. Unavailable features (`type: "webhook"` and `freshSession: true`) return `not_available`
-    // BEFORE reserving clientRequestId (no stubs presented as working).
-    let wh_refused = goat_call(
+    // 6. A signed webhook routine is created (B-01) and its secret never comes back; the
+    // unshipped `freshSession: true` still returns `not_available` BEFORE reserving
+    // clientRequestId (no stubs presented as working).
+    let wh_created = goat_call(
         &env.mcp_url,
         &token,
         "schedule.create",
@@ -331,16 +332,19 @@ async fn mcp_schedule_describe_crud_idempotency_and_scheduler_status() {
                     "secret": "super-secret-do-not-leak"
                 }
             },
-            "clientRequestId": "idem-unavail-1"
+            "clientRequestId": "idem-webhook-1"
         }),
     )
     .await;
-    assert_eq!(wh_refused["status"], "error");
-    assert_eq!(wh_refused["error"]["code"], "unavailable");
-    assert_eq!(wh_refused["error"]["reason"], "not_available");
+    assert_eq!(wh_created["status"], "ok", "{wh_created}");
+    assert_eq!(wh_created["value"]["webhookAuth"], "hmac");
     assert!(
-        !wh_refused.to_string().contains("super-secret-do-not-leak"),
-        "raw webhook secret must never appear in error output"
+        wh_created["value"].get("webhookPath").is_none(),
+        "the URL token never reaches an agent"
+    );
+    assert!(
+        !wh_created.to_string().contains("super-secret-do-not-leak"),
+        "raw webhook secret must never appear in tool output"
     );
 
     let fresh_refused = goat_call(
@@ -424,7 +428,8 @@ async fn mcp_schedule_describe_crud_idempotency_and_scheduler_status() {
     // 7. schedule.list (and legacy alias list_scheduled_tasks)
     let listed = goat_call(&env.mcp_url, &token, "list_scheduled_tasks", json!({})).await;
     assert_eq!(listed["status"], "ok");
-    assert_eq!(listed["value"]["tasks"].as_array().unwrap().len(), 2);
+    // Interval, fixed time and the webhook routine created in step 6.
+    assert_eq!(listed["value"]["tasks"].as_array().unwrap().len(), 3);
 
     // 8. schedule.update: unbinding important_updates without policy change is refused
     let bad_unbind = goat_call(
@@ -439,7 +444,8 @@ async fn mcp_schedule_describe_crud_idempotency_and_scheduler_status() {
     .await;
     assert_eq!(bad_unbind["status"], "error");
 
-    // schedule.update refuses freshSession: true and webhook triggers with not_available
+    // schedule.update refuses freshSession: true with not_available, and a signed webhook trigger
+    // without its secret with invalid_params (the task is left unchanged)
     let upd_fresh = goat_call(
         &env.mcp_url,
         &token,
@@ -459,12 +465,12 @@ async fn mcp_schedule_describe_crud_idempotency_and_scheduler_status() {
         "schedule.update",
         json!({
             "scheduledTaskId": task_id,
-            "schedule": { "type": "webhook" }
+            "schedule": { "type": "webhook", "signature": { "header": "x-signature" } }
         }),
     )
     .await;
     assert_eq!(upd_wh["status"], "error");
-    assert_eq!(upd_wh["error"]["reason"], "not_available");
+    assert_eq!(upd_wh["error"]["reason"], "invalid_params");
 
     // Pause clears nextRunAt; resume recomputes it
     let paused = goat_call(
@@ -2076,13 +2082,16 @@ async fn ws_webhook_token_rotation_reveals_the_secret_once_and_replays_scrubbed(
                     required: Some(true),
                     secret_set: false,
                     secret_ref: None,
+                    scheme: None,
                 }),
                 max_delivery_age_minutes: None,
                 dedupe: None,
                 filters: None,
                 allow_checks_without_pull_request: None,
+                capture_mode: None,
             },
             notification_policy: StoredNotificationPolicy::AllRuns,
+            webhook_secret: Some("first-secret".into()),
             ..Default::default()
         })
         .unwrap()
@@ -2170,7 +2179,8 @@ async fn ws_webhook_token_rotation_reveals_the_secret_once_and_replays_scrubbed(
 #[tokio::test]
 async fn ws_webhook_rotation_conflict_on_another_routine_is_never_recorded() {
     use goat2_host::scheduled_tasks::{
-        CreateTaskRequest, StoredNotificationPolicy, StoredSchedule, pending_rotations,
+        CreateTaskRequest, StoredNotificationPolicy, StoredSchedule, StoredWebhookSignature,
+        pending_rotations,
     };
     let dir = tempfile::tempdir().unwrap();
     let clock: ScheduleClock = Arc::new(|| 1_764_616_800_000);
@@ -2181,13 +2191,23 @@ async fn ws_webhook_rotation_conflict_on_another_routine_is_never_recorded() {
         prompt: "Check the deploy".into(),
         enabled: true,
         schedule: StoredSchedule::Webhook {
-            signature: None,
+            signature: Some(StoredWebhookSignature {
+                header: "x-sig".into(),
+                prefix: None,
+                encoding: None,
+                required: Some(true),
+                secret_set: false,
+                secret_ref: None,
+                scheme: None,
+            }),
             max_delivery_age_minutes: None,
             dedupe: None,
             filters: None,
             allow_checks_without_pull_request: None,
+            capture_mode: None,
         },
         notification_policy: StoredNotificationPolicy::AllRuns,
+        webhook_secret: Some("first-secret".into()),
         ..Default::default()
     };
     let svc = env.host.scheduled_tasks().clone();

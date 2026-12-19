@@ -207,6 +207,14 @@ macro_rules! command_value_ops {
             #[schemars(with = "crate::scheduled_task::RotateWebhookTokenResult")]
             pub scheduled_task_webhook_rotation:
                 Option<Box<crate::scheduled_task::RotateWebhookTokenResult>>,
+            /// Result of `list_webhook_deliveries`.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            pub webhook_deliveries: Option<Vec<crate::ScheduledTaskWebhookDelivery>>,
+            /// Result of `test_webhook_task` and `replay_webhook_delivery`: the id of the queued request.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            pub webhook_delivery_id: Option<String>,
             /// Result of `list_bot_waits`.
             #[serde(
                 default,

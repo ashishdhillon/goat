@@ -20,11 +20,20 @@ pub enum PhoneFramePolicy {
 }
 
 /// The scopes a paired owner phone needs to create, edit (beyond `enabled`) or delete a scheduled
-/// task, or rotate a webhook routine's token: run work (`orchestration:operate`) and change what
-/// this machine runs unattended (`settings:write`), as GOAT 1 gates routine edits.
+/// task, or rotate a signed webhook routine's signing secret: run work (`orchestration:operate`)
+/// and change what this machine runs unattended (`settings:write`), as GOAT 1 gates routine edits.
 pub const ROUTINE_WRITE_SCOPES: &[&str] = &["orchestration:operate", "settings:write"];
 
 use goat2_host_ports::scheduled_tasks::edit::is_local_ui_only_prompt;
+
+/// A webhook trigger (with its URL token, signature scheme and signing secret or `secretRef`):
+/// created or switched to only at the desktop.
+fn is_webhook_schedule(schedule: &goat2_contracts::ScheduledTaskSchedule) -> bool {
+    matches!(
+        schedule,
+        goat2_contracts::ScheduledTaskSchedule::Webhook { .. }
+    )
+}
 
 /// Exhaustive frame -> required scope / policy mapping for every [ClientFrame] variant.
 ///
@@ -384,8 +393,10 @@ pub fn phone_frame_policy(frame: &ClientFrame) -> PhoneFramePolicy {
         // phone with ROUTINE_WRITE_SCOPES (W2-B09, HostStatus.mobileRoutineCrud). A gate script is a
         // shell command this machine runs unattended, so gate_script and gate_timeout_ms stay
         // local-UI only, including null (clearing one), and so does a team-routine prompt (it acquires
-        // full access and runs nested gates) or the phone's redaction placeholder for one. Destructure
-        // every field explicitly (no `..`) so any newly added field needs a security decision.
+        // full access and runs nested gates) or the phone's redaction placeholder for one. A webhook
+        // schedule (its URL token, signature scheme and signing secret or secretRef) is set up at the
+        // desktop: the host ships webhook routines (W1-A), so this boundary refuses it for phones.
+        // Destructure every field explicitly (no `..`) so any newly added field needs a security decision.
         ClientFrame::UpdateScheduledTask {
             req_id: _,
             client_request_id: _,
@@ -406,6 +417,7 @@ pub fn phone_frame_policy(frame: &ClientFrame) -> PhoneFramePolicy {
                 || gate_timeout_ms.is_some()
                 || bound_thread_id.is_some()
                 || prompt.as_deref().is_some_and(is_local_ui_only_prompt)
+                || schedule.as_ref().is_some_and(is_webhook_schedule)
             {
                 PhoneFramePolicy::LocalUiOnly
             } else if enabled.is_some()
@@ -422,14 +434,14 @@ pub fn phone_frame_policy(frame: &ClientFrame) -> PhoneFramePolicy {
             }
         }
         // Creating a routine from an owner phone (W2-B09). The host validates the schedule as for
-        // the desktop and refuses webhook schedules on every path; gate scripts stay local-UI only.
+        // the desktop; webhook schedules and gate scripts stay local-UI only.
         ClientFrame::CreateScheduledTask {
             req_id: _,
             client_request_id: _,
             project_id: _,
             title: _,
             prompt,
-            schedule: _,
+            schedule,
             notification_policy: _,
             enabled: _,
             bound_thread_id: _,
@@ -437,7 +449,11 @@ pub fn phone_frame_policy(frame: &ClientFrame) -> PhoneFramePolicy {
             gate_script,
             gate_timeout_ms,
         } => {
-            if gate_script.is_some() || gate_timeout_ms.is_some() || is_local_ui_only_prompt(prompt) {
+            if gate_script.is_some()
+                || gate_timeout_ms.is_some()
+                || is_local_ui_only_prompt(prompt)
+                || is_webhook_schedule(schedule)
+            {
                 PhoneFramePolicy::LocalUiOnly
             } else {
                 PhoneFramePolicy::OwnerScopes(ROUTINE_WRITE_SCOPES)
@@ -644,6 +660,7 @@ pub fn phone_frame_policy(frame: &ClientFrame) -> PhoneFramePolicy {
             keep_awake_while_agents_work,
             lan_connections,
             direct_mode,
+            pen_impl,
             automatic_runtime_updates,
             automatic_server_updates,
             computer_use_enabled,
@@ -714,6 +731,7 @@ pub fn phone_frame_policy(frame: &ClientFrame) -> PhoneFramePolicy {
                 && keep_awake_while_agents_work.is_none()
                 && lan_connections.is_none()
                 && direct_mode.is_none()
+                && pen_impl.is_none()
                 && automatic_runtime_updates.is_none()
                 && automatic_server_updates.is_none()
                 && computer_use_enabled.is_none()
@@ -845,6 +863,13 @@ pub fn phone_frame_policy(frame: &ClientFrame) -> PhoneFramePolicy {
         | ClientFrame::CheckpointRedo { .. }
         // - Verdict 49: bot waits and the team routine catalog stay desktop-only (routine create and
         //   delete moved to owner phones with ROUTINE_WRITE_SCOPES, W2-B09)
+        // - Webhook routine request history (payloads), test, replay and URL token rotation (W1-A);
+        //   an owner phone rotates only a signed routine's signing secret
+        //   (rotate_scheduled_task_webhook_token, W2-B09)
+        | ClientFrame::ListWebhookDeliveries { .. }
+        | ClientFrame::TestWebhookTask { .. }
+        | ClientFrame::ReplayWebhookDelivery { .. }
+        | ClientFrame::RotateWebhookToken { .. }
         | ClientFrame::ListBotWaits { .. }
         | ClientFrame::CancelBotWait { .. }
         | ClientFrame::ListTeamRoutines { .. }
@@ -915,12 +940,16 @@ pub fn slack_channel_policy(op: &goat2_contracts::SlackChannelOp) -> PhoneFrameP
 /// Exhaustive paired-phone policy for every [goat2_contracts::BotChannelOp] variant (no wildcard).
 /// Reads require `orchestration:read`, routing/OAuth/ping/link/BYOB config ops require
 /// `settings:write`, and destructive disconnect/connection removal stay strictly `LocalUiOnly`.
+/// Sidecar slots: listing is a read, a stream reconnect (no `POST /shutdown`) is
+/// `settings:write`, and upsert (it carries the write-only bearer token), stop-and-restart (it
+/// sends `POST /shutdown`) and removal stay `LocalUiOnly`.
 pub fn bot_channel_policy(op: &goat2_contracts::BotChannelOp) -> PhoneFramePolicy {
     use goat2_contracts::BotChannelOp as Op;
     match op {
-        Op::ListConnections { .. } | Op::GetConnection { .. } | Op::ListScopes { .. } => {
-            PhoneFramePolicy::Scope("orchestration:read")
-        }
+        Op::ListConnections { .. }
+        | Op::GetConnection { .. }
+        | Op::ListScopes { .. }
+        | Op::ListSidecarSlots => PhoneFramePolicy::Scope("orchestration:read"),
         Op::StartOAuth { .. }
         | Op::CompleteOAuth { .. }
         | Op::ConfigureByob { .. }
@@ -928,8 +957,13 @@ pub fn bot_channel_policy(op: &goat2_contracts::BotChannelOp) -> PhoneFramePolic
         | Op::Reconnect { .. }
         | Op::IssueLinkCode { .. }
         | Op::UnlinkUser { .. }
-        | Op::UpdateRouting { .. } => PhoneFramePolicy::Scope("settings:write"),
-        Op::Disconnect { .. } | Op::RemoveConnection { .. } => PhoneFramePolicy::LocalUiOnly,
+        | Op::UpdateRouting { .. }
+        | Op::ReconnectSidecarSlot { .. } => PhoneFramePolicy::Scope("settings:write"),
+        Op::Disconnect { .. }
+        | Op::RemoveConnection { .. }
+        | Op::UpsertSidecarSlot { .. }
+        | Op::StopAndRestartSidecarSlot { .. }
+        | Op::RemoveSidecarSlot { .. } => PhoneFramePolicy::LocalUiOnly,
     }
 }
 

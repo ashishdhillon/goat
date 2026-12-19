@@ -23,11 +23,13 @@ fn webhook_task(svc: &ScheduledTaskService) -> String {
                 required: Some(true),
                 secret_set: false,
                 secret_ref: None,
+                scheme: None,
             }),
             max_delivery_age_minutes: None,
             dedupe: None,
             filters: None,
             allow_checks_without_pull_request: None,
+            capture_mode: None,
         },
         notification_policy: StoredNotificationPolicy::AllRuns,
         webhook_secret: Some("first-secret".to_owned()),
@@ -69,7 +71,8 @@ fn rotation_returns_the_secret_once_and_stores_only_its_digest() {
         Some(digest_webhook_secret(&secret))
     );
     assert_ne!(after.webhook_secret_digest, before.webhook_secret_digest);
-    assert_ne!(after.webhook_token, before.webhook_token);
+    // A signing-secret rotation leaves the URL token alone (rotate_webhook_token rotates it).
+    assert_eq!(after.webhook_token, before.webhook_token);
 
     // The journal holds digests only, owner-only, never the plaintext.
     let path = journal_path(dir.path());
@@ -271,4 +274,190 @@ fn a_reused_request_id_conflicts_before_any_lookup() {
     }
     let blank = rotate_command(dir.path(), &svc, "req-y", " ").unwrap_err();
     assert_eq!(blank.reason, "idempotency_conflict");
+}
+
+/// Records what the ingress gateway was given: per sync, the task id, the routine's stored secret
+/// digest at that moment, and the new secret. Refuses while `refuse` is set.
+#[derive(Default)]
+struct RecordingGateway {
+    calls: Mutex<Vec<(String, Option<String>, Option<String>)>>,
+    refuse: std::sync::atomic::AtomicBool,
+}
+
+impl crate::scheduled_tasks::WebhookEndpointSync for RecordingGateway {
+    fn sync(
+        &self,
+        task_id: &str,
+        task: Option<&TaskRecord>,
+        new_secret: Option<&str>,
+    ) -> Result<(), String> {
+        if self.refuse.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("gateway unavailable".to_owned());
+        }
+        self.calls.lock().unwrap().push((
+            task_id.to_owned(),
+            task.and_then(|t| t.webhook_secret_digest.clone()),
+            new_secret.map(str::to_owned),
+        ));
+        Ok(())
+    }
+
+    fn enqueue(
+        &self,
+        _delivery: &goat2_host_gateway::gateway::store::PendingWebhook,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+fn with_gateway(svc: &ScheduledTaskService) -> std::sync::Arc<RecordingGateway> {
+    let gateway = std::sync::Arc::new(RecordingGateway::default());
+    svc.install_webhook_sync(gateway.clone());
+    gateway
+}
+
+/// #6383 integration: the live gateway takes the new secret before the routine stores its digest,
+/// so a rotation that reports success never leaves the gateway on the old secret.
+#[test]
+fn the_gateway_takes_the_new_secret_before_the_digest_is_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = service(dir.path());
+    let id = webhook_task(&svc);
+    let gateway = with_gateway(&svc);
+    let old_digest = svc.get_task(&id).unwrap().unwrap().webhook_secret_digest;
+
+    let out = rotate_webhook_token(dir.path(), &svc, "req-g", &id).unwrap();
+    let secret = out.webhook_secret_once.expect("live secret");
+    let calls = gateway.calls.lock().unwrap().clone();
+    assert_eq!(calls.len(), 1, "one gateway sync per rotation");
+    let (task_id, digest_at_sync, sent) = &calls[0];
+    assert_eq!(task_id, &id);
+    assert_eq!(sent.as_deref(), Some(secret.as_str()));
+    assert_eq!(
+        digest_at_sync, &old_digest,
+        "synced before the digest was stored"
+    );
+    assert_eq!(
+        svc.get_task(&id).unwrap().unwrap().webhook_secret_digest,
+        Some(digest_webhook_secret(&secret))
+    );
+}
+
+/// A gateway that refuses the new secret leaves the routine and the journal as they were, and the
+/// same request's retry rotates once when the gateway is back.
+#[test]
+fn a_gateway_refusal_rotates_nothing_and_the_retry_rotates_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = service(dir.path());
+    let id = webhook_task(&svc);
+    let gateway = with_gateway(&svc);
+    let before = svc.get_task(&id).unwrap().unwrap().webhook_secret_digest;
+
+    gateway
+        .refuse
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let err = rotate_webhook_token(dir.path(), &svc, "req-r", &id).unwrap_err();
+    assert!(
+        matches!(err, RotateError::Schedule(ScheduleError::Internal(_))),
+        "{err:?}"
+    );
+    assert_eq!(
+        svc.get_task(&id).unwrap().unwrap().webhook_secret_digest,
+        before
+    );
+    assert!(pending(dir.path()).unwrap().is_empty());
+
+    gateway
+        .refuse
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    let out = rotate_webhook_token(dir.path(), &svc, "req-r", &id).unwrap();
+    let secret = out.webhook_secret_once.expect("live secret on the retry");
+    assert_eq!(
+        svc.get_task(&id).unwrap().unwrap().webhook_secret_digest,
+        Some(digest_webhook_secret(&secret))
+    );
+    assert_eq!(gateway.calls.lock().unwrap().len(), 1);
+}
+
+/// A routine authenticated by its URL token alone has no signing secret: refused, nothing
+/// journalled, nothing sent to the gateway (URL token rotation is rotate_webhook_token's).
+#[test]
+fn a_url_token_routine_is_refused_without_journal_or_gateway_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = service(dir.path());
+    let id = svc
+        .create_task(CreateTaskRequest {
+            project_id: "default".to_owned(),
+            title: "Token hook".to_owned(),
+            prompt: "Check".to_owned(),
+            enabled: true,
+            schedule: StoredSchedule::Webhook {
+                signature: None,
+                max_delivery_age_minutes: None,
+                dedupe: None,
+                filters: None,
+                allow_checks_without_pull_request: None,
+                capture_mode: None,
+            },
+            notification_policy: StoredNotificationPolicy::AllRuns,
+            ..Default::default()
+        })
+        .unwrap()
+        .scheduled_task_id;
+    let gateway = with_gateway(&svc);
+    let before = svc.get_task(&id).unwrap().unwrap();
+
+    let err = rotate_webhook_token(dir.path(), &svc, "req-u", &id).unwrap_err();
+    assert!(
+        matches!(err, RotateError::Schedule(ScheduleError::InvalidRequest(_))),
+        "{err:?}"
+    );
+    assert!(pending(dir.path()).unwrap().is_empty());
+    assert!(gateway.calls.lock().unwrap().is_empty());
+    let after = svc.get_task(&id).unwrap().unwrap();
+    assert_eq!(after.webhook_token, before.webhook_token);
+    assert_eq!(after.webhook_secret_digest, before.webhook_secret_digest);
+}
+
+/// A Standard Webhooks routine gets a `whsec_` base64 secret the gateway can decode.
+#[test]
+fn a_standard_webhooks_routine_gets_a_decodable_whsec_secret() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = service(dir.path());
+    let id = svc
+        .create_task(CreateTaskRequest {
+            project_id: "default".to_owned(),
+            title: "Svix hook".to_owned(),
+            prompt: "Check".to_owned(),
+            enabled: true,
+            schedule: StoredSchedule::Webhook {
+                signature: Some(StoredWebhookSignature {
+                    header: "webhook-signature".to_owned(),
+                    prefix: None,
+                    encoding: None,
+                    required: Some(true),
+                    secret_set: false,
+                    secret_ref: None,
+                    scheme: Some("standard_webhooks".to_owned()),
+                }),
+                max_delivery_age_minutes: None,
+                dedupe: None,
+                filters: None,
+                allow_checks_without_pull_request: None,
+                capture_mode: None,
+            },
+            notification_policy: StoredNotificationPolicy::AllRuns,
+            webhook_secret: Some("whsec_c2VjcmV0LXNlY3JldC1zZWNyZXQ=".to_owned()),
+            ..Default::default()
+        })
+        .unwrap()
+        .scheduled_task_id;
+    let out = rotate_webhook_token(dir.path(), &svc, "req-s", &id).unwrap();
+    let secret = out.webhook_secret_once.expect("live secret");
+    assert!(
+        secret.starts_with("whsec_"),
+        "standard webhooks secrets carry whsec_"
+    );
+    goat2_host_gateway::gateway::webhooks::decode_standard_webhooks_secret(&secret)
+        .expect("the gateway decodes the minted secret");
 }

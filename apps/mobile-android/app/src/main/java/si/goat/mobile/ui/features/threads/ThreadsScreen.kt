@@ -1,56 +1,57 @@
 package si.goat.mobile.ui.features.threads
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import si.goat.mobile.R
 import si.goat.mobile.core.CoreConnectionState
-import si.goat.mobile.core.PullRequestBadgeState
-import si.goat.mobile.core.ThreadSummary
-import si.goat.mobile.core.WorkspaceSnapshot
+import si.goat.mobile.core.GoatCoreClient
+import si.goat.mobile.ui.components.GoatFeedbackBanner
+import si.goat.mobile.ui.components.GoatStateCard
 import si.goat.mobile.ui.theme.GoatTheme
-import si.goat.mobile.ui.theme.GoatTokens
 
 @Composable
 fun ThreadsScreen(
-    snapshot: WorkspaceSnapshot,
+    coreClient: GoatCoreClient,
     onOpenPairing: () -> Unit,
     onOpenThread: (String) -> Unit,
+    viewModel: ThreadsViewModel? = null,
     modifier: Modifier = Modifier,
 ) {
+    val activeViewModel = viewModel ?: rememberLocalThreadsViewModel(coreClient)
+    val state by activeViewModel.uiState.collectAsStateWithLifecycle()
     val colors = GoatTheme.colors
-    if (snapshot.threads.isEmpty()) {
+
+    if (state.allThreads.isEmpty()) {
         ThreadsEmptyState(
-            connectionState = snapshot.connectionState,
+            connectionState = state.connectionState,
+            isLoading = state.isLoading,
+            feedbackMessage = state.feedbackMessage,
+            onDismissFeedback = activeViewModel::dismissFeedback,
             onOpenPairing = onOpenPairing,
+            onRetry = activeViewModel::refresh,
             modifier = modifier,
         )
         return
@@ -63,148 +64,153 @@ fun ThreadsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        items(
-            items = snapshot.threads,
-            key = { thread -> "thread:${thread.id}" },
-            contentType = { "thread-row" },
-        ) { thread ->
-            ThreadRowCard(
-                thread = thread,
-                onClick = { onOpenThread(thread.id) },
+        item(key = "threads-filters", contentType = "filters") {
+            ThreadsFilterHeader(
+                state = state,
+                onSearchChange = activeViewModel::updateSearchQuery,
+                onSelectGrouping = activeViewModel::setGroupingMode,
+                onSelectStatus = activeViewModel::setStatusFilter,
+                onSelectMachine = activeViewModel::selectMachine,
+                onToggleOwnedOnly = activeViewModel::toggleOwnedAgentsOnly,
             )
         }
-    }
-}
 
-@Composable
-private fun ThreadRowCard(
-    thread: ThreadSummary,
-    onClick: () -> Unit,
-) {
-    val colors = GoatTheme.colors
-
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(GoatTokens.CardRadius),
-        color = colors.card,
-        border = BorderStroke(GoatTokens.BorderWidth, colors.border),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (thread.needsAttention || thread.isRunning) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (thread.needsAttention) colors.attention else colors.statusOnline,
-                            ),
-                    )
-                }
-                Text(
-                    text = thread.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.foreground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = thread.updatedRelativeLabel,
-                    style = GoatTokens.TabularNumericStyle,
-                    color = colors.foregroundTertiary,
+        val connectionBanner = resolveThreadsConnectionBanner(state.connectionState)
+        if (connectionBanner != null) {
+            item(key = "threads-connection-banner", contentType = "connection-banner") {
+                GoatFeedbackBanner(
+                    message = connectionBanner.message,
+                    isWarning = connectionBanner.isWarning,
+                    isDanger = connectionBanner.isDanger,
+                    actionLabel = connectionBanner.actionLabel,
+                    onAction = activeViewModel::refresh,
                 )
             }
+        }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "${thread.projectName} · ${thread.environmentName}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.foregroundMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+        val undo = state.undoArchive
+        if (undo != null) {
+            item(key = "threads-undo-archive", contentType = "undo-banner") {
+                val verb = if (undo.wasArchived) "Archived" else "Restored"
+                GoatFeedbackBanner(
+                    message = "$verb \"${undo.title}\".",
+                    actionLabel = "Undo",
+                    onAction = activeViewModel::undoLastArchiveChange,
+                    onDismiss = activeViewModel::dismissUndoArchive,
                 )
+            }
+        }
 
-                val prState = thread.pullRequestState
-                val prNumber = thread.pullRequestNumber
-                if (prState != null && prNumber != null) {
-                    PullRequestStateBadge(state = prState, number = prNumber)
-                }
+        if (state.feedbackMessage != null) {
+            item(key = "threads-feedback", contentType = "feedback") {
+                GoatFeedbackBanner(
+                    message = state.feedbackMessage.orEmpty(),
+                    isWarning = true,
+                    onDismiss = activeViewModel::dismissFeedback,
+                )
+            }
+        }
 
-                if (thread.unreadCount > 0) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = colors.groupedCard,
-                    ) {
-                        Text(
-                            text = thread.unreadCount.toString(),
-                            style = GoatTokens.TabularNumericStyle,
-                            color = colors.foreground,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                        )
-                    }
+        if (state.flatThreads.isEmpty()) {
+            item(key = "threads-filtered-empty", contentType = "empty") {
+                GoatStateCard(
+                    icon = Icons.Outlined.Forum,
+                    headline = if (state.statusFilter == ThreadStatusFilter.ARCHIVED) {
+                        "No archived threads"
+                    } else {
+                        "No matching threads"
+                    },
+                    detail = "Adjust search terms, machine selection, or status filters to see other threads.",
+                    primaryLabel = if (state.hasActiveFilters) "Reset filters" else null,
+                    onPrimaryClick = if (state.hasActiveFilters) activeViewModel::resetFilters else null,
+                )
+            }
+        } else if (state.groupingMode == ThreadGroupingMode.BY_PROJECT) {
+            state.projectGroups.forEach { group ->
+                item(key = "project:${group.projectName}", contentType = "project-header") {
+                    ThreadProjectHeader(
+                        projectName = group.projectName,
+                        count = group.threads.size,
+                    )
                 }
+                items(
+                    items = group.threads,
+                    key = { thread -> "thread:${thread.id}" },
+                    contentType = { "thread-row" },
+                ) { thread ->
+                    ThreadRowCard(
+                        thread = thread,
+                        onClick = { onOpenThread(thread.id) },
+                        onTogglePin = { activeViewModel.togglePin(thread.id) },
+                        onSetArchived = { archived -> activeViewModel.setArchived(thread, archived) },
+                    )
+                }
+            }
+        } else {
+            items(
+                items = state.flatThreads,
+                key = { thread -> "thread:${thread.id}" },
+                contentType = { "thread-row" },
+            ) { thread ->
+                ThreadRowCard(
+                    thread = thread,
+                    onClick = { onOpenThread(thread.id) },
+                    onTogglePin = { activeViewModel.togglePin(thread.id) },
+                    onSetArchived = { archived -> activeViewModel.setArchived(thread, archived) },
+                )
+            }
+        }
+
+        if (state.hasMorePages) {
+            item(key = "threads-load-more", contentType = "load-more") {
+                LoadMoreThreadsButton(
+                    isLoading = state.isLoadingMore,
+                    onClick = activeViewModel::loadMore,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun PullRequestStateBadge(
-    state: PullRequestBadgeState,
-    number: Int,
-) {
-    val colors = GoatTheme.colors
-    val (bg, fg) = when (state) {
-        PullRequestBadgeState.OPEN -> colors.prOpenSurface to colors.prOpen
-        PullRequestBadgeState.MERGED -> colors.prMergedSurface to colors.prMerged
-        PullRequestBadgeState.CLOSED -> colors.prClosedSurface to colors.prClosed
+private fun rememberLocalThreadsViewModel(coreClient: GoatCoreClient): ThreadsViewModel {
+    val vmScope = remember(coreClient) {
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     }
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = bg,
-    ) {
-        Text(
-            text = "#$number",
-            style = GoatTokens.TabularNumericStyle,
-            color = fg,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-        )
+    DisposableEffect(vmScope) {
+        onDispose { vmScope.cancel() }
+    }
+    return remember(coreClient, vmScope) {
+        ThreadsViewModel(coreClient = coreClient, scope = vmScope)
     }
 }
 
 @Composable
 private fun ThreadsEmptyState(
     connectionState: CoreConnectionState,
+    isLoading: Boolean,
+    feedbackMessage: String?,
+    onDismissFeedback: () -> Unit,
     onOpenPairing: () -> Unit,
+    onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = GoatTheme.colors
-    val headline = when (connectionState) {
-        is CoreConnectionState.Unbound -> "Threads ready for M1-INT core"
-        is CoreConnectionState.Connected -> "No threads in ${connectionState.environmentName}"
-        is CoreConnectionState.Error -> "Connection interrupted"
-        else -> "Connect a host to view threads"
-    }
-    val body = when (connectionState) {
-        is CoreConnectionState.Unbound -> connectionState.reason
-        is CoreConnectionState.Error -> connectionState.message
-        else -> "Pair a desktop machine or sign in to resume recent conversations and queued runs."
+    val presentation = resolveThreadsEmptyPresentation(
+        connectionState = connectionState,
+        isLoading = isLoading,
+    )
+    val pairLabel = stringResource(R.string.action_pair_machine)
+    val (primaryLabel, onPrimaryClick, secondaryLabel, onSecondaryClick) = when {
+        presentation.showRetry && presentation.showPairing && presentation.retryIsPrimary ->
+            ThreadsActionSlots("Retry", onRetry, pairLabel, onOpenPairing)
+        presentation.showRetry && presentation.showPairing ->
+            ThreadsActionSlots(pairLabel, onOpenPairing, "Retry", onRetry)
+        presentation.showRetry ->
+            ThreadsActionSlots("Retry", onRetry, null, null)
+        presentation.showPairing ->
+            ThreadsActionSlots(pairLabel, onOpenPairing, null, null)
+        else -> ThreadsActionSlots(null, null, null, null)
     }
 
     Box(
@@ -214,45 +220,31 @@ private fun ThreadsEmptyState(
             .padding(24.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Surface(
-            shape = RoundedCornerShape(GoatTokens.ExpandedCardRadius),
-            color = colors.card,
-            border = BorderStroke(GoatTokens.BorderWidth, colors.border),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_goat_threads),
-                    contentDescription = null,
-                    tint = colors.foreground,
-                    modifier = Modifier.size(28.dp),
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (feedbackMessage != null) {
+                GoatFeedbackBanner(
+                    message = feedbackMessage,
+                    isWarning = true,
+                    onDismiss = onDismissFeedback,
                 )
-                Text(
-                    text = headline,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = colors.foreground,
-                )
-                Text(
-                    text = body,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.foregroundMuted,
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Button(
-                    onClick = onOpenPairing,
-                    shape = RoundedCornerShape(GoatTokens.CardRadius),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.primary,
-                        contentColor = colors.onPrimary,
-                    ),
-                    modifier = Modifier.height(GoatTokens.MinTouchTarget),
-                ) {
-                    Text(text = stringResource(R.string.action_pair_machine))
-                }
             }
+            GoatStateCard(
+                icon = if (presentation.isError) Icons.Outlined.ErrorOutline else Icons.Outlined.Forum,
+                headline = presentation.headline,
+                detail = presentation.detail,
+                primaryLabel = primaryLabel,
+                onPrimaryClick = onPrimaryClick,
+                secondaryLabel = secondaryLabel,
+                onSecondaryClick = onSecondaryClick,
+                isLoading = presentation.isLoading,
+            )
         }
     }
 }
+
+private data class ThreadsActionSlots(
+    val primaryLabel: String?,
+    val onPrimaryClick: (() -> Unit)?,
+    val secondaryLabel: String?,
+    val onSecondaryClick: (() -> Unit)?,
+)

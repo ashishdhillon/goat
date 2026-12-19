@@ -2,8 +2,8 @@
 import type { ScheduledTaskView } from "./ScheduledTaskView.ts";
 
 /**
- * Outcome of `rotate_scheduled_task_webhook_token`: the webhook routine with its new URL token and
- * signing secret in place.
+ * Outcome of `rotate_scheduled_task_webhook_token`: the signed webhook routine with its new signing
+ * secret in place (its URL token unchanged).
  *
  * `webhook_secret_once` carries the new plaintext signing secret only in the live reply to the
  * request that minted it. The host never stores it: the routine keeps a digest, and the

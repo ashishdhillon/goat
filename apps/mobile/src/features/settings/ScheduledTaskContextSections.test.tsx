@@ -318,4 +318,3 @@ it("a GOAT 2 host's routine shows where it runs, no model or workspace choice, a
   // A saved routine shows its project without offering a move (the edit frame cannot carry one).
   expect(labels.some((label) => label?.startsWith("Project,"))).toBe(true);
 });
-

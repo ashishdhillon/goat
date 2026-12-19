@@ -1,24 +1,28 @@
 //! Crash-recoverable, once-only webhook secret rotation (`rotate_scheduled_task_webhook_token`,
 //! W2-B09).
 //!
-//! A rotation mints a new URL token and signing secret for a webhook routine. The plaintext secret
-//! is returned once, in the live reply to the request that minted it, and is never stored: the
-//! routine keeps its SHA-256 digest ([digest_webhook_secret]) and the clientRequestId receipt keeps
-//! the result without it ([goat2_contracts::RotateWebhookTokenResult::scrubbed]).
+//! A rotation mints a new signing secret for a signed webhook routine (the URL token is rotated by
+//! `rotate_webhook_token` at the desktop, and a routine authenticated by its URL token alone has no
+//! secret to rotate here). The plaintext secret goes to the live ingress gateway and, once, to the
+//! live reply of the request that minted it; it is never stored with the routine: the routine keeps
+//! its SHA-256 digest ([digest_webhook_secret]) and the clientRequestId receipt keeps the result
+//! without it ([goat2_contracts::RotateWebhookTokenResult::scrubbed]).
 //!
 //! The steps, each durable before the next:
 //! 1. journal a [PendingRotation] (digests only) in `<dataDir>/secrets/pending-rotations.json`
 //!    (owner-only, written whole and renamed into place);
-//! 2. store the new token and secret digest on the routine in one row update;
+//! 2. under the routine write lock, register the new secret on the live gateway, then store its
+//!    digest on the routine ([ScheduledTaskService::rotate_webhook_secret]);
 //! 3. the command admission records the scrubbed receipt;
 //! 4. the admission clears the journal entry ([finish]) and answers with the live secret.
 //!
 //! A retry of the same clientRequestId after a crash:
-//! - Case A, crashed before step 2: the routine still has the old digest, so the entry is an orphan;
-//!   it is dropped and the retry rotates once.
+//! - Case A, crashed before the digest of step 2 was stored: the routine still has the old digest,
+//!   so the entry is an orphan; it is dropped and the retry rotates once (the gateway takes the
+//!   retry's secret, replacing one it may have taken but nobody saw).
 //! - Case B, crashed after step 2: the routine has the journalled new digest, so the retry finishes
 //!   without minting a second secret and answers `webhookSecretOnce: None`,
-//!   `secretAlreadyRevealed: true`.
+//!   `secretAlreadyRevealed: true` (the gateway already holds that secret).
 //! - Case C, a repeat after step 3: the receipt answers (scrubbed) before this module runs.
 
 use std::path::{Path, PathBuf};
@@ -27,7 +31,7 @@ use std::sync::Mutex;
 use goat2_contracts::RotateWebhookTokenResult;
 use serde::{Deserialize, Serialize};
 
-use super::{ScheduleError, ScheduledTaskService, digest_webhook_secret};
+use super::{ScheduleError, ScheduledTaskService, TaskRecord, digest_webhook_secret};
 
 /// The journal's file name inside `<dataDir>/secrets`. The file secret store lists only `.bin`
 /// files there, so this file is never taken for a secret.
@@ -174,6 +178,26 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// A new signing secret in the form the routine's scheme takes: `whsec_` and base64 for Standard
+/// Webhooks, 64 hex characters (32 random bytes) for HMAC, GitHub and Slack.
+fn mint_signing_secret(task: &TaskRecord) -> String {
+    use base64::Engine as _;
+    use rand::RngCore as _;
+    let standard = task
+        .schedule
+        .webhook_signature()
+        .is_some_and(|sig| sig.effective_scheme() == "standard_webhooks");
+    if !standard {
+        return goat2_host_kit::util::new_token();
+    }
+    let mut bytes = [0u8; 32];
+    rand::rng().fill_bytes(&mut bytes);
+    format!(
+        "whsec_{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    )
+}
+
 /// Rotate the webhook routine `task_id` for request `client_request_id`, or finish an earlier
 /// attempt of the same request (module docs). The caller records the scrubbed receipt and then
 /// calls [finish].
@@ -200,6 +224,12 @@ pub fn rotate_webhook_token(
         ))
         .into());
     }
+    if task.schedule.webhook_signature().is_none() {
+        return Err(ScheduleError::InvalidRequest(format!(
+            "scheduled task '{task_id}' authenticates with its URL token; it has no signing secret to rotate"
+        ))
+        .into());
+    }
     if let Some(entry) = entries
         .iter()
         .find(|e| e.client_request_id == client_request_id)
@@ -212,8 +242,7 @@ pub fn rotate_webhook_token(
             secret_already_revealed: true,
         });
     }
-    let secret = goat2_host_kit::util::new_token();
-    let token = goat2_host_kit::util::new_token();
+    let secret = mint_signing_secret(&task);
     let digest = digest_webhook_secret(&secret);
     let now = now_ms();
     // This request's own entry is an orphan here (Case A). Another request's entry for this routine
@@ -247,7 +276,7 @@ pub fn rotate_webhook_token(
         entries.drain(..excess);
     }
     save(&path, &entries).map_err(|_| RotateError::Journal)?;
-    match svc.rotate_webhook_secret(task_id, token, digest) {
+    match svc.rotate_webhook_secret(task_id, &secret) {
         Ok(view) => Ok(RotateWebhookTokenResult {
             task: view.into(),
             webhook_secret_once: Some(secret),

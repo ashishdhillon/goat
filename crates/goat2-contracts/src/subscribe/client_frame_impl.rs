@@ -744,6 +744,18 @@ impl ClientFrame {
             | Self::RotateScheduledTaskWebhookToken {
                 client_request_id, ..
             }
+            | Self::ListWebhookDeliveries {
+                client_request_id, ..
+            }
+            | Self::TestWebhookTask {
+                client_request_id, ..
+            }
+            | Self::ReplayWebhookDelivery {
+                client_request_id, ..
+            }
+            | Self::RotateWebhookToken {
+                client_request_id, ..
+            }
             | Self::ListBotWaits {
                 client_request_id, ..
             }

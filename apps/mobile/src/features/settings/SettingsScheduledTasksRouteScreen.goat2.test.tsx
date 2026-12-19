@@ -18,6 +18,7 @@ const state = vi.hoisted(() => {
   return {
     canWrite: true,
     rotate: vi.fn(),
+    rotateUrl: vi.fn(),
     upsert: vi.fn(),
     copy: vi.fn(),
     alerts: [] as Array<{
@@ -138,7 +139,8 @@ vi.mock("../../state/server", () => ({
   serverEnvironment: {
     scheduledTasksLive: () => "scheduled-tasks-live",
     upsertScheduledTask: { id: "upsert", permissionAtom: () => "write-perm" },
-    rotateScheduledTaskWebhookToken: { id: "rotate", permissionAtom: () => "write-perm" },
+    rotateScheduledTaskWebhookToken: { id: "rotate-url", permissionAtom: () => "operate-perm" },
+    rotateScheduledTaskWebhookSecret: { id: "rotate", permissionAtom: () => "write-perm" },
     setScheduledTaskEnabled: { id: "set-enabled", permissionAtom: () => "operate-perm" },
     runScheduledTaskNow: { id: "run-now", permissionAtom: () => "operate-perm" },
     deleteScheduledTask: { id: "delete", permissionAtom: () => "write-perm" },
@@ -146,7 +148,7 @@ vi.mock("../../state/server", () => ({
 }));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: { id: string }) =>
-    command.id === "rotate" ? state.rotate : state.upsert,
+    command.id === "rotate" ? state.rotate : command.id === "rotate-url" ? state.rotateUrl : state.upsert,
 }));
 vi.mock("../../state/query", () => ({
   useEnvironmentQuery: () => ({ data: { tasks: [WEBHOOK_TASK] }, error: null }),
@@ -265,6 +267,15 @@ const WEBHOOK_TASK: ScheduledTask = {
   },
 };
 
+/** A signed routine: the only kind whose signing secret a GOAT 2 phone rotates. */
+const SIGNED_WEBHOOK_TASK: ScheduledTask = {
+  ...WEBHOOK_TASK,
+  schedule: {
+    type: "webhook",
+    signature: { header: "x-hub-signature-256", encoding: "hex", prefix: "sha256=" },
+  },
+};
+
 const roots: Root[] = [];
 
 function button(container: HTMLDivElement, label: string) {
@@ -276,6 +287,7 @@ function button(container: HTMLDivElement, label: string) {
 function mountForm(input?: {
   readonly capability?: boolean | null;
   readonly existingWebhook?: boolean;
+  readonly signed?: boolean;
   readonly goat2Phone?: boolean;
 }) {
   const container = document.createElement("div");
@@ -283,7 +295,7 @@ function mountForm(input?: {
   const root = createRoot(container);
   roots.push(root);
   const draft = input?.existingWebhook
-    ? editDraft(WEBHOOK_TASK)
+    ? editDraft(input.signed === true ? SIGNED_WEBHOOK_TASK : WEBHOOK_TASK)
     : { ...createDraft(PROJECT_ID, MODEL), title: "New routine", prompt: "Do work" };
   act(() => {
     root.render(
@@ -311,6 +323,7 @@ describe("GOAT 2 mobile routine editor", () => {
   beforeEach(() => {
     state.canWrite = true;
     state.rotate.mockReset();
+    state.rotateUrl.mockReset();
     state.upsert.mockReset();
     state.copy.mockReset();
     state.alerts = [];
@@ -340,13 +353,22 @@ describe("GOAT 2 mobile routine editor", () => {
     expect(button(container, "Create task")?.disabled).toBe(true);
   });
 
-  it("keeps an existing webhook visible read-only while rotation stays available", () => {
-    const container = mountForm({ existingWebhook: true });
+  it("keeps an existing webhook visible read-only while signing-secret rotation stays available", () => {
+    const container = mountForm({ existingWebhook: true, signed: true });
     expect(button(container, "On webhook")).toBeDefined();
     expect(button(container, "At a time")).toBeUndefined();
     expect(button(container, "Save changes")?.disabled).toBe(true);
-    expect(button(container, "Rotate URL")?.disabled).toBe(false);
+    expect(button(container, "Rotate signing secret")?.disabled).toBe(false);
+    // The URL token rotates at the desktop (W1-A); a phone never offers it on a GOAT 2 host.
+    expect(button(container, "Rotate URL")).toBeUndefined();
     expect(container.textContent).toContain("not editing its schedule");
+  });
+
+  it("offers no rotation for a webhook authenticated by its URL token alone", () => {
+    const container = mountForm({ existingWebhook: true });
+    expect(button(container, "On webhook")).toBeDefined();
+    expect(button(container, "Rotate signing secret")).toBeUndefined();
+    expect(button(container, "Rotate URL")).toBeUndefined();
   });
 
   it("shows a newly minted secret once, copies it, and clears it on Done", async () => {
@@ -357,8 +379,8 @@ describe("GOAT 2 mobile routine editor", () => {
         secretAlreadyRevealed: false,
       }),
     );
-    const container = mountForm({ existingWebhook: true });
-    await act(async () => button(container, "Rotate URL")?.click());
+    const container = mountForm({ existingWebhook: true, signed: true });
+    await act(async () => button(container, "Rotate signing secret")?.click());
     const confirmation = state.alerts.at(-1)?.buttons?.find((action) => action.text === "Rotate");
     expect(confirmation).toBeDefined();
     await act(async () => confirmation?.onPress?.());
@@ -370,14 +392,15 @@ describe("GOAT 2 mobile routine editor", () => {
     await act(async () => button(container, "Done")?.click());
     expect(container.textContent).not.toContain("one-time-test-secret");
     expect(container.querySelector('section[aria-label="Webhook signing secret"]')).toBeNull();
+    expect(state.rotateUrl).not.toHaveBeenCalled();
   });
 
   it("shows the already-revealed note without a secret", async () => {
     state.rotate.mockResolvedValue(
       AsyncResult.success({ task: WEBHOOK_TASK, secretAlreadyRevealed: true }),
     );
-    const container = mountForm({ existingWebhook: true });
-    await act(async () => button(container, "Rotate URL")?.click());
+    const container = mountForm({ existingWebhook: true, signed: true });
+    await act(async () => button(container, "Rotate signing secret")?.click());
     await act(async () =>
       state.alerts
         .at(-1)

@@ -173,7 +173,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksDelete]: AuthSettingsWriteScope,
   [WS_METHODS.scheduledTasksRunNow]: AuthOrchestrationOperateScope,
-  [WS_METHODS.scheduledTasksRotateWebhookToken]: AuthSettingsWriteScope,
+  [WS_METHODS.scheduledTasksRotateWebhookToken]: AuthOrchestrationOperateScope,
+  [WS_METHODS.scheduledTasksRotateWebhookSecret]: AuthSettingsWriteScope,
+  [WS_METHODS.scheduledTasksTestWebhook]: AuthOrchestrationOperateScope,
+  [WS_METHODS.scheduledTasksReplayWebhookDelivery]: AuthOrchestrationOperateScope,
+  // scheduledTasks.list, listWebhookDeliveries and getWebhookDelivery stay unguarded.
 
   [WS_METHODS.notesList]: AuthOrchestrationReadScope,
   [WS_METHODS.notesRead]: AuthOrchestrationReadScope,

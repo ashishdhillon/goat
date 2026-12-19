@@ -70,6 +70,7 @@ pub(super) fn protected(host: &Host, frame: &Command) -> Result<bool, CommandErr
             goat2_contracts::BotChannelOp::ListConnections { .. }
                 | goat2_contracts::BotChannelOp::GetConnection { .. }
                 | goat2_contracts::BotChannelOp::ListScopes { .. }
+                | goat2_contracts::BotChannelOp::ListSidecarSlots
         ),
         Command::SlackChannel { request, .. } => !matches!(
             request,
@@ -230,7 +231,8 @@ mod tests {
     #[tokio::test]
     async fn a_frozen_rotation_retry_is_never_recorded_and_completes_after_the_thaw() {
         use goat2_host_ports::scheduled_tasks::{
-            CreateTaskRequest, StoredNotificationPolicy, StoredSchedule, pending_rotations,
+            CreateTaskRequest, StoredNotificationPolicy, StoredSchedule, StoredWebhookSignature,
+            pending_rotations,
         };
         let (host, dir) = make_host().await;
         let bot = host.bot(&BotId::new("goat")).unwrap();
@@ -243,13 +245,23 @@ mod tests {
                 enabled: true,
                 bound_thread_id: Some(bot.session_thread_id.to_string()),
                 schedule: StoredSchedule::Webhook {
-                    signature: None,
+                    signature: Some(StoredWebhookSignature {
+                        header: "x-sig".into(),
+                        prefix: None,
+                        encoding: None,
+                        required: Some(true),
+                        secret_set: false,
+                        secret_ref: None,
+                        scheme: None,
+                    }),
                     max_delivery_age_minutes: None,
                     dedupe: None,
                     filters: None,
                     allow_checks_without_pull_request: None,
+                    capture_mode: None,
                 },
                 notification_policy: StoredNotificationPolicy::AllRuns,
+                webhook_secret: Some("first-secret".into()),
                 ..Default::default()
             })
             .unwrap()

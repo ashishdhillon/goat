@@ -129,6 +129,43 @@ UTF-16 check.
   secret still hold.
 - Accepted as is: the shipped viewer read policy that follows workspace-relative symlinks to non-secret files.
 
+## Merge with W1-A webhook routines (#6383)
+
+`origin/goat2` `96ba69dc85` (with #6383 at `a1850f41f3`) merged into the branch once, without rebase. The
+merge had 20 conflicting files; most were additions on both sides. The decisions:
+
+- **Two rotations, kept apart.** #6383's `rotate_webhook_token` rotates a routine's URL token at the desktop
+  (phones: local-UI only, as #6383 decided). This lane's `rotate_scheduled_task_webhook_token` now rotates only
+  a signed routine's signing secret and leaves the URL token alone; a routine authenticated by its URL token
+  alone is refused (`invalid_request`) before anything is journalled. On the RPC side,
+  `scheduledTasks.rotateWebhookToken` is back to #6383's URL rotation (`ScheduledTaskMutationResult`,
+  `orchestration:operate`, local-only on phones) and the once-only secret moved to a new
+  `scheduledTasks.rotateWebhookSecret` (`ScheduledTaskRotateWebhookSecretResult`, `settings:write`).
+- **Shared guarded gateway sync.** `ScheduledTaskService::rotate_webhook_secret` takes #6383's routine write
+  lock, gives the live gateway the new secret through the installed `WebhookEndpointSync` first, and only
+  then stores the digest, so a rotation that reports success never leaves the gateway on the old secret. A
+  gateway refusal leaves the routine and the journal unchanged; a crash between the two steps is Case A (the
+  retry rotates once and the gateway takes the retry's secret). Standard Webhooks routines get a `whsec_`
+  base64 secret, other schemes 64 hex characters.
+- **Mobile webhook refusal at the phone boundary.** With `Unshipped::WebhookSchedule` gone, `phone_frame_policy`
+  itself makes `create_scheduled_task` and `update_scheduled_task` with a webhook schedule (any signature,
+  secret or `secretRef`) local-UI only.
+- **Mobile UI.** On a GOAT 2 phone the webhook section offers "Rotate signing secret" for signed routines and no
+  rotation for URL-token routines; GOAT 1 hosts keep "Rotate URL". Five strings were added to all nine
+  catalogs and the stale "Rotate the URL and copy its new signing secret from Edit." was replaced.
+- **Streaming chunks (#6378).** Retained settled chunks keep the one GenUI budget per message; the budget cache
+  shares the chunk cache bound and is cleared on a memory warning.
+- Generated contracts were re-blessed; the four GenUI JSON Schema 2020-12 files are byte-identical to `e3132ec93c`.
+
+Red-first: with the gateway sync removed from `rotate_webhook_secret`,
+`the_gateway_takes_the_new_secret_before_the_digest_is_stored`,
+`a_gateway_refusal_rotates_nothing_and_the_retry_rotates_once` and
+`a_signing_secret_rotation_is_live_on_the_gateway_at_once` (real gateway: the new secret was
+`RejectedInvalidSignature`) failed; all pass with it.
+
+The `goat2-host` integration tests open the host without the HTTP server, so no gateway sync runs there; gateway
+liveness is proven by the `goat2-host-ports` test against a real `WebhookIngressGateway`.
+
 ## Simulator evidence
 
 `NEEDS_LOCAL_SIMULATOR_PROOF`. Xcode 27 and `GOAT Dev iPhone` are present on the lane machine, but
@@ -138,7 +175,8 @@ UTF-16 check.
 screen can be captured here. The paired E2E seed now ends the GOAT Bot conversation with a GenUI card
 (`scripts/lib/mobile-e2e/fixtures.ts`), so `node scripts/mobile-paired-e2e.ts --platform ios --open-bot` shows a
 live card. Routine Create shows with `--route settings/scheduled-tasks/new`. The one-time secret sheet needs an existing
-webhook routine; GOAT 2 still refuses creating one on every path, so on a seeded host it cannot be shown populated.
+signed webhook routine; since #6383 one can be created at the desktop (or over MCP) on the scratch host, after which
+the phone's "Rotate signing secret" shows the sheet. The seed does not create one.
 
 NOT RUN: Release Hermes simulator build, splash check and screenshots (blocked above).
 NOT RUN: Android emulator (lidge-only builds).

@@ -332,10 +332,10 @@ async fn paired_phone_end_to_end_hello_cards_start_thread_subscribe_and_presence
             .iter()
             .map(|cap| json!(cap)),
     );
-    // Every phone hello serves the launcher pages (#6386, phone_hello_for_live_view).
-    caps.as_array_mut()
-        .unwrap()
-        .push(json!(goat2_contracts::LAUNCH_PAGES_CAPABILITY));
+    caps.as_array_mut().unwrap().extend([
+        json!(goat2_contracts::LAUNCH_PAGES_CAPABILITY),
+        json!(goat2_contracts::FLEET_THREAD_PAGES_CAPABILITY),
+    ]);
     if goat2_host::ws::push_from_env(std::env::var("GOAT2_PUSH").ok().as_deref()) {
         caps.as_array_mut().unwrap().push(json!("push/1"));
     }
@@ -1440,8 +1440,9 @@ async fn paired_owner_phone_manages_scheduled_tasks_but_never_gate_scripts_or_we
             .is_none()
     );
 
-    // 5. Create is allowed; a webhook schedule (and with it any signature secretRef) is still
-    //    refused on every path, so a phone cannot name a host secret.
+    // 5. Create is allowed; a webhook schedule (and with it any signature, secret or secretRef) is
+    //    refused at the phone boundary (webhook routines ship on the desktop, #6383), so a phone
+    //    cannot name a host secret or set up a webhook trigger.
     let res = phone_cmd!(
         ws,
         "req-sched-create",
@@ -1474,7 +1475,37 @@ async fn paired_owner_phone_manages_scheduled_tasks_but_never_gate_scripts_or_we
         })
     );
     assert_eq!(res["ok"], false, "{res}");
-    assert_eq!(res["error"]["reason"], "not_available", "{res}");
+    assert_eq!(res["error"]["code"], "permission_denied", "{res}");
+    assert_eq!(res["error"]["reason"], "not_authorized", "{res}");
+    for (req, frame) in [
+        (
+            "req-sched-create-token-webhook",
+            json!({ "type": "create_scheduled_task", "reqId": "req-sched-create-token-webhook",
+                    "clientRequestId": "cid-sched-create-token-webhook", "prompt": "Token hook",
+                    "schedule": { "type": "webhook" } }),
+        ),
+        (
+            "req-sched-update-webhook",
+            json!({ "type": "update_scheduled_task", "reqId": "req-sched-update-webhook",
+                    "clientRequestId": "cid-sched-update-webhook", "scheduledTaskId": created_id,
+                    "schedule": { "type": "webhook",
+                                  "signature": { "header": "x-sig", "secret": "phone-secret" } } }),
+        ),
+    ] {
+        let res = phone_cmd!(ws, req, frame);
+        assert_eq!(res["ok"], false, "{res}");
+        assert_eq!(res["error"]["reason"], "not_authorized", "{res}");
+    }
+    assert!(
+        !h.host
+            .scheduled_tasks()
+            .get_task(&created_id)
+            .unwrap()
+            .expect("phone routine kept")
+            .schedule
+            .is_webhook(),
+        "a phone never switches a routine to a webhook trigger"
+    );
 
     // 5b. Rotating a routine that has no webhook trigger is refused, with nothing minted.
     let res = phone_cmd!(

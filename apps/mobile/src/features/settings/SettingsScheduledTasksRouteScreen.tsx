@@ -917,6 +917,7 @@ export function TaskForm({
                 }
                 signatureConfigured={draft.schedule.signature !== null}
                 disabled={!canManage || saving || environmentUnavailable}
+                goat2Phone={goat2Phone}
               />
               <FormField
                 label={gt("Skip requests older than (minutes)")}
@@ -1052,20 +1053,31 @@ export function WebhookScheduleDetails({
   task,
   signatureConfigured,
   disabled,
+  goat2Phone = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
   readonly signatureConfigured: boolean;
   readonly disabled: boolean;
+  /**
+   * A paired phone on a GOAT 2 host rotates only a signed routine's signing secret (shown once);
+   * the URL token rotates at the desktop. Other hosts keep URL rotation.
+   */
+  readonly goat2Phone?: boolean;
 }) {
   const gt = useSafeGT();
   const [rotating, setRotating] = useState(false);
   const [webhookSecretOnce, setWebhookSecretOnce] = useState<string | null>(null);
   const [secretAlreadyRevealed, setSecretAlreadyRevealed] = useState(false);
-  const rotate = useAtomCommand(serverEnvironment.rotateScheduledTaskWebhookToken, {
+  const rotateUrl = useAtomCommand(serverEnvironment.rotateScheduledTaskWebhookToken, {
     label: "scheduled task rotate webhook token",
     reportFailure: false,
   });
+  const rotateSecret = useAtomCommand(serverEnvironment.rotateScheduledTaskWebhookSecret, {
+    label: "scheduled task rotate webhook secret",
+    reportFailure: false,
+  });
+  const canRotate = !goat2Phone || signatureConfigured;
   const preparedConnection = usePreparedConnection(environmentId);
   const httpBaseUrl =
     preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null;
@@ -1103,40 +1115,67 @@ export function WebhookScheduleDetails({
             {resolved.note !== null ? (
               <Text className="text-sm text-foreground-muted">{resolved.note}</Text>
             ) : null}
-            <Button
-              label={rotating ? gt("Rotating…") : gt("Rotate URL")}
-              tone="danger"
-              disabled={disabled || rotating}
-              onPress={() =>
-                Dialog.alert(gt("Rotate URL?"), gt("The current URL stops working immediately."), [
-                  { text: gt("Cancel"), style: "cancel" },
-                  {
-                    text: gt("Rotate"),
-                    style: "destructive",
-                    onPress: () => {
-                      setRotating(true);
-                      setSecretAlreadyRevealed(false);
-                      void rotate({ environmentId, input: { id: task.id } }).then((result) => {
-                        setRotating(false);
-                        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-                          Dialog.alert(
-                            gt("Could not rotate URL"),
-                            String(squashAtomCommandFailure(result)),
-                          );
-                        } else if (result._tag === "Success") {
-                          if (result.value.webhookSecretOnce !== undefined) {
-                            setWebhookSecretOnce(result.value.webhookSecretOnce);
-                          } else if (result.value.secretAlreadyRevealed) {
-                            setSecretAlreadyRevealed(true);
+            {canRotate ? (
+              <Button
+                label={
+                  rotating
+                    ? gt("Rotating…")
+                    : goat2Phone
+                      ? gt("Rotate signing secret")
+                      : gt("Rotate URL")
+                }
+                tone="danger"
+                disabled={disabled || rotating}
+                onPress={() =>
+                  Dialog.alert(
+                    goat2Phone ? gt("Rotate signing secret?") : gt("Rotate URL?"),
+                    goat2Phone
+                      ? gt("Senders using the current secret are refused immediately.")
+                      : gt("The current URL stops working immediately."),
+                    [
+                      { text: gt("Cancel"), style: "cancel" },
+                      {
+                        text: gt("Rotate"),
+                        style: "destructive",
+                        onPress: () => {
+                          setRotating(true);
+                          setSecretAlreadyRevealed(false);
+                          const input = { environmentId, input: { id: task.id } };
+                          if (!goat2Phone) {
+                            void rotateUrl(input).then((result) => {
+                              setRotating(false);
+                              if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+                                Dialog.alert(
+                                  gt("Could not rotate URL"),
+                                  String(squashAtomCommandFailure(result)),
+                                );
+                              }
+                            });
+                            return;
                           }
-                        }
-                      });
-                    },
-                  },
-                ])
-              }
-              loading={rotating}
-            />
+                          void rotateSecret(input).then((result) => {
+                            setRotating(false);
+                            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+                              Dialog.alert(
+                                gt("Could not rotate signing secret"),
+                                String(squashAtomCommandFailure(result)),
+                              );
+                            } else if (result._tag === "Success") {
+                              if (result.value.webhookSecretOnce !== undefined) {
+                                setWebhookSecretOnce(result.value.webhookSecretOnce);
+                              } else if (result.value.secretAlreadyRevealed) {
+                                setSecretAlreadyRevealed(true);
+                              }
+                            }
+                          });
+                        },
+                      },
+                    ],
+                  )
+                }
+                loading={rotating}
+              />
+            ) : null}
             {secretAlreadyRevealed ? (
               <Text className="text-sm text-foreground-muted">
                 {gt("This rotation already happened. Rotate again for a new secret.")}
