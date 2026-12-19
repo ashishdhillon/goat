@@ -219,6 +219,55 @@ class ArtifactsControllerTest {
     }
 
     @Test
+    fun lateDeleteAnswerForAnEarlierArtifactKeepsTheCurrentArtifactsTextRead() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val cache = createArtifactCache(MemoryKv(), "env-1")
+        val r1 = record("art_1", "First")
+        val r2 = record("art_2", "Second")
+        val d1 = ArtifactDetail(r1, listOf(version("art_1", 2), version("art_1", 1)))
+        val d2 = ArtifactDetail(r2, listOf(version("art_2", 2)))
+        val deleteAnswer = CompletableDeferred<HostCallResult<ArtifactDeleted>>()
+        val secondText = CompletableDeferred<HostCallResult<ArtifactText>>()
+        val host = FakeHost().apply {
+            getHandler = { _, id -> HostCallResult.Success(if (id == "art_1") d1 else d2) }
+            readTextHandler = { _, id, ver ->
+                if (id == "art_1") {
+                    HostCallResult.Success(ArtifactText(r1, version(id, ver), "live art_1"))
+                } else {
+                    secondText.await()
+                }
+            }
+            deleteHandler = { _, _, _ -> deleteAnswer.await() }
+        }
+        val controller = ArtifactsController(
+            host = host,
+            environmentId = "env-1",
+            cache = cache,
+            scope = this,
+            dispatcher = dispatcher,
+            clock = { 200L },
+        )
+        controller.openArtifact(r1, connected = true)
+        advanceUntilIdle()
+        var deleted = false
+        controller.performDelete(onDeleted = { deleted = true })
+        advanceUntilIdle()
+        // The person opens art_2 while art_1's delete is in flight; art_2's text read is pending.
+        controller.openArtifact(r2, connected = true)
+        advanceUntilIdle()
+        deleteAnswer.complete(HostCallResult.Success(ArtifactDeleted(r1, replayed = false)))
+        advanceUntilIdle()
+        secondText.complete(HostCallResult.Success(ArtifactText(r2, version("art_2", 2), "live art_2 v2")))
+        advanceUntilIdle()
+
+        val viewer = controller.uiState.value.viewer
+        assertEquals("art_2", viewer?.artifact?.artifactId)
+        assertEquals(ArtifactTextState.Ready("live art_2 v2", ArtifactSource.Live), viewer?.text)
+        assertFalse(deleted)
+        assertEquals("Artifact deleted", ArtifactNoticeStore.message.value)
+    }
+
+    @Test
     fun stopOnDenial_clearsCacheAndDropsViewer() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         var cleared = false

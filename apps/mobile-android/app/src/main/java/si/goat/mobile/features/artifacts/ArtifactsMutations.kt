@@ -122,10 +122,13 @@ internal suspend fun ArtifactsController.runDelete(state: ArtifactViewerState, o
     if (stopOnDenial(result)) return
     when (result) {
         is HostCallResult.Success -> {
-            bumpReadSeq()
             cache.remove(state.artifact.artifactId)
             ArtifactNoticeStore.setNotice("Artifact deleted")
+            // RN bumps readSeq before this check (ArtifactsBrowser.tsx:524-527). When another artifact was
+            // opened meanwhile, that bump drops the new artifact's text read and leaves it loading, so the
+            // bump only happens while the deleted artifact is still the one shown.
             if (seq != currentOpenSeq()) return
+            bumpReadSeq()
             mutableState.update { prev ->
                 val nextList = when (val currentList = prev.list) {
                     is ArtifactListState.Ready -> currentList.copy(
