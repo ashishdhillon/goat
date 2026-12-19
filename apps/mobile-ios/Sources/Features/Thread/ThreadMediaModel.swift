@@ -8,7 +8,7 @@ enum ThreadMediaKind: Equatable {
 
     private static let imageExtensions: Set<String> = ["avif", "bmp", "gif", "ico", "heic", "heif", "jpeg", "jpg", "png", "svg", "tif", "tiff", "webp"]
     private static let videoExtensions: Set<String> = ["avi", "m4v", "mkv", "mov", "mp4", "ogv", "webm"]
-    private static let audioExtensions: Set<String> = ["mp3", "wav", "ogg", "oga", "flac", "aac", "m4a", "opus", "aiff", "weba"]
+    private static let audioExtensions: Set<String> = ["mp3", "wav", "ogg", "oga", "flac", "aac", "m4a", "opus", "aiff", "webm-audio", "weba"]
     /// RN kinds the native viewer cannot draw yet: SVG and icon images (`AsyncImage` decodes neither) and video containers
     /// AVFoundation does not play. PDF and audio wait for the Files lane's viewers.
     private static let withoutNativePreview: Set<String> = ["svg", "ico", "avi", "mkv", "ogv"]
@@ -130,23 +130,8 @@ struct ThreadMediaItem: Identifiable, Equatable {
         case .localExport:
             return nil
         case .workspace(let path):
-            let root = workspaceRoot.map { $0.hasSuffix("/") && $0.count > 1 ? String($0.dropLast()) : $0 }.flatMap { $0.isEmpty ? nil : $0 }
-            // RN joins a relative path to the root as written (joinWorkspacePath) and keeps that as the full path; the
-            // relative path exists only when the normalized full path stays inside the root.
-            let fullPath: String
-            if path.hasPrefix("/") {
-                fullPath = path
-            } else if let root {
-                fullPath = root + "/" + path
-            } else {
-                return .file(fullPath: nil, relativePath: path)
-            }
-            guard let root, root.hasPrefix("/") else { return .file(fullPath: fullPath, relativePath: nil) }
-            let target = Self.segments(fullPath), base = Self.segments(root)
-            guard target.count > base.count, Array(target.prefix(base.count)) == base else {
-                return .file(fullPath: fullPath, relativePath: nil)
-            }
-            return .file(fullPath: fullPath, relativePath: target.dropFirst(base.count).joined(separator: "/"))
+            let resolved = ThreadWorkspacePath.resolve(path, root: workspaceRoot)
+            return .file(fullPath: resolved.fullPath, relativePath: resolved.relativePath)
         }
     }
 
@@ -188,12 +173,13 @@ struct ThreadMediaItem: Identifiable, Equatable {
         return clean.isEmpty || clean == "/" ? (title.isEmpty ? "Image" : title) : clean
     }
 
-    private static func segments(_ path: String) -> [String] {
-        var segments: [String] = []
-        for segment in path.split(separator: "/", omittingEmptySubsequences: true) where segment != "." {
-            if segment == ".." { _ = segments.popLast() } else { segments.append(String(segment)) }
-        }
-        return segments
+    /// The viewer item for a direct web link to an image or video (RN `resolveMarkdownMediaPreview`, `lib/markdownMedia.ts:58-120,
+    /// 158-185`), or nil when the link stays a web link: a page, or a kind the native viewer cannot show (PDF, audio, SVG).
+    static func webPreview(for url: URL) -> ThreadMediaItem? {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", url.host != nil else { return nil }
+        let kind = ThreadMediaKind(path: url.path)
+        guard kind == .image || kind == .video, ThreadMediaKind.hasNativePreview(path: url.path) else { return nil }
+        return ThreadMediaItem(id: 0, title: url.lastPathComponent, source: .web(url), kind: kind)
     }
 
     /// The viewer items for a paragraph's images, ids by position: web images always, workspace images only when the client
@@ -257,17 +243,23 @@ enum ThreadMediaShare {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(folderPrefix + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let destination = folder.appendingPathComponent(item.shareFileName)
-        if loadedURL.isFileURL {
-            try FileManager.default.copyItem(at: loadedURL, to: destination)
-        } else {
-            let (downloaded, response) = try await URLSession.shared.download(from: loadedURL)
-            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                try? FileManager.default.removeItem(at: downloaded)
-                throw URLError(.badServerResponse)
+        do {
+            if loadedURL.isFileURL {
+                try FileManager.default.copyItem(at: loadedURL, to: destination)
+            } else {
+                let (downloaded, response) = try await URLSession.shared.download(from: loadedURL)
+                if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                    try? FileManager.default.removeItem(at: downloaded)
+                    throw URLError(.badServerResponse)
+                }
+                try FileManager.default.moveItem(at: downloaded, to: destination)
             }
-            try FileManager.default.moveItem(at: downloaded, to: destination)
+            return destination
+        } catch {
+            // A failed copy or download leaves nothing behind.
+            try? FileManager.default.removeItem(at: folder)
+            throw error
         }
-        return destination
     }
 
     /// Removes a copy `shareableFile` made, with its folder, once the share sheet is done; anything else is left alone.
@@ -276,5 +268,35 @@ enum ThreadMediaShare {
         guard folder.lastPathComponent.hasPrefix(folderPrefix),
               folder.deletingLastPathComponent().standardizedFileURL == FileManager.default.temporaryDirectory.standardizedFileURL else { return }
         try? FileManager.default.removeItem(at: folder)
+    }
+}
+
+/// A workspace path split the way RN's media and file menus need it (`shared/markdownImages.ts:26-31` joinWorkspacePath,
+/// `runtime/mediaReference.ts:33-58`, `features/threads/fileChipMenu.ts:28-47`): the full path is the root joined to the path as
+/// written, and the relative path exists only while the normalized full path stays inside the root. Without a root a relative
+/// path is all there is.
+enum ThreadWorkspacePath {
+    static func resolve(_ path: String, root workspaceRoot: String?) -> (fullPath: String?, relativePath: String?) {
+        let root = workspaceRoot.map { $0.hasSuffix("/") && $0.count > 1 ? String($0.dropLast()) : $0 }.flatMap { $0.isEmpty ? nil : $0 }
+        let fullPath: String
+        if path.hasPrefix("/") {
+            fullPath = path
+        } else if let root {
+            fullPath = root + "/" + path
+        } else {
+            return (nil, path)
+        }
+        guard let root, root.hasPrefix("/") else { return (fullPath, nil) }
+        let target = segments(fullPath), base = segments(root)
+        guard target.count > base.count, Array(target.prefix(base.count)) == base else { return (fullPath, nil) }
+        return (fullPath, target.dropFirst(base.count).joined(separator: "/"))
+    }
+
+    private static func segments(_ path: String) -> [String] {
+        var segments: [String] = []
+        for segment in path.split(separator: "/", omittingEmptySubsequences: true) where segment != "." {
+            if segment == ".." { _ = segments.popLast() } else { segments.append(String(segment)) }
+        }
+        return segments
     }
 }

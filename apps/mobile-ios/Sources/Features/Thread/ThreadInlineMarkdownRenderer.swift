@@ -237,6 +237,8 @@ struct ThreadInlineProseView: View {
     @Environment(\.goatOpenThreadReference) private var envOpenThreadReference
     @Environment(\.goatOpenFeedFile) private var openFeedFile
     @Environment(\.threadWorkspaceMediaLoader) private var workspaceMediaLoader
+    @Environment(\.threadWorkspaceRoot) private var workspaceRoot
+    @Environment(\.goatHaptics) private var haptics
     @Environment(\.openURL) private var parentOpenURL
     @State private var mediaPreview: ThreadMediaItem?
     let source: String
@@ -253,11 +255,7 @@ struct ThreadInlineProseView: View {
     }
 
     var body: some View {
-        content.threadMediaViewer(
-            isPresented: Binding(get: { mediaPreview != nil }, set: { if !$0 { mediaPreview = nil } }),
-            items: mediaPreview.map { [$0] } ?? [], index: 0,
-            loader: ThreadMediaLoader(loadWorkspace: workspaceMediaLoader)
-        )
+        content.modifier(ThreadProseMediaPreview(item: $mediaPreview, loadWorkspace: workspaceMediaLoader))
     }
 
     @ViewBuilder
@@ -276,14 +274,14 @@ struct ThreadInlineProseView: View {
                             insideBorderedSurface: insideBorderedSurface
                         ) { _, refURL in
                             guard let targetURL = refURL ?? URL(string: "goat-thread://v1/\(ref.threadID)") else { return }
-                            let resolution = ThreadInlineMarkdownRenderer.resolveOpenURL(
-                                targetURL,
-                                handler: activeThreadHandler
-                            )
-                            if case .fallbackToSystemURL(let fallback) = resolution {
-                                parentOpenURL(fallback)
-                            }
+                            openThread(targetURL)
                         }
+                        .threadFeedLinkMenus(
+                            (ref.url ?? URL(string: "goat-thread://v1/\(ref.threadID)")).flatMap {
+                                ThreadFeedLinkMenu.menu(href: $0.absoluteString, label: ref.label, workspaceRoot: workspaceRoot, canOpenFile: openFeedFile != nil)
+                            }.map { [$0] } ?? [],
+                            perform: performLinkAction
+                        )
                     }
                 }
             }
@@ -295,6 +293,7 @@ struct ThreadInlineProseView: View {
                 .environment(\.openURL, OpenURLAction { url in
                     handleOpenURL(url)
                 })
+                .threadFeedLinkMenus(linkMenus(spans), perform: performLinkAction)
         } else {
             Text(
                 ThreadInlineMarkdownRenderer.attributedString(
@@ -312,6 +311,28 @@ struct ThreadInlineProseView: View {
             .environment(\.openURL, OpenURLAction { url in
                 handleOpenURL(url)
             })
+            .threadFeedLinkMenus(linkMenus(spans), perform: performLinkAction)
+        }
+    }
+
+    private func linkMenus(_ spans: [MarkdownInlineSpan]) -> [ThreadFeedLinkMenu] {
+        ThreadFeedLinkMenu.menus(in: spans, workspaceRoot: workspaceRoot, canOpenFile: openFeedFile != nil)
+    }
+
+    /// RN's link menu actions (useThreadFeedMarkdown.tsx:326-380): open the thread or file as a tap does, or copy.
+    private func performLinkAction(_ action: ThreadFeedLinkMenu.Action) {
+        switch action {
+        case .openThread(let url): openThread(url)
+        case .copyLink(let text), .copyFullPath(let text), .copyRelativePath(let text):
+            ThreadFeedClipboard.copy(text)
+            haptics?.selectionTick()
+        case .openFile(let path, let line): openFeedFile?(path, line)
+        }
+    }
+
+    private func openThread(_ url: URL) {
+        if case .fallbackToSystemURL(let fallback) = ThreadInlineMarkdownRenderer.resolveOpenURL(url, handler: activeThreadHandler) {
+            parentOpenURL(fallback)
         }
     }
 
@@ -332,6 +353,11 @@ struct ThreadInlineProseView: View {
             case .inert:
                 return .discarded
             }
+        }
+        // RN previews a direct image or video URL in the app (lib/markdownMedia.ts:58-120); other web links open as links.
+        if case .web(let webURL) = ThreadFeedLink.classify(url.absoluteString), let preview = ThreadMediaItem.webPreview(for: webURL) {
+            mediaPreview = preview
+            return .handled
         }
         switch ThreadInlineMarkdownRenderer.resolveOpenURL(url, handler: activeThreadHandler) {
         case .handledInternally:
@@ -402,5 +428,24 @@ struct ThreadInlineProseView: View {
         }
         flushBuffer()
         return combined
+    }
+}
+
+/// The media viewer a prose link opens. The loader lives in `@StateObject`, so a re-render of the row (a streamed token, a
+/// new message) keeps the open viewer's loads instead of starting a fresh loader under it (P7C-04).
+private struct ThreadProseMediaPreview: ViewModifier {
+    @Binding var item: ThreadMediaItem?
+    @StateObject private var loader: ThreadMediaLoader
+
+    init(item: Binding<ThreadMediaItem?>, loadWorkspace: (@MainActor @Sendable (String) async throws -> URL)?) {
+        self._item = item
+        self._loader = StateObject(wrappedValue: ThreadMediaLoader(loadWorkspace: loadWorkspace))
+    }
+
+    func body(content: Content) -> some View {
+        content.threadMediaViewer(
+            isPresented: Binding(get: { item != nil }, set: { if !$0 { item = nil } }),
+            items: item.map { [$0] } ?? [], index: 0, loader: loader
+        )
     }
 }
