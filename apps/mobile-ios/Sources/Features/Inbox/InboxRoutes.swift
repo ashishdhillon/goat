@@ -57,7 +57,9 @@ public struct InboxRoutes {
     /// Nil until the client can send per-question answers (RN InboxTabScreen.tsx:1192,1541; lane S7's
     /// answerDecision(decisionID:answers:)). The answer controls are shown only when it is set.
     public var answerUserInput: (@MainActor (String, [InboxUserInputAnswer]) async throws -> Void)?
-    public var answerSecretRequest: @MainActor (String, InboxSecretSubmission) async throws -> Void
+    /// Nil until the client can answer a secret request (RN SecretRequestCard.tsx:106). The fields, Save securely
+    /// and Decline are shown only when it is set.
+    public var answerSecretRequest: (@MainActor (String, InboxSecretSubmission) async throws -> Void)?
     public var respondHandoff: @MainActor (String, InboxHandoffResponse) async throws -> Void
 
     public init(
@@ -67,7 +69,7 @@ public struct InboxRoutes {
         openThread: @escaping @MainActor (String, String?) -> Void,
         machineFilterID: @escaping @MainActor () -> String?,
         answerUserInput: (@MainActor (String, [InboxUserInputAnswer]) async throws -> Void)?,
-        answerSecretRequest: @escaping @MainActor (String, InboxSecretSubmission) async throws -> Void,
+        answerSecretRequest: (@MainActor (String, InboxSecretSubmission) async throws -> Void)?,
         respondHandoff: @escaping @MainActor (String, InboxHandoffResponse) async throws -> Void
     ) {
         self.openDecisionInbox = openDecisionInbox
@@ -108,9 +110,7 @@ public struct InboxRoutes {
             },
             machineFilterID: { nil },
             answerUserInput: nil,
-            answerSecretRequest: { itemID, _ in
-                throw GoatCoreError.coreBindingNotAttached(operation: "answerSecretRequest(\(itemID))")
-            },
+            answerSecretRequest: nil,
             respondHandoff: { itemID, _ in
                 throw GoatCoreError.coreBindingNotAttached(operation: "respondHandoff(\(itemID))")
             }

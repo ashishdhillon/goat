@@ -32,4 +32,19 @@ final class InboxUnavailableActionsTests: XCTestCase {
         XCTAssertFalse(sent)
         XCTAssertNil(model.itemErrors["q1"], "Nothing to send is not an error the person caused")
     }
+
+    /// P4S3-07: no secret answer call yet, so no fields, Save securely or Decline.
+    func testSecretFormNeedsTheSecretAnswerCall() async throws {
+        XCTAssertNil(routes.answerSecretRequest)
+        XCTAssertTrue(try source("InboxRowBodies.swift").contains("if routes.answerSecretRequest != nil {"))
+        let model = InboxViewModel(scheduler: ManualInboxUndoScheduler())
+        let secret = InboxDecisionItem(
+            id: "s1", threadID: "t", kind: .secret, title: "token", summary: "", sourceLabel: "m", ageLabel: "now",
+            requiresBiometricApproval: false, machineID: "m",
+            secret: InboxSecretRequest(label: "token", reason: "", requestKind: .value)
+        )
+        model.secretValues["s1"] = "npm_abc"
+        let sent = await model.submitSecret(item: secret, routes: routes, declined: false)
+        XCTAssertFalse(sent)
+    }
 }

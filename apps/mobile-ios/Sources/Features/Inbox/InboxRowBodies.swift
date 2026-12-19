@@ -255,6 +255,8 @@ struct InboxExpandedBody: View {
                     .font(.system(size: 14))
                     .foregroundStyle(palette.foregroundMuted.color)
             }
+            // The form appears only when the secret answer call exists (P4S3-07).
+            if routes.answerSecretRequest != nil {
             secretFields(secret)
             // RN disables Save securely until the reply is complete (SecretRequestCard.tsx:288-304).
             InboxSubmitPill(
@@ -286,6 +288,7 @@ struct InboxExpandedBody: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel.inFlightItemIDs.contains(item.id))
+            }
             }
         }
     }

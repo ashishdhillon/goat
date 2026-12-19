@@ -283,8 +283,9 @@ public final class InboxViewModel {
             card: secretCardFields[item.id] ?? [:],
             declined: declined
         )
+        guard let answerSecretRequest = routes.answerSecretRequest else { return false }
         let sent = await perform(itemID: item.id) {
-            try await routes.answerSecretRequest(item.id, submission)
+            try await answerSecretRequest(item.id, submission)
         }
         if sent {
             // RN clears every field once the reply is sent (SecretRequestCard.tsx:142-147).
