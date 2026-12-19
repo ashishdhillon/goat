@@ -127,6 +127,13 @@ struct UsageViewModelStateTests {
         #expect(abs(mergeUsage([a, b]).totals.unpricedShare - 0.14) < 0.000001)
     }
 
+    @Test func missingCostBreakdownIsAttributedToOther() {
+        let source = UsageEnvironmentRecord(id: "a", label: "A", enabled: true, connected: true,
+            totals: UsageTotals(costUsd: 5))
+        let totals = mergeUsage([source]).totals
+        #expect(totals.categoryCost?.unsplit == 5)
+    }
+
     @Test func costBreakdownOnlyAppearsWithPositiveCostAndMergesSources() {
         let a = UsageEnvironmentRecord(id: "a", label: "A", enabled: true, connected: true,
             totals: UsageTotals(costUsd: 2, categoryCost: .init(input: 1), speedCost: .init(fast: 2)))
