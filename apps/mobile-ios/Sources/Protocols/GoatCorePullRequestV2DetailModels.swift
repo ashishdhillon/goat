@@ -86,7 +86,7 @@ public struct PullRequestFieldUpdate: Sendable, Equatable, Hashable {
     }
 }
 
-public struct PullRequestCapabilities: Sendable, Equatable, Hashable, Codable {
+public struct PullRequestCapabilities: Sendable, Equatable {
     public let diff: Bool
     public let comment: Bool
     public let labels: Bool
