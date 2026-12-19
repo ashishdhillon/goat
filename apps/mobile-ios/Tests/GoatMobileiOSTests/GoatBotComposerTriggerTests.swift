@@ -77,6 +77,19 @@ final class GoatBotComposerTriggerTests: XCTestCase {
         XCTAssertFalse(viewModel.composerSuggestions.isEmpty)
     }
 
+    /// Review round 1 (P2): deleting the trigger and typing it again at the same place opens the menu again (RN
+    /// syncDismissedTrigger, GoatBotComposer.tsx:185-192).
+    func testRetypingADismissedTriggerOpensTheMenuAgain() async {
+        let viewModel = await GoatBotFullTestHarness.loaded(ScriptedGoatBotService())
+        viewModel.triggerSources = sources
+        viewModel.composerText = "@"
+        viewModel.dismissSuggestions()
+        XCTAssertTrue(viewModel.composerSuggestions.isEmpty)
+        viewModel.composerText = ""
+        viewModel.composerText = "@"
+        XCTAssertFalse(viewModel.composerSuggestions.isEmpty)
+    }
+
     /// Sending exactly "/clear" resets the session and sends nothing (GoatBotComposerPane.tsx:432-444).
     func testTypedClearResetsInsteadOfSending() async {
         let service = ScriptedGoatBotService()
