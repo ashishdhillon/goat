@@ -225,21 +225,35 @@ private final class UsageDefaultsNotificationCounter: @unchecked Sendable {
 @Suite(.serialized)
 @MainActor
 struct UsageDefaultsTests {
-    @Test func usageChoicesLeaveUserDefaultsUnchanged() {
+    @Test func usageChoicesLeaveUserDefaultsUnchanged() async throws {
+        let suiteName = "si.goat.usage-test.\(UUID().uuidString)"
+        let suite = try #require(UserDefaults(suiteName: suiteName))
+        defer { suite.removePersistentDomain(forName: suiteName) }
+        let beforeSuite = suite.persistentDomain(forName: suiteName) as NSDictionary?
         let before = UserDefaults.standard.dictionaryRepresentation() as NSDictionary
         let counter = UsageDefaultsNotificationCounter()
         let observer = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: nil
         ) { _ in counter.increment() }
         defer { NotificationCenter.default.removeObserver(observer) }
-        let model = UsageViewModel()
+        let service = PreviewUsageService()
+        let model = UsageViewModel(service: service)
+        await model.loadIfNeeded()
+        model.selectTab(.fleet)
+        model.selectTab(.limits)
         model.selectRange(.all)
         model.selectMetric(.cost)
         model.selectChartKind(.line)
         model.tapDay("2026-12-19")
         model.selectAllMachines()
         model.selectTab(.usage)
+        model.toggleEnvironment("studio")
+        model.selectAllEnvironments()
+        await model.refresh()
+        await model.redeemResetCredit(accountID: "codex-1")
+        let afterSuite = suite.persistentDomain(forName: suiteName) as NSDictionary?
         let after = UserDefaults.standard.dictionaryRepresentation() as NSDictionary
+        #expect(beforeSuite == afterSuite)
         #expect(before == after)
         #expect(counter.count == 0)
     }
