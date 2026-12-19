@@ -71,6 +71,8 @@ public struct BotsTabView: View {
             accountInitials: workspace.accountInitials,
             trailingSymbol: "plus",
             trailingAccessibilityLabel: "New bot",
+            // P5A2-03: with no machine the plus leads only to Add Environment; hidden until that route is registered.
+            trailingVisible: BotsNewBotGate.plusVisible(newBotContext, addEnvironmentAvailable: routes.addEnvironmentAvailable()),
             onAccountTap: { workspace.presentAccountMenu() },
             onTrailingTap: openNewBot
         ) {
@@ -181,7 +183,7 @@ public struct BotsTabView: View {
         routes.openGoatBot(BotsDockRoute.goatBotID)
     }
 
-    private func openNewBot() {
+    private var newBotContext: BotsNewBotContext {
         let machines = workspace.snapshot?.machines ?? []
         let active = workspace.snapshot?.activeMachine
         let loadingCatalog: Bool
@@ -193,17 +195,20 @@ public struct BotsTabView: View {
         }
         let syncing: Bool
         if case .pending = bodyState { syncing = true } else { syncing = false }
-        let outcome = BotsNewBotGate.evaluate(
-            BotsNewBotContext(
-                loadingCatalog: loadingCatalog,
-                hasMachine: !machines.isEmpty,
-                syncing: syncing,
-                activeMachineID: active?.id,
-                activeMachineName: active?.name,
-                activeMachineOnline: active?.status == .online
-            )
+        return BotsNewBotContext(
+            loadingCatalog: loadingCatalog,
+            hasMachine: !machines.isEmpty,
+            syncing: syncing,
+            activeMachineID: active?.id,
+            activeMachineName: active?.name,
+            activeMachineOnline: active?.status == .online
         )
-        switch outcome {
+    }
+
+    private func openNewBot() {
+        let machines = workspace.snapshot?.machines ?? []
+        let active = workspace.snapshot?.activeMachine
+        switch BotsNewBotGate.evaluate(newBotContext) {
         case .ignore:
             break
         case .openAddEnvironment:

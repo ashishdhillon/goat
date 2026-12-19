@@ -343,6 +343,11 @@ public enum BotsNewBotGate {
         }
         return .present(machineID: machineID)
     }
+
+    /// P5A2-03: the plus shows unless its tap would need Add Environment while that route is not registered.
+    public static func plusVisible(_ context: BotsNewBotContext, addEnvironmentAvailable: Bool) -> Bool {
+        evaluate(context) != .openAddEnvironment || addEnvironmentAvailable
+    }
 }
 
 public enum NewBotNaming {
