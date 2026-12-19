@@ -3,6 +3,7 @@ import SwiftUI
 struct UsageTokensPane: View {
     @Environment(\.goatPalette) private var palette
     @Bindable var viewModel: UsageViewModel
+    var onSelectMachine: (UsageMachineLedgerRow) -> Void
 
     var body: some View {
         List {
@@ -18,14 +19,34 @@ struct UsageTokensPane: View {
                 if !viewModel.snapshot.fleetLedgerMachines.isEmpty {
                     Section("By machine") {
                         ForEach(viewModel.snapshot.fleetLedgerMachines) { machine in
-                            VStack(alignment: .leading) {
-                                Text(machine.name)
-                                if let totals = machine.totals {
-                                    Text(viewModel.metric == .tokens ? UsageFormatting.formatTokens(totals.totalTokens) : UsageFormatting.formatUsd(totals.costUsd))
-                                } else if let notice = machine.status.notice(name: machine.name) {
-                                    Text(notice).font(GoatTokens.Typography.caption)
+                            Button {
+                                onSelectMachine(machine)
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading) {
+                                        Text(machine.name.isEmpty ? machine.id : machine.name)
+                                        if let totals = machine.totals {
+                                            Text(viewModel.metric == .tokens
+                                                ? UsageFormatting.formatUsd(totals.costUsd)
+                                                : "\(UsageFormatting.formatTokens(totals.totalTokens)) tokens")
+                                                .font(GoatTokens.Typography.caption)
+                                        } else {
+                                            Text(machine.status == .unsupported
+                                                ? "Runs an older build that doesn't share its usage"
+                                                : "Didn't answer: it may be offline or asleep")
+                                                .font(GoatTokens.Typography.caption)
+                                        }
+                                    }
+                                    Spacer()
+                                    if let totals = machine.totals {
+                                        Text(viewModel.metric == .tokens
+                                            ? UsageFormatting.formatTokens(totals.totalTokens)
+                                            : UsageFormatting.formatUsd(totals.costUsd))
+                                    }
+                                    Image(systemName: "chevron.right")
                                 }
                             }
+                            .accessibilityLabel("Show usage of: \(machine.name.isEmpty ? machine.id : machine.name)")
                         }
                     }
                 }
