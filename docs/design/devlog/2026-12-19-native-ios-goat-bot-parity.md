@@ -55,8 +55,9 @@ NOT RUN: interactive simulator capture (evidence is headless renders from the iO
 
 ## Parity pass 7 (branch `goat2_nt_ios_s2_goat_bot_p7`)
 
-- P7T1a-04: GOAT Bot artifact rows open the registered artifact viewer on the artifact's machine (RN
-  `GoatBotNativeFeed.tsx:690-698`); nothing opens when that machine is not in the workspace (RN environmentId null).
+- P7T1a-04: GOAT Bot artifact rows open the registered artifact viewer on the artifact's machine id, its own or the
+  open chat's (RN `GoatBotNativeFeed.tsx:690-698` uses the chat's environmentId). A machine name is never identity:
+  without an id, or when the id is not in the workspace, nothing opens.
 - P7T1a-05: the Home sheet's Channels action shows only while `SettingsChannels` can open (RN `MobileBotWork.tsx:722`).
 - P7T1a-08: Pair a machine in the decision history pushes Add Environment with `intent: hub` (RN
   `SettingsDecisionInboxRouteScreen.tsx:87`).
