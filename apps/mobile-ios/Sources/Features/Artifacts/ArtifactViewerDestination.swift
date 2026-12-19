@@ -27,13 +27,36 @@ public enum ArtifactViewerDestination {
         )
     }
 
-    /// The registered screen for a navigator route (one line in `GoatAppDestinations`).
+    /// The registered screen for a navigator route (one line in `GoatAppDestinations`), or nil when the params
+    /// name no artifact, so the navigator never pushes an empty screen.
     @MainActor
-    @ViewBuilder
-    public static func view(for route: GoatRoute, workspace: WorkspaceViewModel) -> some View {
-        if case .artifactViewer(let params) = route, let viewer = viewerRoute(from: params) {
-            ArtifactViewerScreen(route: viewer, workspace: workspace)
+    public static func view(for route: GoatRoute, workspace: WorkspaceViewModel) -> AnyView? {
+        guard case .artifactViewer(let params) = route, var viewer = viewerRoute(from: params) else { return nil }
+        if viewer.record == nil, let record = ArtifactRecordCache.shared.record(machineID: viewer.machineID, artifactID: viewer.artifactID) {
+            viewer = ArtifactViewerRoute(
+                machineID: viewer.machineID, machineLabel: viewer.machineLabel, artifactID: viewer.artifactID,
+                record: record, version: viewer.version, showActions: viewer.showActions
+            )
         }
+        return AnyView(ArtifactViewerScreen(route: viewer, workspace: workspace))
+    }
+}
+
+/// Records the phone has listed, so the Artifact screen opens at once from a list row, as RN reads them from its
+/// list cache (`ArtifactViewerScreen.tsx:82-85`). In memory only: the persistent cache is a missing core call.
+@MainActor
+public final class ArtifactRecordCache {
+    public static let shared = ArtifactRecordCache()
+    private var records: [String: ArtifactRecord] = [:]
+
+    public init() {}
+
+    public func remember(_ record: ArtifactRecord, machineID: String) {
+        records[machineID + "/" + record.artifactId] = record
+    }
+
+    public func record(machineID: String, artifactID: String) -> ArtifactRecord? {
+        records[machineID + "/" + artifactID]
     }
 }
 

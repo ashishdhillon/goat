@@ -30,6 +30,26 @@ final class LibraryNavigationTests: XCTestCase {
         XCTAssertNil(ArtifactViewerDestination.viewerRoute(from: GoatRouteParams(["environmentId": "mac-studio"])))
         XCTAssertTrue(workspace.navigator.navigate(route))
         XCTAssertEqual(workspace.navigator.path.last, route)
+        XCTAssertFalse(
+            workspace.navigator.registry.canDraw(.artifactViewer(GoatRouteParams(["environmentId": "mac-studio"]))),
+            "A route that names no artifact is not drawable, so the navigator never pushes an empty screen"
+        )
+    }
+
+    func testAListedRecordReachesTheViewerWithoutAnotherFetch() async throws {
+        let workspace = registeredWorkspace()
+        let record = try await PreviewLibraryClient().getArtifact(machineID: "mac-studio", artifactID: "art_beta").artifact
+        ArtifactRecordCache.shared.remember(record, machineID: "mac-studio")
+        let model = ArtifactViewerModel(
+            route: ArtifactViewerRoute(
+                machineID: "mac-studio", machineLabel: "mac-studio", artifactID: "art_beta",
+                record: ArtifactRecordCache.shared.record(machineID: "mac-studio", artifactID: "art_beta")
+            ),
+            client: UnattachedArtifactsClient()
+        )
+        await model.start(connected: false, connecting: false)
+        XCTAssertEqual(model.title, "iOS beta dashboard", "Offline, the listed record still names the screen")
+        XCTAssertNotNil(ArtifactViewerDestination.view(for: .artifactViewer(GoatRouteParams(["environmentId": "mac-studio", "artifactId": "art_beta"])), workspace: workspace))
     }
 
     func testRetryIsOfferedOnlyWhenTheClientCanLoad() {

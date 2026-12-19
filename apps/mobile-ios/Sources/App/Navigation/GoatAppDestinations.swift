@@ -28,8 +28,8 @@ public enum GoatAppDestinations {
                 )
             }
         }
-        registry.register(.artifactViewer) { [weak workspace] route in
-            if let workspace { ArtifactViewerDestination.view(for: route, workspace: workspace) }
+        registry.registerPartial(.artifactViewer) { [weak workspace] route in
+            workspace.flatMap { ArtifactViewerDestination.view(for: route, workspace: $0) }
         }
     }
 

@@ -237,7 +237,8 @@ struct LibraryArtifactsHost: View {
     }
 
     private func route(_ record: ArtifactRecord, actions: Bool) -> ArtifactViewerRoute {
-        ArtifactViewerRoute(
+        ArtifactRecordCache.shared.remember(record, machineID: machine.id)
+        return ArtifactViewerRoute(
             machineID: machine.id,
             machineLabel: machine.name,
             artifactID: record.artifactId,
