@@ -199,6 +199,18 @@ Verification on the merged head: Rust `goat2-contracts` (185 lib tests, generate
 touched crates and `cargo fmt --check` clean. TypeScript: contracts 1,102, client-runtime 5,160, `@goat2/client`
 2,635; typecheck mobile, client, client-runtime and contracts.
 
+Final merge: `origin/goat2` `66f4b5bd43` merged once (no conflicts). With the fleet hub's approval the web demo host
+(`apps/web/src/host/fake-host/commands-forge.ts`) answers `rotate_scheduled_task_webhook_token` as not available,
+like #6383's webhook frames, so `pnpm -r typecheck` exits 0. The merged base raised the count of production Rust
+files over 1,000 lines past its ceiling with this lane's additions, so the routine write policy moved to
+`crates/goat2-host-ws/src/ws/phone_policy_routines.rs` (the main match still names each frame; the helper
+destructures every field and refuses anything else) and the signing-secret rotation to
+`crates/goat2-host-ports/src/scheduled_tasks/service_rotation.rs`; `pnpm check:ratchets` exits 0 with no ceiling
+raised. On this Mac, `clippy -D warnings` also reports macOS-only unused `mut` in upstream files the branch leaves
+unchanged (`crates/goat2-host-kit/src/pid_wake_guard.rs` from #6482,
+`crates/goat2-host-core/src/mcp/remote_dispatch/ui_start.rs` from #6520); `--no-deps --keep-going` shows no other
+site.
+
 ## Simulator evidence
 
 `NEEDS_LOCAL_SIMULATOR_PROOF`. Xcode 27 and `GOAT Dev iPhone` are present on the lane machine, but
