@@ -25,6 +25,10 @@ public func heatmapLayout(weeks: Int) -> HeatmapLayout {
     )
 }
 
+func heatmapInitialScrollWeek(weeks: Int) -> Int? {
+    heatmapLayout(weeks: weeks).scrolls ? weeks - 1 : nil
+}
+
 /// `packages/usage-model/src/ledgerTimeline.ts:144-163`.
 public func heatmapGrades(_ values: [Double]) -> [Int] {
     let active = values.filter { $0 > 0 }.sorted()

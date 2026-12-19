@@ -148,6 +148,7 @@ struct UsageColumnChart: View {
                 }
             }
         }
+        .chartXAxis(.hidden)
         .chartOverlay { proxy in
             GeometryReader { geometry in
                 Rectangle()
@@ -209,6 +210,7 @@ struct UsageHeatmapGrid: View {
                             .frame(width: CGFloat(heatmapLabelWidth), height: CGFloat(layout.step), alignment: .leading)
                     }
                 }
+                ScrollViewReader { reader in
                 ScrollView(.horizontal, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 0) {
                         ZStack(alignment: .topLeading) {
@@ -244,9 +246,16 @@ struct UsageHeatmapGrid: View {
                                     .accessibilityLabel(day.inRange ? "\(day.date): \(value(day))" : "")
                                 }
                             }
+                            .id(week)
                         }
                     }
                     }
+                }
+                .onAppear {
+                    if let week = heatmapInitialScrollWeek(weeks: heatmap.weeks) {
+                        reader.scrollTo(week, anchor: .trailing)
+                    }
+                }
                 }
             }
             if let picked = heatmap.days.first(where: { $0.date == selectedDayKey && $0.inRange }) {
