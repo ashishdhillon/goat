@@ -300,6 +300,7 @@ internal class PdfByteCursor(
                 break
             }
             if (items.size >= PDF_LINK_MAX_COLLECTION_ITEMS) {
+                budget.markTruncated()
                 skipToDelimiter(']'.code)
                 break
             }
@@ -328,6 +329,7 @@ internal class PdfByteCursor(
                 break
             }
             if (entries.size >= PDF_LINK_MAX_COLLECTION_ITEMS) {
+                budget.markTruncated()
                 skipToDictClose()
                 break
             }
@@ -453,7 +455,10 @@ internal const val PDF_LINK_MAX_RETAINED_TOKEN_BYTES: Long = 16L * 1024 * 1024
 /** Thrown when a document passes its [PdfParseBudget]; the link reader then returns no links. */
 internal class PdfBudgetExceeded : RuntimeException("PDF parse budget exceeded", null, false, false)
 
-/** Document-wide count of parsed values and retained string and name bytes, shared by its cursors. */
+/**
+ * Document-wide count of parsed values and retained string and name bytes, shared by its cursors, and
+ * whether any array, dictionary, string or name was cut at its cap, so the reader knows it may miss links.
+ */
 internal class PdfParseBudget(
     private val maxValues: Int = PDF_LINK_MAX_PARSED_VALUES,
     private val maxTokenBytes: Long = PDF_LINK_MAX_RETAINED_TOKEN_BYTES,
@@ -462,14 +467,23 @@ internal class PdfParseBudget(
         private set
     var tokenBytes: Long = 0
         private set
+    var truncated: Boolean = false
+        private set
+
+    fun markTruncated() {
+        truncated = true
+    }
 
     fun charge(value: PdfObj) {
         values += 1
-        tokenBytes += when (value) {
+        val size = when (value) {
             is PdfObj.Str -> value.bytes.size.toLong()
             is PdfObj.Name -> value.value.length.toLong()
             else -> 0L
         }
+        tokenBytes += size
+        // A token at the cap may have been cut short.
+        if (size >= PDF_LINK_MAX_TOKEN_BYTES) truncated = true
         if (values > maxValues || tokenBytes > maxTokenBytes) throw PdfBudgetExceeded()
     }
 }
