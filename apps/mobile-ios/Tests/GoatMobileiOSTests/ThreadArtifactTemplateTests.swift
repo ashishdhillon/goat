@@ -29,6 +29,14 @@ final class ThreadArtifactTemplateTests: XCTestCase {
         XCTAssertNotNil(ThreadArtifactTemplate.resolve(["artifact_kind": "slack", "display_name": "X", "skill_directory": "C:\\skills", "skill_name": "artifact-template-x"]))
     }
 
+    /// A leaf directive may carry a label (RN codexMarkdownDirectives.ts:143 parses the leaf directive construct).
+    func testALabelledDirectiveStillMakesACard() throws {
+        let labelled = directive.replacingOccurrences(of: "::artifact-template{", with: "::artifact-template[Hello]{")
+        let segments = try XCTUnwrap(ThreadArtifactTemplate.segments(in: labelled))
+        guard case .template(let template) = try XCTUnwrap(segments.first) else { return XCTFail("no card") }
+        XCTAssertEqual(template.displayName, "Hello World")
+    }
+
     func testUseTemplateAddsRNsPromptOnce() throws {
         let template = try XCTUnwrap(ThreadArtifactTemplate.directive(directive))
         XCTAssertEqual(template.usePrompt, "Create a document using this $artifact-template-hello-world about…")

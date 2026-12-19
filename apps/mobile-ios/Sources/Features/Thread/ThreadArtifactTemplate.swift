@@ -98,7 +98,7 @@ public struct ThreadArtifactTemplate: Equatable, Sendable {
     }
 
     static func segments(in paragraph: String) -> [Segment]? {
-        guard paragraph.contains("::artifact-template{") else { return nil }
+        guard paragraph.contains("::artifact-template") else { return nil }
         var segments: [Segment] = []
         var buffer: [Substring] = []
         func flush() {
