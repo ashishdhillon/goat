@@ -62,6 +62,16 @@ enum GoatLinkMatcher {
             guard let environmentId = p["environmentId"], let threadId = p["threadId"] else { return nil }
             return GoatThreadRef(environmentId: environmentId, threadId: threadId)
         }
+        // RN ThreadFiles / ThreadFile also read project, folder and project name from the query (`ThreadFilesRouteScreen.tsx:248-266`).
+        func filesContext(_ ref: GoatThreadRef) -> GoatFilesContext {
+            GoatFilesContext(
+                environmentId: ref.environmentId,
+                threadId: ref.threadId,
+                projectId: query["projectId"],
+                cwd: query["cwd"],
+                projectName: query["projectName"]
+            )
+        }
         switch match.name {
         case .mediaStudio: return p["environmentId"].map { .mediaStudio(environmentId: $0) }
         case .notes: return .notes
@@ -98,10 +108,10 @@ enum GoatLinkMatcher {
         case .projectFiles:
             guard let environmentId = p["environmentId"], let projectId = p["projectId"] else { return nil }
             return .projectFiles(environmentId: environmentId, projectId: projectId)
-        case .threadFiles: return ref().map { .threadFiles($0) }
+        case .threadFiles: return ref().map { .threadFiles(filesContext($0)) }
         case .threadFile:
             guard let ref = ref(), let path = p["path"] else { return nil }
-            return .threadFile(ref, path: path)
+            return .threadFile(filesContext(ref), path: path, line: GoatFilesContext.normalizedLine(query["line"]))
         case .threadMcpApp:
             guard let ref = ref(), let itemId = p["itemId"] else { return nil }
             return .threadMcpApp(ref, itemId: itemId)
@@ -112,7 +122,8 @@ enum GoatLinkMatcher {
         case .threadPullRequests: return ref().map { .threadPullRequests($0) }
         case .gitCommit: return ref().map { .gitCommit($0) }
         case .gitBranches: return ref().map { .gitBranches($0) }
-        case .gitConfirm: return ref().map { .gitConfirm($0) }
+        case .gitConfirm:
+            return ref().map { .gitConfirm($0, confirmAction: query["confirmAction"].flatMap(GoatGitConfirmAction.init(rawValue:))) }
         case .settings: return .settings
         case .settingsEnvironmentDetail: return p["environmentId"].map { .settingsEnvironmentDetail(environmentId: $0) }
         case .settingsOpenSourceLicense: return p["entryKey"].map { .settingsOpenSourceLicense(entryKey: $0) }
