@@ -242,46 +242,24 @@ private actor DelayedUsageService: UsageServiceProtocol {
     func consumeResetCredit(accountID: String) async throws -> UsageResetCreditOutcome { .reset }
 }
 
-private final class UsageDefaultsNotificationCounter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = 0
-    func increment() { lock.lock(); defer { lock.unlock() }; value += 1 }
-    var count: Int { lock.lock(); defer { lock.unlock() }; return value }
-}
 
 @Suite(.serialized)
 @MainActor
 struct UsageDefaultsTests {
-    @Test func usageChoicesLeaveUserDefaultsUnchanged() async throws {
-        let suiteName = "si.goat.usage-test.\(UUID().uuidString)"
-        let suite = try #require(UserDefaults(suiteName: suiteName))
-        defer { suite.removePersistentDomain(forName: suiteName) }
-        let beforeSuite = suite.persistentDomain(forName: suiteName) as NSDictionary?
-        let before = UserDefaults.standard.dictionaryRepresentation() as NSDictionary
-        let counter = UsageDefaultsNotificationCounter()
-        let observer = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: nil, queue: nil
-        ) { _ in counter.increment() }
-        defer { NotificationCenter.default.removeObserver(observer) }
-        let service = PreviewUsageService()
-        let model = UsageViewModel(service: service)
-        await model.loadIfNeeded()
-        model.selectTab(.fleet)
-        model.selectTab(.limits)
-        model.selectRange(.all)
-        model.selectMetric(.cost)
-        model.selectChartKind(.line)
-        model.tapDay("2026-12-19")
-        model.selectAllMachines()
-        model.selectTab(.usage)
-        model.toggleEnvironment("studio")
-        model.selectAllEnvironments()
-        await model.refresh()
-        await model.redeemResetCredit(accountID: "codex-1")
-        let afterSuite = suite.persistentDomain(forName: suiteName) as NSDictionary?
-        let after = UserDefaults.standard.dictionaryRepresentation() as NSDictionary
-        #expect(beforeSuite == afterSuite)
-        #expect(before == after)
-        #expect(counter.count == 0)
+    /// RN keeps tab, range, metric and chart kind in screen state only (UsageRouteScreen.tsx:107-126). The Usage
+    /// feature has no preference storage at all, so no Usage source may reach UserDefaults or @AppStorage.
+    @Test func usageSourcesNeverTouchPersistentPreferences() throws {
+        let directory = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/Features/Usage", isDirectory: true)
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" }
+        #expect(files.count > 5, "the Usage sources were not found")
+        for file in files {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            for forbidden in ["UserDefaults", "@AppStorage", "goat.usage"] {
+                #expect(!source.contains(forbidden), "\(file.lastPathComponent) uses \(forbidden)")
+            }
+        }
     }
 }

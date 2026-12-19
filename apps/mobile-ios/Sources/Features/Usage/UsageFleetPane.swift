@@ -66,7 +66,7 @@ struct UsageFleetPane: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(GoatTokens.Layout.cardPadding)
-                        .background(palette.card.color)
+                        .background(palette.groupedCard.color)
                         .clipShape(RoundedRectangle(cornerRadius: GoatTokens.Radius.card, style: .continuous))
                     }
                 }
