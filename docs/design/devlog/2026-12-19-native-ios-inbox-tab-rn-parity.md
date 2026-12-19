@@ -17,6 +17,6 @@ answerUserInput per question (`InboxTabScreen.tsx:1192,1541`), answerSecretReque
 
 ## Verification
 
-`swift build -Xswiftc -warnings-as-errors` exit 0; `swift test` 616 tests, 0 failures; red-first `InboxTabParityTests` (14 tests / 61 failures on the stub); `InboxTabWiringTests`, `InboxTabNavigationTests`, `InboxReviewRoundOneTests` (the Allow session biometric test failed before the hook); `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD` 0 findings. Plan audit two rounds; code review two rounds on gpt-6.1-terra xhigh.
+`swift build -Xswiftc -warnings-as-errors` exit 0; `swift test` 650 tests, 0 failures on the trunk merge efdd856e02; red-first `InboxTabParityTests` (14 tests / 61 failures on the stub); `InboxTabWiringTests`, `InboxTabNavigationTests`, `InboxReviewRoundOneTests` (the Allow session biometric test failed before the hook); `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD` 0 findings. Plan audit two rounds; code review two rounds on gpt-6.1-terra xhigh (FAIL, FAIL; masking rebuttal accepted); remaining P1/P2 fixed after round 2 with InboxReviewRoundTwoTests, not re-reviewed under the two-round cap. Lane S7 also adds approveForSession and answerDecision(decisionID:answers:); the coordinator settles which pull request carries approveForSession.
 
 NOT RUN: simulator capture through Phone Use (evidence is headless renders in the iOS Simulator test runner; gesture states are set through view-model state); host round trips for the missing calls above.
