@@ -165,16 +165,42 @@ public struct WorkspaceShellView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(palette.screen.color.ignoresSafeArea())
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                // RN returns no dock while the keyboard is up (`WorkspaceMuseDock.tsx:143`). No backing: lists
-                // scroll beneath the floating dock.
-                if !keyboard.isVisible {
-                    WorkspaceMuseDock(viewModel: viewModel)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                }
-            }
+            .modifier(WorkspaceDockBar(isHidden: keyboard.isVisible) {
+                WorkspaceMuseDock(viewModel: viewModel)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+            })
             .goatRouteDestinations()
+        }
+    }
+}
+
+/// Mounts the floating dock at the bottom. RN returns no dock while the keyboard is up
+/// (`WorkspaceMuseDock.tsx:143`). Lists scroll beneath the dock with no opaque bar behind it; on iOS 26 the dock
+/// is a safe-area bar, so scroll views fade their content with a soft edge before it reaches the glass.
+private struct WorkspaceDockBar<Dock: View>: ViewModifier {
+    let isHidden: Bool
+    @ViewBuilder let dock: () -> Dock
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            content
+                .scrollEdgeEffectStyle(.soft, for: .bottom)
+                .safeAreaBar(edge: .bottom, spacing: 0) {
+                    if !isHidden { dock() }
+                }
+        } else {
+            fallback(content)
+        }
+        #else
+        fallback(content)
+        #endif
+    }
+
+    private func fallback(_ content: Content) -> some View {
+        content.safeAreaInset(edge: .bottom, spacing: 0) {
+            if !isHidden { dock() }
         }
     }
 }
