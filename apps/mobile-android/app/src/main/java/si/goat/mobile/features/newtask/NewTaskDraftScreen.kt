@@ -98,6 +98,7 @@ fun NewTaskDraftScreen(draft: GoatThreadDraft, coreClient: GoatCoreClient, flow:
     }
     LaunchedEffect(project?.ref) {
         val ready = project ?: return@LaunchedEffect
+        if (state.project != ready.ref) store.update(requestId) { it.copy(project = ready.ref) }
         controller.ensureLoaded(requestId, ready)
         // RN useRememberThreadProject: a registered project becomes the next New thread's default.
         if (catalog.project(ready.ref) != null) coreClient.rememberNewTaskProject(ready.ref)

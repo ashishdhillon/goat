@@ -47,6 +47,8 @@ sealed interface BranchCheckout {
  */
 data class NewTaskDraftState(
     val requestId: String,
+    /** The draft's project, so a saved draft can be listed and reopened after the app restarts. */
+    val project: NewTaskProjectRef? = null,
     val workspaceMode: NewTaskWorkspaceMode = NewTaskWorkspaceMode.LOCAL,
     val selectedBranch: String? = null,
     val worktreePath: String? = null,
@@ -80,8 +82,11 @@ data class NewTaskDraftState(
  * it pushes (project, environment, branch) read and write the same entry, as RN's flow provider does;
  * [activeRequestId] is the draft the pickers serve.
  */
-class NewTaskFlowStore {
-    private val drafts = MutableStateFlow<Map<String, NewTaskDraftState>>(emptyMap())
+class NewTaskFlowStore(private val persistence: NewTaskDraftPersistence = NewTaskDraftPersistence.None) {
+    private val saved = persistence.load().takeLast(MAX_SAVED_DRAFTS)
+    private var nextOrder = (saved.maxOfOrNull { it.second } ?: 0L) + 1
+    private val order = saved.associateTo(HashMap()) { it.first.requestId to it.second }
+    private val drafts = MutableStateFlow<Map<String, NewTaskDraftState>>(saved.associate { it.first.requestId to it.first })
     val all: StateFlow<Map<String, NewTaskDraftState>> = drafts.asStateFlow()
 
     var activeRequestId: String? = null
@@ -101,17 +106,39 @@ class NewTaskFlowStore {
     fun get(requestId: String): NewTaskDraftState = drafts.value[requestId] ?: NewTaskDraftState(requestId)
 
     fun update(requestId: String, transform: (NewTaskDraftState) -> NewTaskDraftState): NewTaskDraftState {
-        var next = get(requestId)
+        var previous = get(requestId)
+        var next = previous
         drafts.update { current ->
-            next = transform(current[requestId] ?: NewTaskDraftState(requestId))
+            previous = current[requestId] ?: NewTaskDraftState(requestId)
+            next = transform(previous)
             current + (requestId to next)
         }
+        val content = next.persistable()
+        if (content != previous.persistable() || requestId !in order) save(content)
         return next
+    }
+
+    @Synchronized
+    private fun save(content: NewTaskDraftState) {
+        val requestId = content.requestId
+        order[requestId] = nextOrder++
+        persistence.save(content, order.getValue(requestId))
+        // Only the most recent drafts are kept, in memory and on disk.
+        val excess = order.size - MAX_SAVED_DRAFTS
+        if (excess > 0) {
+            order.entries.sortedBy { it.value }.take(excess).map { it.key }.forEach { oldest ->
+                order.remove(oldest)
+                persistence.remove(oldest)
+                drafts.update { it - oldest }
+            }
+        }
     }
 
     /** A sent draft leaves the store, like RN clearComposerDraftContent after the send. */
     fun remove(requestId: String) {
         drafts.update { it - requestId }
+        synchronized(this) { order.remove(requestId) }
+        persistence.remove(requestId)
         if (activeRequestId == requestId) activeRequestId = null
     }
 
@@ -125,6 +152,17 @@ class NewTaskFlowStore {
         update(requestId) {
             it.copy(workspaceMode = NewTaskWorkspaceMode.LOCAL, selectedBranch = null, worktreePath = null)
         }
+    }
+
+    /** Saved drafts with content, newest first: what lane A2's pending-drafts rows list (RN threadListV2 pending drafts). */
+    fun pendingDrafts(): List<NewTaskDraftState> =
+        drafts.value.values
+            .filter { it.project != null && it.startResult == null && (it.text.isNotBlank() || it.attachments.isNotEmpty()) }
+            .sortedByDescending { order[it.requestId] ?: 0L }
+
+    companion object {
+        /** Like the thread drafts' LRU bound (ThreadDraftStore maxEntries). */
+        const val MAX_SAVED_DRAFTS = 32
     }
 }
 

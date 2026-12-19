@@ -1,12 +1,13 @@
 package si.goat.mobile.features.newtask
 
+import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import si.goat.mobile.core.GoatCoreClient
@@ -20,12 +21,19 @@ import si.goat.mobile.navigation.GoatThreadDraft
  * covers the draft, like RN's flow provider above the stack: loads, checkouts and sends run in this scope,
  * not in a screen's composition.
  */
-class NewTaskFlowHolder : ViewModel() {
-    val store = NewTaskFlowStore()
+class NewTaskFlowHolder(application: Application) : AndroidViewModel(application) {
+    /** Drafts are saved in app-private preferences and restored on the next launch (review finding 2). */
+    val store = NewTaskFlowStore(
+        SharedPreferencesNewTaskDraftPersistence(application.getSharedPreferences(DRAFTS_FILE, Context.MODE_PRIVATE)),
+    )
     private val controllers = HashMap<GoatCoreClient, NewTaskDraftController>()
 
     fun controller(coreClient: GoatCoreClient): NewTaskDraftController =
         controllers.getOrPut(coreClient) { NewTaskDraftController(coreClient, store, viewModelScope) }
+
+    private companion object {
+        const val DRAFTS_FILE = "goat_new_task_drafts"
+    }
 }
 
 /** The draft store and the controller that does its host work. */
