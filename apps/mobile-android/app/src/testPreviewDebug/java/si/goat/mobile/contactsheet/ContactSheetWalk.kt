@@ -24,7 +24,8 @@ internal val WALK: List<WalkStep> = listOf(
     { ui, shot, _ -> ui.click("Pull Requests"); ui.assertShows("fix(relay): tighten reconnect backoff jitter"); shot("05-pull-requests") },
     { ui, shot, _ -> ui.click("#6436"); ui.assertShows("Inspect Diff (18 files)"); shot("06-pull-request-detail") },
     { ui, shot, _ -> ui.click("Inspect Diff (18 files)"); ui.assertShows("Changed files"); shot("07-diff-viewer") },
-    { ui, shot, back -> back(); back(); ui.click("Archive"); ui.assertShows("Legacy SecureStore AES-GCM key verification"); shot("08-archive") },
+    // RN's Library has no Archive section, so the walk no longer opens the Threads archive from it (pass-3 N1-03).
+    { ui, _, back -> back(); back(); ui.assertShows("Workspace library") },
     { ui, shot, _ -> ui.click("Account menu"); ui.assertShows("Pull requests"); shot("14-account-menu") },
-    { ui, _, back -> back(); ui.assertShows("Load older threads") },
+    { ui, _, back -> back(); ui.assertShows("Workspace library") },
 )
