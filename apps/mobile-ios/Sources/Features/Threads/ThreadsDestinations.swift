@@ -15,8 +15,8 @@ public struct ThreadsTabDestinations {
     public var arrangeThreads: (@MainActor () -> Void)?
     /// RN machine pill: the Machines form sheet (`ThreadListFilters.tsx:356-368,458-471`).
     public var openMachines: @MainActor () -> Void
-    /// RN `onAddConnection`: pair a machine ("Scan QR code", "Change hub").
-    public var addConnection: @MainActor () -> Void
+    /// RN `onAddConnection`: Settings › Add Environment ("Scan QR code", "Change hub").
+    public var addConnection: (@MainActor () -> Void)?
 
     public init(
         newThread: (@MainActor () -> Void)? = nil,
@@ -25,7 +25,7 @@ public struct ThreadsTabDestinations {
         newThreadOnBranch: (@MainActor (ThreadSummary) -> Void)? = nil,
         arrangeThreads: (@MainActor () -> Void)? = nil,
         openMachines: @escaping @MainActor () -> Void,
-        addConnection: @escaping @MainActor () -> Void
+        addConnection: (@MainActor () -> Void)? = nil
     ) {
         self.newThread = newThread
         self.newTerminal = newTerminal
@@ -58,14 +58,12 @@ public struct ThreadsTabDestinations {
                 _ = navigator.navigate(.threadTerminal(ref, terminal: .existing(terminalId: session.sessionID)))
             }
         }
-        // RN "Scan QR code" / "Change hub" open Settings › Add Environment (`HomeScreen.tsx:841-845`).
-        let addEnvironment = GoatRoute.settingsPageRoute(.settingsEnvironmentNew)
-        let addConnection: @MainActor () -> Void = {
-            if let addEnvironment, navigator.canOpen(.settingsEnvironmentNew) {
-                _ = navigator.openSettings(addEnvironment)
-            } else {
-                workspace.presentPairing()
-            }
+        // RN "Scan QR code" / "Change hub" open Settings › Add Environment (`HomeScreen.tsx:841-845`); until that
+        // route is registered the action is hidden, never replaced by another screen.
+        var addConnection: (@MainActor () -> Void)?
+        if let addEnvironment = GoatRoute.settingsPageRoute(.settingsEnvironmentNew),
+           navigator.canOpen(.settingsEnvironmentNew) {
+            addConnection = { _ = navigator.openSettings(addEnvironment) }
         }
         return ThreadsTabDestinations(
             newThread: newThread,

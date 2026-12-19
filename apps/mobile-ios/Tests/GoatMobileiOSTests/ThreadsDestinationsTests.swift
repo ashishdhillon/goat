@@ -27,4 +27,16 @@ final class ThreadsDestinationsTests: XCTestCase {
                        .threadTerminal(GoatThreadRef(environmentId: "mac-studio", threadId: "thr-1"),
                                        terminal: .existing(terminalId: "term-1")))
     }
+
+    /// P4S4-01: RN pushes Settings › Add Environment (`HomeScreen.tsx:841-845`); with that route unregistered the
+    /// empty-state action is hidden, never replaced by the pairing sheet.
+    func testScanQRCodeOpensAddEnvironmentOnlyOnceItIsRegistered() throws {
+        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
+        XCTAssertNil(ThreadsTabDestinations.workspaceDefaults(workspace).addConnection)
+        XCTAssertFalse(workspace.isPairingSheetPresented)
+        workspace.navigator.registry.register(.settingsEnvironmentNew) { _ in Text("Add Environment") }
+        try XCTUnwrap(ThreadsTabDestinations.workspaceDefaults(workspace).addConnection)()
+        XCTAssertFalse(workspace.isPairingSheetPresented, "never a substitute screen")
+        XCTAssertTrue(workspace.navigator.isSettingsOpen)
+    }
 }
