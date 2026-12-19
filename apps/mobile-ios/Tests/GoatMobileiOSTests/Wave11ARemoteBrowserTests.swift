@@ -149,19 +149,20 @@ final class Wave11ARemoteBrowserTests: XCTestCase {
         XCTAssertEqual(viewModel.lastDispatchedActionSeq, 1, "one click is one action")
     }
 
-    func testDoubleClickAndScrollMapToWireEvents() async throws {
+    func testPressSendsOneClickAndScrollIsRefused() async throws {
         let (viewModel, service) = makeViewModel()
         try await loadLive(viewModel)
         _ = await viewModel.takeControl()
         XCTAssertTrue(viewModel.handle(.click(x: 100, y: 100, clickCount: 2), containerSize: container))
-        XCTAssertTrue(viewModel.handle(.scroll(x: 100, y: 100, deltaX: 0, deltaY: 10), containerSize: container))
-        try await waitUntil("three inputs") { await service.recordedInputs().count == 3 }
+        XCTAssertFalse(viewModel.handle(.scroll(x: 100, y: 100, deltaX: 0, deltaY: 10), containerSize: container))
+        await viewModel.drainInputQueue()
         let events = await service.recordedInputs().map(\.event)
-        guard case .mouse(.down, _, _, .left, 1, 2, 0) = events[0] else { return XCTFail("double click down: \(events[0])") }
-        guard case .mouse(.up, _, _, .left, 0, 2, 0) = events[1] else { return XCTFail("double click up: \(events[1])") }
-        guard case let .wheel(_, _, deltaX, deltaY, 0) = events[2] else { return XCTFail("wheel: \(events[2])") }
-        XCTAssertEqual(deltaX, 0)
-        XCTAssertGreaterThan(deltaY, 10, "finger points scale up to remote CSS pixels")
+        XCTAssertEqual(events.count, 2)
+        guard events.count == 2 else { return }
+        guard case .mouse(.down, _, _, .left, 1, 1, 0) = events[0],
+              case .mouse(.up, _, _, .left, 0, 1, 0) = events[1] else {
+            return XCTFail("expected one single click")
+        }
     }
 
     func testAgentTakingControlBackRevokesTheLeaseImmediately() async throws {
@@ -345,16 +346,17 @@ final class Wave11ARemoteBrowserTests: XCTestCase {
         XCTAssertEqual(viewModel.textDraft, "")
     }
 
-    func testOverlongTextIsRefusedNotSplit() async throws {
+    func testLongTextIsSentWithoutSplitting() async throws {
         let (viewModel, service) = makeViewModel()
         try await loadLive(viewModel)
         _ = await viewModel.takeControl()
-        viewModel.textDraft = String(repeating: "a", count: 10_001)
+        let text = String(repeating: "a", count: 10_001)
+        viewModel.textDraft = text
         viewModel.sendText()
         await viewModel.drainInputQueue()
         let inputs = await service.recordedInputs()
-        XCTAssertTrue(inputs.isEmpty)
-        XCTAssertEqual(viewModel.errorMessage, "This text is too long to send.")
+        XCTAssertEqual(inputs.map(\.event), [.text(text)])
+        XCTAssertNil(viewModel.errorMessage)
     }
 
     // MARK: Tabs
@@ -384,7 +386,7 @@ final class Wave11ARemoteBrowserTests: XCTestCase {
     }
 
     func testHostWithoutLiveControlHidesAddressAndExplains() async throws {
-        let service = PreviewRemoteBrowserService(capabilities: RemoteBrowserCapabilities(wire: ["browser_preview_frames"]))
+        let service = PreviewRemoteBrowserService(capabilities: RemoteBrowserCapabilities(wire: ["browser_preview_frames"], canOperate: true))
         let (viewModel, _) = makeViewModel(service: service)
         try await loadLive(viewModel)
         XCTAssertFalse(viewModel.showsAddressBar)
@@ -541,7 +543,7 @@ final class Wave11ARemoteBrowserTests: XCTestCase {
         XCTAssertNil(RemoteBrowserInputFactory.wheel(at: RemoteBrowserViewportPoint(x: 1, y: 1), deltaX: 0.2, deltaY: -0.3))
         XCTAssertEqual(RemoteBrowserInputFactory.text(""), .failure(.empty))
         XCTAssertEqual(RemoteBrowserInputFactory.text(String(repeating: "é", count: 10_000)), .success(.text(String(repeating: "é", count: 10_000))))
-        XCTAssertEqual(RemoteBrowserInputFactory.text(String(repeating: "é", count: 10_001)), .failure(.tooLong))
+        XCTAssertEqual(RemoteBrowserInputFactory.text(String(repeating: "é", count: 10_001)), .success(.text(String(repeating: "é", count: 10_001))))
     }
 
     func testControllerNormalizationMatchesRN() {
