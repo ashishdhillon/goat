@@ -100,6 +100,12 @@ public final class DevicePreviewViewModel {
     public var canManageDevice: Bool { !liveAccessGate.isBlocked && !liveAccessGate.viewOnly }
     public var canShutDown: Bool { selectedPreview?.capabilities.canShutdown == true && canManageDevice && !isShuttingDown }
 
+    /// Whether touches reach the stream. Full screen, the visible controls sit on a dim layer that takes the touch
+    /// (RN Pressable over the stream); embedded, the controls are rows beside the stream (RN pointerEvents auto).
+    public func acceptsStreamInput(isEmbedded: Bool) -> Bool {
+        canControl && (isEmbedded || !controlsVisible)
+    }
+
     /// The picture is drawn while streaming (or while a physical iPhone's kept picture waits for the next poll) and
     /// live access is not off. View only still shows it.
     public var displayedImage: CGImage? {
