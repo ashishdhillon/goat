@@ -63,23 +63,23 @@ final class ThreadFeedPass5RenderTests: XCTestCase {
         }
     }
 
-    /// P5B1-04: the media viewer over a workspace image loaded through the client, second of two in the gallery. The paged
-    /// viewer cannot draw headless (ImageRenderer cannot host its TabView), so this composes its header over the loaded page.
+    /// P5B1-04/05: the media viewer over a workspace image loaded through the client, second of the message's three images
+    /// (they sit in different paragraphs). The paged viewer cannot draw headless (ImageRenderer cannot host its TabView), so
+    /// this composes its header over the loaded page.
     func testMediaViewerHeaderOverALoadedWorkspaceImage() async throws {
         let client = PreviewGoatCoreClient()
         let url = try await client.loadWorkspaceMedia(threadID: "thr-ios-scaffold", path: "docs/build-matrix.png")
         let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
         let page = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
-        let items = ThreadMediaItem.gallery(
-            [ThreadMarkdownImage(alt: "Before", source: "docs/before.png"), ThreadMarkdownImage(alt: "Build matrix", source: "docs/build-matrix.png")],
-            canLoadWorkspace: true
-        )
-        XCTAssertEqual(items.count, 2)
+        let message = "![Before](docs/before.png)\n\nAfter the fix:\n\n![Build matrix](docs/build-matrix.png)\n\n![Logs](https://example.com/logs.png)"
+        let group = ThreadMarkdownImage.all(in: message)
+        let gallery = try XCTUnwrap(ThreadMediaItem.viewerGallery(selected: group[1], group: group, canLoadWorkspace: true))
+        XCTAssertEqual(gallery.items.count, 3)
         try write("media-viewer-workspace-image", height: 520) {
             ZStack(alignment: .top) {
                 Color.black
                 Image(decorative: page, scale: 1).resizable().scaledToFit().frame(maxHeight: .infinity)
-                ThreadMediaViewerHeader(items: items, index: 1, url: url, onClose: {})
+                ThreadMediaViewerHeader(items: gallery.items, index: gallery.index, url: url, onClose: {})
             }
         }
     }

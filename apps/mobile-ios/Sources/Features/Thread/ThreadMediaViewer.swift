@@ -36,6 +36,14 @@ struct ThreadMediaItem: Identifiable, Equatable {
     let source: Source
     let kind: ThreadMediaKind
 
+    /// What the loader caches by: the same image loads once whatever its position in a gallery.
+    var sourceKey: String {
+        switch source {
+        case .web(let url): "web:" + url.absoluteString
+        case .workspace(let path): "workspace:" + path
+        }
+    }
+
     /// RN's media actions for this item (`apps/mobile/src/state/mediaActions.ts:168-236`): copy its path or URL, copy the
     /// image, save or share.
     var actionTitles: [String] {
@@ -52,15 +60,40 @@ struct ThreadMediaItem: Identifiable, Equatable {
     /// The viewer items for a paragraph's images, ids by position: web images always, workspace images only when the client
     /// can load workspace media. An image never becomes a file-screen destination (P5B1-04).
     static func gallery(_ images: [ThreadMarkdownImage], canLoadWorkspace: Bool) -> [ThreadMediaItem] {
-        images.enumerated().compactMap { offset, image in
-            if let url = image.webURL {
-                let kind = ThreadMediaKind(path: url.path)
-                return ThreadMediaItem(id: offset, title: image.alt, source: .web(url), kind: kind == .file ? .image : kind)
-            }
-            guard canLoadWorkspace, case .file(let path, _) = ThreadFeedLink.classify(image.source) else { return nil }
-            let kind = ThreadMediaKind(path: path)
-            return ThreadMediaItem(id: offset, title: image.alt, source: .workspace(path: path), kind: kind == .file ? .image : kind)
+        images.enumerated().compactMap { offset, image in item(image, id: offset, canLoadWorkspace: canLoadWorkspace) }
+    }
+
+    /// The viewer's gallery when `selected` is tapped: the message's images in order, each source once, videos left out,
+    /// and the tapped image kept (first when the group lacks it); a tapped video opens alone (RN `filePreviewGallery`,
+    /// `lib/filePreviewGallery.ts:38-51`, over `messageImageGallery`). Nil when the tapped image cannot open.
+    static func viewerGallery(
+        selected: ThreadMarkdownImage, group: [ThreadMarkdownImage], canLoadWorkspace: Bool
+    ) -> (items: [ThreadMediaItem], index: Int)? {
+        guard let tapped = item(selected, id: 0, canLoadWorkspace: canLoadWorkspace) else { return nil }
+        guard tapped.kind == .image else { return ([tapped], 0) }
+        var seen = Set<String>()
+        var members: [ThreadMediaItem] = []
+        for image in group {
+            guard let member = item(image, id: 0, canLoadWorkspace: canLoadWorkspace), member.kind == .image,
+                  seen.insert(member.sourceKey).inserted else { continue }
+            members.append(member.sourceKey == tapped.sourceKey ? tapped : member)
         }
+        if !seen.contains(tapped.sourceKey) { members.insert(tapped, at: 0) }
+        let items = members.enumerated().map { offset, member in
+            ThreadMediaItem(id: offset, title: member.title, source: member.source, kind: member.kind)
+        }
+        let index = items.firstIndex { $0.sourceKey == tapped.sourceKey } ?? 0
+        return (items, index)
+    }
+
+    private static func item(_ image: ThreadMarkdownImage, id: Int, canLoadWorkspace: Bool) -> ThreadMediaItem? {
+        if let url = image.webURL {
+            let kind = ThreadMediaKind(path: url.path)
+            return ThreadMediaItem(id: id, title: image.alt, source: .web(url), kind: kind == .file ? .image : kind)
+        }
+        guard canLoadWorkspace, case .file(let path, _) = ThreadFeedLink.classify(image.source) else { return nil }
+        let kind = ThreadMediaKind(path: path)
+        return ThreadMediaItem(id: id, title: image.alt, source: .workspace(path: path), kind: kind == .file ? .image : kind)
     }
 }
 
@@ -68,8 +101,8 @@ struct ThreadMediaItem: Identifiable, Equatable {
 @MainActor
 final class ThreadMediaLoader: ObservableObject {
     let loadWorkspace: (@MainActor @Sendable (String) async throws -> URL)?
-    @Published private(set) var urls: [Int: URL] = [:]
-    @Published private(set) var failed: Set<Int> = []
+    @Published private(set) var urls: [String: URL] = [:]
+    @Published private(set) var failed: Set<String> = []
 
     init(loadWorkspace: (@MainActor @Sendable (String) async throws -> URL)?) {
         self.loadWorkspace = loadWorkspace
@@ -77,12 +110,15 @@ final class ThreadMediaLoader: ObservableObject {
 
     func url(for item: ThreadMediaItem) -> URL? {
         if case .web(let url) = item.source { return url }
-        return urls[item.id]
+        return urls[item.sourceKey]
     }
 
+    func hasFailed(_ item: ThreadMediaItem) -> Bool { failed.contains(item.sourceKey) }
+
     func load(_ item: ThreadMediaItem) async {
-        guard case .workspace(let path) = item.source, urls[item.id] == nil, let loadWorkspace else { return }
-        do { urls[item.id] = try await loadWorkspace(path) } catch { failed.insert(item.id) }
+        let key = item.sourceKey
+        guard case .workspace(let path) = item.source, urls[key] == nil, !failed.contains(key), let loadWorkspace else { return }
+        do { urls[key] = try await loadWorkspace(path) } catch { failed.insert(key) }
     }
 }
 
@@ -136,7 +172,7 @@ struct ThreadMediaViewer: View {
                 #endif
             } else if let url = loader.url(for: item) {
                 ThreadZoomableImage(url: url, title: item.title, zoomed: $zoomed)
-            } else if loader.failed.contains(item.id) {
+            } else if loader.hasFailed(item) {
                 Text("Image unavailable").foregroundStyle(.white.opacity(0.7))
             } else {
                 ProgressView().tint(.white)

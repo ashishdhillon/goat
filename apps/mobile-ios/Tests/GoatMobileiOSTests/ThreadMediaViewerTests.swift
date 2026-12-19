@@ -51,4 +51,65 @@ final class ThreadMediaViewerTests: XCTestCase {
         XCTAssertEqual(ThreadMediaKind(path: "clip.mov?t=2"), .video)
         XCTAssertEqual(ThreadMediaKind(path: "notes.md"), .file)
     }
+
+    /// RN `markdownImageSources` (lib/markdownImageSources.ts:3-25): every image of the message, each source once; code is
+    /// not markdown.
+    func testAMessagesImagesSkipCodeAndRepeats() {
+        let body = """
+        ![one](https://example.com/1.png)
+
+        Text, then ![two](docs/2.png) inline.
+
+        \u{60}\u{60}\u{60}markdown
+        ![not an image](docs/code.png)
+        \u{60}\u{60}\u{60}
+
+        ![one again](https://example.com/1.png) ![three](docs/3.png)
+        """
+        XCTAssertEqual(ThreadMarkdownImage.all(in: body).map(\.source), ["https://example.com/1.png", "docs/2.png", "docs/3.png"])
+        XCTAssertEqual(ThreadMarkdownImage.all(in: "no images here"), [])
+    }
+
+    /// RN `MessageImageGalleryScope` + `filePreviewGallery` (MessageImageGalleryScope.tsx:17-40, lib/filePreviewGallery.ts:38-51):
+    /// the viewer pages every image of the message, not only the tapped paragraph's; videos stay out of the gallery; the
+    /// tapped image is always in it.
+    func testTheViewerPagesTheWholeMessage() throws {
+        let group = [
+            ThreadMarkdownImage(alt: "a", source: "https://example.com/a.png"),
+            ThreadMarkdownImage(alt: "clip", source: "docs/demo.mp4"),
+            ThreadMarkdownImage(alt: "b", source: "docs/b.png"),
+            ThreadMarkdownImage(alt: "c", source: "https://example.com/c.png"),
+        ]
+        let fromB = try XCTUnwrap(ThreadMediaItem.viewerGallery(selected: group[2], group: group, canLoadWorkspace: true))
+        XCTAssertEqual(fromB.items.map(\.title), ["a", "b", "c"])
+        XCTAssertEqual(fromB.items.map(\.id), [0, 1, 2])
+        XCTAssertEqual(fromB.index, 1)
+
+        let outside = ThreadMarkdownImage(alt: "z", source: "https://example.com/z.png")
+        let fromZ = try XCTUnwrap(ThreadMediaItem.viewerGallery(selected: outside, group: group, canLoadWorkspace: true))
+        XCTAssertEqual(fromZ.items.map(\.title), ["z", "a", "b", "c"])
+        XCTAssertEqual(fromZ.index, 0)
+
+        let video = try XCTUnwrap(ThreadMediaItem.viewerGallery(selected: group[1], group: group, canLoadWorkspace: true))
+        XCTAssertEqual(video.items.map(\.title), ["clip"], "a video opens alone")
+
+        let noLoader = try XCTUnwrap(ThreadMediaItem.viewerGallery(selected: group[0], group: group, canLoadWorkspace: false))
+        XCTAssertEqual(noLoader.items.map(\.title), ["a", "c"], "workspace images the client cannot load stay out")
+        XCTAssertNil(ThreadMediaItem.viewerGallery(selected: group[2], group: group, canLoadWorkspace: false))
+    }
+
+    /// The viewer and the thumbnails share one loader; a workspace image loads once whatever its position in each gallery.
+    func testTheLoaderKeysBySource() async {
+        var calls = 0
+        let loader = ThreadMediaLoader(loadWorkspace: { path in
+            calls += 1
+            return URL(fileURLWithPath: "/tmp/\(path)")
+        })
+        let thumbnail = ThreadMediaItem(id: 0, title: "b", source: .workspace(path: "docs/b.png"), kind: .image)
+        let page = ThreadMediaItem(id: 3, title: "b", source: .workspace(path: "docs/b.png"), kind: .image)
+        await loader.load(thumbnail)
+        await loader.load(page)
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(loader.url(for: page), URL(fileURLWithPath: "/tmp/docs/b.png"))
+    }
 }

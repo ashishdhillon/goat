@@ -184,20 +184,24 @@ public struct ThreadMessageCardView: View {
 
     @ViewBuilder
     private func messageBodyContent(isMutedProse: Bool, insideBorderedSurface: Bool) -> some View {
-        if let streamingTail {
-            StreamingMessageTailView(
-                messageID: message.id,
-                fallbackText: message.body,
-                streamingTail: streamingTail,
-                isStreaming: message.isStreaming
-            )
-        } else if !message.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            ThreadMarkdownRendererView(
-                markdown: message.body,
-                isMutedProse: isMutedProse,
-                insideBorderedSurface: insideBorderedSurface
-            )
+        Group {
+            if let streamingTail {
+                StreamingMessageTailView(
+                    messageID: message.id,
+                    fallbackText: message.body,
+                    streamingTail: streamingTail,
+                    isStreaming: message.isStreaming
+                )
+            } else if !message.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ThreadMarkdownRendererView(
+                    markdown: message.body,
+                    isMutedProse: isMutedProse,
+                    insideBorderedSurface: insideBorderedSurface
+                )
+            }
         }
+        // RN pages every image of the message in the viewer (MessageImageGalleryScope.tsx:17-40).
+        .environment(\.threadMessageImageGroup, message.isStreaming ? [] : ThreadMarkdownImage.all(in: message.body))
     }
 
     public nonisolated static func primaryActionColors(

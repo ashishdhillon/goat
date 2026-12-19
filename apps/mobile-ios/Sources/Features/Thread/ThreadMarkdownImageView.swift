@@ -30,14 +30,52 @@ struct ThreadMarkdownImage: Equatable {
         guard let url = URL(string: source), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return nil }
         return url
     }
+
+    /// Every `![alt](source)` of a message outside fenced code, first occurrence per source (RN `markdownImageSources`,
+    /// `lib/markdownImageSources.ts:3-25`). Reference-style images are not drawn by the feed, so they are not collected.
+    static func all(in markdown: String) -> [ThreadMarkdownImage] {
+        guard markdown.contains("!["), let regex = try? NSRegularExpression(pattern: #"!\[([^\]\n]*)\]\(([^)\s]+)\)"#) else { return [] }
+        var images: [ThreadMarkdownImage] = []
+        var seen = Set<String>()
+        var fence: Substring?
+        for line in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
+            let trimmed = line.drop { $0 == " " }
+            let marker = trimmed.prefix { $0 == "`" || $0 == "~" }
+            if marker.count >= 3, Set(marker).count == 1 {
+                if let open = fence {
+                    if marker.first == open.first, marker.count >= open.count { fence = nil }
+                } else {
+                    fence = marker
+                }
+                continue
+            }
+            guard fence == nil, line.contains("![") else { continue }
+            let text = String(line) as NSString
+            for match in regex.matches(in: String(line), range: NSRange(location: 0, length: text.length)) {
+                let source = text.substring(with: match.range(at: 2))
+                guard seen.insert(source).inserted else { continue }
+                images.append(ThreadMarkdownImage(alt: text.substring(with: match.range(at: 1)), source: source))
+            }
+        }
+        return images
+    }
 }
 
+private struct ThreadMessageImageGroupKey: EnvironmentKey {
+    static let defaultValue: [ThreadMarkdownImage] = []
+}
 
 private struct ThreadWorkspaceMediaLoaderKey: EnvironmentKey {
     static let defaultValue: (@MainActor @Sendable (String) async throws -> URL)? = nil
 }
 
 extension EnvironmentValues {
+    /// The images of the message being drawn; the media viewer pages them all (RN `MessageImageGalleryScope`).
+    var threadMessageImageGroup: [ThreadMarkdownImage] {
+        get { self[ThreadMessageImageGroupKey.self] }
+        set { self[ThreadMessageImageGroupKey.self] = newValue }
+    }
+
     /// Loads a workspace image or video for the feed; nil while the client cannot serve workspace media.
     var threadWorkspaceMediaLoader: (@MainActor @Sendable (String) async throws -> URL)? {
         get { self[ThreadWorkspaceMediaLoaderKey.self] }
@@ -46,26 +84,36 @@ extension EnvironmentValues {
 }
 
 /// The images of one paragraph (RN `MarkdownImage` with `withGallery`, `MarkdownImage.tsx:244-262`): each draws a thumbnail up to
-/// 240pt tall; a tap opens the viewer at that image with the paragraph's images as its gallery, and a long-press shows the
+/// 240pt tall; a tap opens the viewer at that image with the message's images as its gallery, and a long-press shows the
 /// media actions. A workspace image the client cannot load shows its alt text without a tap; an image never opens the
 /// file screen.
 struct ThreadMarkdownImageGallery: View {
     @Environment(\.threadWorkspaceMediaLoader) private var workspaceLoader
+    @Environment(\.threadMessageImageGroup) private var messageImages
     let images: [ThreadMarkdownImage]
 
     var body: some View {
-        ThreadMarkdownImageGalleryContent(images: images, loader: ThreadMediaLoader(loadWorkspace: workspaceLoader))
+        ThreadMarkdownImageGalleryContent(
+            images: images, group: messageImages.isEmpty ? images : messageImages, loader: ThreadMediaLoader(loadWorkspace: workspaceLoader)
+        )
     }
+}
+
+private struct ThreadMediaPresentation: Equatable {
+    let items: [ThreadMediaItem]
+    let index: Int
 }
 
 private struct ThreadMarkdownImageGalleryContent: View {
     @Environment(\.goatPalette) private var palette
     let images: [ThreadMarkdownImage]
+    let group: [ThreadMarkdownImage]
     @StateObject var loader: ThreadMediaLoader
-    @State private var presentedIndex: Int?
+    @State private var presented: ThreadMediaPresentation?
 
-    init(images: [ThreadMarkdownImage], loader: ThreadMediaLoader) {
+    init(images: [ThreadMarkdownImage], group: [ThreadMarkdownImage], loader: ThreadMediaLoader) {
         self.images = images
+        self.group = group
         self._loader = StateObject(wrappedValue: loader)
     }
 
@@ -78,7 +126,7 @@ private struct ThreadMarkdownImageGalleryContent: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(images.enumerated()), id: \.offset) { offset, image in
                 if let item = items.first(where: { $0.id == offset }) {
-                    thumbnail(item)
+                    thumbnail(item, image: image)
                 } else {
                     Text(image.alt.isEmpty ? image.source : image.alt)
                         .font(.subheadline)
@@ -87,13 +135,17 @@ private struct ThreadMarkdownImageGalleryContent: View {
             }
         }
         .threadMediaViewer(
-            isPresented: Binding(get: { presentedIndex != nil }, set: { if !$0 { presentedIndex = nil } }),
-            items: items, index: presentedIndex ?? 0, loader: loader
+            isPresented: Binding(get: { presented != nil }, set: { if !$0 { presented = nil } }),
+            items: presented?.items ?? [], index: presented?.index ?? 0, loader: loader
         )
     }
 
-    private func thumbnail(_ item: ThreadMediaItem) -> some View {
-        Button { presentedIndex = item.id } label: {
+    private func thumbnail(_ item: ThreadMediaItem, image: ThreadMarkdownImage) -> some View {
+        Button {
+            if let gallery = ThreadMediaItem.viewerGallery(selected: image, group: group, canLoadWorkspace: loader.loadWorkspace != nil) {
+                presented = ThreadMediaPresentation(items: gallery.items, index: gallery.index)
+            }
+        } label: {
             Group {
                 if let url = loader.url(for: item) {
                     AsyncImage(url: url) { phase in
@@ -103,7 +155,7 @@ private struct ThreadMarkdownImageGalleryContent: View {
                         default: ProgressView().padding(24)
                         }
                     }
-                } else if loader.failed.contains(item.id) {
+                } else if loader.hasFailed(item) {
                     unavailable
                 } else {
                     ProgressView().padding(24)
