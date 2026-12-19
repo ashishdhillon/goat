@@ -2,7 +2,7 @@
   "schema": "goat.rn-golden.v1",
   "rnSha": "35886fd52328040b7a7b5bcd89ec75abc388f8bf",
   "app": "apps/mobile (React Native, GOAT 2 Dev variant, Debug dev client with Metro)",
-  "generatedAt": "2026-12-19T03:18:39.805Z",
+  "generatedAt": "2026-12-19T03:19:19.809Z",
   "layout": "rn-golden/35886fd52328/<ios-phone|ios-pad|android>/<light|dark>/<route>--<state>.png; recordings under <platform>/motion/",
   "notes": [
     "captures: one entry per capture (route is the React Navigation route name). captured:false entries carry the reason the state could not be produced.",
@@ -3660,7 +3660,8 @@
       "path": "rn-golden/35886fd52328/ios-phone/light/Notes--default-empty.png",
       "url": "https://raw.githubusercontent.com/goat-si/goat/b192c7572b67c7417e2b42f588216896bdb78ff9/rn-golden/35886fd52328/ios-phone/light/Notes--default-empty.png",
       "assetCommit": "b192c7572b67c7417e2b42f588216896bdb78ff9",
-      "kind": "screenshot"
+      "kind": "screenshot",
+      "note": "The red notes.subscribe error comes from the scratch host build (installed Nightly goat2-host is older than the app at rnSha), not from the app."
     },
     {
       "route": "Notes",
@@ -3673,7 +3674,8 @@
       "path": "rn-golden/35886fd52328/ios-phone/dark/Notes--default-empty.png",
       "url": "https://raw.githubusercontent.com/goat-si/goat/b192c7572b67c7417e2b42f588216896bdb78ff9/rn-golden/35886fd52328/ios-phone/dark/Notes--default-empty.png",
       "assetCommit": "b192c7572b67c7417e2b42f588216896bdb78ff9",
-      "kind": "screenshot"
+      "kind": "screenshot",
+      "note": "The red notes.subscribe error comes from the scratch host build (installed Nightly goat2-host is older than the app at rnSha), not from the app."
     },
     {
       "route": "Connections",
@@ -3686,7 +3688,8 @@
       "path": "rn-golden/35886fd52328/ios-phone/light/Connections--default.png",
       "url": "https://raw.githubusercontent.com/goat-si/goat/b192c7572b67c7417e2b42f588216896bdb78ff9/rn-golden/35886fd52328/ios-phone/light/Connections--default.png",
       "assetCommit": "b192c7572b67c7417e2b42f588216896bdb78ff9",
-      "kind": "screenshot"
+      "kind": "screenshot",
+      "note": "Opened over the Notes screen. The red notes.subscribe error comes from the scratch host build (installed Nightly goat2-host is older than the app at rnSha), not from the app."
     },
     {
       "route": "Connections",
@@ -3699,7 +3702,8 @@
       "path": "rn-golden/35886fd52328/ios-phone/dark/Connections--default.png",
       "url": "https://raw.githubusercontent.com/goat-si/goat/b192c7572b67c7417e2b42f588216896bdb78ff9/rn-golden/35886fd52328/ios-phone/dark/Connections--default.png",
       "assetCommit": "b192c7572b67c7417e2b42f588216896bdb78ff9",
-      "kind": "screenshot"
+      "kind": "screenshot",
+      "note": "Opened over the Notes screen. The red notes.subscribe error comes from the scratch host build (installed Nightly goat2-host is older than the app at rnSha), not from the app."
     },
     {
       "route": "ConnectionsNew",
@@ -3712,7 +3716,8 @@
       "path": "rn-golden/35886fd52328/ios-phone/light/ConnectionsNew--default.png",
       "url": "https://raw.githubusercontent.com/goat-si/goat/b192c7572b67c7417e2b42f588216896bdb78ff9/rn-golden/35886fd52328/ios-phone/light/ConnectionsNew--default.png",
       "assetCommit": "b192c7572b67c7417e2b42f588216896bdb78ff9",
-      "kind": "screenshot"
+      "kind": "screenshot",
+      "note": "Opened over the Notes screen. The red notes.subscribe error comes from the scratch host build (installed Nightly goat2-host is older than the app at rnSha), not from the app."
     },
     {
       "route": "ConnectionsNew",
@@ -3725,7 +3730,8 @@
       "path": "rn-golden/35886fd52328/ios-phone/dark/ConnectionsNew--default.png",
       "url": "https://raw.githubusercontent.com/goat-si/goat/b192c7572b67c7417e2b42f588216896bdb78ff9/rn-golden/35886fd52328/ios-phone/dark/ConnectionsNew--default.png",
       "assetCommit": "b192c7572b67c7417e2b42f588216896bdb78ff9",
-      "kind": "screenshot"
+      "kind": "screenshot",
+      "note": "Opened over the Notes screen. The red notes.subscribe error comes from the scratch host build (installed Nightly goat2-host is older than the app at rnSha), not from the app."
     },
     {
       "route": "SettingsNavigation",
@@ -3764,7 +3770,8 @@
       "path": "rn-golden/35886fd52328/ios-phone/light/SettingsHubNodes--default.png",
       "url": "https://raw.githubusercontent.com/goat-si/goat/b192c7572b67c7417e2b42f588216896bdb78ff9/rn-golden/35886fd52328/ios-phone/light/SettingsHubNodes--default.png",
       "assetCommit": "b192c7572b67c7417e2b42f588216896bdb78ff9",
-      "kind": "screenshot"
+      "kind": "screenshot",
+      "note": "The SocketReadError (server.getHostStatus not supported) comes from the older Nightly goat2-host used for the scratch host."
     },
     {
       "route": "SettingsHubNodes",
@@ -3777,7 +3784,8 @@
       "path": "rn-golden/35886fd52328/ios-phone/dark/SettingsHubNodes--default.png",
       "url": "https://raw.githubusercontent.com/goat-si/goat/b192c7572b67c7417e2b42f588216896bdb78ff9/rn-golden/35886fd52328/ios-phone/dark/SettingsHubNodes--default.png",
       "assetCommit": "b192c7572b67c7417e2b42f588216896bdb78ff9",
-      "kind": "screenshot"
+      "kind": "screenshot",
+      "note": "The SocketReadError (server.getHostStatus not supported) comes from the older Nightly goat2-host used for the scratch host."
     },
     {
       "route": "SettingsEnvironmentNewThreads",
@@ -4180,7 +4188,8 @@
       "path": "rn-golden/35886fd52328/ios-phone/light/ThreadPullRequests--empty-no-remote.png",
       "url": "https://raw.githubusercontent.com/goat-si/goat/b192c7572b67c7417e2b42f588216896bdb78ff9/rn-golden/35886fd52328/ios-phone/light/ThreadPullRequests--empty-no-remote.png",
       "assetCommit": "b192c7572b67c7417e2b42f588216896bdb78ff9",
-      "kind": "screenshot"
+      "kind": "screenshot",
+      "note": "The sheet opened over the previously deep-linked Browser screen, not over the thread; the sheet content is accurate, the background is not the normal entry context."
     },
     {
       "route": "ThreadPullRequests",
@@ -4193,7 +4202,8 @@
       "path": "rn-golden/35886fd52328/ios-phone/dark/ThreadPullRequests--empty-no-remote.png",
       "url": "https://raw.githubusercontent.com/goat-si/goat/b192c7572b67c7417e2b42f588216896bdb78ff9/rn-golden/35886fd52328/ios-phone/dark/ThreadPullRequests--empty-no-remote.png",
       "assetCommit": "b192c7572b67c7417e2b42f588216896bdb78ff9",
-      "kind": "screenshot"
+      "kind": "screenshot",
+      "note": "The sheet opened over the previously deep-linked Browser screen, not over the thread; the sheet content is accurate, the background is not the normal entry context."
     },
     {
       "route": "GitCommit",
@@ -4206,7 +4216,8 @@
       "path": "rn-golden/35886fd52328/ios-phone/light/GitCommit--clean-worktree.png",
       "url": "https://raw.githubusercontent.com/goat-si/goat/b192c7572b67c7417e2b42f588216896bdb78ff9/rn-golden/35886fd52328/ios-phone/light/GitCommit--clean-worktree.png",
       "assetCommit": "b192c7572b67c7417e2b42f588216896bdb78ff9",
-      "kind": "screenshot"
+      "kind": "screenshot",
+      "note": "The sheet opened over the previously deep-linked Browser screen, not over the thread; the sheet content is accurate, the background is not the normal entry context."
     },
     {
       "route": "GitCommit",
@@ -4219,7 +4230,8 @@
       "path": "rn-golden/35886fd52328/ios-phone/dark/GitCommit--clean-worktree.png",
       "url": "https://raw.githubusercontent.com/goat-si/goat/b192c7572b67c7417e2b42f588216896bdb78ff9/rn-golden/35886fd52328/ios-phone/dark/GitCommit--clean-worktree.png",
       "assetCommit": "b192c7572b67c7417e2b42f588216896bdb78ff9",
-      "kind": "screenshot"
+      "kind": "screenshot",
+      "note": "The sheet opened over the previously deep-linked Browser screen, not over the thread; the sheet content is accurate, the background is not the normal entry context."
     },
     {
       "route": "GitConfirm",
@@ -4232,7 +4244,8 @@
       "path": "rn-golden/35886fd52328/ios-phone/light/GitConfirm--default.png",
       "url": "https://raw.githubusercontent.com/goat-si/goat/b192c7572b67c7417e2b42f588216896bdb78ff9/rn-golden/35886fd52328/ios-phone/light/GitConfirm--default.png",
       "assetCommit": "b192c7572b67c7417e2b42f588216896bdb78ff9",
-      "kind": "screenshot"
+      "kind": "screenshot",
+      "note": "The sheet opened over the previously deep-linked Browser screen, not over the thread; the sheet content is accurate, the background is not the normal entry context."
     },
     {
       "route": "GitConfirm",
@@ -4245,7 +4258,8 @@
       "path": "rn-golden/35886fd52328/ios-phone/dark/GitConfirm--default.png",
       "url": "https://raw.githubusercontent.com/goat-si/goat/b192c7572b67c7417e2b42f588216896bdb78ff9/rn-golden/35886fd52328/ios-phone/dark/GitConfirm--default.png",
       "assetCommit": "b192c7572b67c7417e2b42f588216896bdb78ff9",
-      "kind": "screenshot"
+      "kind": "screenshot",
+      "note": "The sheet opened over the previously deep-linked Browser screen, not over the thread; the sheet content is accurate, the background is not the normal entry context."
     },
     {
       "route": "ThreadReviewComment",
@@ -4258,7 +4272,8 @@
       "path": "rn-golden/35886fd52328/ios-phone/light/ThreadReviewComment--default.png",
       "url": "https://raw.githubusercontent.com/goat-si/goat/b192c7572b67c7417e2b42f588216896bdb78ff9/rn-golden/35886fd52328/ios-phone/light/ThreadReviewComment--default.png",
       "assetCommit": "b192c7572b67c7417e2b42f588216896bdb78ff9",
-      "kind": "screenshot"
+      "kind": "screenshot",
+      "note": "The sheet opened over the previously deep-linked Browser screen, not over the thread; the sheet content is accurate, the background is not the normal entry context."
     },
     {
       "route": "ThreadReviewComment",
@@ -4271,7 +4286,8 @@
       "path": "rn-golden/35886fd52328/ios-phone/dark/ThreadReviewComment--default.png",
       "url": "https://raw.githubusercontent.com/goat-si/goat/b192c7572b67c7417e2b42f588216896bdb78ff9/rn-golden/35886fd52328/ios-phone/dark/ThreadReviewComment--default.png",
       "assetCommit": "b192c7572b67c7417e2b42f588216896bdb78ff9",
-      "kind": "screenshot"
+      "kind": "screenshot",
+      "note": "The sheet opened over the previously deep-linked Browser screen, not over the thread; the sheet content is accurate, the background is not the normal entry context."
     },
     {
       "route": "ProjectFiles",
@@ -4284,7 +4300,8 @@
       "path": "rn-golden/35886fd52328/ios-phone/light/ProjectFiles--default-fixture-repo.png",
       "url": "https://raw.githubusercontent.com/goat-si/goat/b192c7572b67c7417e2b42f588216896bdb78ff9/rn-golden/35886fd52328/ios-phone/light/ProjectFiles--default-fixture-repo.png",
       "assetCommit": "b192c7572b67c7417e2b42f588216896bdb78ff9",
-      "kind": "screenshot"
+      "kind": "screenshot",
+      "note": "The sheet opened over the previously deep-linked Browser screen, not over the thread; the sheet content is accurate, the background is not the normal entry context."
     },
     {
       "route": "ProjectFiles",
@@ -4297,7 +4314,8 @@
       "path": "rn-golden/35886fd52328/ios-phone/dark/ProjectFiles--default-fixture-repo.png",
       "url": "https://raw.githubusercontent.com/goat-si/goat/b192c7572b67c7417e2b42f588216896bdb78ff9/rn-golden/35886fd52328/ios-phone/dark/ProjectFiles--default-fixture-repo.png",
       "assetCommit": "b192c7572b67c7417e2b42f588216896bdb78ff9",
-      "kind": "screenshot"
+      "kind": "screenshot",
+      "note": "The sheet opened over the previously deep-linked Browser screen, not over the thread; the sheet content is accurate, the background is not the normal entry context."
     },
     {
       "route": "ThreadDevicePreview",
