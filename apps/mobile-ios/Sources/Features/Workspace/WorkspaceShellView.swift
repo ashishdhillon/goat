@@ -63,8 +63,7 @@ public struct WorkspaceShellView: View {
                 ),
                 selectedEnvironmentId: surface.allowsAllMachines
                     ? fleetUI.selectedEnvironmentId
-                    : viewModel.libraryMachineChoice?.selectedID()
-                        ?? fleetUI.selectedEnvironmentId ?? viewModel.snapshot?.activeMachine?.id,
+                    : viewModel.libraryMachineChoice?.selectedID() ?? viewModel.snapshot?.activeMachine?.id,
                 pinnedIds: fleetUI.pinnedIds,
                 recentIds: fleetUI.recentIds,
                 allowAllOption: surface.allowsAllMachines,
