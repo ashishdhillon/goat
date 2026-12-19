@@ -37,13 +37,19 @@ Independent review (codex gpt-6.1-terra xhigh, macbookpro2) on `088fde72a12f`: F
   (`markdownImages.ts:26-31`, `mediaReference.ts:33-58`).
 - P2, fixed: share copies are removed when the share sheet finishes, and a Mermaid export when its viewer closes.
 
-- Red first: `ThreadMediaPass6Tests` did not compile against the trunk (no `.pdf`, `.audio`, `ThreadFeedLinkTarget`, actions or
-  caption); two existing tests that encoded the old actions ("Copy URL" on a Mermaid export, "Copy relative path" only) now
-  assert RN's list.
+Round 2 (source only, on `28a634b8bd30`): PASS, both P1s closed. Open P2: a share or export that fails after making its folder,
+or a share with no view controller to present on, leaves the temporary folder behind.
+
+Checks on `28a634b8bd30` (the trunk at `8ed13cbd311` merged in):
+
+- Red first: `ThreadMediaPass6Tests` did not compile against the trunk; the two review tests failed before their fix. Two
+  existing tests that encoded the old actions ("Copy URL" on a Mermaid export, "Copy relative path" only) now assert RN's list.
 - `swift build --build-tests -Xswiftc -warnings-as-errors` exit 0.
-- `swift test -j 4 --skip ThreadsViewModelTests` exit 0: XCTest 1291 tests, 28 skipped, 0 failures; Swift Testing 178 passed.
-  `ThreadsViewModelTests` crashes the test process with signal 11 in `testConfirmedDeleteRetiresThatThreadsUndo`, the same on the
-  trunk base `e535fb231f` without this branch: a Threads tab test, not touched here.
+- `swift test -j 4`, nothing skipped: seven of eight full runs exit 0 with XCTest 1313 tests, 28 skipped, 0 failures and Swift
+  Testing 178 passed. One run crashed the XCTest process with "Index out of range" (`ContiguousArrayBuffer.swift:695`); its log
+  did not keep the test name and the next seven runs did not reproduce it.
+- The signal 11 in `ThreadsViewModelTests` on the trunk base `e535fb231f` is gone after the trunk's `8ed13cbd311`; the suite
+  passes (19 tests).
 - `xcodebuild -scheme GoatMobileiOS -destination 'generic/platform=iOS Simulator' SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build`: BUILD
   SUCCEEDED.
 - `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD`: 0 findings.
