@@ -35,8 +35,9 @@ public struct LiveSurfaceClients: Sendable {
 public enum LivePreviewFocus: Sendable, Hashable {
     /// RN deviceKey (thread-inspector-preview.tsx:62-66): the inspector's selected device on Maximize.
     case device(key: String?)
-    /// RN tabId (ThreadDetailScreen.tsx:355-361, thread-work-log.tsx:1130-1138, ThreadBrowserFloat.tsx:117-118).
-    case browser(tabId: String?)
+    /// RN tabId and surface (ThreadDetailScreen.tsx:355-361, thread-work-log.tsx:1114-1140, ThreadBrowserFloat.tsx:117-118,
+    /// BrowserPreviewRouteScreen.tsx:75-87): a running desktop or window cell opens the desktop surface.
+    case browser(tabId: String?, surface: RemoteBrowserSurface)
 }
 
 /// Launch focus bound to the presented layer the navigator created for it, consumed once by that layer's screen
@@ -152,7 +153,7 @@ public struct LiveSurfaceActions {
     /// "View browser" on the floating control.
     @discardableResult
     public func openBrowserPreview() -> Bool {
-        open(.threadBrowserPreview(thread), focus: .browser(tabId: nil))
+        open(.threadBrowserPreview(thread), focus: .browser(tabId: nil, surface: .browser))
     }
 
     /// Maximize device in the inspector: the full-screen route on the selected device.
@@ -162,11 +163,11 @@ public struct LiveSurfaceActions {
     }
 
     /// A running browser or desktop work-log cell: opens the source thread's live view (thread-work-log.tsx:1130-1138
-    /// uses the cell's sourceThreadId, which may be a child thread).
+    /// uses the cell's sourceThreadId, which may be a child thread). The float card opens its tab the same way.
     @discardableResult
-    public func openLiveView(sourceThreadId: String?, tabId: String?) -> Bool {
+    public func openLiveView(sourceThreadId: String?, tabId: String?, surface: RemoteBrowserSurface = .browser) -> Bool {
         let target = GoatThreadRef(environmentId: thread.environmentId, threadId: sourceThreadId ?? thread.threadId)
-        return open(.threadBrowserPreview(target), focus: .browser(tabId: tabId))
+        return open(.threadBrowserPreview(target), focus: .browser(tabId: surface == .desktop ? nil : tabId, surface: surface))
     }
 
     private func open(_ route: GoatRoute, focus: LivePreviewFocus) -> Bool {

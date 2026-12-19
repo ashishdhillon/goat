@@ -40,8 +40,14 @@ struct LiveBrowserPreviewRoute: View {
 
     init(ref: GoatThreadRef, service: any RemoteBrowserServiceProtocol, focus: LivePreviewFocus?, onClose: @escaping () -> Void) {
         var tabId: String?
-        if case .browser(let tab)? = focus { tabId = tab }
-        _model = State(initialValue: RemoteBrowserViewModel(service: service, threadId: ref.threadId, initialTabId: tabId))
+        var surface = RemoteBrowserSurface.browser
+        if case .browser(let tab, let chosen)? = focus {
+            tabId = tab
+            surface = chosen
+        }
+        _model = State(initialValue: RemoteBrowserViewModel(
+            service: service, threadId: ref.threadId, surface: surface, initialTabId: tabId
+        ))
         self.onClose = onClose
     }
 

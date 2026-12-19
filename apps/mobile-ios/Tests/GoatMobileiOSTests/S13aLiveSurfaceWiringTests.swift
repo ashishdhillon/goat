@@ -57,7 +57,7 @@ final class S13aLiveSurfaceWiringTests: XCTestCase {
         XCTAssertTrue(actions.openBrowserPreview())
         let browser = try XCTUnwrap(nav.presentations.last)
         XCTAssertEqual(browser.root, .threadBrowserPreview(ref))
-        XCTAssertEqual(requests.take(for: browser.root, in: nav), .browser(tabId: nil))
+        XCTAssertEqual(requests.take(for: browser.root, in: nav), .browser(tabId: nil, surface: .browser))
     }
 
     func testDismissedLayerDropsItsUnusedFocus() {
@@ -91,7 +91,13 @@ final class S13aLiveSurfaceWiringTests: XCTestCase {
         let layer = try XCTUnwrap(nav.presentations.last)
         let child = GoatThreadRef(environmentId: "env-1", threadId: "thr-child")
         XCTAssertEqual(layer.root, .threadBrowserPreview(child), "thread-work-log.tsx:1130-1138 uses the cell's sourceThreadId")
-        XCTAssertEqual(LiveSurfaceDestinations.requests(for: nav).take(for: layer.root, in: nav), .browser(tabId: "tab-7"))
+        XCTAssertEqual(LiveSurfaceDestinations.requests(for: nav).take(for: layer.root, in: nav), .browser(tabId: "tab-7", surface: .browser))
+
+        nav.dismissPresentation()
+        XCTAssertTrue(actions.openLiveView(sourceThreadId: "thr-child", tabId: "ignored", surface: .desktop))
+        let desktop = try XCTUnwrap(nav.presentations.last)
+        XCTAssertEqual(LiveSurfaceDestinations.requests(for: nav).take(for: desktop.root, in: nav), .browser(tabId: nil, surface: .desktop),
+                       "a desktop or window cell opens the desktop surface, which has no tabs")
     }
 
     func testWideThreadOpensTheInspectorInsteadOfTheFullScreenRoute() {
