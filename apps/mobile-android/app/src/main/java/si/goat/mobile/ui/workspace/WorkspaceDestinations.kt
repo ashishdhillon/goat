@@ -9,6 +9,8 @@ import androidx.compose.runtime.setValue
 import si.goat.mobile.core.DiffScope
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.features.diffviewer.DiffViewerScreen
+import si.goat.mobile.features.newtask.NewTaskDraftDestination
+import si.goat.mobile.features.newtask.registerNewTaskDestinations
 import si.goat.mobile.features.pullrequests.PullRequestsScreen
 import si.goat.mobile.navigation.GoatDestinationRegistry
 import si.goat.mobile.navigation.GoatRoute
@@ -29,11 +31,13 @@ internal fun GoatDestinationRegistry.registerWorkspaceDestinations(
     isPreviewDemoActive: Boolean,
     lastOpenedThreadId: () -> String?,
 ) {
-    // Existing threads only; drafts belong to the thread lane (A3) and stay closed until it registers them.
-    registerPartial(
-        GoatRouteName.Thread,
-        canDraw = { route -> (route as GoatRoute.Thread).target is GoatThreadTarget.Existing },
-    ) { route ->
+    // An existing thread, or a new-thread draft (lane A9, AdaptiveWorkspaceLayout.tsx:547-566).
+    register(GoatRouteName.Thread) { route ->
+        val target = (route as GoatRoute.Thread).target
+        if (target is GoatThreadTarget.Draft) {
+            NewTaskDraftDestination(target.draft, coreClient, isPreviewDemoActive)
+            return@register
+        }
         val navigator = LocalGoatNavigator.current
         ThreadDetailScreen(
             threadId = checkNotNull(route.threadRef).threadId,
@@ -43,6 +47,7 @@ internal fun GoatDestinationRegistry.registerWorkspaceDestinations(
             isPreviewDemoActive = isPreviewDemoActive,
         )
     }
+    registerNewTaskDestinations(coreClient)
     register(GoatRouteName.PullRequests) {
         PullRequestsDestination(coreClient, lastOpenedThreadId)
     }
