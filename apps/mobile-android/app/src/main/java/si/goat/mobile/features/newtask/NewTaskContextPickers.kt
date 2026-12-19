@@ -116,11 +116,12 @@ fun NewTaskEnvironmentScreen(coreClient: GoatCoreClient, store: NewTaskFlowStore
 
 /** RN NewTaskBranchPickerRouteScreen + BranchPickerScreen (NewTaskContextPickerScreens.tsx:332-635). */
 @Composable
-fun NewTaskBranchScreen(coreClient: GoatCoreClient, store: NewTaskFlowStore) {
+fun NewTaskBranchScreen(coreClient: GoatCoreClient, flow: NewTaskFlow) {
     val navigator = LocalGoatNavigator.current
     val colors = GoatTheme.colors
     val scope = rememberCoroutineScope()
-    val controller = remember(coreClient, store, scope) { NewTaskDraftController(coreClient, store, scope) }
+    val store = flow.store
+    val controller = flow.controller
     val catalog by coreClient.newTaskCatalog.collectAsStateWithLifecycle()
     val drafts by store.all.collectAsStateWithLifecycle()
     val draft = navigator.draftBelowTop()

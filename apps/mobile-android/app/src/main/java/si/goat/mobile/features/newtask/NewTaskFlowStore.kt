@@ -1,5 +1,6 @@
 package si.goat.mobile.features.newtask
 
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,6 +75,18 @@ class NewTaskFlowStore {
     val all: StateFlow<Map<String, NewTaskDraftState>> = drafts.asStateFlow()
 
     var activeRequestId: String? = null
+
+    // Host work per draft ("models:<requestId>", ...). Not state: a job that died with its scope must not block a retry.
+    private val jobs = HashMap<String, Job>()
+
+    @Synchronized
+    fun track(key: String, job: Job) {
+        jobs[key] = job
+        job.invokeOnCompletion { synchronized(this) { if (jobs[key] === job) jobs.remove(key) } }
+    }
+
+    @Synchronized
+    fun isRunning(key: String): Boolean = jobs[key]?.isActive == true
 
     fun get(requestId: String): NewTaskDraftState = drafts.value[requestId] ?: NewTaskDraftState(requestId)
 

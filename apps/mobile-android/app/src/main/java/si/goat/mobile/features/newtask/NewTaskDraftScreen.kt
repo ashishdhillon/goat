@@ -70,15 +70,16 @@ import si.goat.mobile.ui.theme.GoatTheme
  * draft then becomes that thread in place.
  */
 @Composable
-fun NewTaskDraftScreen(draft: GoatThreadDraft, coreClient: GoatCoreClient, store: NewTaskFlowStore, isPreviewDemoActive: Boolean) {
+fun NewTaskDraftScreen(draft: GoatThreadDraft, coreClient: GoatCoreClient, flow: NewTaskFlow, isPreviewDemoActive: Boolean) {
     val navigator = LocalGoatNavigator.current
     val colors = GoatTheme.colors
     val requestId = draft.requestId
+    val store = flow.store
+    val controller = flow.controller
     val catalog by coreClient.newTaskCatalog.collectAsStateWithLifecycle()
     val drafts by store.all.collectAsStateWithLifecycle()
     val state = drafts[requestId] ?: store.get(requestId)
     val scope = rememberCoroutineScope()
-    val controller = remember(coreClient, store, scope) { NewTaskDraftController(coreClient, store, scope) }
     val project = draft.projectRef()?.let { resolveDraftProject(catalog, it) }
     var alert by remember { mutableStateOf<NewTaskAlert?>(null) }
     var showModelPicker by rememberSaveable { mutableStateOf(false) }

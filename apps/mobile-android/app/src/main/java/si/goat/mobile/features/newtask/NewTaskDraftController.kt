@@ -27,16 +27,24 @@ class NewTaskDraftController(
     private val store: NewTaskFlowStore,
     private val scope: CoroutineScope,
 ) {
-    /** Loads the models and branches of [project] once per project (RN loadBranches on project change). */
+    /**
+     * Loads the models and branches of [project] (RN loadBranches on project change). A load already running or
+     * done for this project is kept; an idle, failed or abandoned one (its scope ended) is requested again.
+     */
     fun ensureLoaded(requestId: String, project: NewTaskProject) {
         val state = store.get(requestId)
-        if (state.modelsFor != project.ref) loadModels(requestId, project.ref)
-        if (project.isGitRepo && state.branchesFor != project.ref) loadBranches(requestId, project.ref)
+        if (!isSettled(state.modelsFor, state.models, project, modelsKey(requestId))) loadModels(requestId, project.ref)
+        if (project.isGitRepo && !isSettled(state.branchesFor, state.branches, project, branchesKey(requestId))) {
+            loadBranches(requestId, project.ref)
+        }
     }
+
+    private fun isSettled(loadedFor: NewTaskProjectRef?, load: NewTaskLoad<*>, project: NewTaskProject, key: String): Boolean =
+        loadedFor == project.ref && (load is NewTaskLoad.Loaded || (load is NewTaskLoad.Loading && store.isRunning(key)))
 
     fun loadModels(requestId: String, ref: NewTaskProjectRef) {
         store.update(requestId) { it.copy(models = NewTaskLoad.Loading, modelsFor = ref) }
-        scope.launch {
+        store.track(modelsKey(requestId), scope.launch {
             val result = coreClient.loadNewTaskModels(ref.environmentId, ref.projectId)
             store.update(requestId) { state ->
                 if (state.modelsFor != ref) return@update state
@@ -66,12 +74,12 @@ class NewTaskDraftController(
                     }
                 }
             }
-        }
+        })
     }
 
     fun loadBranches(requestId: String, ref: NewTaskProjectRef) {
         store.update(requestId) { it.copy(branches = NewTaskLoad.Loading, branchesFor = ref) }
-        scope.launch {
+        store.track(branchesKey(requestId), scope.launch {
             val result = coreClient.loadNewTaskBranches(ref.environmentId, ref.projectId, query = "")
             store.update(requestId) { state ->
                 if (state.branchesFor != ref) return@update state
@@ -80,8 +88,12 @@ class NewTaskDraftController(
                     is CoreValueResult.Success -> state.copy(branches = NewTaskLoad.Loaded(result.value))
                 }
             }
-        }
+        })
     }
+
+    private fun modelsKey(requestId: String) = "models:$requestId"
+
+    private fun branchesKey(requestId: String) = "branches:$requestId"
 
     /** RN setWorkspaceMode (new-task-flow-provider.tsx): Local follows the current checkout; a worktree keeps the branch. */
     fun setWorkspaceMode(requestId: String, mode: NewTaskWorkspaceMode) {
