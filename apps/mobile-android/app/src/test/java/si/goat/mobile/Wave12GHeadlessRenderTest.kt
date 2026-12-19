@@ -43,13 +43,14 @@ import si.goat.mobile.features.agentawareness.SubagentRoster
 import si.goat.mobile.features.agentawareness.SubagentStatus
 import si.goat.mobile.features.agentawareness.TurnRun
 import si.goat.mobile.features.cloudprojects.CloudAndProjectsViewModel
-import si.goat.mobile.features.cloudprojects.CloudWorkspacesScreen
 import si.goat.mobile.features.cloudprojects.CloudProjectsRepository
+import si.goat.mobile.features.cloudprojects.GoatAccountCard
 import si.goat.mobile.features.cloudprojects.IncomingShareDraft
 import si.goat.mobile.features.cloudprojects.IncomingShareHandoff
 import si.goat.mobile.features.cloudprojects.PreviewCloudProjectsRepository
 import si.goat.mobile.features.cloudprojects.ProjectsManagerScreen
 import si.goat.mobile.features.cloudprojects.QrApprovalSheet
+import si.goat.mobile.features.cloudprojects.ThreadCloudRunStatusCard
 import si.goat.mobile.features.cloudprojects.UnavailableApprovalSigner
 import si.goat.mobile.features.reviewdecisions.DecisionEnvironment
 import si.goat.mobile.features.reviewdecisions.DecisionHistoryPage
@@ -158,7 +159,15 @@ class Wave12GHeadlessRenderTest {
             "cloud-account-run" to {
                 val vm = CloudAndProjectsViewModel(PreviewCloudProjectsRepository())
                 vm.loadCloudRun("thr-preview")
-                val content: @Composable () -> Unit = { CloudWorkspacesScreen(vm, onOpenUrl = {}, modifier = Modifier.statusBarsPadding(), threadId = "thr-preview") }
+                val content: @Composable () -> Unit = {
+                    Column(
+                        modifier = Modifier.fillMaxSize().statusBarsPadding().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        GoatAccountCard(vm)
+                        ThreadCloudRunStatusCard(threadId = "thr-preview", viewModel = vm, onOpenUrl = {})
+                    }
+                }
                 content
             },
             "projects-manager" to {

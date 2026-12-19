@@ -6,6 +6,7 @@ import si.goat.mobile.features.cloudprojects.BindApprovalKeyRequest
 import si.goat.mobile.features.cloudprojects.CheckoutKey
 import si.goat.mobile.features.cloudprojects.CloudAccountSnapshot
 import si.goat.mobile.features.cloudprojects.CloudRunCard
+import si.goat.mobile.features.cloudprojects.IncomingShareDestination
 import si.goat.mobile.features.cloudprojects.IncomingShareDraft
 import si.goat.mobile.features.cloudprojects.MeshApprovalRequest
 import si.goat.mobile.features.cloudprojects.MeshInspect
@@ -81,6 +82,13 @@ interface Wave12GCloudCoreCalls {
         update: ProjectMetadataUpdate,
     ): CoreActionResult = cloudActionNotAttached()
 
+    /** Turn off or restore inherited setup actions for a project checkout (ProjectActionsSettings.tsx:166-185). */
+    suspend fun setManagedProjectActionsEnabled(
+        environmentId: String,
+        projectId: String,
+        enabled: Boolean,
+    ): CoreActionResult = cloudActionNotAttached()
+
     // QR approval & key binding (apps/mobile/src/features/qr-approval/qrApprovalClient.ts)
 
     suspend fun inspectMeshJoinQr(payload: ApproveQrPayload.MeshJoin): CoreValueResult<MeshInspect> =
@@ -109,6 +117,17 @@ interface Wave12GCloudCoreCalls {
         cloudNotAttached()
 
     suspend fun consumeIncomingShare(id: String): CoreActionResult = cloudActionNotAttached()
+
+    /** IncomingShareProvider.tsx:127-147, incoming-share-inbox.ts:133-187. */
+    suspend fun reserveIncomingShare(
+        id: String,
+        destination: IncomingShareDestination,
+    ): CoreValueResult<List<IncomingShareDraft>> = cloudNotAttached()
+
+    suspend fun releaseIncomingShareReservation(
+        id: String,
+        expectedDestination: IncomingShareDestination,
+    ): CoreValueResult<List<IncomingShareDraft>> = cloudNotAttached()
 }
 
 private fun cloudNotAttached(): CoreValueResult<Nothing> =

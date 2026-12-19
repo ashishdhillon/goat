@@ -6,6 +6,7 @@ import si.goat.mobile.features.cloudprojects.BindApprovalKeyRequest
 import si.goat.mobile.features.cloudprojects.CheckoutKey
 import si.goat.mobile.features.cloudprojects.CloudAccountSnapshot
 import si.goat.mobile.features.cloudprojects.CloudRunCard
+import si.goat.mobile.features.cloudprojects.IncomingShareDestination
 import si.goat.mobile.features.cloudprojects.IncomingShareDraft
 import si.goat.mobile.features.cloudprojects.MeshApprovalRequest
 import si.goat.mobile.features.cloudprojects.MeshInspect
@@ -22,7 +23,6 @@ import si.goat.mobile.features.cloudprojects.WebInspect
 internal class PreviewWave12GCloud(
     private val previewRepository: PreviewCloudProjectsRepository = PreviewCloudProjectsRepository(),
 ) : Wave12GCloudCoreCalls {
-    private val titleOverrides = HashMap<CheckoutKey, String>()
 
     override suspend fun refreshCloudAccount(): CoreValueResult<CloudAccountSnapshot> =
         previewRepository.refreshAccount().toCoreValue()
@@ -49,20 +49,7 @@ internal class PreviewWave12GCloud(
         previewRepository.retryCloudRun(threadId).toCoreAction()
 
     override suspend fun loadManagedProjects(): CoreValueResult<List<ProjectGroup>> =
-        previewRepository.projects().map { groups ->
-            if (titleOverrides.isEmpty()) {
-                groups
-            } else {
-                groups.map { group ->
-                    val updatedMembers = group.members.map { member ->
-                        val renamed = titleOverrides[member.key]
-                        if (renamed != null) member.copy(title = renamed) else member
-                    }
-                    val updatedName = updatedMembers.firstOrNull()?.title ?: group.name
-                    group.copy(name = updatedName, members = updatedMembers)
-                }
-            }
-        }.toCoreValue()
+        previewRepository.projects().toCoreValue()
 
     override suspend fun loadManagedProjectThreads(
         groupId: String,
@@ -82,14 +69,13 @@ internal class PreviewWave12GCloud(
         environmentId: String,
         projectId: String,
         update: ProjectMetadataUpdate,
-    ): CoreActionResult {
-        val key = CheckoutKey(environmentId, projectId)
-        val exists = previewRepository.projects().getOrNull().orEmpty()
-            .any { group -> group.members.any { it.key == key } }
-        if (!exists) return CoreActionResult.Rejected("Project not found.")
-        update.title?.trim()?.takeIf { it.isNotEmpty() }?.let { titleOverrides[key] = it }
-        return CoreActionResult.Accepted
-    }
+    ): CoreActionResult = previewRepository.updateProject(environmentId, projectId, update).toCoreAction()
+
+    override suspend fun setManagedProjectActionsEnabled(
+        environmentId: String,
+        projectId: String,
+        enabled: Boolean,
+    ): CoreActionResult = previewRepository.setProjectActionsEnabled(environmentId, projectId, enabled).toCoreAction()
 
     override suspend fun inspectMeshJoinQr(payload: ApproveQrPayload.MeshJoin): CoreValueResult<MeshInspect> =
         previewRepository.inspectMeshJoin(payload).toCoreValue()
@@ -117,6 +103,18 @@ internal class PreviewWave12GCloud(
 
     override suspend fun consumeIncomingShare(id: String): CoreActionResult =
         previewRepository.consumeShare(id).toCoreAction()
+
+    override suspend fun reserveIncomingShare(
+        id: String,
+        destination: IncomingShareDestination,
+    ): CoreValueResult<List<IncomingShareDraft>> =
+        previewRepository.reserveShare(id, destination).toCoreValue()
+
+    override suspend fun releaseIncomingShareReservation(
+        id: String,
+        expectedDestination: IncomingShareDestination,
+    ): CoreValueResult<List<IncomingShareDraft>> =
+        previewRepository.releaseShareReservation(id, expectedDestination).toCoreValue()
 }
 
 private fun <T> Result<T>.toCoreValue(): CoreValueResult<T> = fold(

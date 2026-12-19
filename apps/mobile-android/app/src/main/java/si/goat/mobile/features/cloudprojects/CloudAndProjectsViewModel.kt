@@ -13,37 +13,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-data class ProjectAlert(
-    val title: String,
-    val message: String,
-)
-
-data class CloudProjectsUiState(
-    val account: CloudAccountSnapshot = CloudAccountSnapshot(),
-    val cloudRun: CloudRunCard? = null,
-    val cloudThreadId: String? = null,
-    val retryingCloudRun: Boolean = false,
-    val cloudRetryError: String? = null,
-    val projects: List<ProjectGroup> = emptyList(),
-    val pendingRemoval: ProjectRemovalPlan? = null,
-    val removing: Boolean = false,
-    val alert: ProjectAlert? = null,
-    val qr: QrApprovalUiState = QrApprovalUiState(),
-    val shares: List<IncomingShareDraft> = emptyList(),
-    val shareImportError: String? = null,
-) {
-    /** apps/mobile/src/features/sharing/incoming-share-inbox.ts:32-45 and IncomingShareProvider.tsx:155. */
-    val pendingShare: IncomingShareDraft? get() = shares.firstOrNull()
-    fun canRetryCloudRun(threadId: String): Boolean =
-        threadId.isNotBlank() && threadId == cloudThreadId && !retryingCloudRun && cloudRun?.canRetry == true
-}
-
 /**
- * Account, cloud-run status, project removal, QR approval and the incoming share inbox.
- * Removal stops at the first failure and always passes force = true
- * (SettingsProjectOverviewRouteScreen.tsx:259-284).
- * QR approval re-checks expiry immediately before signing and refuses any signer that is not
- * Android Keystore biometric AES (QrApprovalSheet.tsx:411-490, approvalSigning.ts:65-97).
+ * Account, cloud-run status, project overview/removal, QR approval, and incoming share inbox.
+ * Removal stops at the first failure, clears removed checkouts' drafts, and refreshes remaining
+ * groups after partial failures (SettingsProjectOverviewRouteScreen.tsx:259-299).
+ * QR approval provisions when needed, re-checks expiry immediately before signing, and refuses any
+ * signer that is not Android Keystore biometric AES (QrApprovalSheet.tsx:411-490, biometricGate.ts:122).
  */
 class CloudAndProjectsViewModel(
     private val repository: CloudProjectsRepository,
@@ -51,17 +26,17 @@ class CloudAndProjectsViewModel(
     nowSec: (() -> Long)? = null,
     private val nowMs: () -> Long = { nowSec?.invoke()?.times(1000L) ?: System.currentTimeMillis() },
     generateGrantId: () -> String = ::generateWebGrantId,
+    draftCleaner: RemovedProjectDraftCleaner = RemovedProjectDraftCleaner.NoOp,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(CloudProjectsUiState())
     val uiState: StateFlow<CloudProjectsUiState> = _uiState.asStateFlow()
     private var qrClock: Job? = null
     private fun isCurrent(qr: QrApprovalUiState) = _uiState.value.qr.payload === qr.payload
     private val signing = QrApprovalSigning(repository, signer, nowMs, generateGrantId, ::isCurrent)
+    private val projectOps = ProjectManagementCoordinator(repository, draftCleaner)
     private var signInGeneration = 0L
 
-    /** apps/mobile/src/features/connection/MobileAccountSignInCard.tsx:388-411,498-506.
-     * A read may publish only while the same account flow is current.
-     */
+    /** apps/mobile/src/features/connection/MobileAccountSignInCard.tsx:388-411,498-506. */
     fun refreshAccount() {
         val generation = signInGeneration
         viewModelScope.launch {
@@ -80,19 +55,12 @@ class CloudAndProjectsViewModel(
 
     fun continueSignIn() = mutateAccount(operation = repository::continueSignIn)
 
-    fun signOut() = mutateAccount {
-        repository.signOut().map { CloudAccountSnapshot() }
-    }
+    fun signOut() = mutateAccount { repository.signOut().map { CloudAccountSnapshot() } }
 
     fun requestMachineApproval(nodeId: String) = mutateAccount(
         start = { copy(busyMachineId = nodeId, error = null) },
-    ) {
-        repository.requestMachineApproval(nodeId).map { it.copy(busyMachineId = null) }
-    }
+    ) { repository.requestMachineApproval(nodeId).map { it.copy(busyMachineId = null) } }
 
-    /** apps/mobile/src/features/connection/MobileAccountSignInCard.tsx:298-303,498-506,539-573.
-     * Sign-out and machine approval supersede the browser flow, including late failures.
-     */
     private fun mutateAccount(
         start: CloudAccountSnapshot.() -> CloudAccountSnapshot = { this },
         operation: suspend () -> Result<CloudAccountSnapshot>,
@@ -128,10 +96,7 @@ class CloudAndProjectsViewModel(
         }
     }
 
-    /**
-     * apps/mobile/src/features/threads/ThreadRouteScreen.tsx:1066-1095, state/threads.ts:275-285.
-     * Preserve the command error, using apps/mobile/src/state/redirectSettings.ts:60-61 for a missing message.
-     */
+    /** apps/mobile/src/features/threads/ThreadRouteScreen.tsx:1066-1095. */
     fun retryCloudRun(threadId: String) {
         viewModelScope.launch {
             if (!uiState.value.canRetryCloudRun(threadId)) return@launch
@@ -140,7 +105,6 @@ class CloudAndProjectsViewModel(
             try {
                 repository.retryCloudRun(threadId).getOrThrow()
                 if (generation != cloudGeneration) return@launch
-                // A successful send consumes this retry even if the subsequent status refresh fails.
                 update { copy(cloudRun = cloudRun?.copy(hasRetryMetadata = false)) }
                 val card = repository.latestCloudRun(threadId).getOrThrow()
                 if (generation == cloudGeneration) update { copy(cloudRun = card) }
@@ -164,32 +128,24 @@ class CloudAndProjectsViewModel(
 
     private var removalGeneration = 0L
 
-    /** apps/mobile/src/features/settings/SettingsProjectOverviewRouteScreen.tsx:242-284.
-     * Android also suspends to look up threads before presenting the confirmation.
-     */
+    /** apps/mobile/src/features/settings/SettingsProjectOverviewRouteScreen.tsx:242-284. */
     fun requestRemoval(groupId: String, checkout: CheckoutKey? = null) {
         if (_uiState.value.removing) return
         val generation = ++removalGeneration
         viewModelScope.launch {
             if (generation != removalGeneration || _uiState.value.removing) return@launch
             val group = _uiState.value.projects.firstOrNull { it.id == groupId } ?: return@launch
-            val members = if (checkout == null) {
-                group.members
-            } else {
-                group.members.filter { it.key == checkout }
-            }
+            val members = if (checkout == null) group.members else group.members.filter { it.key == checkout }
             if (members.isEmpty()) return@launch
-            if (refuseOperate(members)) return@launch
+            projectOps.refuseOperateAlert(members)?.let { refused ->
+                update { copy(pendingRemoval = null, removing = false, alert = refused) }
+                return@launch
+            }
             update { copy(pendingRemoval = null) }
             val threads = repository.projectThreads(group.id, members.map { it.key }.toSet())
             if (generation != removalGeneration || _uiState.value.removing) return@launch
             val loaded = threads.getOrElse { error ->
-                update {
-                    copy(
-                        pendingRemoval = null,
-                        alert = ProjectAlert("Failed to remove project", messageOf(error)),
-                    )
-                }
+                update { copy(pendingRemoval = null, alert = ProjectAlert("Failed to remove project", messageOf(error))) }
                 return@launch
             }
             val plan = ProjectRemovalPlanner.plan(group, members, loaded.first, loaded.second)
@@ -202,26 +158,8 @@ class CloudAndProjectsViewModel(
             val plan = _uiState.value.pendingRemoval ?: return@launch
             if (_uiState.value.removing) return@launch
             update { copy(removing = true) }
-            if (refuseOperate(plan.members)) return@launch
-            for (member in plan.members) {
-                if (refuseOperate(listOf(member))) return@launch
-                val deleted = repository.deleteProject(member.environmentId, member.projectId, force = true)
-                if (deleted.isFailure) {
-                    update {
-                        copy(
-                            removing = false,
-                            pendingRemoval = null,
-                            alert = ProjectAlert(
-                                "Failed to remove " + '"' + member.title + '"',
-                                messageOf(deleted.exceptionOrNull() ?: IllegalStateException()),
-                            ),
-                        )
-                    }
-                    return@launch
-                }
-            }
-            update { copy(removing = false, pendingRemoval = null) }
-            repository.projects().onSuccess { groups -> update { copy(projects = groups) } }
+            val outcome = projectOps.removeMembers(plan.members)
+            applyProjectOutcome(outcome, clearRemoval = true)
         }
     }
 
@@ -229,6 +167,55 @@ class CloudAndProjectsViewModel(
         if (_uiState.value.removing) return
         removalGeneration++
         update { copy(pendingRemoval = null) }
+    }
+
+    fun renameProject(groupId: String, newName: String) {
+        viewModelScope.launch {
+            if (_uiState.value.savingProjectGroupId != null) return@launch
+            val group = _uiState.value.projects.firstOrNull { it.id == groupId } ?: return@launch
+            update { copy(savingProjectGroupId = groupId) }
+            try {
+                projectOps.renameGroup(group, newName)?.let { applyProjectOutcome(it) }
+            } finally {
+                update { copy(savingProjectGroupId = null) }
+            }
+        }
+    }
+
+    fun organizeProject(groupId: String, pinned: Boolean? = null, archived: Boolean? = null) {
+        viewModelScope.launch {
+            if (_uiState.value.organizingProjectGroupId != null) return@launch
+            val group = _uiState.value.projects.firstOrNull { it.id == groupId } ?: return@launch
+            update { copy(organizingProjectGroupId = groupId) }
+            try {
+                applyProjectOutcome(projectOps.organizeGroup(group, pinned = pinned, archived = archived))
+            } finally {
+                update { copy(organizingProjectGroupId = null) }
+            }
+        }
+    }
+
+    fun setProjectActionsEnabled(environmentId: String, projectId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            if (_uiState.value.updatingActionsCheckout != null) return@launch
+            update { copy(updatingActionsCheckout = CheckoutKey(environmentId, projectId)) }
+            try {
+                applyProjectOutcome(projectOps.setActionsEnabled(environmentId, projectId, enabled))
+            } finally {
+                update { copy(updatingActionsCheckout = null) }
+            }
+        }
+    }
+
+    private fun applyProjectOutcome(outcome: ProjectMutationOutcome, clearRemoval: Boolean = false) {
+        update {
+            copy(
+                removing = if (clearRemoval) false else removing,
+                pendingRemoval = if (clearRemoval) null else pendingRemoval,
+                projects = outcome.projects ?: projects,
+                alert = outcome.alert ?: alert,
+            )
+        }
     }
 
     fun dismissAlert() {
@@ -252,7 +239,16 @@ class CloudAndProjectsViewModel(
     }
 
     fun updateCode(code: String) {
-        viewModelScope.launch { updateQr { copy(code = code, error = null) } }
+        viewModelScope.launch {
+            updateQr {
+                val clamped = when (payload) {
+                    is ApproveQrPayload.MeshJoin -> QrVerification.limitCodeInput(code, isMesh = true)
+                    is ApproveQrPayload.TempWeb -> QrVerification.limitCodeInput(code, isMesh = false)
+                    null -> code
+                }
+                copy(code = clamped, error = null)
+            }
+        }
     }
 
     fun selectHost(id: String) {
@@ -328,14 +324,44 @@ class CloudAndProjectsViewModel(
         }
     }
 
-    /** apps/mobile/src/Stack.tsx:548-562 and features/sharing/incoming-share-presentation.ts:16-60.
-     * The draft acknowledges with consumeShare only after saving, never on navigation.
-     */
+    /** apps/mobile/src/features/sharing/IncomingShareProvider.tsx:148-151. */
+    fun getShare(shareId: String): IncomingShareDraft? =
+        uiState.value.shares.firstOrNull { it.id == shareId }
+
+    /** apps/mobile/src/Stack.tsx:548-562 and features/sharing/incoming-share-presentation.ts:16-60. */
     fun handOffShare(draftOpen: Boolean, onNewTaskDraft: (IncomingShareDraft) -> Unit) {
         val pending = uiState.value.pendingShare ?: return
         if (draftOpen || presentedShareId == pending.id) return
         presentedShareId = pending.id
         onNewTaskDraft(pending)
+    }
+
+    /** apps/mobile/src/features/sharing/IncomingShareProvider.tsx:127-135. */
+    fun reserveShare(shareId: String, destination: IncomingShareDestination) {
+        viewModelScope.launch {
+            shareOperations.withLock {
+                repositoryResult { repository.reserveShare(shareId, destination) }.fold(
+                    onSuccess = { drafts -> update { copy(shares = IncomingShareModel.sortAndDedupe(drafts)) } },
+                    onFailure = { error ->
+                        update { copy(shareImportError = error.message ?: "Could not import shared content.") }
+                    },
+                )
+            }
+        }
+    }
+
+    /** apps/mobile/src/features/sharing/IncomingShareProvider.tsx:136-147. */
+    fun releaseShareReservation(shareId: String, expectedDestination: IncomingShareDestination) {
+        viewModelScope.launch {
+            shareOperations.withLock {
+                repositoryResult { repository.releaseShareReservation(shareId, expectedDestination) }.fold(
+                    onSuccess = { drafts -> update { copy(shares = IncomingShareModel.sortAndDedupe(drafts)) } },
+                    onFailure = { error ->
+                        update { copy(shareImportError = error.message ?: "Could not import shared content.") }
+                    },
+                )
+            }
+        }
     }
 
     fun consumeShare(id: String) {
@@ -356,6 +382,15 @@ class CloudAndProjectsViewModel(
         }
     }
 
+    /** NewTaskDraftScreen.tsx:516-525: notify when an open draft's share vanishes from the inbox. */
+    fun reportShareUnavailable() {
+        update { copy(shareUnavailableAlert = true) }
+    }
+
+    fun dismissShareUnavailable() {
+        update { copy(shareUnavailableAlert = false) }
+    }
+
     fun dismissShareError() {
         failedConsumption = null
         update { copy(shareImportError = null) }
@@ -368,9 +403,7 @@ class CloudAndProjectsViewModel(
     }
 
     private suspend fun openMesh(payload: ApproveQrPayload.MeshJoin, now: Long) {
-        updateQr {
-            QrApprovalUiState(phase = QrApprovalPhase.LOADING, payload = payload, nowMs = now)
-        }
+        updateQr { QrApprovalUiState(phase = QrApprovalPhase.LOADING, payload = payload, nowMs = now) }
         val inspection = repository.inspectMeshJoin(payload)
         if (_uiState.value.qr.payload !== payload) return
         inspection.fold(
@@ -396,9 +429,7 @@ class CloudAndProjectsViewModel(
     }
 
     private suspend fun openWeb(payload: ApproveQrPayload.TempWeb, now: Long) {
-        updateQr {
-            QrApprovalUiState(phase = QrApprovalPhase.LOADING, payload = payload, nowMs = now)
-        }
+        updateQr { QrApprovalUiState(phase = QrApprovalPhase.LOADING, payload = payload, nowMs = now) }
         val inspection = repository.inspectTempWeb(payload)
         if (_uiState.value.qr.payload !== payload) return
         inspection.fold(
@@ -513,22 +544,6 @@ class CloudAndProjectsViewModel(
         }
     }
 
-    private fun refuseOperate(members: List<ProjectCheckout>): Boolean {
-        val denied = members.firstOrNull { !it.canOperate } ?: return false
-        val environment = denied.environmentLabel?.takeIf { it.isNotBlank() } ?: "this environment"
-        update {
-            copy(
-                pendingRemoval = null,
-                removing = false,
-                alert = ProjectAlert(
-                    "Failed to remove project",
-                    "This connection cannot change projects in " + environment + ".",
-                ),
-            )
-        }
-        return true
-    }
-
     private fun failQr(reason: String, now: Long, payload: ApproveQrPayload?) {
         update {
             copy(
@@ -542,9 +557,12 @@ class CloudAndProjectsViewModel(
         }
     }
 
-    private fun signKeyRequired(error: Throwable): Boolean =
-        (error as? ApprovalSigningException)?.code == "approval_sign_key_required" ||
+    private fun signKeyRequired(error: Throwable): Boolean {
+        val code = (error as? ApprovalSigningException)?.code
+        return code == "approval_sign_key_required" ||
+            code == "ERR_BIOMETRIC_INVALIDATED" ||
             error.message == QrVerification.BIND_REQUIRED
+    }
 
     private fun approvalError(error: Throwable): String {
         val code = (error as? ApprovalSigningException)?.code

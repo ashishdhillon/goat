@@ -52,11 +52,17 @@ class CoreCloudProjectsRepository(
     ): Result<Unit> = coreClient.deleteManagedProject(environmentId, projectId, force).toResult()
 
     /** Rename, pin, or archive a project checkout. SettingsProjectOverviewRouteScreen.tsx:169-220,307-322. */
-    suspend fun updateProject(
+    override suspend fun updateProject(
         environmentId: String,
         projectId: String,
         update: ProjectMetadataUpdate,
     ): Result<Unit> = coreClient.updateManagedProject(environmentId, projectId, update).toResult()
+
+    override suspend fun setProjectActionsEnabled(
+        environmentId: String,
+        projectId: String,
+        enabled: Boolean,
+    ): Result<Unit> = coreClient.setManagedProjectActionsEnabled(environmentId, projectId, enabled).toResult()
 
     override suspend fun inspectMeshJoin(payload: ApproveQrPayload.MeshJoin): Result<MeshInspect> =
         coreClient.inspectMeshJoinQr(payload).toResult()
@@ -83,6 +89,17 @@ class CoreCloudProjectsRepository(
 
     override suspend fun consumeShare(id: String): Result<Unit> =
         coreClient.consumeIncomingShare(id).toResult()
+
+    override suspend fun reserveShare(
+        id: String,
+        destination: IncomingShareDestination,
+    ): Result<List<IncomingShareDraft>> = coreClient.reserveIncomingShare(id, destination).toResult()
+
+    override suspend fun releaseShareReservation(
+        id: String,
+        expectedDestination: IncomingShareDestination,
+    ): Result<List<IncomingShareDraft>> =
+        coreClient.releaseIncomingShareReservation(id, expectedDestination).toResult()
 }
 
 private fun <T> CoreValueResult<T>.toResult(): Result<T> = when (this) {

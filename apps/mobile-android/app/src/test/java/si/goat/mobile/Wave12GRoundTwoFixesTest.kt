@@ -303,7 +303,7 @@ class Wave12GRoundTwoCardTest {
         try {
             controller.get().setContent {
                 root = LocalView.current as RootForTest
-                GoatNativeTheme { CloudWorkspacesScreen(vm, onOpenUrl = {}) }
+                GoatNativeTheme { GoatAccountCard(vm) }
             }
             idle()
             clickRetry()

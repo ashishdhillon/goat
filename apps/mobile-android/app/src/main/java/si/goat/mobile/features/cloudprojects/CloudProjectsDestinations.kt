@@ -18,16 +18,19 @@ import si.goat.mobile.navigation.GoatRouteName
  * - `AddProject*` routes (apps/mobile/src/Stack.tsx:840-866) stay unregistered until step 2
  *   adds their screens.
  */
-internal fun GoatDestinationRegistry.registerCloudProjectsDestinations(coreClient: GoatCoreClient) {
+internal fun GoatDestinationRegistry.registerCloudProjectsDestinations(
+    coreClient: GoatCoreClient,
+    draftCleaner: RemovedProjectDraftCleaner = RemovedProjectDraftCleaner.NoOp,
+) {
     register(GoatRouteName.SettingsProjectOverview) {
         val repository = remember(coreClient) { CoreCloudProjectsRepository(coreClient) }
         val owner = LocalViewModelStoreOwner.current
         val viewModel: CloudAndProjectsViewModel = if (owner != null) {
-            val factory = remember(repository) {
+            val factory = remember(repository, draftCleaner) {
                 object : ViewModelProvider.Factory {
                     @Suppress("UNCHECKED_CAST")
                     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                        CloudAndProjectsViewModel(repository) as T
+                        CloudAndProjectsViewModel(repository, draftCleaner = draftCleaner) as T
                 }
             }
             viewModel(
@@ -36,7 +39,7 @@ internal fun GoatDestinationRegistry.registerCloudProjectsDestinations(coreClien
                 factory = factory,
             )
         } else {
-            remember(repository) { CloudAndProjectsViewModel(repository) }
+            remember(repository, draftCleaner) { CloudAndProjectsViewModel(repository, draftCleaner = draftCleaner) }
         }
         ProjectsManagerScreen(viewModel = viewModel)
     }
