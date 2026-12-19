@@ -13,6 +13,10 @@ extension RemoteBrowserViewModel {
             errorMessage = "Live view is not active."
             return false
         }
+        guard capabilities.canOperate else {
+            errorMessage = "This device does not have permission to take control."
+            return false
+        }
         guard capabilities.liveControl else {
             errorMessage = "This device cannot take control of live view."
             return false
@@ -112,7 +116,7 @@ extension RemoteBrowserViewModel {
     /// Stop browser control: input is latched off before anything else, any pending take is invalidated, the
     /// lease is released beside the stop request (never ahead of it), and the page stays on screen.
     public func emergencyStop() async {
-        guard !isStopping, capabilities.computerUseStop else { return }
+        guard !isStopping, capabilities.computerUseStop, capabilities.canOperate else { return }
         isStopping = true
         inputLatchedOff = true
         errorMessage = nil

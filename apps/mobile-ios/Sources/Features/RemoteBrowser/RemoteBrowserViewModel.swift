@@ -122,6 +122,7 @@ public final class RemoteBrowserViewModel {
         loadState == .live
             && isForeground
             && capabilities.liveControl
+            && capabilities.canOperate
             && liveAccess == .watchAndControl
             && !inputLatchedOff
             && !isStopping
@@ -133,6 +134,7 @@ public final class RemoteBrowserViewModel {
     public var canTakeControl: Bool {
         loadState == .live
             && capabilities.liveControl
+            && capabilities.canOperate
             && liveAccess == .watchAndControl
             && !isControlBusy
             && !isStopping
@@ -145,14 +147,14 @@ public final class RemoteBrowserViewModel {
 
     /// The address field is offered to a phone that may take control; it works only while in control.
     public var showsAddressBar: Bool {
-        loadState == .live && capabilities.liveControl && liveAccess == .watchAndControl
+        loadState == .live && capabilities.liveControl && capabilities.canOperate && liveAccess == .watchAndControl
     }
 
     /// The Tabs menu appears with two or more tabs.
     public var showsTabMenu: Bool { tabs.count > 1 }
 
     public var showsStop: Bool {
-        loadState == .live && capabilities.computerUseStop && unavailableReason != .disconnected
+        loadState == .live && capabilities.computerUseStop && capabilities.canOperate && unavailableReason != .disconnected
             && browserStoppedNotice == nil
     }
 
@@ -163,6 +165,8 @@ public final class RemoteBrowserViewModel {
     }
 
     public var statusNotice: String? {
+        // BrowserPreviewRouteScreen.tsx:163-166,501-507.
+        if loadState == .live, !capabilities.canOperate { return "This device does not have permission to take control." }
         if control?.controller == .anotherViewer { return "Another viewer is in control." }
         if loadState == .live, !capabilities.liveControl, unavailableReason == nil {
             return "Live control is not enabled on this host."
