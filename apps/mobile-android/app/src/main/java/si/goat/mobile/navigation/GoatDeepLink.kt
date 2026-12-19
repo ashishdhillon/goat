@@ -143,6 +143,9 @@ internal fun GoatRoute.withPairingParams(params: GoatRouteParams): GoatRoute = w
  * same here: RN opens a cold link over `Home` (`initialRouteName: "Home"`, App.tsx:234).
  */
 fun GoatNavigator.open(link: GoatDeepLink): Boolean {
+    // A link from outside the app may name any RN route. One whose screen is not registered opens nothing and
+    // leaves the stack as it is, in every build; it is not an in-app call to a missing screen (pass-3 N1-05).
+    if (linkRoutes(link).any { !canDraw(it) }) return false
     pairingFormLinkTarget(link)?.let { linked ->
         // A pairing link while the pairing form is on top refills that form (pairingFormLinkAction, appLinking.ts:186-206).
         val top = stack.last()
@@ -159,7 +162,6 @@ fun GoatNavigator.open(link: GoatDeepLink): Boolean {
             true
         }
         GoatDeepLink.SettingsTab -> {
-            if (!ensureDrawable(GoatRoute.Settings)) return false
             val list = stack.firstOrNull { it.route.name == GoatRouteName.Settings } ?: state.entry(GoatRoute.Settings)
             state.setStack(listOf(list))
             true
@@ -167,14 +169,22 @@ fun GoatNavigator.open(link: GoatDeepLink): Boolean {
         is GoatDeepLink.SettingsPage -> openSettings(link.page)
         is GoatDeepLink.Detail -> selectDetail(link.route)
         is GoatDeepLink.Draft -> {
-            // Check the linked draft screen first, so a link whose screen is missing opens nothing at all.
             val then = link.then
-            if (then != null && !ensureDrawable(then)) return false
             if (!selectDetail(GoatRoute.Thread(GoatThreadTarget.Draft(link.draft)))) return false
             then == null || navigate(then)
         }
         is GoatDeepLink.Route -> navigate(link.route)
     }
+}
+
+/** Every route [link] would put on the stack. */
+private fun linkRoutes(link: GoatDeepLink): List<GoatRoute> = when (link) {
+    is GoatDeepLink.Tab -> emptyList()
+    GoatDeepLink.SettingsTab -> listOf(GoatRoute.Settings)
+    is GoatDeepLink.SettingsPage -> listOf(GoatRoute.Settings, link.page)
+    is GoatDeepLink.Detail -> listOf(link.route)
+    is GoatDeepLink.Draft -> listOfNotNull(GoatRoute.Thread(GoatThreadTarget.Draft(link.draft)), link.then)
+    is GoatDeepLink.Route -> listOf(link.route)
 }
 
 /** RN `Linking` entry point: parses and opens an app URL. False for links RN does not route. */

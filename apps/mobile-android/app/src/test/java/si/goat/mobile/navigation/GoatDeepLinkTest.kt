@@ -152,4 +152,19 @@ class GoatDeepLinkTest {
         assertNull(GoatDeepLink.parse("goat2://pull-requests/e/p/goat/twelve"))
         assertEquals(GoatDeepLink.Detail(GoatRoute.GoatBot("b1", "e1")), GoatDeepLink.parse("goat2://bot?botId=b1&rosterEnvironmentId=e1"))
     }
+
+    @Test
+    fun aLinkToAnUnregisteredRouteOpensNothingAndNeverReportsLikeAnInAppCall() {
+        val registry = GoatDestinationRegistry()
+        registry.register(GoatRouteName.PullRequests) { }
+        // The in-app report throws in debug builds; an external link must never reach it (pass-3 N1-05).
+        val nav = GoatNavigator(GoatNavigationState(), registry, onUnregisteredRoute = { throw AssertionError("reported ${it.name}") })
+        nav.navigate(GoatRoute.PullRequests)
+        val before = nav.stack
+        for (url in listOf("goat2://settings", "goat2://settings/usage", "goat2://new/draft", "goat2://new/draft/branch", "goat2://notes", "goat2://threads/e/t", "goat2://bot")) {
+            assertFalse(url, nav.open(url))
+            assertEquals(url, before, nav.stack)
+        }
+        assertTrue(nav.open("goat2://inbox"))
+    }
 }
