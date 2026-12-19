@@ -110,6 +110,14 @@ struct UsageViewModelStateTests {
         await first.value
         #expect(vm.snapshot.environments.first?.label == "new")
     }
+
+    @Test func snapshotHostSuppressesChartOnlyInConnectedScope() {
+        let environment = UsageEnvironmentRecord(id: "a", label: "A", enabled: true, connected: true, isSnapshot: true)
+        let vm = model(snapshot: UsageSnapshot(environments: [environment]))
+        #expect(vm.showsLiveThreadSnapshots)
+        vm.selectAllMachines()
+        #expect(!vm.showsLiveThreadSnapshots)
+    }
 }
 
 private actor DelayedUsageService: UsageServiceProtocol {
