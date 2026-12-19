@@ -54,6 +54,10 @@ data class NewTaskDraftState(
     val worktreePath: String? = null,
     val startFromOrigin: Boolean = false,
     val selection: ComposerSelection? = null,
+    /** The model a draft falls back to when its selection is no longer offered (RN flow.selectedModel). */
+    val defaultSelection: ComposerSelection? = null,
+    val unavailableModelIds: Set<String> = emptySet(),
+    val turnedOffModelIds: Set<String> = emptySet(),
     val text: String = "",
     val attachments: List<ComposerAttachment> = emptyList(),
     val nextAttachmentSeq: Int = 1,

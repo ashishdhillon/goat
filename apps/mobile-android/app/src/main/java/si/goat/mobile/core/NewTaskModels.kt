@@ -85,6 +85,8 @@ data class NewTaskEnvironment(
     val statusText: String = "",
     /** The last connection error; a machine that keeps failing does not hold prompt links (RN connectionError). */
     val connectionError: String? = null,
+    /** This device may start work there (RN AuthOrchestrationOperateScope); without it a send is not made. */
+    val canOperate: Boolean = true,
 )
 
 /** RN `VcsRef`. */
@@ -102,6 +104,10 @@ enum class NewTaskWorkspaceMode { LOCAL, WORKTREE }
 data class NewTaskModelCatalog(
     val models: List<ComposerModelOption>,
     val defaultSelection: ComposerSelection?,
+    /** Models the host cannot run now (RN isModelSelectionUnavailable, e.g. Antigravity not set up). */
+    val unavailableModelIds: Set<String> = emptySet(),
+    /** Models whose provider is turned off for this project (RN isDisabledForProject). */
+    val turnedOffModelIds: Set<String> = emptySet(),
 )
 
 /** Everything RN's `buildPendingTaskMessage` puts in the first message of a new thread. */

@@ -6,11 +6,15 @@ import si.goat.mobile.core.ComposerSelection
 import si.goat.mobile.core.CoreValueResult
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.core.NewTaskBranch
+import si.goat.mobile.core.NewTaskConnectionPhase
 import si.goat.mobile.core.NewTaskProject
 import si.goat.mobile.core.NewTaskProjectRef
 import si.goat.mobile.core.NewTaskStartRequest
 import si.goat.mobile.core.NewTaskWorkspaceMode
 import si.goat.mobile.navigation.GoatThreadRef
+
+/** RN `PROVIDER_SEND_TURN_MAX_ATTACHMENTS` (packages/contracts/src/chatAttachment.ts:14). */
+const val NEW_TASK_MAX_ATTACHMENTS = 100
 
 /** How a send ended: the new thread, a refusal to show, or nothing to do (blocked or empty). */
 sealed interface NewTaskStartOutcome {
@@ -57,11 +61,15 @@ class NewTaskDraftController(
                     is CoreValueResult.Success -> {
                         val models = result.value.models
                         val kept = state.selection?.takeIf { selection -> models.any { it.id == selection.modelId } }
-                        val fallback = kept ?: result.value.defaultSelection ?: models.firstOrNull()?.defaultSelection()
+                        val default = result.value.defaultSelection ?: models.firstOrNull()?.defaultSelection()
+                        val fallback = kept ?: default
                         val notice = state.pendingNotice
                         val linked = notice?.provider?.let { resolveLinkedModel(models, it, notice.model) }
                         state.copy(
                             models = NewTaskLoad.Loaded(models),
+                            defaultSelection = default,
+                            unavailableModelIds = result.value.unavailableModelIds,
+                            turnedOffModelIds = result.value.turnedOffModelIds,
                             selection = linked?.selection ?: fallback,
                             pendingNotice = if (linked == null) {
                                 notice
@@ -177,7 +185,11 @@ class NewTaskDraftController(
     /** Starts [start] in the flow's scope; the outcome lands in [NewTaskDraftState.startResult]. */
     fun send(requestId: String, project: NewTaskProject) {
         if (isSending(requestId)) return
-        store.track(sendKey(requestId), scope.launch { start(requestId, project) })
+        store.track(sendKey(requestId), scope.launch {
+            val outcome = start(requestId, project)
+            // A refusal before the request (model, attachments) is shown the same way as a host refusal.
+            if (outcome is NewTaskStartOutcome.Refused) store.update(requestId) { it.copy(startResult = outcome) }
+        })
     }
 
     /** The thread is open: the draft is done (RN clearComposerDraftContent after the send). */
@@ -193,15 +205,35 @@ class NewTaskDraftController(
 
     private fun sendKey(requestId: String) = "send:$requestId"
 
-    /** RN handleStart (NewTaskDraftScreen.tsx:798-960): sends the first message and creates the thread. */
+    /**
+     * RN handleStart (NewTaskDraftScreen.tsx:780-960): checks what RN checks, in its order, then sends the first
+     * message, which creates the thread. A refusal RN shows comes back as [NewTaskStartOutcome.Refused]; a silent
+     * one as [NewTaskStartOutcome.Ignored]. Either way no request is made.
+     */
     suspend fun start(requestId: String, project: NewTaskProject): NewTaskStartOutcome {
         val state = store.get(requestId)
-        val selection = state.selection ?: return NewTaskStartOutcome.Ignored
+        val environment = coreClient.newTaskCatalog.value.environment(project.environmentId)
+        val connected = environment?.phase == NewTaskConnectionPhase.CONNECTED
+        // RN: a connected machine this device may not operate sends nothing.
+        if (connected && environment?.canOperate == false) return NewTaskStartOutcome.Ignored
+        // RN resolveSelectableModelSelection: a model the host no longer offers gives way to the default.
+        val offered = state.selection?.takeIf { selection -> state.models !is NewTaskLoad.Loaded || state.availableModels.any { it.id == selection.modelId } }
+        val selection = offered ?: state.defaultSelection ?: return NewTaskStartOutcome.Ignored
         val text = state.text.trim()
         val branch = state.effectiveBranch
         if (state.submitting || (text.isEmpty() && state.attachments.isEmpty())) return NewTaskStartOutcome.Ignored
         if (newTaskSetupBlockReason(false, state.workspaceMode, branch, project.isGitRepo) != null) {
             return NewTaskStartOutcome.Ignored
+        }
+        if (connected && selection.modelId in state.turnedOffModelIds) {
+            return NewTaskStartOutcome.Refused("Model turned off for this project", "Turn it back on from web or desktop, or choose another model.")
+        }
+        if (connected && selection.modelId in state.unavailableModelIds) {
+            return NewTaskStartOutcome.Refused("Antigravity model unavailable", "Set up Antigravity on web or desktop, or choose another model.")
+        }
+        // RN PROVIDER_SEND_TURN_MAX_ATTACHMENTS: block a turn the server would reject.
+        if (state.attachments.size > NEW_TASK_MAX_ATTACHMENTS) {
+            return NewTaskStartOutcome.Refused("Too many attachments", "Remove attachments until there are at most $NEW_TASK_MAX_ATTACHMENTS.")
         }
         store.update(requestId) { it.copy(submitting = true) }
         val result = coreClient.startNewTask(
