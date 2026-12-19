@@ -28,7 +28,8 @@ public struct GoatThreadRef: Sendable, Hashable {
 }
 
 /// RN `ThreadFiles` / `ThreadFile` params (`ThreadFilesRouteScreen.tsx:248-266`): the machine, and optionally the
-/// thread, project and folder whose files to show. RN reads `machineId` when `environmentId` is absent (`:276`).
+/// thread, project and folder whose files to show. RN reads `machineId` when `environmentId` is absent (`:285`);
+/// `fromRouteParams` applies that once, so the screen and its scope carry a single machine id.
 public struct GoatFilesContext: Sendable, Hashable {
     public let environmentId: String
     public let threadId: String?
@@ -53,6 +54,30 @@ public struct GoatFilesContext: Sendable, Hashable {
     /// A thread's files.
     public init(_ ref: GoatThreadRef) {
         self.init(environmentId: ref.environmentId, threadId: ref.threadId)
+    }
+
+    /// RN's route params: `environmentId ?? machineId` is the machine, and a blank param counts as absent
+    /// (`firstRouteParam`, `ThreadFilesRouteScreen.tsx:87-90,285-289`). Nil when no machine is named.
+    public static func fromRouteParams(
+        environmentId: String?,
+        machineId: String? = nil,
+        threadId: String? = nil,
+        projectId: String? = nil,
+        cwd: String? = nil,
+        projectName: String? = nil
+    ) -> GoatFilesContext? {
+        func present(_ value: String?) -> String? {
+            guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return value
+        }
+        guard let machine = present(environmentId) ?? present(machineId) else { return nil }
+        return GoatFilesContext(
+            environmentId: machine,
+            threadId: present(threadId),
+            projectId: present(projectId),
+            cwd: present(cwd),
+            projectName: present(projectName)
+        )
     }
 
     public var thread: GoatThreadRef? {

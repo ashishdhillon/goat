@@ -144,21 +144,37 @@ public final class TerminalViewModel {
     }
 
     @ObservationIgnored private var inputTail: Task<Void, Never>?
+    /// The most terminal actions that may wait behind a slow write. RN's action chain has no bound
+    /// (ThreadTerminalRouteScreen.tsx:489-509); this keeps a stalled host from collecting input without end.
+    static let inputQueueLimit = 256
+    @ObservationIgnored private var queuedInputCount = 0
 
     /// Runs terminal writes one after another in the order they were asked for: keyboard text, toolbar keys and
     /// compose share this queue (RN serializes toolbar actions, ThreadTerminalRouteScreen.tsx:739-742).
     /// The work is tied to the terminal that was active when it was asked for; if another terminal is active by the
     /// time it runs, it is dropped and `onDropped` runs instead (RN checks its target token,
-    /// ThreadTerminalRouteScreen.tsx:489-509). RN's action queue has no length bound either.
+    /// ThreadTerminalRouteScreen.tsx:489-509). Past `inputQueueLimit` waiting actions, new work is refused with the
+    /// queue-full banner and `onDropped` runs.
     public func enqueueInput(
         onDropped: (@MainActor () -> Void)? = nil,
         _ work: @escaping @MainActor () async -> Void
     ) {
+        guard queuedInputCount < Self.inputQueueLimit else {
+            bannerMessage = "Terminal input queue is full."
+            onDropped?()
+            return
+        }
+        queuedInputCount += 1
         let target = activeSession?.sessionID
         let previous = inputTail
         inputTail = Task { @MainActor [weak self] in
             await previous?.value
-            guard let self, self.activeSession?.sessionID == target else {
+            guard let self else {
+                onDropped?()
+                return
+            }
+            defer { self.queuedInputCount -= 1 }
+            guard self.activeSession?.sessionID == target else {
                 onDropped?()
                 return
             }

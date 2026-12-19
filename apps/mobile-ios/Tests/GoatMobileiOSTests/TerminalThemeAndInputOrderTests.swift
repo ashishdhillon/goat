@@ -58,4 +58,28 @@ final class TerminalThemeAndInputOrderTests: XCTestCase {
         XCTAssertEqual(ran, ["slow write"])
         XCTAssertEqual(dropped, 1)
     }
+
+    /// A stalled write must not let typed input pile up without end: past the limit, input is refused with the
+    /// queue-full banner, and the queue takes input again once it drains.
+    func testInputQueueRefusesWorkPastItsLimitAndRecovers() async {
+        let model = TerminalViewModel(threadID: "t1", client: PreviewGoatCoreClient())
+        var release: CheckedContinuation<Void, Never>?
+        var ran = 0
+        var dropped = 0
+        model.enqueueInput { await withCheckedContinuation { release = $0 } }
+        for _ in 1..<TerminalViewModel.inputQueueLimit {
+            model.enqueueInput(onDropped: { dropped += 1 }) { ran += 1 }
+        }
+        XCTAssertNil(model.bannerMessage)
+        model.enqueueInput(onDropped: { dropped += 1 }) { ran += 1 }
+        XCTAssertEqual(dropped, 1, "work past the limit is refused at once")
+        XCTAssertEqual(model.bannerMessage, "Terminal input queue is full.")
+        while release == nil { await Task.yield() }
+        release?.resume()
+        await model.drainInput()
+        XCTAssertEqual(ran, TerminalViewModel.inputQueueLimit - 1)
+        model.enqueueInput { ran += 1 }
+        await model.drainInput()
+        XCTAssertEqual(ran, TerminalViewModel.inputQueueLimit)
+    }
 }
