@@ -111,3 +111,65 @@ impl DeviceService {
         }));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn guard_choices_default_off_reach_followers_and_persist() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = DeviceService::new(tmp.path().to_path_buf(), "tok".to_owned());
+        let seen: Arc<Mutex<Vec<(bool, bool)>>> = Arc::default();
+        let sink_seen = Arc::clone(&seen);
+        svc.attach_phone_guard_sink(Arc::new(move |b, c| sink_seen.lock().unwrap().push((b, c))));
+        assert!(!svc.block_sensitive_apps() && !svc.phone_secure_screen_curtain());
+        assert!(!svc.state().await.phone_secure_screen_curtain);
+        let opted_in = svc
+            .configure(DeviceConfigureInput {
+                phone_secure_screen_curtain: Some(true),
+                block_sensitive_apps: Some(true),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(opted_in.phone_secure_screen_curtain && opted_in.block_sensitive_apps);
+        assert_eq!(seen.lock().unwrap().first(), Some(&(false, false)));
+        assert_eq!(seen.lock().unwrap().last(), Some(&(true, true)));
+
+        // The choice survives a restart and a new follower gets it at once.
+        let reloaded = DeviceService::new(tmp.path().to_path_buf(), "tok".to_owned());
+        let again: Arc<Mutex<Vec<(bool, bool)>>> = Arc::default();
+        let sink_again = Arc::clone(&again);
+        reloaded.attach_phone_guard_sink(Arc::new(move |b, c| {
+            sink_again.lock().unwrap().push((b, c))
+        }));
+        assert_eq!(*again.lock().unwrap(), vec![(true, true)]);
+        reloaded
+            .configure(DeviceConfigureInput {
+                phone_secure_screen_curtain: Some(false),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(again.lock().unwrap().last(), Some(&(true, false)));
+    }
+
+    #[cfg(feature = "native-rust-ios")]
+    #[test]
+    fn follow_phone_guards_drives_the_sidecar_toggles() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = DeviceService::new(tmp.path().to_path_buf(), "tok".to_owned());
+        let toggles = Arc::new(goat2_phone::PhoneGuardToggles::new(true, true));
+        svc.follow_phone_guards(Arc::clone(&toggles));
+        assert!(!toggles.block_sensitive_apps() && !toggles.secure_screen_curtain());
+        assert_eq!(
+            toggles.serve_args(),
+            vec![goat2_phone::ALLOW_SENSITIVE_APPS_ARG]
+        );
+        svc.set_block_sensitive_apps(true);
+        assert!(toggles.block_sensitive_apps() && toggles.serve_args().is_empty());
+    }
+}

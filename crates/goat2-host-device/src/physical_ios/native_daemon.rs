@@ -796,6 +796,7 @@ impl super::native_backend::NativeRustIosBackend {
             socket_path: Some(daemon.socket_path().to_path_buf()),
             attach_existing_socket: true,
             data_dir: Some(data_dir),
+            guard_toggles: std::sync::Arc::clone(&daemon.guard_toggles),
             ..config.sidecar
         };
         Self::build(
