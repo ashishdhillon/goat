@@ -1,0 +1,263 @@
+package si.goat.mobile.core
+
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withContext
+import si.goat.mobile.CutoverMigrationState
+
+/**
+ * Fail-closed cutover gate wrapping the live [GoatCoreClient] (1:1 mirror of iOS
+ * `CutoverGatedGoatCoreClient.swift`).
+ *
+ * Strictly prevents ANY SQLite open, Pen dial, or encrypted-secret read until startup
+ * `expo-secure-store` cutover settles to [CutoverMigrationState.NoLegacyData] or
+ * [CutoverMigrationState.Completed]. [underlyingProvider] is NEVER invoked while gated or on the
+ * main thread.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class CutoverGatedGoatCoreClient(
+    override val penChannel: PenChannel,
+    private val cutoverState: StateFlow<CutoverMigrationState>,
+    private val underlyingProvider: () -> GoatCoreClient,
+    scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : GoatCoreClient {
+
+    @Volatile
+    private var resolvedUnderlying: GoatCoreClient? = null
+
+    private val gatedPreferences = MutableStateFlow(AppPreferences())
+
+    private fun isCutoverAllowed(state: CutoverMigrationState = cutoverState.value): Boolean =
+        state is CutoverMigrationState.NoLegacyData || state is CutoverMigrationState.Completed
+
+    private fun gateReason(state: CutoverMigrationState = cutoverState.value): String = when (state) {
+        CutoverMigrationState.Pending,
+        CutoverMigrationState.Running,
+        -> "Waiting for secure storage cutover to complete."
+
+        is CutoverMigrationState.Incomplete ->
+            "Secure storage cutover is incomplete (${state.report.failures.size} failed keys). Retry cutover to continue."
+
+        is CutoverMigrationState.Failed ->
+            "Secure storage cutover failed (${state.errorCategory}). Retry cutover to continue."
+
+        CutoverMigrationState.NoLegacyData,
+        is CutoverMigrationState.Completed,
+        -> ""
+    }
+
+    private fun activeClientOrNull(): GoatCoreClient? {
+        if (!isCutoverAllowed()) return null
+        return resolvedUnderlying ?: synchronized(this) {
+            if (!isCutoverAllowed()) return@synchronized null
+            resolvedUnderlying ?: underlyingProvider().also { resolvedUnderlying = it }
+        }
+    }
+
+    private fun gatedWorkspaceSnapshot(state: CutoverMigrationState): WorkspaceSnapshot =
+        WorkspaceSnapshot(
+            connectionState = CoreConnectionState.Unbound(gateReason(state)),
+            activeEnvironmentName = null,
+            accountInitial = "G",
+            needsYouCount = 0,
+            bots = emptyList(),
+            threads = emptyList(),
+            inboxItems = emptyList(),
+            librarySections = UnboundGoatCoreClient.DEFAULT_LIBRARY_SECTIONS,
+            hosts = emptyList(),
+            cacheSummary = ClientCacheSummary(),
+            isOffline = false,
+            isLoading = state is CutoverMigrationState.Pending || state is CutoverMigrationState.Running,
+        )
+
+    override val workspace: StateFlow<WorkspaceSnapshot> = cutoverState
+        .flatMapLatest { state ->
+            if (isCutoverAllowed(state)) {
+                (activeClientOrNull()?.workspace) ?: flowOf(gatedWorkspaceSnapshot(state))
+            } else {
+                flowOf(gatedWorkspaceSnapshot(state))
+            }
+        }
+        .stateIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            // Never invoke underlyingProvider() synchronously on the caller/main thread.
+            initialValue = gatedWorkspaceSnapshot(cutoverState.value),
+        )
+
+    override val pairingState: StateFlow<PairingState> = cutoverState
+        .flatMapLatest { state ->
+            if (isCutoverAllowed(state)) {
+                (activeClientOrNull()?.pairingState) ?: flowOf(PairingState.Unbound(gateReason(state)))
+            } else {
+                flowOf(PairingState.Unbound(gateReason(state)))
+            }
+        }
+        .stateIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            initialValue = PairingState.Unbound(gateReason()),
+        )
+
+    override val preferences: StateFlow<AppPreferences> = cutoverState
+        .flatMapLatest { state ->
+            if (isCutoverAllowed(state)) {
+                activeClientOrNull()?.preferences ?: gatedPreferences
+            } else {
+                gatedPreferences
+            }
+        }
+        .stateIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            initialValue = gatedPreferences.value,
+        )
+
+    private val emptyThreadFlow = MutableStateFlow<ThreadDetailSnapshot?>(null)
+    private val emptyDeltaFlow = MutableStateFlow("")
+
+    private suspend fun resolveActiveClientOffMain(): GoatCoreClient? {
+        if (!isCutoverAllowed()) return null
+        resolvedUnderlying?.let { return it }
+        return withContext(ioDispatcher) { activeClientOrNull() }
+    }
+
+    override fun observeThread(threadId: String): StateFlow<ThreadDetailSnapshot?> =
+        if (isCutoverAllowed()) resolvedUnderlying?.observeThread(threadId) ?: emptyThreadFlow else emptyThreadFlow
+
+    override fun observeStreamingDelta(threadId: String): StateFlow<String> =
+        if (isCutoverAllowed()) resolvedUnderlying?.observeStreamingDelta(threadId) ?: emptyDeltaFlow else emptyDeltaFlow
+
+    private suspend inline fun gatedAction(block: (GoatCoreClient) -> CoreActionResult): CoreActionResult {
+        val client = resolveActiveClientOffMain() ?: return CoreActionResult.Unavailable(gateReason())
+        return block(client)
+    }
+
+    private suspend inline fun gatedPair(
+        block: (GoatCoreClient) -> Pair<CoreActionResult, String?>,
+    ): Pair<CoreActionResult, String?> {
+        val client = resolveActiveClientOffMain() ?: return CoreActionResult.Unavailable(gateReason()) to null
+        return block(client)
+    }
+
+    private suspend inline fun <T> gatedValue(
+        block: (GoatCoreClient) -> CoreValueResult<T>,
+    ): CoreValueResult<T> {
+        val client = resolveActiveClientOffMain()
+            ?: return CoreValueResult.Failure(gateReason(), isUnavailable = true)
+        return block(client)
+    }
+
+    override suspend fun refreshWorkspace() = gatedAction { it.refreshWorkspace() }
+    override suspend fun submitPairingLink(rawLink: String) = gatedAction { it.submitPairingLink(rawLink) }
+    override suspend fun switchActiveHost(hostId: String) = gatedAction { it.switchActiveHost(hostId) }
+    override suspend fun reconnectActiveHost() = gatedAction { it.reconnectActiveHost() }
+    override suspend fun disconnectHost(hostId: String) = gatedAction { it.disconnectHost(hostId) }
+    override suspend fun removeHost(hostId: String) = gatedAction { it.removeHost(hostId) }
+    override suspend fun launchBotQuickPrompt(botId: String, prompt: String) =
+        gatedPair { it.launchBotQuickPrompt(botId, prompt) }
+    override suspend fun createThread(title: String?, botId: String?) =
+        gatedPair { it.createThread(title, botId) }
+    override suspend fun toggleThreadPin(threadId: String) = gatedAction { it.toggleThreadPin(threadId) }
+    override suspend fun setThreadArchived(threadId: String, archived: Boolean) =
+        gatedAction { it.setThreadArchived(threadId, archived) }
+    override suspend fun loadMoreThreads() = gatedAction { it.loadMoreThreads() }
+    override suspend fun respondToInboxItem(itemId: String, approve: Boolean) =
+        gatedAction { it.respondToInboxItem(itemId, approve) }
+    override suspend fun answerInboxQuestion(itemId: String, answer: String) =
+        gatedAction { it.answerInboxQuestion(itemId, answer) }
+    override suspend fun snoozeInboxItem(itemId: String, durationLabel: String) =
+        gatedAction { it.snoozeInboxItem(itemId, durationLabel) }
+    override suspend fun unsnoozeInboxItem(itemId: String) = gatedAction { it.unsnoozeInboxItem(itemId) }
+    override suspend fun markInboxItemRead(itemId: String) = gatedAction { it.markInboxItemRead(itemId) }
+    override suspend fun markAllInboxRead() = gatedAction { it.markAllInboxRead() }
+    override suspend fun sendMessage(threadId: String, text: String) =
+        gatedAction { it.sendMessage(threadId, text) }
+    override suspend fun sendMessageWithOptions(
+        threadId: String,
+        text: String,
+        selection: ComposerSelection,
+        attachments: List<ComposerAttachment>,
+    ) = gatedAction { it.sendMessageWithOptions(threadId, text, selection, attachments) }
+    override suspend fun stopThreadRun(threadId: String) = gatedAction { it.stopThreadRun(threadId) }
+    override suspend fun updateComposerSelection(threadId: String, selection: ComposerSelection) =
+        gatedAction { it.updateComposerSelection(threadId, selection) }
+    override suspend fun respondToInlineApproval(threadId: String, approvalId: String, approve: Boolean) =
+        gatedAction { it.respondToInlineApproval(threadId, approvalId, approve) }
+    override suspend fun answerInlineAsk(threadId: String, askId: String, answer: String) =
+        gatedAction { it.answerInlineAsk(threadId, askId, answer) }
+    override suspend fun retryOutboxItem(threadId: String, outboxId: String) =
+        gatedAction { it.retryOutboxItem(threadId, outboxId) }
+    override suspend fun cancelOutboxItem(threadId: String, outboxId: String) =
+        gatedAction { it.cancelOutboxItem(threadId, outboxId) }
+    override suspend fun clearThreadUnreadBelow(threadId: String) =
+        gatedAction { it.clearThreadUnreadBelow(threadId) }
+
+    override suspend fun updateAppTheme(mode: AppThemeMode): CoreActionResult {
+        gatedPreferences.value = gatedPreferences.value.copy(themeMode = mode)
+        return resolveActiveClientOffMain()?.updateAppTheme(mode) ?: CoreActionResult.Accepted
+    }
+
+    override suspend fun setDynamicColorEnabled(enabled: Boolean): CoreActionResult {
+        gatedPreferences.value = gatedPreferences.value.copy(dynamicColorEnabled = enabled)
+        return resolveActiveClientOffMain()?.setDynamicColorEnabled(enabled) ?: CoreActionResult.Accepted
+    }
+
+    override suspend fun setNotificationPrivacy(mode: NotificationPrivacyMode): CoreActionResult {
+        gatedPreferences.value = gatedPreferences.value.copy(notificationPrivacy = mode)
+        return resolveActiveClientOffMain()?.setNotificationPrivacy(mode) ?: CoreActionResult.Accepted
+    }
+
+    override suspend fun clearVolatileCache() = gatedAction { it.clearVolatileCache() }
+
+    override suspend fun loadDiffSnapshot(threadId: String?, scope: DiffScope) =
+        gatedValue { it.loadDiffSnapshot(threadId, scope) }
+    override suspend fun loadDiffFile(threadId: String?, scope: DiffScope, path: String) =
+        gatedValue { it.loadDiffFile(threadId, scope, path) }
+    override suspend fun toggleDiffFileReviewed(threadId: String?, scope: DiffScope, path: String) =
+        gatedValue { it.toggleDiffFileReviewed(threadId, scope, path) }
+    override suspend fun loadDiffReviewComments(threadId: String?, path: String) =
+        gatedValue { it.loadDiffReviewComments(threadId, path) }
+    override suspend fun loadFilesSnapshot(threadId: String?, dirPath: String) =
+        gatedValue { it.loadFilesSnapshot(threadId, dirPath) }
+    override suspend fun setDirectoryExpanded(threadId: String?, dirPath: String, expanded: Boolean) =
+        gatedValue { it.setDirectoryExpanded(threadId, dirPath, expanded) }
+    override suspend fun loadFilePreview(threadId: String?, path: String, startLine: Int, endLine: Int) =
+        gatedValue { it.loadFilePreview(threadId, path, startLine, endLine) }
+    override suspend fun searchFiles(threadId: String?, query: String, limit: Int) =
+        gatedValue { it.searchFiles(threadId, query, limit) }
+    override suspend fun invalidateFilePath(threadId: String?, path: String) =
+        gatedValue { it.invalidateFilePath(threadId, path) }
+    override suspend fun loadTerminalSnapshot(threadId: String?) =
+        gatedValue { it.loadTerminalSnapshot(threadId) }
+    override suspend fun selectTerminalSession(sessionId: String) =
+        gatedValue { it.selectTerminalSession(sessionId) }
+    override suspend fun createTerminalSession(threadId: String?, cwd: String?, title: String?) =
+        gatedValue { it.createTerminalSession(threadId, cwd, title) }
+    override suspend fun sendTerminalInput(sessionId: String, input: String) =
+        gatedValue { it.sendTerminalInput(sessionId, input) }
+    override suspend fun clearTerminalScrollback(sessionId: String) =
+        gatedValue { it.clearTerminalScrollback(sessionId) }
+    override suspend fun reconnectTerminalSession(sessionId: String) =
+        gatedValue { it.reconnectTerminalSession(sessionId) }
+    override suspend fun closeTerminalSession(sessionId: String) =
+        gatedValue { it.closeTerminalSession(sessionId) }
+    override suspend fun loadPullRequests(filter: PrFilter) =
+        gatedValue { it.loadPullRequests(filter) }
+    override suspend fun loadPullRequestDetail(prId: String) =
+        gatedValue { it.loadPullRequestDetail(prId) }
+    override suspend fun setPullRequestWatched(prId: String, watched: Boolean) =
+        gatedValue { it.setPullRequestWatched(prId, watched) }
+    override suspend fun performPullRequestAction(prId: String, action: PrActionKind) =
+        gatedValue { it.performPullRequestAction(prId, action) }
+}
