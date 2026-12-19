@@ -193,4 +193,18 @@ interface GoatCoreClient {
     /** RN useRememberThreadProject: saves the project a new thread last started in. */
     suspend fun rememberNewTaskProject(ref: NewTaskProjectRef): CoreActionResult =
         CoreActionResult.Unavailable(UnboundGoatCoreClient.DEFAULT_UNBOUND_REASON)
+
+    // Command palette (lane A10). Defaults fail as not attached until the live client implements them.
+
+    /** RN useProjects (features/keyboard/CommandPalette.tsx:214): every project of the paired machines. */
+    suspend fun loadPaletteProjects(): CoreValueResult<List<PaletteProject>> = PALETTE_HOST_NOT_ATTACHED
+
+    /**
+     * RN useThreadSearch(environmentIds, query) (state/queries.ts, CommandPalette.tsx:310-314): message matches
+     * of a palette query on the connected machines.
+     */
+    suspend fun searchThreadMessages(
+        environmentIds: List<String>,
+        query: String,
+    ): CoreValueResult<List<ThreadMessageSearchMatch>> = PALETTE_HOST_NOT_ATTACHED
 }
