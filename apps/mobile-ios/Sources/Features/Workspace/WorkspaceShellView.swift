@@ -63,7 +63,8 @@ public struct WorkspaceShellView: View {
                 ),
                 selectedEnvironmentId: surface.allowsAllMachines
                     ? fleetUI.selectedEnvironmentId
-                    : fleetUI.selectedEnvironmentId ?? viewModel.snapshot?.activeMachine?.id,
+                    : viewModel.libraryMachineChoice?.selectedID()
+                        ?? fleetUI.selectedEnvironmentId ?? viewModel.snapshot?.activeMachine?.id,
                 pinnedIds: fleetUI.pinnedIds,
                 recentIds: fleetUI.recentIds,
                 allowAllOption: surface.allowsAllMachines,
@@ -72,7 +73,12 @@ public struct WorkspaceShellView: View {
                     case .shared(let machineID):
                         Task { await viewModel.selectMachine(id: machineID) }
                     case .libraryOnly(let machineID):
-                        viewModel.onLibraryMachinePick?(machineID)
+                        if let choice = viewModel.libraryMachineChoice {
+                            choice.choose(machineID)
+                        } else {
+                            // Until the Library tab registers its own choice, Library follows the workspace machine.
+                            Task { await viewModel.selectMachine(id: machineID) }
+                        }
                     case .allMachines, .ignored:
                         break
                     }
