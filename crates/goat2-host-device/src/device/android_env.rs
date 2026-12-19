@@ -527,18 +527,16 @@ pub(crate) fn discover_android_sdk_with(
         let avd_root = avdmanager_found.as_ref().and_then(|(_, r)| r.clone());
         let is_env_root =
             |r: &PathBuf| android_home.as_ref() == Some(r) || android_sdk_root.as_ref() == Some(r);
-        let (root, has_sdk_root) = match adb_root {
-            Some(ref ar)
-                if is_env_root(ar)
-                    || emu_root.as_ref() == Some(ar)
-                    || avd_root.as_ref() == Some(ar) =>
+        let (root, has_sdk_root) = match (adb_root, emu_root, avd_root) {
+            (Some(ar), emu, avd)
+                if is_env_root(&ar) || emu.as_ref() == Some(&ar) || avd.as_ref() == Some(&ar) =>
             {
-                (ar.clone(), true)
+                (ar, true)
             }
-            _ if emu_root.is_some() => (emu_root.unwrap(), true),
-            Some(ar) => (ar, true),
-            None if avd_root.is_some() => (avd_root.unwrap(), true),
-            None => (
+            (_, Some(er), _) => (er, true),
+            (Some(ar), None, _) => (ar, true),
+            (None, None, Some(avr)) => (avr, true),
+            (None, None, None) => (
                 adb.parent().unwrap_or_else(|| Path::new("")).to_path_buf(),
                 false,
             ),
