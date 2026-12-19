@@ -397,6 +397,21 @@ impl Runner {
             }
         }
         let Some(mut task) = task else { return };
+        // The stored routine as the gate saw it: dispatch refuses the run if it changes before
+        // any side effect (the same check a webhook delivery gets).
+        let snapshot = task.clone();
+        let routing = match self
+            .store()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .webhook_routing(&task.id)
+        {
+            Ok(routing) => routing.unwrap_or_default(),
+            Err(err) => {
+                tracing::warn!(%err, "app event routine routing unreadable; batch kept");
+                return self.retry_later(&batch);
+            }
+        };
         let nonce = uuid::Uuid::new_v4().simple().to_string();
         task.prompt = frame_app_events(&task.prompt, &batch.events, &nonce);
         let same_conversation = matches!(
@@ -444,7 +459,17 @@ impl Runner {
         let task_id = task.id.clone();
         let reused = task.bound_thread_id.is_some();
         let result = self
-            .dispatch_task_inner(host, task.clone(), now_ms(), Some(&firing), true)
+            .dispatch_task_inner(
+                host,
+                task.clone(),
+                now_ms(),
+                Some(crate::runner::WebhookFiring {
+                    delivery_id: &firing,
+                    snapshot: &snapshot,
+                    routing: &routing,
+                }),
+                true,
+            )
             .await;
         match result {
             Ok(outcome) => {

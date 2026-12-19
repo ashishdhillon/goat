@@ -1,8 +1,11 @@
 //! Background ticker loop and non-blocking Host dispatch runner for scheduled tasks.
 
 mod dispatch;
+mod thread_defaults;
 mod watch;
 mod webhook;
+
+pub(crate) use dispatch::WebhookFiring;
 
 use std::ops::Deref;
 use std::sync::atomic::Ordering;
