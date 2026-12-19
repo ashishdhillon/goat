@@ -13,6 +13,9 @@ import kotlinx.coroutines.flow.StateFlow
 interface GoatCoreClient : Wave12GAgentCoreCalls, Wave12GReviewCoreCalls, Wave12GCloudCoreCalls, Wave12GAddProjectCoreCalls {
     val penChannel: PenChannel
 
+    /** Host calls of the RN pairing and connection pages; not attached until the live client provides them. */
+    val pairingHost: si.goat.mobile.core.pairing.PairingHost get() = si.goat.mobile.core.pairing.PairingHost.NotAttached
+
     val workspace: StateFlow<WorkspaceSnapshot>
 
     val pairingState: StateFlow<PairingState>

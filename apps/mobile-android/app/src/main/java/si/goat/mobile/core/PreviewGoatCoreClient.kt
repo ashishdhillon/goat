@@ -20,6 +20,8 @@ class PreviewGoatCoreClient(
     Wave12GCloudCoreCalls by PreviewWave12GCloud(),
     Wave12GAddProjectCoreCalls by PreviewWave12GAddProject() {
 
+    override val pairingHost: si.goat.mobile.core.pairing.PairingHost = si.goat.mobile.core.pairing.PreviewPairingHost()
+
     private val sequence = AtomicInteger(100)
     private var loadedExtraPage = false
 
