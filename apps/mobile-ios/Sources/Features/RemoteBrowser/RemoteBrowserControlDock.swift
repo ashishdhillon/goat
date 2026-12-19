@@ -7,6 +7,7 @@ struct RemoteBrowserControlDock: View {
     @Environment(\.goatPalette) private var palette
     @Bindable var viewModel: RemoteBrowserViewModel
 
+    @State private var addressSelection: TextSelection?
     @State private var isEditingAddress = false
     @State private var isEditingText = false
     @FocusState private var addressFocused: Bool
@@ -115,15 +116,26 @@ struct RemoteBrowserControlDock: View {
             HStack(spacing: 8) {
                 well(isEnabled: enabled) {
                     if isEditingAddress, enabled {
-                        TextField("Enter a URL", text: $viewModel.addressDraft)
-                            .textFieldStyle(.plain)
-                            .font(.body)
-                            .foregroundStyle(palette.foreground.color)
-                            .autocorrectionDisabled()
-                            .focused($addressFocused)
-                            .onSubmit { submitAddress() }
-                            .remoteBrowserURLFieldTraits()
-                            .accessibilityLabel("Address")
+                        HStack {
+                            TextField("Enter a URL", text: $viewModel.addressDraft, selection: $addressSelection)
+                                .textFieldStyle(.plain)
+                                .font(.body)
+                                .foregroundStyle(palette.foreground.color)
+                                .autocorrectionDisabled()
+                                .focused($addressFocused)
+                                .onSubmit { submitAddress() }
+                                .remoteBrowserURLFieldTraits()
+                                .accessibilityLabel("Address")
+                            if !viewModel.addressDraft.isEmpty {
+                                Button {
+                                    viewModel.addressDraft = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Clear address")
+                            }
+                        }
                     } else {
                         restingField(
                             text: viewModel.addressDraft,
@@ -148,7 +160,12 @@ struct RemoteBrowserControlDock: View {
             }
         }
         .onChange(of: addressFocused) { _, focused in
-            if !focused { isEditingAddress = false }
+            if focused {
+                // LiveViewAddressBar.tsx:70-71 selects the whole address on focus.
+                addressSelection = TextSelection(range: viewModel.addressDraft.startIndex..<viewModel.addressDraft.endIndex)
+            } else {
+                isEditingAddress = false
+            }
         }
         .onChange(of: viewModel.activeTabId) { _, _ in
             addressFocused = false
