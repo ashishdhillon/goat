@@ -8,7 +8,6 @@ public enum M4BRoute: String, CaseIterable, Identifiable, Sendable, Hashable {
     case notes = "m4b/notes"
     case memory = "m4b/memory"
     case mediaStudio = "m4b/media-studio"
-    case liveView = "m4b/live-view"
 
     public var id: String { rawValue }
 
@@ -26,8 +25,6 @@ public enum M4BRoute: String, CaseIterable, Identifiable, Sendable, Hashable {
             return "memory"
         case .mediaStudio:
             return "media_studio"
-        case .liveView:
-            return "live_view"
         }
     }
 
@@ -41,8 +38,6 @@ public enum M4BRoute: String, CaseIterable, Identifiable, Sendable, Hashable {
             return "Memory"
         case .mediaStudio:
             return "Media Studio"
-        case .liveView:
-            return "Live View"
         }
     }
 
@@ -56,8 +51,6 @@ public enum M4BRoute: String, CaseIterable, Identifiable, Sendable, Hashable {
             return "Shared & bot memory, honest scan status & undo queue"
         case .mediaStudio:
             return "Gallery, generation progress, preview, export & delete"
-        case .liveView:
-            return "Fail-closed privacy curtain, control lease & input"
         }
     }
 
@@ -72,8 +65,6 @@ public enum M4BRoute: String, CaseIterable, Identifiable, Sendable, Hashable {
             return "archivebox"
         case .mediaStudio:
             return "photo.on.rectangle.angled"
-        case .liveView:
-            return "display"
         }
     }
 
@@ -88,8 +79,6 @@ public enum M4BRoute: String, CaseIterable, Identifiable, Sendable, Hashable {
             return "Inventory2"
         case .mediaStudio:
             return "PhotoLibrary"
-        case .liveView:
-            return "DesktopWindows"
         }
     }
 }
@@ -128,26 +117,23 @@ public struct M4BRouteDescriptor: Identifiable, Equatable, Sendable, Hashable {
     }
 }
 
-/// Dependency container bundling all 5 M4-B domain client protocols for `M3-INT` injection.
+/// Dependency container bundling all 4 M4-B domain client protocols for `M3-INT` injection.
 public struct M4BParityClients: Sendable {
     public let gitWrite: any GitWriteClientProtocol
     public let notes: any NotesClientProtocol
     public let memory: any MemoryClientProtocol
     public let mediaStudio: any MediaStudioClientProtocol
-    public let liveView: any LiveViewClientProtocol
 
     public init(
         gitWrite: any GitWriteClientProtocol,
         notes: any NotesClientProtocol,
         memory: any MemoryClientProtocol,
-        mediaStudio: any MediaStudioClientProtocol,
-        liveView: any LiveViewClientProtocol
+        mediaStudio: any MediaStudioClientProtocol
     ) {
         self.gitWrite = gitWrite
         self.notes = notes
         self.memory = memory
         self.mediaStudio = mediaStudio
-        self.liveView = liveView
     }
 
     /// Deterministic in-memory preview clients matching Rust M1-H2 invariants for offline/preview shells.
@@ -156,21 +142,19 @@ public struct M4BParityClients: Sendable {
             gitWrite: PreviewGitWriteClient(isOffline: isOffline),
             notes: PreviewNotesClient(isOffline: isOffline),
             memory: PreviewMemoryClient(isOffline: isOffline),
-            mediaStudio: PreviewMediaStudioClient(isOffline: isOffline),
-            liveView: PreviewLiveViewClient(isOffline: isOffline)
+            mediaStudio: PreviewMediaStudioClient(isOffline: isOffline)
         )
     }
 }
 
 /// Static route registry seam that `M3-INT` mounts into shell navigation in <= 5 lines.
 public enum M4BRouteRegistry {
-    /// Fixed canonical order of the 5 M4-B parity domain surfaces.
+    /// Fixed canonical order of the 4 M4-B parity domain surfaces.
     public static let allRoutes: [M4BRoute] = [
         .gitWrite,
         .notes,
         .memory,
         .mediaStudio,
-        .liveView,
     ]
 
     /// Descriptors for every M4-B route in canonical order.
@@ -183,7 +167,7 @@ public enum M4BRouteRegistry {
             subtitle: route.subtitle,
             sfSymbol: route.sfSymbol,
             androidIconToken: route.androidIconToken,
-            hasSafetyGate: route == .gitWrite || route == .liveView
+            hasSafetyGate: route == .gitWrite
         )
     }
 
@@ -197,7 +181,7 @@ public enum M4BRouteRegistry {
             subtitle: route.subtitle,
             sfSymbol: route.sfSymbol,
             androidIconToken: route.androidIconToken,
-            hasSafetyGate: route == .gitWrite || route == .liveView
+            hasSafetyGate: route == .gitWrite
         )
     }
 
@@ -210,7 +194,7 @@ public enum M4BRouteRegistry {
         return allRoutes.first { $0.routePath == normalized }
     }
 
-    /// Resolve a route by its Rust `M1-H2` domain key (`git_write`, `notes`, `memory`, `media_studio`, `live_view`).
+    /// Resolve a route by its Rust `M1-H2` domain key (`git_write`, `notes`, `memory`, `media_studio`).
     public static func resolve(domainKey: String) -> M4BRoute? {
         let normalized = domainKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return allRoutes.first { $0.domainKey == normalized }
