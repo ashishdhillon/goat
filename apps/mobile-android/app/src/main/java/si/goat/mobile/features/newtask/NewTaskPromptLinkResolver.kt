@@ -1,8 +1,22 @@
 package si.goat.mobile.features.newtask
 
 import si.goat.mobile.core.NewTaskCatalog
+import si.goat.mobile.core.NewTaskConnectionPhase
 import si.goat.mobile.core.NewTaskProject
 import si.goat.mobile.core.ThreadSummary
+
+/**
+ * RN waitingForShells (usePromptLinkResolver.ts:71-79): a cold link waits until the saved machines are known and
+ * every connected one reported its projects, or a repository it holds would be offered for cloning. A machine still
+ * connecting holds the link; one that keeps failing does not.
+ */
+fun promptLinkWaitsForMachines(catalog: NewTaskCatalog): Boolean =
+    catalog.isLoadingConnections ||
+        catalog.pendingProjectEnvironmentIds.isNotEmpty() ||
+        catalog.environments.any {
+            it.phase == NewTaskConnectionPhase.CONNECTING ||
+                (it.phase == NewTaskConnectionPhase.RECONNECTING && it.connectionError == null)
+        }
 
 /** What a linked prompt asks for (RN LinkedDraftRequest, usePromptLinkResolver.ts:48-53). */
 data class LinkedDraftRequest(

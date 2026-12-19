@@ -239,8 +239,7 @@ private fun PromptLinkEffect(
 ) {
     val linkParams = promptLinkParams(route.params.values) ?: return
     var handled by rememberSaveable(linkParams) { mutableStateOf(false) }
-    val waiting = catalog.isLoadingConnections ||
-        (catalog.environments.any { it.phase == si.goat.mobile.core.NewTaskConnectionPhase.CONNECTING } && !catalog.hasLoadedProjects)
+    val waiting = promptLinkWaitsForMachines(catalog)
     LaunchedEffect(linkParams, waiting, handled) {
         if (handled || waiting) return@LaunchedEffect
         handled = true

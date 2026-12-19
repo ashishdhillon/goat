@@ -17,6 +17,8 @@ data class NewTaskCatalog(
     val hasConnections: Boolean = false,
     /** The connected environments reported their projects (RN `hasLoadedShellSnapshot`). */
     val hasLoadedProjects: Boolean = false,
+    /** Connected environments whose project list has not arrived yet (RN `hasPendingShellSnapshot`). */
+    val pendingProjectEnvironmentIds: Set<String> = emptySet(),
     val connectionError: String? = null,
     val environments: List<NewTaskEnvironment> = emptyList(),
     val projects: List<NewTaskProject> = emptyList(),
@@ -81,6 +83,8 @@ data class NewTaskEnvironment(
     val phase: NewTaskConnectionPhase,
     /** RN `environmentStatusText` or the connection diagnosis headline. */
     val statusText: String = "",
+    /** The last connection error; a machine that keeps failing does not hold prompt links (RN connectionError). */
+    val connectionError: String? = null,
 )
 
 /** RN `VcsRef`. */
