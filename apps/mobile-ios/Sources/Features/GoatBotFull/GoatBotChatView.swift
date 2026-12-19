@@ -38,6 +38,8 @@ public struct GoatBotChatView: View {
             }
             if viewModel.showsChatChrome {
                 GoatBotComposerBar(viewModel: viewModel, staticLayout: staticLayout)
+                    // The feed yields first, so the / and @ menu keeps its rows (up to its 220pt cap).
+                    .layoutPriority(1)
             }
         }
         .background(palette.screen.color.ignoresSafeArea())
