@@ -21,7 +21,7 @@ struct UsageLimitsPane: View {
                     ForEach(accounts) { account in
                         Section(account.provider.label) {
                             NavigationLink {
-                                UsageAccountDetail(account: account)
+                                UsageAccountDetail(account: account, now: viewModel.now)
                             } label: {
                                 limitRow(account)
                             }
@@ -104,6 +104,19 @@ struct UsageLimitsPane: View {
                     }
                 }
                 .accessibilityLabel("\(window.label) \(UsageFormatting.percentLeftLabel(remaining))")
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(palette.foregroundMuted.color.opacity(0.15))
+                        Capsule().fill(palette.foreground.color)
+                            .frame(width: geometry.size.width * CGFloat(remaining) / 100)
+                        if let pace = window.evenPaceRemaining(now: viewModel.now) {
+                            Rectangle().fill(palette.foreground.color)
+                                .frame(width: 2, height: 12)
+                                .offset(x: min(max(0, geometry.size.width * CGFloat(pace) / 100 - 1), max(0, geometry.size.width - 2)))
+                        }
+                    }
+                }
+                .frame(height: 6)
             }
         }
         .padding(.vertical, 4)
@@ -160,6 +173,7 @@ struct UsageLimitsPane: View {
 struct UsageAccountDetail: View {
     @Environment(\.goatPalette) private var palette
     var account: UsageLimitAccount
+    var now: Date
     @State private var revealed = false
 
     var body: some View {
@@ -180,6 +194,19 @@ struct UsageAccountDetail: View {
                 if let plan = account.plan {
                     Text(plan)
                         .foregroundStyle(palette.foregroundMuted.color)
+                }
+            }
+            if let window = account.windows.first {
+                Section {
+                    Text(window.label)
+                    Text(UsageFormatting.percentLeftLabel(UsageFormatting.percentLeft(usedPercent: window.usedPercent)))
+                        .font(.title.bold())
+                    if let resetsAt = window.resetsAt {
+                        Text("Resets \(resetsAt.formatted(date: .abbreviated, time: .shortened))")
+                    }
+                    if let pace = window.evenPaceRemaining(now: now) {
+                        Text("Even pace: \(pace)% left by now")
+                    }
                 }
             }
             Section(account.signedInLabels.isEmpty ? "Source" : "Signed in") {

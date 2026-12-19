@@ -4,6 +4,17 @@ import Testing
 
 @Suite
 struct UsageLimitsFormattingTests {
+    @Test func evenPaceRequiresAValidResetAndDuration() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let window = UsageLimitWindow(id: "week", label: "Weekly", usedPercent: 30,
+                                      resetsAt: now.addingTimeInterval(240), windowDurationMins: 10)
+        #expect(window.evenPaceRemaining(now: now) == 40)
+        #expect(window.evenPaceRemaining(now: now.addingTimeInterval(500)) == 0)
+        #expect(window.evenPaceRemaining(now: now.addingTimeInterval(-500)) == 100)
+        #expect(UsageLimitWindow(id: "x", label: "X", usedPercent: 0).evenPaceRemaining(now: now) == nil)
+        #expect(UsageLimitWindow(id: "x", label: "X", usedPercent: 0, resetsAt: now,
+                                 windowDurationMins: 0).evenPaceRemaining(now: now) == nil)
+    }
     @Test func remainingPercentAndQuotaCopy() {
         #expect(UsageFormatting.percentLeft(usedPercent: 37) == 63)
         #expect(UsageFormatting.percentLeft(usedPercent: -4) == 100)

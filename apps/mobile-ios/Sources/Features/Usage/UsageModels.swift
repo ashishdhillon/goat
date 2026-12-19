@@ -146,12 +146,22 @@ public struct UsageLimitWindow: Sendable, Equatable, Identifiable {
     public var label: String
     public var usedPercent: Double
     public var resetsAt: Date?
+    public var windowDurationMins: Double?
 
-    public init(id: String, label: String, usedPercent: Double, resetsAt: Date? = nil) {
+    public init(id: String, label: String, usedPercent: Double, resetsAt: Date? = nil, windowDurationMins: Double? = nil) {
         self.id = id
         self.label = label
         self.usedPercent = usedPercent
         self.resetsAt = resetsAt
+        self.windowDurationMins = windowDurationMins
+    }
+
+    /// `packages/shared/src/usageLimits.ts:640-655`.
+    public func evenPaceRemaining(now: Date) -> Int? {
+        guard let resetsAt, let minutes = windowDurationMins, minutes.isFinite, minutes > 0 else { return nil }
+        let remaining = resetsAt.timeIntervalSince(now) / (minutes * 60)
+        guard remaining.isFinite else { return nil }
+        return Int((min(1, max(0, remaining)) * 100).rounded())
     }
 }
 
