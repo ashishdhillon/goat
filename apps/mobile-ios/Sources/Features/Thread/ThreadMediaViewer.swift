@@ -1,0 +1,273 @@
+import SwiftUI
+#if canImport(AVKit)
+import AVKit
+#endif
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// The kind of media a path names, by extension (RN `resolveMarkdownMediaPreview`: images and video open the media viewer,
+/// anything else is a file).
+enum ThreadMediaKind: Equatable {
+    case image, video, file
+
+    init(path: String) {
+        let clean = path.split(separator: "?").first.map(String.init) ?? path
+        let ext = (clean as NSString).pathExtension.lowercased()
+        if ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff", "avif"].contains(ext) {
+            self = .image
+        } else if ["mp4", "mov", "m4v", "webm"].contains(ext) {
+            self = .video
+        } else {
+            self = .file
+        }
+    }
+}
+
+/// One item of the media viewer: a web URL, or a workspace path the client loads.
+struct ThreadMediaItem: Identifiable, Equatable {
+    enum Source: Equatable {
+        case web(URL)
+        case workspace(path: String)
+    }
+
+    let id: Int
+    let title: String
+    let source: Source
+    let kind: ThreadMediaKind
+
+    /// RN's media actions for this item (`apps/mobile/src/state/mediaActions.ts:168-236`): copy its path or URL, copy the
+    /// image, save or share.
+    var actionTitles: [String] {
+        var titles: [String]
+        switch source {
+        case .web: titles = ["Copy URL"]
+        case .workspace: titles = ["Copy relative path"]
+        }
+        if kind == .image { titles.append("Copy image") }
+        titles.append("Save or share")
+        return titles
+    }
+
+    /// The viewer items for a paragraph's images, ids by position: web images always, workspace images only when the client
+    /// can load workspace media. An image never becomes a file-screen destination (P5B1-04).
+    static func gallery(_ images: [ThreadMarkdownImage], canLoadWorkspace: Bool) -> [ThreadMediaItem] {
+        images.enumerated().compactMap { offset, image in
+            if let url = image.webURL {
+                let kind = ThreadMediaKind(path: url.path)
+                return ThreadMediaItem(id: offset, title: image.alt, source: .web(url), kind: kind == .file ? .image : kind)
+            }
+            guard canLoadWorkspace, case .file(let path, _) = ThreadFeedLink.classify(image.source) else { return nil }
+            let kind = ThreadMediaKind(path: path)
+            return ThreadMediaItem(id: offset, title: image.alt, source: .workspace(path: path), kind: kind == .file ? .image : kind)
+        }
+    }
+}
+
+/// Loads an item into a local or remote URL the viewer can draw: web items as they are, workspace items through the client.
+@MainActor
+final class ThreadMediaLoader: ObservableObject {
+    let loadWorkspace: (@MainActor @Sendable (String) async throws -> URL)?
+    @Published private(set) var urls: [Int: URL] = [:]
+    @Published private(set) var failed: Set<Int> = []
+
+    init(loadWorkspace: (@MainActor @Sendable (String) async throws -> URL)?) {
+        self.loadWorkspace = loadWorkspace
+    }
+
+    func url(for item: ThreadMediaItem) -> URL? {
+        if case .web(let url) = item.source { return url }
+        return urls[item.id]
+    }
+
+    func load(_ item: ThreadMediaItem) async {
+        guard case .workspace(let path) = item.source, urls[item.id] == nil, let loadWorkspace else { return }
+        do { urls[item.id] = try await loadWorkspace(path) } catch { failed.insert(item.id) }
+    }
+}
+
+/// RN `MediaImagePreview` (`apps/mobile/src/components/MediaImagePreview.tsx`): full screen on black, the gallery paged,
+/// a header with the title, "n / total" when there are several, the media actions and Close; double tap zooms and a
+/// downward swipe closes.
+struct ThreadMediaViewer: View {
+    @Environment(\.dismiss) private var dismiss
+    let items: [ThreadMediaItem]
+    @State var index: Int
+    @ObservedObject var loader: ThreadMediaLoader
+    @State private var dragOffset: CGFloat = 0
+    @State private var zoomed = false
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.black.opacity(1 - min(abs(dragOffset) / 400, 0.6)).ignoresSafeArea()
+            TabView(selection: $index) {
+                ForEach(items) { item in
+                    page(item).tag(item.id)
+                }
+            }
+            #if os(iOS)
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            #endif
+            .offset(y: dragOffset)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 20)
+                    .onChanged { value in
+                        guard !zoomed, abs(value.translation.height) > abs(value.translation.width) else { return }
+                        dragOffset = value.translation.height
+                    }
+                    .onEnded { value in
+                        if !zoomed, abs(value.translation.height) > 120 { dismiss() } else { withAnimation(.snappy) { dragOffset = 0 } }
+                    }
+            )
+            header
+        }
+    }
+
+    private var current: ThreadMediaItem? { items.first { $0.id == index } }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Text(current?.title.isEmpty == false ? current!.title : "Image")
+                .font(.body)
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if items.count > 1, let position = items.firstIndex(where: { $0.id == index }) {
+                Text("\(position + 1) / \(items.count)")
+                    .font(.caption.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(.black.opacity(0.6)))
+                    .accessibilityLabel("Image \(position + 1) of \(items.count)")
+            }
+            if let current {
+                ThreadMediaActionsMenu(item: current, url: loader.url(for: current), onOpened: {})
+                    .foregroundStyle(.white)
+            }
+            Button { dismiss() } label: {
+                Image(systemName: "xmark").font(.system(size: 20)).foregroundStyle(.white).frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close image")
+        }
+        .padding(.horizontal, 12)
+        .background(Color.black.opacity(0.7).ignoresSafeArea(edges: .top))
+    }
+
+    @ViewBuilder
+    private func page(_ item: ThreadMediaItem) -> some View {
+        Group {
+            if let url = loader.url(for: item), item.kind == .video {
+                #if canImport(AVKit)
+                VideoPlayer(player: AVPlayer(url: url)).accessibilityLabel(item.title.isEmpty ? "Video" : item.title)
+                #endif
+            } else if let url = loader.url(for: item) {
+                ThreadZoomableImage(url: url, title: item.title, zoomed: $zoomed)
+            } else if loader.failed.contains(item.id) {
+                Text("Image unavailable").foregroundStyle(.white.opacity(0.7))
+            } else {
+                ProgressView().tint(.white)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task { await loader.load(item) }
+    }
+}
+
+/// One page of the viewer: fitted, pinch and double tap to zoom.
+private struct ThreadZoomableImage: View {
+    let url: URL
+    let title: String
+    @Binding var zoomed: Bool
+    @State private var scale: CGFloat = 1
+    @GestureState private var pinch: CGFloat = 1
+
+    var body: some View {
+        AsyncImage(url: url) { phase in
+            if case .success(let loaded) = phase {
+                loaded.resizable().scaledToFit()
+                    .scaleEffect(min(max(scale * pinch, 1), 6))
+                    .gesture(MagnifyGesture().updating($pinch) { value, state, _ in state = value.magnification }
+                        .onEnded { value in
+                            scale = min(max(scale * value.magnification, 1), 6)
+                            zoomed = scale > 1
+                        })
+                    .onTapGesture(count: 2) {
+                        withAnimation(.snappy) { scale = scale > 1 ? 1 : 2.5 }
+                        zoomed = scale > 1
+                    }
+                    .accessibilityLabel(title.isEmpty ? "Image" : title)
+            } else if case .failure = phase {
+                Text("Image unavailable").foregroundStyle(.white.opacity(0.7))
+            } else {
+                ProgressView().tint(.white)
+            }
+        }
+    }
+}
+
+/// RN `MediaActionsMenu`: the item's actions in a menu (viewer header) or a context menu (thumbnail long-press).
+struct ThreadMediaActionsMenu: View {
+    let item: ThreadMediaItem
+    let url: URL?
+    let onOpened: () -> Void
+
+    var body: some View {
+        Menu {
+            ThreadMediaActions(item: item, url: url)
+        } label: {
+            Image(systemName: "ellipsis.circle").font(.system(size: 20)).frame(width: 44, height: 44)
+        }
+        .accessibilityLabel("Media actions")
+    }
+}
+
+/// The action buttons themselves, shared by the menu and the thumbnail's context menu.
+struct ThreadMediaActions: View {
+    @Environment(\.goatHaptics) private var haptics
+    let item: ThreadMediaItem
+    let url: URL?
+
+    var body: some View {
+        switch item.source {
+        case .web(let webURL):
+            Button("Copy URL", systemImage: "link") { copyText(webURL.absoluteString) }
+        case .workspace(let path):
+            Button("Copy relative path", systemImage: "doc.on.doc") { copyText(path) }
+        }
+        if item.kind == .image, let url {
+            Button("Copy image", systemImage: "photo.on.rectangle") {
+                Task {
+                    #if canImport(UIKit)
+                    if let data = try? await URLSession.shared.data(from: url).0, let image = UIImage(data: data) {
+                        UIPasteboard.general.image = image
+                        haptics?.selectionTick()
+                    }
+                    #endif
+                }
+            }
+        }
+        if let url {
+            ShareLink("Save or share", item: url)
+        }
+    }
+
+    private func copyText(_ text: String) {
+        #if canImport(UIKit)
+        UIPasteboard.general.string = text
+        #endif
+        haptics?.selectionTick()
+    }
+}
+
+extension View {
+    func threadMediaViewer(isPresented: Binding<Bool>, items: [ThreadMediaItem], index: Int, loader: ThreadMediaLoader) -> some View {
+        #if os(iOS)
+        fullScreenCover(isPresented: isPresented) { ThreadMediaViewer(items: items, index: index, loader: loader) }
+        #else
+        sheet(isPresented: isPresented) { ThreadMediaViewer(items: items, index: index, loader: loader) }
+        #endif
+    }
+}

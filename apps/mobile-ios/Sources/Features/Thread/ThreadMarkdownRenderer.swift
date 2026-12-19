@@ -108,11 +108,7 @@ public struct ThreadMarkdownRendererView: View {
 
                 case .paragraph(_, let text):
                     if let images = ThreadMarkdownImage.imagesOnly(in: text) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(Array(images.enumerated()), id: \.offset) { _, image in
-                                ThreadMarkdownImageView(image: image)
-                            }
-                        }
+                        ThreadMarkdownImageGallery(images: images)
                     } else {
                         ThreadInlineProseView(
                             source: text,

@@ -39,7 +39,8 @@ public enum ThreadInlineMarkdownRenderer {
         baseFont: Font = ThreadRNFeedStyle.bodyFont,
         baseColor: Color? = nil,
         inlineCodeBackground: Color? = nil,
-        canOpenFeedFile: Bool = true
+        canOpenFeedFile: Bool = true,
+        canOpenFeedMedia: Bool = false
     ) -> AttributedString {
         let resolvedBaseColor = baseColor ?? palette.foreground.color
         let resolvedCodeBg = inlineCodeBackground ?? ThreadRNFeedStyle.mdCodeBg(for: palette).color
@@ -88,7 +89,10 @@ public enum ThreadInlineMarkdownRenderer {
             case .link(let label, let urlString):
                 var part = AttributedString(label)
                 part.font = baseFont
-                let inertFile: Bool = if case .file = ThreadFeedLink.classify(urlString) { !canOpenFeedFile } else { false }
+                // A file link needs its screen; an image or video link needs the media viewer, never the file screen.
+                let inertFile: Bool = if case .file(let path, _) = ThreadFeedLink.classify(urlString) {
+                    ThreadMediaKind(path: path) == .file ? !canOpenFeedFile : !canOpenFeedMedia
+                } else { false }
                 part.foregroundColor = inertFile ? resolvedBaseColor : palette.focus.color
                 if !inertFile { part.underlineStyle = .single }
                 if !inertFile, let url = URL(string: urlString) {
@@ -232,7 +236,9 @@ struct ThreadInlineProseView: View {
     @Environment(\.goatPalette) private var palette
     @Environment(\.goatOpenThreadReference) private var envOpenThreadReference
     @Environment(\.goatOpenFeedFile) private var openFeedFile
+    @Environment(\.threadWorkspaceMediaLoader) private var workspaceMediaLoader
     @Environment(\.openURL) private var parentOpenURL
+    @State private var mediaPreview: ThreadMediaItem?
     let source: String
     let baseFont: Font
     let baseColor: Color
@@ -247,6 +253,15 @@ struct ThreadInlineProseView: View {
     }
 
     var body: some View {
+        content.threadMediaViewer(
+            isPresented: Binding(get: { mediaPreview != nil }, set: { if !$0 { mediaPreview = nil } }),
+            items: mediaPreview.map { [$0] } ?? [], index: 0,
+            loader: ThreadMediaLoader(loadWorkspace: workspaceMediaLoader)
+        )
+    }
+
+    @ViewBuilder
+    private var content: some View {
         let spans = InlineMarkdownParser.parseCached(source)
         let standaloneRefs = extractStandaloneThreadRefs(from: spans)
 
@@ -288,7 +303,8 @@ struct ThreadInlineProseView: View {
                     baseFont: baseFont,
                     baseColor: baseColor,
                     inlineCodeBackground: resolvedInlineCodeBackground,
-                    canOpenFeedFile: openFeedFile != nil
+                    canOpenFeedFile: openFeedFile != nil,
+                    canOpenFeedMedia: workspaceMediaLoader != nil
                 )
             )
             .lineSpacing(lineSpacing)
@@ -305,6 +321,14 @@ struct ThreadInlineProseView: View {
 
     private func handleOpenURL(_ url: URL) -> OpenURLAction.Result {
         if case .file(let path, let line) = ThreadFeedLink.classify(url.absoluteString) {
+            // RN opens images and video in the media viewer and only other files in the file screen
+            // (thread-feed/useThreadFeedMarkdown.tsx:196-206).
+            let kind = ThreadMediaKind(path: path)
+            if kind != .file {
+                guard workspaceMediaLoader != nil else { return .discarded }
+                mediaPreview = ThreadMediaItem(id: 0, title: (path as NSString).lastPathComponent, source: .workspace(path: path), kind: kind)
+                return .handled
+            }
             guard let openFeedFile else { return .discarded }
             openFeedFile(path, line)
             return .handled
@@ -351,7 +375,8 @@ struct ThreadInlineProseView: View {
                 baseFont: baseFont,
                 baseColor: baseColor,
                 inlineCodeBackground: resolvedInlineCodeBackground,
-                canOpenFeedFile: openFeedFile != nil
+                canOpenFeedFile: openFeedFile != nil,
+                canOpenFeedMedia: workspaceMediaLoader != nil
             )
             combined = combined + Text(attr)
             buffer.removeAll(keepingCapacity: true)

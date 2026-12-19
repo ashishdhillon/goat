@@ -213,6 +213,12 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
         try await inner.loadKeptItemOutput(threadID: threadID, itemID: itemID)
     }
 
+    func loadWorkspaceMedia(threadID: String, path: String) async throws -> URL {
+        try await inner.loadWorkspaceMedia(threadID: threadID, path: path)
+    }
+
+    var canLoadWorkspaceMedia: Bool { inner.canLoadWorkspaceMedia }
+
     struct RecordedDecision: Equatable { let decisionID: String; let action: InboxDecisionAction }
     struct RecordedAnswers: Equatable { let decisionID: String; let answers: [String: ThreadUserInputAnswer] }
     private var _resolvedDecisions: [RecordedDecision] = []

@@ -31,96 +31,95 @@ struct ThreadMarkdownImage: Equatable {
     }
 }
 
-/// One image in a reply: a thumbnail up to 240pt tall that opens the preview, or the file for a workspace image.
-struct ThreadMarkdownImageView: View {
+
+private struct ThreadWorkspaceMediaLoaderKey: EnvironmentKey {
+    static let defaultValue: (@MainActor @Sendable (String) async throws -> URL)? = nil
+}
+
+extension EnvironmentValues {
+    /// Loads a workspace image or video for the feed; nil while the client cannot serve workspace media.
+    var threadWorkspaceMediaLoader: (@MainActor @Sendable (String) async throws -> URL)? {
+        get { self[ThreadWorkspaceMediaLoaderKey.self] }
+        set { self[ThreadWorkspaceMediaLoaderKey.self] = newValue }
+    }
+}
+
+/// The images of one paragraph (RN `MarkdownImage` with `withGallery`, `MarkdownImage.tsx:244-262`): each draws a thumbnail up to
+/// 240pt tall; a tap opens the viewer at that image with the paragraph's images as its gallery, and a long-press shows the
+/// media actions. A workspace image the client cannot load shows its alt text without a tap; an image never opens the
+/// file screen.
+struct ThreadMarkdownImageGallery: View {
+    @Environment(\.threadWorkspaceMediaLoader) private var workspaceLoader
+    let images: [ThreadMarkdownImage]
+
+    var body: some View {
+        ThreadMarkdownImageGalleryContent(images: images, loader: ThreadMediaLoader(loadWorkspace: workspaceLoader))
+    }
+}
+
+private struct ThreadMarkdownImageGalleryContent: View {
     @Environment(\.goatPalette) private var palette
-    @Environment(\.goatOpenFeedFile) private var openFeedFile
-    let image: ThreadMarkdownImage
-    @State private var isPreviewing = false
+    let images: [ThreadMarkdownImage]
+    @StateObject var loader: ThreadMediaLoader
+    @State private var presentedIndex: Int?
 
-    var body: some View {
-        if let url = image.webURL {
-            Button { isPreviewing = true } label: {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let loaded):
-                        loaded.resizable().scaledToFit()
-                    case .failure:
-                        Text("Image unavailable").font(.footnote).foregroundStyle(palette.foregroundMuted.color).padding(12)
-                    default:
-                        ProgressView().padding(24)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: 240, alignment: .leading)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(image.alt.isEmpty ? "Markdown image" : image.alt)
-            .accessibilityAddTraits(.isImage)
-            .threadMediaPreview(isPresented: $isPreviewing, url: url, title: image.alt)
-        } else if case .file(let path, let line) = ThreadFeedLink.classify(image.source), let openFeedFile {
-            Button { openFeedFile(path, line) } label: {
-                Label(image.alt.isEmpty ? path : image.alt, systemImage: "photo")
-                    .font(.subheadline)
-                    .foregroundStyle(palette.focus.color)
-            }
-            .buttonStyle(.plain)
-        } else {
-            // No way to load or open it here: the alt text keeps its place, without a tap.
-            Text(image.alt.isEmpty ? image.source : image.alt)
-                .font(.subheadline)
-                .foregroundStyle(palette.foregroundMuted.color)
-        }
+    init(images: [ThreadMarkdownImage], loader: ThreadMediaLoader) {
+        self.images = images
+        self._loader = StateObject(wrappedValue: loader)
     }
-}
 
-/// Full-screen image preview (RN `MediaImagePreview`): the image fitted on black, pinch to zoom, double tap to reset,
-/// Close at the top trailing edge.
-struct ThreadMediaPreviewView: View {
-    @Environment(\.dismiss) private var dismiss
-    let url: URL
-    let title: String
-    @State private var scale: CGFloat = 1
-    @GestureState private var pinch: CGFloat = 1
+    private var items: [ThreadMediaItem] {
+        ThreadMediaItem.gallery(images, canLoadWorkspace: loader.loadWorkspace != nil)
+    }
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Color.black.ignoresSafeArea()
-            AsyncImage(url: url) { phase in
-                if case .success(let loaded) = phase {
-                    loaded.resizable().scaledToFit()
-                        .scaleEffect(min(max(scale * pinch, 1), 6))
-                        .gesture(MagnifyGesture().updating($pinch) { value, state, _ in state = value.magnification }
-                            .onEnded { value in scale = min(max(scale * value.magnification, 1), 6) })
-                        .onTapGesture(count: 2) { withAnimation(.snappy) { scale = 1 } }
-                        .accessibilityLabel(title.isEmpty ? "Image" : title)
-                } else if case .failure = phase {
-                    Text("Image unavailable").foregroundStyle(.white.opacity(0.7))
+        let items = items
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(images.enumerated()), id: \.offset) { offset, image in
+                if let item = items.first(where: { $0.id == offset }) {
+                    thumbnail(item)
                 } else {
-                    ProgressView().tint(.white)
+                    Text(image.alt.isEmpty ? image.source : image.alt)
+                        .font(.subheadline)
+                        .foregroundStyle(palette.foregroundMuted.color)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Button { dismiss() } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .background(Circle().fill(.white.opacity(0.16)))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Close")
-            .padding(12)
         }
+        .threadMediaViewer(
+            isPresented: Binding(get: { presentedIndex != nil }, set: { if !$0 { presentedIndex = nil } }),
+            items: items, index: presentedIndex ?? 0, loader: loader
+        )
     }
-}
 
-extension View {
-    func threadMediaPreview(isPresented: Binding<Bool>, url: URL, title: String) -> some View {
-        #if os(iOS)
-        fullScreenCover(isPresented: isPresented) { ThreadMediaPreviewView(url: url, title: title) }
-        #else
-        sheet(isPresented: isPresented) { ThreadMediaPreviewView(url: url, title: title) }
-        #endif
+    private func thumbnail(_ item: ThreadMediaItem) -> some View {
+        Button { presentedIndex = item.id } label: {
+            Group {
+                if let url = loader.url(for: item) {
+                    AsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let loaded): loaded.resizable().scaledToFit()
+                        case .failure: unavailable
+                        default: ProgressView().padding(24)
+                        }
+                    }
+                } else if loader.failed.contains(item.id) {
+                    unavailable
+                } else {
+                    ProgressView().padding(24)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: 240, alignment: .leading)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .contextMenu { ThreadMediaActions(item: item, url: loader.url(for: item)) }
+        .accessibilityLabel(item.title.isEmpty ? "Markdown image" : item.title)
+        .accessibilityHint("Touch and hold for media actions")
+        .accessibilityAddTraits(.isImage)
+        .task { await loader.load(item) }
+    }
+
+    private var unavailable: some View {
+        Text("Image unavailable").font(.footnote).foregroundStyle(palette.foregroundMuted.color).padding(12)
     }
 }

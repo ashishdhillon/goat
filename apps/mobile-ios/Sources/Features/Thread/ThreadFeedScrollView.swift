@@ -123,6 +123,7 @@ public struct ThreadFeedScrollView: View {
         .environment(\.goatOpenFeedFile, ThreadFeedNavigation.openFile(
             navigator: navigator, thread: GoatThreadRef(environmentId: environmentID, threadId: viewModel.threadID)
         ))
+        .environment(\.threadWorkspaceMediaLoader, ThreadFeedNavigation.workspaceMediaLoader(client: viewModel.client, threadID: viewModel.threadID))
     }
 
     /// Holds the toggled row in place while the opened or closed rows lay out (RN pauses end-following for
@@ -143,6 +144,15 @@ public struct ThreadFeedScrollView: View {
 /// Where the feed's links go. Each returns nil when neither the caller nor the app's navigator can open the
 /// destination, and the control is then drawn without a tap.
 enum ThreadFeedNavigation {
+    /// Loads workspace images and video for the media viewer, or nil while the client cannot serve them (P5B1-04).
+    @MainActor
+    static func workspaceMediaLoader(
+        client: any GoatCoreClientProtocol, threadID: String
+    ) -> (@MainActor @Sendable (String) async throws -> URL)? {
+        guard client.canLoadWorkspaceMedia else { return nil }
+        return { path in try await client.loadWorkspaceMedia(threadID: threadID, path: path) }
+    }
+
     @MainActor
     static func openFile(navigator: GoatNavigator?, thread: GoatThreadRef) -> (@MainActor @Sendable (String, Int?) -> Void)? {
         guard let navigator, navigator.canOpen(.threadFile) else { return nil }

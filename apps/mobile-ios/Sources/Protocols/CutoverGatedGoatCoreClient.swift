@@ -102,6 +102,13 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         return try await underlying.loadKeptItemOutput(threadID: threadID, itemID: itemID)
     }
 
+    public func loadWorkspaceMedia(threadID: String, path: String) async throws -> URL {
+        try await ensureCutoverAllowed(operation: "loading workspace media")
+        return try await underlying.loadWorkspaceMedia(threadID: threadID, path: path)
+    }
+
+    public var canLoadWorkspaceMedia: Bool { underlying.canLoadWorkspaceMedia }
+
     public func snoozeInboxItem(itemID: String, durationLabel: String) async throws {
         try await ensureCutoverAllowed(operation: "snoozing inbox item")
         try await underlying.snoozeInboxItem(itemID: itemID, durationLabel: durationLabel)

@@ -589,6 +589,10 @@ public enum InlineMarkdownParser {
                         } else {
                             appendSpan(.link(label: label, urlString: urlStr))
                         }
+                    } else if case .file = ThreadFeedLink.classify(urlStr) {
+                        // A workspace path or file: URL stays a link; the renderer decides whether it can open it
+                        // (RN resolveMarkdownLinkPresentation, lib/markdownLinks.ts).
+                        appendSpan(.link(label: label, urlString: urlStr))
                     } else {
                         // Reject unsafe schemes (e.g. javascript:) as plain non-clickable text
                         plainBuffer.append(label)
