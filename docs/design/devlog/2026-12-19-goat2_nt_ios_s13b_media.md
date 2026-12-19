@@ -109,4 +109,7 @@ NOT RUN: paired live GOAT Dev host E2E walkthrough (live host media endpoints be
     `isFinite` / `<= 0` / `.infinity` / `.nan` handling, tracked & cancelled batch photo uploads in `dispose()`,
     and added in-flight `reservedReferenceSlots` + unified `enqueueReferenceUploads` (also eliminating duplicate loop
     and premature `.prefix(slots)` drop) with regression tests in `MediaStudioPass7ParityTests.swift`.
-  - Round 2 verdict & final verification counts recorded in PR body.
+  - Round 2 FAIL on `ceabfabaf5a5d49978c0ab49cb17579161c82015` (all 3 R1 P1s closed; 1 new Swift 6 iOS P1):
+    marked `MediaStudioPromptCapsule.normalizeImageData` `nonisolated` and verified clean generic iOS Simulator
+    `xcodebuild` with `SWIFT_TREAT_WARNINGS_AS_ERRORS=YES`. No third round (2-round limit). Final verification
+    counts recorded in PR body.

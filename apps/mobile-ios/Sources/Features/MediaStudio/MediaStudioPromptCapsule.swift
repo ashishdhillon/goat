@@ -298,7 +298,7 @@ public struct MediaStudioPromptCapsule: View {
         }
     }
 
-    private static func normalizeImageData(_ data: Data) -> (data: Data, mimeType: String)? {
+    private nonisolated static func normalizeImageData(_ data: Data) -> (data: Data, mimeType: String)? {
         let bytes = [UInt8](data.prefix(12))
         if bytes.count >= 4, bytes[0] == 0x89, bytes[1] == 0x50, bytes[2] == 0x4E, bytes[3] == 0x47 {
             return (data, "image/png")
