@@ -2,7 +2,6 @@ package si.goat.mobile.features.richcontent.media
 
 private const val PDF_HEADER_SEARCH_WINDOW: Int = 1024
 private val PDF_HEADER_MAGIC = "%PDF-".toByteArray(Charsets.ISO_8859_1)
-private val ENDSTREAM_MAGIC = "endstream".toByteArray(Charsets.ISO_8859_1)
 
 private data class IndexedPdfObj(
     val seq: Int,
@@ -83,6 +82,8 @@ private fun extractPdfPageLinksOrThrow(
     var nextSeq = 1
     // False once any cap cuts the document short or a page node cannot be followed: links may be missing.
     var complete = true
+    val indirectlyTyped = ArrayList<PdfObj.Dict>()
+    val streamCandidates = ArrayList<RawObjectStream>()
 
     val cursor = PdfByteCursor(bytes, pos = headerOffset, budget = budget)
     while (cursor.pos < bytes.size) {
@@ -96,6 +97,8 @@ private fun extractPdfPageLinksOrThrow(
             if (trailerDict != null) {
                 if (hasNonNullEntry(trailerDict, "Encrypt")) return INCOMPLETE_LINK_SCAN
                 (trailerDict["Root"] as? PdfObj.Ref)?.let { rootRef = it }
+            } else {
+                complete = false
             }
             continue
         }
@@ -105,6 +108,9 @@ private fun extractPdfPageLinksOrThrow(
             val (objNum, _) = header
             val objValue = cursor.readValue(depth = 0)
             val dict = objValue as? PdfObj.Dict
+            if (objValue == null) complete = false
+            // A /Type given by reference is resolved once every object is indexed.
+            if (dict != null && dict["Type"] is PdfObj.Ref) indirectlyTyped.add(dict)
             if (dict != null && dict.name("Type") == "XRef") {
                 if (hasNonNullEntry(dict, "Encrypt")) return INCOMPLETE_LINK_SCAN
                 (dict["Root"] as? PdfObj.Ref)?.let { rootRef = it }
@@ -112,20 +118,10 @@ private fun extractPdfPageLinksOrThrow(
 
             cursor.skipWhitespaceAndComments()
             if (cursor.matchesKeyword("stream")) {
-                val (streamStart, streamEnd) = consumeStreamBody(cursor, bytes, dict)
-                if (dict != null && dict.name("Type") == "ObjStm") {
-                    if (rawObjStreams.size >= PDF_LINK_MAX_OBJECT_STREAMS) {
-                        complete = false
-                    } else {
-                        rawObjStreams.add(
-                            RawObjectStream(
-                                seq = nextSeq++,
-                                dict = dict,
-                                dataStart = streamStart,
-                                dataEnd = streamEnd,
-                            ),
-                        )
-                    }
+                val body = consumeStreamBody(cursor, bytes, dict)
+                if (!body.terminated) complete = false
+                if (dict != null && (dict.name("Type") == "ObjStm" || dict["Type"] is PdfObj.Ref)) {
+                    streamCandidates.add(RawObjectStream(seq = nextSeq++, dict = dict, dataStart = body.start, dataEnd = body.end))
                 }
             }
 
@@ -147,6 +143,17 @@ private fun extractPdfPageLinksOrThrow(
 
         cursor.skipToken()
         if (cursor.pos <= stepStart) cursor.pos = stepStart + 1
+    }
+
+    for (dict in indirectlyTyped) {
+        if (resolveName(dict["Type"], objects) == "XRef") {
+            if (hasNonNullEntry(dict, "Encrypt")) return INCOMPLETE_LINK_SCAN
+            if (rootRef == null) rootRef = dict["Root"] as? PdfObj.Ref
+        }
+    }
+    for (candidate in streamCandidates) {
+        if (resolveName(candidate.dict["Type"], objects) != "ObjStm") continue
+        if (rawObjStreams.size >= PDF_LINK_MAX_OBJECT_STREAMS) complete = false else rawObjStreams.add(candidate)
     }
 
     val streamsComplete = decodeObjectStreams(bytes, rawObjStreams, objects, budget)
@@ -187,25 +194,27 @@ private fun extractPdfPageLinksOrThrow(
         val typeName = resolveName(dict["Type"], objects)
         val kids = resolveObj(dict["Kids"], objects) as? PdfObj.Array
         if (typeName == "Pages" || (typeName != "Page" && kids != null)) {
-            if (kids != null) {
-                for (kid in kids.items) {
-                    if (nextPageIndex >= PDF_LINK_MAX_PAGES) {
-                        complete = false
-                        break
-                    }
-                    walkPageTree(kid, mediaBox, cropBox, rotate, depth + 1)
+            // A page-tree node whose kids cannot be read hides its pages.
+            if (kids == null) complete = false
+            for (kid in kids?.items.orEmpty()) {
+                if (nextPageIndex >= PDF_LINK_MAX_PAGES) {
+                    complete = false
+                    break
                 }
+                walkPageTree(kid, mediaBox, cropBox, rotate, depth + 1)
             }
             return
         }
 
-        if (typeName == "Page") {
-            val pageIndex = nextPageIndex++
-            val effectiveBox = effectivePageBox(mediaBox, cropBox)
-            val pageLinks = extractLinksFromPageDict(dict, effectiveBox, rotate, objects) { complete = false }
-            if (pageLinks.isNotEmpty()) {
-                linksByPage[pageIndex] = pageLinks
-            }
+        if (typeName != "Page") {
+            complete = false
+            return
+        }
+        val pageIndex = nextPageIndex++
+        val effectiveBox = effectivePageBox(mediaBox, cropBox)
+        val pageLinks = extractLinksFromPageDict(dict, effectiveBox, rotate, objects) { complete = false }
+        if (pageLinks.isNotEmpty()) {
+            linksByPage[pageIndex] = pageLinks
         }
     }
 
@@ -218,53 +227,6 @@ private fun extractPdfPageLinksOrThrow(
     )
 
     return PdfLinkScan(linksByPage, complete = complete && streamsComplete && !budget.truncated)
-}
-
-private fun consumeStreamBody(
-    cursor: PdfByteCursor,
-    bytes: ByteArray,
-    dict: PdfObj.Dict?,
-): Pair<Int, Int> {
-    cursor.pos += "stream".length
-    // Per PDF spec, `stream` is followed by CRLF or LF (tolerate lone CR).
-    if (cursor.pos < bytes.size && (bytes[cursor.pos].toInt() and 0xFF) == '\r'.code) {
-        cursor.pos++
-        if (cursor.pos < bytes.size && (bytes[cursor.pos].toInt() and 0xFF) == '\n'.code) {
-            cursor.pos++
-        }
-    } else if (cursor.pos < bytes.size && (bytes[cursor.pos].toInt() and 0xFF) == '\n'.code) {
-        cursor.pos++
-    }
-
-    val streamStart = cursor.pos
-    val declaredLength = (dict?.get("Length") as? PdfObj.IntNum)?.value
-    val available = bytes.size - streamStart
-    if (declaredLength != null && declaredLength in 0L..available.toLong()) {
-        val candidateEnd = streamStart + declaredLength.toInt()
-        val afterWs = skipEolAndSpaces(bytes, candidateEnd)
-        if (matchesEndstreamAt(bytes, afterWs)) {
-            cursor.pos = afterWs + ENDSTREAM_MAGIC.size
-            return streamStart to candidateEnd
-        }
-    }
-
-    // Fallback for indirect, missing, or hostile/oversized /Length: linear scan for endstream.
-    val endstreamIdx = findEndstreamOffset(bytes, streamStart)
-    if (endstreamIdx < 0) {
-        cursor.pos = bytes.size
-        return streamStart to bytes.size
-    }
-    var streamEnd = endstreamIdx
-    if (streamEnd > streamStart && (bytes[streamEnd - 1].toInt() and 0xFF) == '\n'.code) {
-        streamEnd--
-        if (streamEnd > streamStart && (bytes[streamEnd - 1].toInt() and 0xFF) == '\r'.code) {
-            streamEnd--
-        }
-    } else if (streamEnd > streamStart && (bytes[streamEnd - 1].toInt() and 0xFF) == '\r'.code) {
-        streamEnd--
-    }
-    cursor.pos = endstreamIdx + ENDSTREAM_MAGIC.size
-    return streamStart to streamEnd
 }
 
 private fun decodeObjectStreams(
@@ -405,24 +367,48 @@ private fun extractLinksFromPageDict(
     effectiveBox: PdfBox,
     rotate: Int,
     objects: Map<Int, IndexedPdfObj>,
-    onCapped: () -> Unit,
+    onIncomplete: () -> Unit,
 ): List<PdfPageLink> {
-    val annots = resolveObj(pageDict["Annots"], objects) as? PdfObj.Array ?: return emptyList()
+    // Absent annotations and annotations that are not URI links are skipped on purpose; anything present
+    // that cannot be read (a dangling reference, a wrong type) may hide a link and makes the scan incomplete.
+    val annotsValue = pageDict["Annots"] ?: return emptyList()
+    val annots = resolveObj(annotsValue, objects) as? PdfObj.Array
+    if (annots == null) {
+        onIncomplete()
+        return emptyList()
+    }
     val result = ArrayList<PdfPageLink>()
     for (entry in annots.items) {
         if (result.size >= PDF_LINK_MAX_LINKS_PER_PAGE) {
-            onCapped()
+            onIncomplete()
             break
         }
-        val annot = resolveObj(entry, objects) as? PdfObj.Dict ?: continue
+        val annot = resolveObj(entry, objects) as? PdfObj.Dict
+        if (annot == null) {
+            onIncomplete()
+            continue
+        }
         if (resolveName(annot["Subtype"], objects) != "Link") continue
-        val action = resolveObj(annot["A"], objects) as? PdfObj.Dict ?: continue
+        val actionValue = annot["A"] ?: continue
+        val action = resolveObj(actionValue, objects) as? PdfObj.Dict
+        if (action == null) {
+            onIncomplete()
+            continue
+        }
         if (resolveName(action["S"], objects) != "URI") continue
-        val uriObj = resolveObj(action["URI"], objects) as? PdfObj.Str ?: continue
+        val uriObj = resolveObj(action["URI"], objects) as? PdfObj.Str
+        val rawRect = parsePdfBox(annot["Rect"], objects)
+        if (uriObj == null || rawRect == null) {
+            onIncomplete()
+            continue
+        }
         val uri = uriObj.decodeText().trim()
         if (uri.isEmpty()) continue
-        val rawRect = parsePdfBox(annot["Rect"], objects) ?: continue
-        val mappedRect = mapPdfRectToTopLeftPagePoints(rawRect, effectiveBox, rotate) ?: continue
+        val mappedRect = mapPdfRectToTopLeftPagePoints(rawRect, effectiveBox, rotate)
+        if (mappedRect == null) {
+            onIncomplete()
+            continue
+        }
         result.add(PdfPageLink(uri = uri, bounds = listOf(mappedRect)))
     }
     return result
@@ -518,37 +504,6 @@ private fun resolveName(obj: PdfObj?, objects: Map<Int, IndexedPdfObj>): String?
 private fun hasNonNullEntry(dict: PdfObj.Dict, key: String): Boolean {
     val value = dict[key] ?: return false
     return value !is PdfObj.Null
-}
-
-private fun skipEolAndSpaces(bytes: ByteArray, start: Int): Int {
-    var i = start
-    while (i < bytes.size && isPdfWhitespace(bytes[i].toInt() and 0xFF)) {
-        i++
-    }
-    return i
-}
-
-private fun matchesEndstreamAt(bytes: ByteArray, offset: Int): Boolean {
-    if (offset < 0 || offset + ENDSTREAM_MAGIC.size > bytes.size) return false
-    for (i in ENDSTREAM_MAGIC.indices) {
-        if (bytes[offset + i] != ENDSTREAM_MAGIC[i]) return false
-    }
-    val after = offset + ENDSTREAM_MAGIC.size
-    if (after >= bytes.size) return true
-    val next = bytes[after].toInt() and 0xFF
-    return isPdfWhitespace(next) || isPdfDelimiter(next)
-}
-
-private fun findEndstreamOffset(bytes: ByteArray, start: Int): Int {
-    val limit = bytes.size - ENDSTREAM_MAGIC.size
-    var i = start
-    while (i <= limit) {
-        if (bytes[i] == ENDSTREAM_MAGIC[0] && matchesEndstreamAt(bytes, i)) {
-            return i
-        }
-        i++
-    }
-    return -1
 }
 
 private fun findMagicOffset(bytes: ByteArray, magic: ByteArray, start: Int, limitEnd: Int): Int {

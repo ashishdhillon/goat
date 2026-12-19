@@ -383,7 +383,7 @@ internal fun PdfPagesBody(
 }
 
 /** Below API 35 the link reader can miss links (large, encrypted or unusually packed files); this says so. */
-internal const val PDF_LINKS_UNAVAILABLE_COPY = "Links in this PDF can't be opened here. Use Save or share to open it in another app."
+internal const val PDF_LINKS_UNAVAILABLE_COPY = "Some links in this PDF can't be opened here. Use Save or share to open it in another app."
 
 @Composable
 private fun PdfLinksUnavailableNotice() {

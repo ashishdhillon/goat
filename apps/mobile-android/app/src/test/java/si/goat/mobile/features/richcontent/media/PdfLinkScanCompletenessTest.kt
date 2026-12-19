@@ -111,7 +111,7 @@ class PdfLinkScanCompletenessTest {
         var incomplete = false
         holder.runWithSession(byteArrayOf(1)) { session -> incomplete = session.linksIncomplete }
         assertTrue(incomplete)
-        assertEquals("Links in this PDF can't be opened here. Use Save or share to open it in another app.", PDF_LINKS_UNAVAILABLE_COPY)
+        assertEquals("Some links in this PDF can't be opened here. Use Save or share to open it in another app.", PDF_LINKS_UNAVAILABLE_COPY)
     }
 
     private fun objectStream(data: ByteArray, n: Int, first: Int, filter: String): String =
@@ -141,5 +141,36 @@ class PdfLinkScanCompletenessTest {
         assertTrue(scanPdfPageLinks(onePage("", extra = objectStream(raw, 1, 5, ""))).complete)
         assertFalse(scanPdfPageLinks(onePage("", extra = objectStream(raw, 2, 5, ""))).complete)
     }
-}
 
+    @Test
+    fun anObjectStreamTypedByReferenceIsReadAndItsLinkFound() {
+        val raw = "10 0 << /Type /Annot /Subtype /Link /Rect [10 10 20 20] /A << /S /URI /URI (https://e.example/r) >> >>".toByteArray(Charsets.ISO_8859_1)
+        val stream = "6 0 obj\n<< /Type 20 0 R /N 1 /First 5 /Length ${raw.size} >>\nstream\n" + String(raw, Charsets.ISO_8859_1) + "\nendstream\nendobj\n"
+        val scan = scanPdfPageLinks(onePage("/Annots [10 0 R]", listOf(20 to "/ObjStm"), stream))
+        assertTrue(scan.complete)
+        assertEquals("https://e.example/r", scan.linksByPage[0]?.single()?.uri)
+    }
+
+    @Test
+    fun unreadablePageTreeAnnotationsOrStructureMakeTheScanIncomplete() {
+        // Controls: a link that jumps inside the document (/Dest, no /A) and a page without /Annots stay complete.
+        assertTrue(scanPdfPageLinks(onePage("/Annots [<< /Type /Annot /Subtype /Link /Rect [1 1 2 2] /Dest [3 0 R /Fit] >>]")).complete)
+        assertTrue(scanPdfPageLinks(onePage("")).complete)
+        val noKids = pdf(listOf(1 to "<< /Type /Catalog /Pages 2 0 R >>", 2 to "<< /Type /Pages /Count 1 >>"))
+        assertFalse(scanPdfPageLinks(noKids).complete)
+        val unknownNode = pdf(listOf(1 to "<< /Type /Catalog /Pages 2 0 R >>", 2 to "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", 3 to "<< /Type /Thing >>"))
+        assertFalse(scanPdfPageLinks(unknownNode).complete)
+        assertFalse(scanPdfPageLinks(onePage("/Annots 99 0 R")).complete)
+        assertFalse(scanPdfPageLinks(onePage("/Annots [99 0 R]")).complete)
+        assertFalse(scanPdfPageLinks(onePage("/Annots [<< /Type /Annot /Subtype /Link /Rect [1 1 2 2] /A 99 0 R >>]")).complete)
+        assertFalse(scanPdfPageLinks(onePage("/Annots [<< /Type /Annot /Subtype /Link /A << /S /URI /URI (https://e.example) >> >>]")).complete)
+    }
+
+    @Test
+    fun malformedOrTruncatedFileStructureMakesTheScanIncomplete() {
+        assertFalse(scanPdfPageLinks(onePage("", extra = "7 0 obj\n<< /Length 4 >>\nstream\nabc")).complete)
+        assertFalse(scanPdfPageLinks(onePage("", extra = "trailer\n[1 2]\n")).complete)
+        val deep = "/Deep " + "[".repeat(PDF_LINK_MAX_DEPTH + 5) + "]".repeat(PDF_LINK_MAX_DEPTH + 5)
+        assertFalse(scanPdfPageLinks(onePage(deep)).complete)
+    }
+}

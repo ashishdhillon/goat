@@ -83,7 +83,10 @@ internal class PdfByteCursor(
     }
 
     private fun readValueUncharged(depth: Int): PdfObj? {
-        if (depth > PDF_LINK_MAX_DEPTH) return null
+        if (depth > PDF_LINK_MAX_DEPTH) {
+            budget.markTruncated()
+            return null
+        }
         skipWhitespaceAndComments()
         if (pos >= end) return null
         return when (data[pos].toInt() and 0xFF) {
