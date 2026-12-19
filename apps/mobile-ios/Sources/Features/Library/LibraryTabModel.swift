@@ -112,12 +112,23 @@ public final class LibraryTabModel {
     /// RN resolution (`LibraryTabScreen.tsx:154-185`): a Library pick made under the current shared
     /// selection, else the shared selection, else the last Library machine, else the first ordered one.
     /// \`revision\` is the shared selection's revision (RN selectionRevision): a pick made under an earlier one is gone.
-    public func activeMachine(in machines: [MachineSummary], sharedID: String?, revision: UInt64 = 0) -> MachineSummary? {
+    public func activeMachine(
+        in machines: [MachineSummary],
+        sharedID: String?,
+        revision: UInt64 = 0,
+        threads: [ThreadSummary] = []
+    ) -> MachineSummary? {
         let local = localChoice.flatMap { $0.sharedID == sharedID && $0.revision == revision ? $0.machineID : nil }
         let candidate = local ?? sharedID
         return machines.first(where: { $0.id == candidate })
             ?? machines.first(where: { $0.id == lastMachineID })
-            ?? Self.orderedMachines(machines).first
+            ?? Self.firstInFleetOrder(machines, threads: threads)
+    }
+
+    /// RN takes the first of the same ordered list the Machines sheet shows (LibraryTabScreen.tsx:162-182).
+    nonisolated static func firstInFleetOrder(_ machines: [MachineSummary], threads: [ThreadSummary]) -> MachineSummary? {
+        let first = FleetModel.libraryOrder(FleetMachineSummary.fleet(from: machines, threads: threads)).first
+        return machines.first(where: { $0.id == first?.environmentId })
     }
 
     /// A pick in Library's Machines sheet stays Library's own and becomes its last machine.

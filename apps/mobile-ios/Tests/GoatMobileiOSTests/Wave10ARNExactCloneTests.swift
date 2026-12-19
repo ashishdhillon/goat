@@ -133,7 +133,10 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         XCTAssertTrue(shellSource.contains("AccountMenuPopover("), "Shell must mount the RN AccountMenuPopover overlay")
         XCTAssertTrue(shellSource.contains("viewModel.isAccountMenuPresented"), "Shell must drive the popover from isAccountMenuPresented")
 
-        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
+        let workspace = WorkspaceViewModel(
+            client: PreviewGoatCoreClient(), identity: .preview,
+            fleetUI: FleetUIStore(defaults: UserDefaults(suiteName: "goat.wave10a.\(UUID().uuidString)")!)
+        )
         await workspace.refresh()
         XCTAssertFalse(workspace.isAccountMenuPresented)
         workspace.presentAccountMenu()
@@ -199,7 +202,6 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         XCTAssertNil(workspace.accountMenuBadge(for: .mediaStudio), "No machine chosen yet")
         // A choice in Machines is the sheet's shared pick plus the focus switch (lane S1b, single writer).
         workspace.fleetUI.recordPick(active.id, from: .threads)
-        defer { workspace.fleetUI.recordPick(nil, from: .threads) }
         await workspace.selectMachine(id: active.id)
         XCTAssertEqual(workspace.accountMenuBadge(for: .mediaStudio), active.name)
         workspace.presentAccountMenu()

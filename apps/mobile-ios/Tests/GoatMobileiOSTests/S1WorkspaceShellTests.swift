@@ -19,7 +19,10 @@ final class S1WorkspaceShellTests: XCTestCase {
             effects: GoatNavigatorEffects(dismissKeyboard: {}, selectionHaptic: { counter.count += 1 }),
             onUnregisteredRoute: { route in XCTFail("Unregistered route \(route.name.rawValue)") }
         )
-        let workspace = WorkspaceViewModel(client: TestGoatCoreClient(snapshot: snapshot), identity: .preview, navigator: navigator)
+        let workspace = WorkspaceViewModel(
+            client: TestGoatCoreClient(snapshot: snapshot), identity: .preview, navigator: navigator,
+            fleetUI: FleetUIStore(defaults: UserDefaults(suiteName: "goat.s1.shell.\(UUID().uuidString)")!)
+        )
         await workspace.refresh()
         return (workspace, counter)
     }
@@ -153,7 +156,6 @@ final class S1WorkspaceShellTests: XCTestCase {
 
         // A choice in Machines is the sheet's shared pick plus the focus switch (lane S1b, single writer).
         workspace.fleetUI.recordPick("cc-linux-01", from: .threads)
-        defer { workspace.fleetUI.recordPick(nil, from: .threads) }
         await workspace.selectMachine(id: "cc-linux-01")
         XCTAssertEqual(workspace.selectedMediaMachine?.id, "cc-linux-01")
         XCTAssertEqual(workspace.accountMenuBadge(for: .mediaStudio), "cc-linux-01")

@@ -56,6 +56,9 @@ public struct InboxRoutes {
     public var addEnvironmentAvailable: @MainActor () -> Bool = { true }
     public var openThread: @MainActor (String, String?) -> Void
     public var machineFilterID: @MainActor () -> String?
+    /// True when machineFilterID is the Machines sheet's shared selection: its nil means All machines
+    /// (InboxTabScreen.tsx:430), not "use the tab's own filter".
+    public var machineFilterIsShared = false
     /// Nil until the client can send per-question answers (RN InboxTabScreen.tsx:1192,1541; lane S7's
     /// answerDecision(decisionID:answers:)). The answer controls are shown only when it is set.
     public var answerUserInput: (@MainActor (String, [InboxUserInputAnswer]) async throws -> Void)?
@@ -115,6 +118,15 @@ public struct InboxRoutes {
             respondHandoff: nil
         )
         routes.addEnvironmentAvailable = { navigator.canOpen(.settingsEnvironmentNew) }
+        routes.machineFilterIsShared = true
         return routes
     }
+}
+
+/// The machine Inbox filters on: the shared selection when the routes carry it (nil = All machines), else the
+/// route's override, else the tab's own choice.
+@MainActor
+public func inboxMachineFilter(routes: InboxRoutes, localSelection: String?) -> String? {
+    if routes.machineFilterIsShared { return routes.machineFilterID() }
+    return routes.machineFilterID() ?? localSelection
 }

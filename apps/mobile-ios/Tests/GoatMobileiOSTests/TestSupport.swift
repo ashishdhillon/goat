@@ -158,8 +158,13 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
         try await inner.loadWorkspaceSnapshot()
     }
 
+    /// Runs before selectMachine answers, so a test can hold the response in flight.
+    var beforeSelectMachineResponse: (@Sendable () async -> Void)?
+
     func selectMachine(id: String) async throws -> WorkspaceSnapshot {
-        try await inner.selectMachine(id: id)
+        let next = try await inner.selectMachine(id: id)
+        await beforeSelectMachineResponse?()
+        return next
     }
 
     func reconnectMachine(id: String) async throws -> MachineSummary {

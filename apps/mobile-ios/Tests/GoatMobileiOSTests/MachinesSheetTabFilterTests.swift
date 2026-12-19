@@ -105,6 +105,20 @@ final class MachinesSheetTabFilterTests: XCTestCase {
         XCTAssertEqual(inboxFilteredQueue(items: items, machines: machines, machineID: routes.machineFilterID(), kindID: "all").count, 2)
     }
 
+    // A shared source's nil is All machines; only a route without the shared source falls back to the tab's own pick.
+    func testInboxViewResolutionTreatsSharedNilAsAllMachines() throws {
+        let store = FleetUIStore(defaults: try isolatedDefaults())
+        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview, fleetUI: store)
+        let shared = InboxRoutes.workspaceDefault(workspace)
+        XCTAssertNil(inboxMachineFilter(routes: shared, localSelection: "studio"))
+        store.recordPick("mbp", from: .inbox)
+        XCTAssertEqual(inboxMachineFilter(routes: shared, localSelection: "studio"), "mbp")
+
+        let local = InboxRoutes(openDecisionInbox: nil, openMachines: nil, openAddEnvironment: nil, openThread: { _, _ in },
+                                machineFilterID: { nil }, answerUserInput: nil, answerSecretRequest: nil, respondHandoff: nil)
+        XCTAssertEqual(inboxMachineFilter(routes: local, localSelection: "studio"), "studio")
+    }
+
     func testBotsPillShowsTheSheetPickAndAllMachines() throws {
         let store = FleetUIStore(defaults: try isolatedDefaults())
         XCTAssertNil(MachinePillSelection.name(selectedID: store.selectedEnvironmentId, machines: machines))

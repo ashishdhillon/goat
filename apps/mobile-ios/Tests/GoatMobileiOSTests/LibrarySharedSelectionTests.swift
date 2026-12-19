@@ -52,6 +52,18 @@ final class LibrarySharedSelectionTests: XCTestCase {
         XCTAssertEqual(model.activeMachine(in: machines, sharedID: nil, revision: 0)?.id, "nas")
     }
 
+    // RN takes the first machine of the list the sheet shows: Needs you before plain online (LibraryTabScreen.tsx:162-182).
+    func testWithNoChoiceLibraryOpensTheFirstMachineInSheetOrder() {
+        let model = LibraryTabModel(store: MemoryLibraryStore(nil))
+        let machines = [
+            MachineSummary(id: "alpha", name: "Alpha", transportLabel: "Direct LAN", status: .online, activeThreadCount: 0),
+            MachineSummary(id: "zeta", name: "Zeta", transportLabel: "Direct LAN", status: .online, activeThreadCount: 0),
+        ]
+        let waiting = ThreadSummary(id: "t", title: "t", projectName: "p", machineName: "zeta", previewText: "",
+                                    updatedRelativeLabel: "now", runState: .needsApproval, unreadCount: 0, isPinned: false, machineID: "zeta")
+        XCTAssertEqual(model.activeMachine(in: machines, sharedID: nil, revision: 0, threads: [waiting])?.id, "zeta")
+    }
+
     func testALibraryPickDoesNotComeBackWhenTheSharedSelectionReturns() {
         let model = LibraryTabModel(store: MemoryLibraryStore(nil))
         let machines = [machine("a"), machine("b"), machine("nas")]
