@@ -11,7 +11,7 @@ extension PreviewGoatCoreClient {
         guard ThreadMediaKind(path: path) == .image else {
             throw GoatCoreError.rpcFailure(message: "No demo media for \(path).")
         }
-        let name = "goat-demo-media-\(abs(path.hashValue)).png"
+        let name = "goat-demo-media-\(UInt(bitPattern: path.hashValue)).png"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: url.path) { return url }
         let width = 600, height = 360
