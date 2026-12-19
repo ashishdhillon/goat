@@ -109,9 +109,11 @@ public struct WorkspaceCompactBrandTitle: View {
             .fixedSize()
             .accessibilityElement(children: .combine)
             .accessibilityLabel("GOAT, Threads")
-            if let connectionSubtitle, !connectionSubtitle.isEmpty {
+            // The pill is a button to Environments; it shows only once that screen is registered, so it is never
+            // drawn as a dead control.
+            if let connectionSubtitle, !connectionSubtitle.isEmpty, let onStatusTap {
                 Button {
-                    onStatusTap?()
+                    onStatusTap()
                 } label: {
                     HStack(spacing: 6) {
                         if isDegraded {
@@ -132,7 +134,6 @@ public struct WorkspaceCompactBrandTitle: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .disabled(onStatusTap == nil)
                 .accessibilityLabel(connectionSubtitle)
                 .accessibilityHint("Opens environment settings")
                 .transition(.opacity)

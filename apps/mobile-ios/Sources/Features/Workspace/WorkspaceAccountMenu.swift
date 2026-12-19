@@ -173,6 +173,12 @@ extension WorkspaceViewModel {
 
     // MARK: - Dock and new work
 
+    /// The iPad tab bar's items: the four tabs, then Settings once a screen draws RN's `Settings` route (until
+    /// then the item would be a dead control, since `selectSettingsTab()` refuses an unregistered route).
+    public var padTabSlots: [WorkspaceSlot] {
+        WorkspaceTab.allCases.map { .tab($0) } + (navigator.canOpen(.settings) ? [.settings] : [])
+    }
+
     /// The dock's composer pill label, or `nil` when the tab has none (`WorkspaceMuseDock.tsx:146-152`).
     /// Like the account-menu rows, the pill shows only once the screen it opens is registered, so the dock never
     /// offers a control that cannot open (Message GOAT needs `GoatBot`; New thread needs a draft resolver or

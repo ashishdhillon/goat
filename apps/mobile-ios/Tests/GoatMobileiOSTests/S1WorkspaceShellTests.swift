@@ -199,6 +199,14 @@ final class S1WorkspaceShellTests: XCTestCase {
 
     // MARK: - Threads status pill (U1-22)
 
+    func testPadSettingsTabShowsOnlyOnceSettingsIsRegistered() async {
+        let (workspace, _) = await loadedWorkspace()
+        XCTAssertEqual(workspace.padTabSlots, WorkspaceTab.allCases.map { .tab($0) }, "No Settings screen: no dead Settings item")
+        workspace.navigator.registry.register(.settings) { _ in Text("Settings") }
+        XCTAssertEqual(workspace.padTabSlots.last, .settings)
+        XCTAssertTrue(workspace.navigator.selectSettingsTab(), "The item it shows opens Settings")
+    }
+
     func testStatusPillOpensEnvironmentsOnlyWhenThatScreenExists() async throws {
         let (workspace, _) = await loadedWorkspace()
         XCTAssertNil(workspace.openEnvironmentSettingsAction, "No Environments screen: the pill is not a button")
