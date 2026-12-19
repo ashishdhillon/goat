@@ -35,6 +35,9 @@ final class ThreadWorkLogRenderTests: XCTestCase {
             }
             .padding(16)
             .frame(width: 393, alignment: .topLeading)
+            // The feed's LazyVStack sizes each row at its ideal height. Without this the renderer shares one height
+            // budget across the rows, the 256pt group box takes slack and a reply paragraph is cut to one line.
+            .fixedSize(horizontal: false, vertical: true)
             .background(ThreadRNFeedStyle.threadCanvas(for: palette).color)
             .environment(\.goatPalette, palette)
             .environment(\.colorScheme, scheme)
