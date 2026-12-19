@@ -34,13 +34,6 @@ public struct QrApprovalSheetView: View {
                     }
                     closeItem
                 }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if !isApproved {
-                        TimelineView(.periodic(from: .now, by: 1)) { _ in
-                            actionBar
-                        }
-                    }
-                }
         }
         .modifier(QRSheetDetents())
         .accessibilityIdentifier("qr-approval-sheet")
@@ -48,11 +41,6 @@ public struct QrApprovalSheetView: View {
             guard viewModel.phase == .loading, viewModel.details == nil else { return }
             await viewModel.load()
         }
-    }
-
-    private var isApproved: Bool {
-        if case .approved = viewModel.phase { return true }
-        return false
     }
 
     private var sheetTitle: String {
@@ -84,6 +72,15 @@ public struct QrApprovalSheetView: View {
                 }
                 if let error = viewModel.errorMessage, !error.isEmpty {
                     sheetSection { errorText(error) }
+                }
+                // RN: QrApprovalSheet.tsx:746-779. Decline and Approve are the last block of the same ScrollView.
+                Section {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        actionRow
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
+                    .listRowSeparator(.hidden)
                 }
             }
             .modifier(QRInsetListChrome(palette: palette))
@@ -335,8 +332,8 @@ public struct QrApprovalSheetView: View {
             .accessibilityAddTraits(.isStaticText)
     }
 
-    // RN: QrApprovalSheet.tsx:747-779. Equal Decline and Approve, stuck to the bottom.
-    private var actionBar: some View {
+    // RN: QrApprovalSheet.tsx:746-779. Equal Decline and Approve, scrolling with the content.
+    private var actionRow: some View {
         // Native typography: labels never wrap or truncate. Equal-width side by side when both fit on one line
         // (RN QrApprovalSheet.tsx:747-779), otherwise the same two buttons stack in the same order.
         QrEqualWidthActionLayout(spacing: 12) {
@@ -344,11 +341,6 @@ public struct QrApprovalSheetView: View {
             approveButton
         }
         .lineLimit(1)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .modifier(FloatingGlassChrome(palette: palette))
-        .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
-        .padding(.bottom, 8)
     }
 
     private var declineButton: some View {
@@ -497,31 +489,6 @@ private struct IncomingShareImportAlertsModifier: ViewModifier {
             }
         } message: {
             Text(viewModel.importError ?? "")
-        }
-    }
-}
-
-private struct FloatingGlassChrome: ViewModifier {
-    let palette: GoatColorPalette
-
-    func body(content: Content) -> some View {
-        glass(content)
-    }
-
-    @ViewBuilder
-    private func glass(_ content: Content) -> some View {
-        if #available(iOS 26, macOS 26, *) {
-            GlassEffectContainer {
-                content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            }
-        } else {
-            content
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.hairlineWidth)
-                }
-                .shadow(color: palette.foreground.color.opacity(0.18), radius: 16, y: 8)
         }
     }
 }
