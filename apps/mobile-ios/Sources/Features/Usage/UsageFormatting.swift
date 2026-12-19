@@ -125,8 +125,8 @@ public enum UsageFormatting {
 
     /// `UsageLimitsPooled.tsx:114`.
     public static func freesIn(releaseAt: Date?) -> String {
-        if releaseAt == nil { return "Release time unknown" }
-        return "Frees in \(formatDuration(0))"
+        guard let releaseAt else { return "Release time unknown" }
+        return freesIn(durationMs: releaseAt.timeIntervalSinceNow * 1000)
     }
 
     public static func freesIn(durationMs: Double) -> String {
