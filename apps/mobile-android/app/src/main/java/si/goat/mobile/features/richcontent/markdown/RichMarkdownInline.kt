@@ -7,6 +7,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import si.goat.mobile.navigation.GoatDeepLink
 
 /** Colours inline Markdown uses: link, inline code ink and its background. */
 data class InlineMarkdownColors(
@@ -44,6 +45,15 @@ fun inlineMarkdown(text: String, colors: InlineMarkdownColors): AnnotatedString 
 
 const val LINK_TAG = "rich-link"
 
+/**
+ * Whether a Markdown link opens something here: a web page, or an app link the navigator parses. RN also
+ * opens file links (`openGoatBotFileLink`), which this port does not, so those render as plain text.
+ */
+fun isOpenableMarkdownHref(href: String): Boolean =
+    href.startsWith("http://", ignoreCase = true) ||
+        href.startsWith("https://", ignoreCase = true) ||
+        GoatDeepLink.parse(href) != null
+
 private fun appendInline(builder: AnnotatedString.Builder, text: String, colors: InlineMarkdownColors) {
     var i = 0
     val plain = StringBuilder()
@@ -77,11 +87,16 @@ private fun appendInline(builder: AnnotatedString.Builder, text: String, colors:
             val link = matchLink(text, i)
             if (link != null) {
                 flush()
-                builder.pushStringAnnotation(LINK_TAG, link.href)
-                builder.pushStyle(SpanStyle(color = colors.link))
-                appendInline(builder, link.label, colors)
-                builder.pop()
-                builder.pop()
+                if (isOpenableMarkdownHref(link.href)) {
+                    builder.pushStringAnnotation(LINK_TAG, link.href)
+                    builder.pushStyle(SpanStyle(color = colors.link))
+                    appendInline(builder, link.label, colors)
+                    builder.pop()
+                    builder.pop()
+                } else {
+                    // A link the app cannot open (a file path, an unknown scheme) reads as its plain label.
+                    appendInline(builder, link.label, colors)
+                }
                 i = link.end
                 continue
             }

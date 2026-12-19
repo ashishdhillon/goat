@@ -98,6 +98,19 @@ class RichMarkdownInlineTest {
     }
 
     @Test
+    fun linksTheAppCannotOpenRenderAsPlainText() {
+        // RN opens file links through openGoatBotFileLink, which is not ported: they must not look like links.
+        val text = inlineMarkdown(
+            "Open [the log](/Users/me/build.log), [notes](file:///tmp/n.md), [thread](goat2://threads/env-1/thread-9) and [web](https://goat.si).",
+            colors,
+        )
+        assertEquals("Open the log, notes, thread and web.", text.text)
+        assertEquals(listOf("goat2://threads/env-1/thread-9", "https://goat.si"), text.getStringAnnotations(LINK_TAG, 0, text.length).map { it.item })
+        val linkColoured = text.spanStyles.filter { it.item.color == Color.Blue }.map { text.text.substring(it.start, it.end) }
+        assertEquals(listOf("thread", "web"), linkColoured)
+    }
+
+    @Test
     fun inlineImagesAreFoundInOrderWithTitles() {
         val images = findInlineImages("Look ![chart](img/a.png \"Weekly\") and ![](<b c.svg>)")
         assertEquals(2, images.size)
