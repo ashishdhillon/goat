@@ -18,7 +18,8 @@ public enum ThreadTurnArtifactProjection {
             kind = String(toolName[match]).components(separatedBy: "goat_artifact_").last
         }
         guard let kind else { return nil }
-        if let failed = dictionary(output)?["isError"] as? Bool, failed { return nil }
+        // Output may arrive as JSON text; a failed call counts as failed in either form (RN `item.output.isError === true`).
+        if let failed = dictionary(decoded(output))?["isError"] as? Bool, failed { return nil }
         let found = artifactResult(output)
         let artifactID = found?.artifactID ?? (kind == "update" ? artifactID(args["artifactId"]) : nil)
         let expected = positiveInt(args["expectedVersion"])
