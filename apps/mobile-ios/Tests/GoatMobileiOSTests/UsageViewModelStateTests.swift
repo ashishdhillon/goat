@@ -119,6 +119,14 @@ struct UsageViewModelStateTests {
         #expect(!vm.showsLiveThreadSnapshots)
     }
 
+    @Test func unpricedShareIsWeightedByRecordCount() {
+        let a = UsageEnvironmentRecord(id: "a", label: "A", enabled: true, connected: true,
+            totals: UsageTotals(unpricedShare: 0.5, records: 10))
+        let b = UsageEnvironmentRecord(id: "b", label: "B", enabled: true, connected: true,
+            totals: UsageTotals(unpricedShare: 0.1, records: 90))
+        #expect(abs(mergeUsage([a, b]).totals.unpricedShare - 0.14) < 0.000001)
+    }
+
     @Test func costBreakdownOnlyAppearsWithPositiveCostAndMergesSources() {
         let a = UsageEnvironmentRecord(id: "a", label: "A", enabled: true, connected: true,
             totals: UsageTotals(costUsd: 2, categoryCost: .init(input: 1), speedCost: .init(fast: 2)))
