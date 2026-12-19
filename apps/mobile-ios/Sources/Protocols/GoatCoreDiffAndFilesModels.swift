@@ -340,3 +340,14 @@ public struct GoatFileContent: Sendable, Equatable {
         self.truncated = truncated
     }
 }
+
+/// A host's refusal to create a folder, with RN's reason codes (`apps/mobile/src/lib/newFolder.ts:10-33`).
+public struct GoatFolderRefusal: Error, Sendable, Equatable {
+    public let reason: String
+    public let message: String?
+
+    public init(reason: String, message: String? = nil) {
+        self.reason = reason
+        self.message = message
+    }
+}

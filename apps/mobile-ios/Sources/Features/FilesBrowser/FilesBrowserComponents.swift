@@ -63,11 +63,11 @@ struct NewFolderSheet: View {
                 Text("Use / for nested folders, like a/b.").font(.caption)
                 if let error = viewModel.folderError { Text(error).foregroundStyle(palette.danger.color) }
                 Button {
-                    Task { if await viewModel.createFolder(name) { dismiss() } }
+                    Task { if await viewModel.createFolder(name, startPath: initialName) { dismiss() } }
                 } label: {
                     if viewModel.isCreatingFolder { ProgressView() } else { Text("Create") }
                 }
-                .disabled(viewModel.isCreatingFolder || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (NewFolderPath.normalize(initialName) != nil && NewFolderPath.normalize(name) == NewFolderPath.normalize(initialName)))
+                .disabled(viewModel.isCreatingFolder || !NewFolderRules.nameReady(name, startPath: initialName))
             }
             .navigationTitle("New folder")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }

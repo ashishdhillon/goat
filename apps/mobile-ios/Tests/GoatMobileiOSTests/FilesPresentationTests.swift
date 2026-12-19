@@ -104,12 +104,28 @@ final class FilesPresentationTests: XCTestCase {
         XCTAssertFalse(tree.scopedEntries.isEmpty)
     }
 
-    func testNestedFolderPathNormalization() {
-        XCTAssertEqual(NewFolderPath.normalize(" src/./child//leaf "), "src/child/leaf")
-        XCTAssertEqual(NewFolderPath.normalize("src\\child"), "src/child")
-        for invalid in ["", ".", "../outside", "/outside", "~/outside", "C:\\outside", "bad\0name"] {
-            XCTAssertNil(NewFolderPath.normalize(invalid), invalid)
-        }
+    func testNewFolderRulesFollowRN() {
+        XCTAssertEqual(NewFolderRules.normalizedPath(" src/./child//leaf "), "src/child/leaf")
+        XCTAssertEqual(NewFolderRules.normalizedPath("src\\child"), "src/child")
+        XCTAssertEqual(NewFolderRules.nameProblem("/etc"), "The folder has to stay inside this workspace.")
+        XCTAssertEqual(NewFolderRules.nameProblem("~/x"), "The folder has to stay inside this workspace.")
+        XCTAssertEqual(NewFolderRules.nameProblem("C:/x"), "The folder has to stay inside this workspace.")
+        XCTAssertEqual(NewFolderRules.nameProblem("a/../b"), NewFolderRules.invalidName)
+        XCTAssertEqual(NewFolderRules.nameProblem("./"), NewFolderRules.invalidName)
+        XCTAssertNil(NewFolderRules.nameProblem("src/new"))
+        XCTAssertFalse(NewFolderRules.nameReady("src/", startPath: "src/"))
+        XCTAssertFalse(NewFolderRules.nameReady("  ", startPath: ""))
+        XCTAssertTrue(NewFolderRules.nameReady("src/new", startPath: "src/"))
+        XCTAssertTrue(NewFolderRules.nameReady("new", startPath: ""))
+    }
+
+    func testNewFolderRefusalMessagesFollowRN() {
+        XCTAssertEqual(NewFolderRules.errorMessage(for: GoatFolderRefusal(reason: "already_exists")), "A file or folder with this name already exists.")
+        XCTAssertEqual(NewFolderRules.errorMessage(for: GoatFolderRefusal(reason: "not_authorized")), "This connection cannot make folders.")
+        XCTAssertEqual(NewFolderRules.errorMessage(for: GoatFolderRefusal(reason: "resolved_path_outside_root")), "The folder has to stay inside this workspace.")
+        XCTAssertEqual(NewFolderRules.errorMessage(for: GoatFolderRefusal(reason: "quota", message: "  Disk full. ")), "Disk full.")
+        XCTAssertEqual(NewFolderRules.errorMessage(for: GoatFolderRefusal(reason: "quota")), "The folder could not be created.")
+        XCTAssertEqual(NewFolderRules.errorMessage(for: GoatCoreError.coreBindingNotAttached(operation: "createDirectory")), "The folder could not be created.")
     }
 
     @MainActor

@@ -304,26 +304,32 @@ public final class FilesBrowserViewModel {
     }
 
     /// RN `useWorkspaceNewFolder.tsx:61-77`: refresh, open ancestors, then select.
-    public func createFolder(_ rawPath: String) async -> Bool {
-        await createFolder(rawPath) { [client, threadID] path in
+    public func createFolder(_ rawPath: String, startPath: String = "") async -> Bool {
+        await createFolder(rawPath, startPath: startPath) { [client, threadID] path in
             try await client.createDirectory(threadID: threadID, path: path)
         }
     }
 
-    func createFolder(_ rawPath: String, operation: (String) async throws -> Void) async -> Bool {
+    /// RN `NewFolderSheet.tsx:37-60`: readiness, then the name problem, then the host's answer.
+    func createFolder(_ rawPath: String, startPath: String = "", operation: (String) async throws -> Void) async -> Bool {
         guard !isCreatingFolder else { return false }
-        guard let path = NewFolderPath.normalize(rawPath) else {
-            folderError = "Enter a valid folder path."
+        guard NewFolderRules.nameReady(rawPath, startPath: startPath) else {
+            let start = startPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            folderError = "Type the new folder's name after \(start)."
             return false
         }
+        if let problem = NewFolderRules.nameProblem(rawPath) {
+            folderError = problem
+            return false
+        }
+        let path = NewFolderRules.normalizedPath(rawPath)
         isCreatingFolder = true
         folderError = nil
         defer { isCreatingFolder = false }
         do {
             try await operation(path)
         } catch {
-            // RN `newFolder.ts:5-38` uses this fallback when no structured refusal reason is available.
-            folderError = "The folder could not be created."
+            folderError = NewFolderRules.errorMessage(for: error)
             return false
         }
         selectedDirectoryPath = path
