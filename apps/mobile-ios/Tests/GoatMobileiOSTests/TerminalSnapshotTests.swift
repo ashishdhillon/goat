@@ -35,7 +35,7 @@ final class TerminalSnapshotTests: XCTestCase {
                 controller.view.frame = window.bounds
                 controller.view.setNeedsLayout()
                 controller.view.layoutIfNeeded()
-                try await Task.sleep(for: .milliseconds(400))
+                try await Task.sleep(for: .milliseconds(400)) // discipline-allow: test-fixed-sleep SwiftUI layout before headless capture; no child or deadline
                 controller.view.layoutIfNeeded()
                 let format = UIGraphicsImageRendererFormat()
                 format.scale = 2
