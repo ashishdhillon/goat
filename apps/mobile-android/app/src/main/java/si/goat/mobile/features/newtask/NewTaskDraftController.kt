@@ -158,6 +158,52 @@ class NewTaskDraftController(
         return null
     }
 
+    /** Whether a checkout started by [checkoutBranch] is still running. */
+    fun isCheckingOut(requestId: String): Boolean =
+        store.get(requestId).branchCheckout is BranchCheckout.Running && store.isRunning(checkoutKey(requestId))
+
+    /**
+     * Starts [selectBranch] in the flow's scope, so leaving the picker cannot cancel it after Git changed
+     * (RN guards removal and saves the result, NewTaskContextPickerScreens.tsx:419-463). The outcome lands in
+     * [NewTaskDraftState.branchCheckout]; a second request while one runs is ignored.
+     */
+    fun checkoutBranch(requestId: String, project: NewTaskProject, branch: NewTaskBranch) {
+        if (isCheckingOut(requestId)) return
+        store.update(requestId) { it.copy(branchCheckout = BranchCheckout.Running(branch.name)) }
+        store.track(checkoutKey(requestId), scope.launch {
+            val error = selectBranch(requestId, project, branch)
+            store.update(requestId) {
+                it.copy(branchCheckout = if (error == null) BranchCheckout.Done(it.selectedBranch ?: branch.name) else BranchCheckout.Failed(error))
+            }
+        })
+    }
+
+    fun consumeCheckout(requestId: String) {
+        store.update(requestId) { it.copy(branchCheckout = null) }
+    }
+
+    /** Whether a send started by [send] is still running. */
+    fun isSending(requestId: String): Boolean = store.get(requestId).submitting && store.isRunning(sendKey(requestId))
+
+    /** Starts [start] in the flow's scope; the outcome lands in [NewTaskDraftState.startResult]. */
+    fun send(requestId: String, project: NewTaskProject) {
+        if (isSending(requestId)) return
+        store.track(sendKey(requestId), scope.launch { start(requestId, project) })
+    }
+
+    /** The thread is open: the draft is done (RN clearComposerDraftContent after the send). */
+    fun finishStart(requestId: String) {
+        store.remove(requestId)
+    }
+
+    fun consumeStartResult(requestId: String) {
+        store.update(requestId) { it.copy(startResult = null) }
+    }
+
+    private fun checkoutKey(requestId: String) = "checkout:$requestId"
+
+    private fun sendKey(requestId: String) = "send:$requestId"
+
     /** RN handleStart (NewTaskDraftScreen.tsx:798-960): sends the first message and creates the thread. */
     suspend fun start(requestId: String, project: NewTaskProject): NewTaskStartOutcome {
         val state = store.get(requestId)
@@ -186,15 +232,17 @@ class NewTaskDraftController(
         )
         return when (result) {
             is CoreValueResult.Failure -> {
-                store.update(requestId) { it.copy(submitting = false) }
-                NewTaskStartOutcome.Refused(
+                val refused = NewTaskStartOutcome.Refused(
                     "Could not queue task",
                     result.message.ifBlank { "The task could not be saved to the outbox." },
                 )
+                store.update(requestId) { it.copy(submitting = false, startResult = refused) }
+                refused
             }
             is CoreValueResult.Success -> {
-                store.remove(requestId)
-                NewTaskStartOutcome.Started(GoatThreadRef(result.value.environmentId, result.value.threadId))
+                val started = NewTaskStartOutcome.Started(GoatThreadRef(result.value.environmentId, result.value.threadId))
+                store.update(requestId) { it.copy(submitting = false, startResult = started) }
+                started
             }
         }
     }

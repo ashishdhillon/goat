@@ -1,5 +1,6 @@
 package si.goat.mobile.features.newtask
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -31,7 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -40,7 +41,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.launch
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.core.NewTaskConnectionPhase
 import si.goat.mobile.core.NewTaskProjectRef
@@ -119,7 +119,6 @@ fun NewTaskEnvironmentScreen(coreClient: GoatCoreClient, store: NewTaskFlowStore
 fun NewTaskBranchScreen(coreClient: GoatCoreClient, flow: NewTaskFlow) {
     val navigator = LocalGoatNavigator.current
     val colors = GoatTheme.colors
-    val scope = rememberCoroutineScope()
     val store = flow.store
     val controller = flow.controller
     val catalog by coreClient.newTaskCatalog.collectAsStateWithLifecycle()
@@ -128,16 +127,33 @@ fun NewTaskBranchScreen(coreClient: GoatCoreClient, flow: NewTaskFlow) {
     val project = draft?.projectRef()?.let { resolveDraftProject(catalog, it) }
     val state = draft?.let { drafts[it.requestId] ?: store.get(it.requestId) }
     var query by rememberSaveable { mutableStateOf("") }
-    var switching by remember { mutableStateOf<String?>(null) }
     var alert by remember { mutableStateOf<NewTaskAlert?>(null) }
     val worktree = state?.workspaceMode == NewTaskWorkspaceMode.WORKTREE
     val branches = filterNewTaskBranches(state?.availableBranches.orEmpty(), query)
     val selectedName = state?.effectiveBranch
+    // RN usePreventRemove while the checkout runs: Back, the back gesture and the header arrow all wait for it.
+    val checkingOut = draft != null && state?.branchCheckout is BranchCheckout.Running && controller.isCheckingOut(draft.requestId)
+    val switching = (state?.branchCheckout as? BranchCheckout.Running)?.branch?.takeIf { checkingOut }
+    BackHandler(enabled = checkingOut) {}
+    LaunchedEffect(state?.branchCheckout) {
+        val requestId = draft?.requestId ?: return@LaunchedEffect
+        when (val checkout = state?.branchCheckout) {
+            is BranchCheckout.Done -> {
+                controller.consumeCheckout(requestId)
+                if (navigator.topRoute is GoatRoute.NewTaskBranch) navigator.goBack()
+            }
+            is BranchCheckout.Failed -> {
+                controller.consumeCheckout(requestId)
+                alert = NewTaskAlert("Could not switch branch", checkout.message)
+            }
+            else -> Unit
+        }
+    }
 
     Column(Modifier.fillMaxSize().background(colors.screen)) {
         NewTaskScreenHeader(
             title = if (worktree) "Base branch" else "Branch",
-            onBack = { navigator.goBack() },
+            onBack = { if (!checkingOut) navigator.goBack() },
             below = {
                 GoatSearchField(query = query, placeholder = "Find a branch", onQueryChange = { query = it }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             },
@@ -176,7 +192,7 @@ fun NewTaskBranchScreen(coreClient: GoatCoreClient, flow: NewTaskFlow) {
                             title = branch.name,
                             subtitle = newTaskBranchBadge(branch, project?.workspaceRoot),
                             selected = branch.name == selectedName,
-                            enabled = switching == null,
+                            enabled = !checkingOut,
                             leading = { Icon(Icons.AutoMirrored.Rounded.CallSplit, null, tint = colors.foregroundMuted, modifier = Modifier.size(18.dp)) },
                             trailing = if (switching == branch.name) {
                                 { CircularProgressIndicator(color = colors.foregroundMuted, strokeWidth = 2.dp, modifier = Modifier.size(16.dp)) }
@@ -185,12 +201,7 @@ fun NewTaskBranchScreen(coreClient: GoatCoreClient, flow: NewTaskFlow) {
                             },
                             onClick = {
                                 if (draft == null || project == null) return@NewTaskSelectionRow
-                                switching = branch.name
-                                scope.launch {
-                                    val error = controller.selectBranch(draft.requestId, project, branch)
-                                    switching = null
-                                    if (error == null) navigator.goBack() else alert = NewTaskAlert("Could not switch branch", error)
-                                }
+                                controller.checkoutBranch(draft.requestId, project, branch)
                             },
                         )
                     }

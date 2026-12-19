@@ -46,6 +46,8 @@ class NewTaskDraftControllerTest {
         val created = client.workspace.value.threads.first { it.id == outcome.thread.threadId }
         assertEquals("Port the draft screen", created.title)
         assertEquals("host-mac-lan", created.environmentId)
+        assertEquals(outcome, store.get("r1").startResult)
+        controller.finishStart("r1")
         assertTrue("r1" !in store.all.value)
     }
 

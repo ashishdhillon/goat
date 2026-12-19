@@ -107,6 +107,20 @@ fun NewTaskDraftScreen(draft: GoatThreadDraft, coreClient: GoatCoreClient, flow:
         alert = NewTaskAlert("Prompt from a link", notice.text)
         controller.consumeNotice(requestId)
     }
+    // The send runs in the flow's scope; its outcome opens the thread in place or shows RN's refusal.
+    LaunchedEffect(state.startResult) {
+        when (val outcome = state.startResult) {
+            is NewTaskStartOutcome.Started -> {
+                navigator.selectDetail(GoatRoute.Thread(GoatThreadTarget.Existing(outcome.thread)))
+                controller.finishStart(requestId)
+            }
+            is NewTaskStartOutcome.Refused -> {
+                alert = NewTaskAlert(outcome.title, outcome.message)
+                controller.consumeStartResult(requestId)
+            }
+            NewTaskStartOutcome.Ignored, null -> Unit
+        }
+    }
     // RN usePreventRemove while the first message is being saved.
     BackHandler(enabled = state.submitting) {}
 
@@ -185,16 +199,7 @@ fun NewTaskDraftScreen(draft: GoatThreadDraft, coreClient: GoatCoreClient, flow:
                 hasSnapshot = state.selection != null,
             ),
             onDraftChange = { controller.setText(requestId, it) },
-            onSend = {
-                scope.launch {
-                    when (val outcome = controller.start(requestId, project)) {
-                        is NewTaskStartOutcome.Started ->
-                            navigator.selectDetail(GoatRoute.Thread(GoatThreadTarget.Existing(outcome.thread)))
-                        is NewTaskStartOutcome.Refused -> alert = NewTaskAlert(outcome.title, outcome.message)
-                        NewTaskStartOutcome.Ignored -> Unit
-                    }
-                }
-            },
+            onSend = { controller.send(requestId, project) },
             onStop = {},
             onOpenModelPicker = { showModelPicker = true },
             onOpenAttachPicker = { showAttachPicker = true },

@@ -34,6 +34,13 @@ data class PendingPromptNotice(
     val text: String get() = promptLinkNotice(hiddenCharacters, modelUnavailable, pullRequestUnavailable)
 }
 
+/** A branch checkout of the Branch picker: running, done (the branch now selected) or refused. */
+sealed interface BranchCheckout {
+    data class Running(val branch: String) : BranchCheckout
+    data class Done(val branch: String) : BranchCheckout
+    data class Failed(val message: String) : BranchCheckout
+}
+
 /**
  * One new-thread draft (RN NewTaskFlowProvider state plus its composer draft). The project lives in the draft
  * route's params, so it survives activity recreation with the route.
@@ -54,6 +61,9 @@ data class NewTaskDraftState(
     val branches: NewTaskLoad<List<NewTaskBranch>> = NewTaskLoad.Idle,
     val branchesFor: NewTaskProjectRef? = null,
     val pendingNotice: PendingPromptNotice? = null,
+    val branchCheckout: BranchCheckout? = null,
+    /** The send's outcome, kept until the draft screen opens the thread or shows the refusal. */
+    val startResult: NewTaskStartOutcome? = null,
 ) {
     val availableModels: List<ComposerModelOption>
         get() = (models as? NewTaskLoad.Loaded)?.value.orEmpty()
