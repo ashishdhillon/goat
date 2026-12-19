@@ -226,9 +226,17 @@ public final class GoatBotFullViewModel {
         loadTask = Task { [weak self] in await self?.loadChat(generation: captured) }
     }
 
-    /// Retries after a failed first load or a banner.
+    /// Retries after a failed first load or a banner. With no bot open the first bot list failed, so the retry lists
+    /// the bots again (RN Try again re-runs the roster or ensure step, GoatBotRouteScreen.tsx:266-283,
+    /// GoatBotScreen.tsx:1113); reloading a chat there would wait for a bot that never arrives.
     public func retry() {
         banner = nil
+        guard bot != nil else {
+            loadTask?.cancel()
+            loadPhase = .idle
+            loadTask = Task { [weak self] in await self?.start() }
+            return
+        }
         let captured = generation
         streamTask?.cancel()
         loadTask?.cancel()
