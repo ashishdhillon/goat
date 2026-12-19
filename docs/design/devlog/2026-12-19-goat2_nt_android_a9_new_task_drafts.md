@@ -76,8 +76,9 @@ components). RN reference for pass 5: `origin/goat2` at `17535a5d70` (#6520). On
 | R5-02 no dropped attachment | `acac7a96cc` | `NewTaskFleetRetryTest` (red: started with an upload missing) |
 | R5-04 command id rotation | `ef249f83a3` | `NewTaskFleetCommandIdTest` (red: same id after a refusal) |
 
-Results on this head: `:app:testDebugUnitTest :app:assemblePreviewDebug` exit 0, dev 763, preview 763, production 763
-tests and `contactSheetPreviewDebug` 13, 0 failures. `check-discipline` 0 findings.
+Then merged the trunk again at `d8123ac490` (lane A4 PR 2). Results on `8f5f9afbf8`: `:app:testDebugUnitTest
+:app:assemblePreviewDebug` exit 0, dev 778, preview 778, production 778 tests and `contactSheetPreviewDebug` 20,
+0 failures. `check-discipline` 0 findings.
 
 - Robolectric stops delivering Compose frames while an indeterminate spinner runs (two renders 3 s apart show the same
   spinner angle), so `NewTaskCheckoutBackRobolectricTest` checks Back blocking and the saved result, and the picker
