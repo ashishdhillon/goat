@@ -23,6 +23,9 @@ public final class ArtifactsBrowserModel {
     private let client: any GoatArtifactsClientProtocol
     private var listGeneration: UInt64 = 0
 
+    /// False for a core client without artifact calls: loading again cannot succeed, so no Retry is offered.
+    public var canLoad: Bool { !(client is UnattachedArtifactsClient) }
+
     public init(client: any GoatArtifactsClientProtocol, machineID: String, machineLabel: String) {
         self.client = client
         self.machineID = machineID

@@ -10,8 +10,9 @@ public struct ArtifactsBrowserView: View {
     let connecting: Bool
     let searchQuery: String
     let refreshKey: Int
-    let onOpenArtifact: (ArtifactRecord) -> Void
-    let onOpenActions: (ArtifactRecord) -> Void
+    /// nil while the Artifact screen is unregistered: rows show without tap targets.
+    let onOpenArtifact: ((ArtifactRecord) -> Void)?
+    let onOpenActions: ((ArtifactRecord) -> Void)?
 
     public init(
         model: ArtifactsBrowserModel,
@@ -19,8 +20,8 @@ public struct ArtifactsBrowserView: View {
         connecting: Bool,
         searchQuery: String,
         refreshKey: Int,
-        onOpenArtifact: @escaping (ArtifactRecord) -> Void,
-        onOpenActions: @escaping (ArtifactRecord) -> Void
+        onOpenArtifact: ((ArtifactRecord) -> Void)?,
+        onOpenActions: ((ArtifactRecord) -> Void)?
     ) {
         self.model = model
         self.connected = connected
@@ -55,7 +56,7 @@ public struct ArtifactsBrowserView: View {
         case .error(let message):
             let copy = model.errorCopy(message: message, connected: connected)
             LibraryMessageCard(title: copy.title, message: copy.body) {
-                if connected {
+                if connected, model.canLoad {
                     LibraryCapsuleButton("Retry", accessibilityLabel: "Retry loading artifacts", isPrimary: true) {
                         Task { await model.loadList(connected: connected) }
                     }
@@ -109,8 +110,8 @@ public struct ArtifactsBrowserView: View {
                 ArtifactRowView(
                     record: record,
                     source: source,
-                    onOpen: { onOpenArtifact(record) },
-                    onActions: { onOpenActions(record) }
+                    onOpen: onOpenArtifact.map { open in { open(record) } },
+                    onActions: onOpenActions.map { open in { open(record) } }
                 )
             }
         }
@@ -123,62 +124,73 @@ struct ArtifactRowView: View {
     @Environment(\.goatPalette) private var palette
     let record: ArtifactRecord
     let source: ArtifactSource
-    let onOpen: () -> Void
-    let onActions: () -> Void
+    /// nil while the Artifact screen is unregistered: no tap target, chevron or ellipsis.
+    let onOpen: (() -> Void)?
+    let onActions: (() -> Void)?
 
     var body: some View {
         HStack(spacing: 0) {
-            Button(action: onOpen) {
-                HStack(spacing: 12) {
-                    Image(systemName: ArtifactsModel.symbol(for: record.kind))
+            if let onOpen {
+                Button(action: onOpen) { rowContent(disclosure: true) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open \(record.title)")
+            } else {
+                rowContent(disclosure: false)
+                    .accessibilityElement(children: .combine)
+            }
+            if let onActions {
+                Button(action: onActions) {
+                    Image(systemName: "ellipsis")
                         .font(.system(size: 17))
-                        .foregroundStyle(palette.icon.color)
-                        .frame(width: 40, height: 40)
-                        .background(palette.groupedCard.color)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(record.title)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(palette.foreground.color)
-                            .lineLimit(1)
-                        Text(ArtifactsBrowserModel.rowSubtitle(record, source: source))
-                            .font(.caption)
-                            .foregroundStyle(palette.foregroundMuted.color)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 8)
-                    if record.starred {
-                        Image(systemName: "star.fill")
-                            .font(.system(size: 14))
-                            .foregroundStyle(palette.iconMuted.color)
-                            .accessibilityHidden(true)
-                    }
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(palette.iconMuted.color)
-                        .accessibilityHidden(true)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 48)
+                        .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .frame(minHeight: 48)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityLabel("More options")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Open \(record.title)")
-
-            Button(action: onActions) {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 17))
-                    .foregroundStyle(palette.iconMuted.color)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 48)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("More options")
         }
         .librarySurface(palette, radius: 16)
+    }
+
+    private func rowContent(disclosure: Bool) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: ArtifactsModel.symbol(for: record.kind))
+                .font(.system(size: 17))
+                .foregroundStyle(palette.icon.color)
+                .frame(width: 40, height: 40)
+                .background(palette.groupedCard.color)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(record.title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(palette.foreground.color)
+                    .lineLimit(1)
+                Text(ArtifactsBrowserModel.rowSubtitle(record, source: source))
+                    .font(.caption)
+                    .foregroundStyle(palette.foregroundMuted.color)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if record.starred {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(palette.iconMuted.color)
+                    .accessibilityHidden(true)
+            }
+            if disclosure {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(palette.iconMuted.color)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(minHeight: 48)
+        .contentShape(Rectangle())
     }
 }
 

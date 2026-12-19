@@ -1,0 +1,39 @@
+import Foundation
+import XCTest
+@testable import GoatMobileiOSCore
+
+/// Library destinations go through the navigator, and a control whose RN route has no screen is not offered.
+@MainActor
+final class LibraryNavigationTests: XCTestCase {
+    private func registeredWorkspace() -> WorkspaceViewModel {
+        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
+        GoatAppDestinations.register(into: workspace.navigator.registry, workspace: workspace)
+        return workspace
+    }
+
+    func testProjectRowsTargetRNProjectFilesAndStayInertWhileItIsUnregistered() {
+        let project = LibraryProject(id: "goat2", machineID: "mac-studio", title: "goat2", workspaceRoot: "~/Developer/goat2", activeThreadCount: 4)
+        XCTAssertEqual(LibraryTabModel.projectFilesRoute(project), .projectFiles(environmentId: "mac-studio", projectId: "goat2"))
+        let workspace = registeredWorkspace()
+        XCTAssertFalse(workspace.navigator.canOpen(.projectFiles), "No files browser takes a project root yet, so rows offer no tap")
+        XCTAssertFalse(workspace.navigator.canOpen(.settingsEnvironmentNew), "Add Environment unregistered: pair buttons are hidden")
+    }
+
+    func testArtifactViewerIsRegisteredAndPushesWithRNParams() {
+        let workspace = registeredWorkspace()
+        XCTAssertTrue(workspace.navigator.canOpen(.artifactViewer))
+        let viewer = ArtifactViewerRoute(machineID: "mac-studio", machineLabel: "Mac Studio", artifactID: "art_latency", version: 2, showActions: true)
+        let route = ArtifactViewerDestination.route(for: viewer)
+        guard case .artifactViewer(let params) = route else { return XCTFail("expected the ArtifactViewer route") }
+        XCTAssertEqual(params.values, ["environmentId": "mac-studio", "machineLabel": "Mac Studio", "artifactId": "art_latency", "version": "2", "showActions": "true"])
+        XCTAssertEqual(ArtifactViewerDestination.viewerRoute(from: params), viewer)
+        XCTAssertNil(ArtifactViewerDestination.viewerRoute(from: GoatRouteParams(["environmentId": "mac-studio"])))
+        XCTAssertTrue(workspace.navigator.navigate(route))
+        XCTAssertEqual(workspace.navigator.path.last, route)
+    }
+
+    func testRetryIsOfferedOnlyWhenTheClientCanLoad() {
+        XCTAssertFalse(ArtifactsBrowserModel(client: UnattachedArtifactsClient(), machineID: "a", machineLabel: "a").canLoad)
+        XCTAssertTrue(ArtifactsBrowserModel(client: PreviewLibraryClient(), machineID: "a", machineLabel: "a").canLoad)
+    }
+}

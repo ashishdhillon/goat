@@ -44,6 +44,7 @@ final class LibraryRenderTests: XCTestCase {
 
     private func workspace(segment: LibrarySegment) async -> WorkspaceViewModel {
         let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
+        GoatAppDestinations.register(into: workspace.navigator.registry, workspace: workspace)
         await workspace.refresh()
         workspace.librarySegment = segment
         return workspace
@@ -61,8 +62,8 @@ final class LibraryRenderTests: XCTestCase {
             AnyView(
                 LibrarySegmentContent(
                     segment: segment, machine: machine, model: model, libraryClient: client, artifactsClient: artifacts,
-                    artifactRefreshKey: 0, onSelectSegment: { _ in }, onOpenProject: { _ in }, onOpenArtifact: { _ in },
-                    onAddEnvironment: {}
+                    artifactRefreshKey: 0, onSelectSegment: { _ in }, onOpenProject: nil, onOpenArtifact: { _ in },
+                    onAddEnvironment: nil
                 )
             )
         }

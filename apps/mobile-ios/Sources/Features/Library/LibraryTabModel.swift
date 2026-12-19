@@ -166,6 +166,11 @@ public final class LibraryTabModel {
         return all.filter { $0.title.lowercased().contains(query) || $0.workspaceRoot.lowercased().contains(query) }
     }
 
+    /// RN pushes ProjectFiles with the project's machine and id (LibraryTabScreen.tsx:559-566).
+    public nonisolated static func projectFilesRoute(_ project: LibraryProject) -> GoatRoute {
+        .projectFiles(environmentId: project.machineID, projectId: project.id)
+    }
+
     public nonisolated static func threadCountLabel(_ count: Int) -> String {
         "\(count) \(count == 1 ? "thread" : "threads")"
     }

@@ -10,9 +10,11 @@ struct LibrarySegmentContent: View {
     let artifactsClient: any GoatArtifactsClientProtocol
     let artifactRefreshKey: Int
     let onSelectSegment: (LibrarySegment) -> Void
-    let onOpenProject: (LibraryProject) -> Void
-    let onOpenArtifact: (ArtifactViewerRoute) -> Void
-    let onAddEnvironment: () -> Void
+    /// nil while the route has no registered screen: rows show without a tap target.
+    let onOpenProject: ((LibraryProject) -> Void)?
+    let onOpenArtifact: ((ArtifactViewerRoute) -> Void)?
+    /// nil while Add Environment is unregistered: the pair card shows no button.
+    let onAddEnvironment: (() -> Void)?
 
     var body: some View {
         switch segment {
@@ -38,15 +40,17 @@ struct LibrarySegmentContent: View {
     /// RN `renderPairMachineCard` (`LibraryTabScreen.tsx:298-318`).
     private func pairCard(title: String, body: String) -> some View {
         LibraryMessageCard(title: title, message: body, spacing: 4) {
-            LibraryCapsuleButton(
-                "Scan QR code",
-                accessibilityLabel: "Scan pairing QR code",
-                isPrimary: true,
-                systemImage: "qrcode.viewfinder",
-                isFullWidth: true,
-                action: onAddEnvironment
-            )
-            .padding(.top, 12)
+            if let onAddEnvironment {
+                LibraryCapsuleButton(
+                    "Scan QR code",
+                    accessibilityLabel: "Scan pairing QR code",
+                    isPrimary: true,
+                    systemImage: "qrcode.viewfinder",
+                    isFullWidth: true,
+                    action: onAddEnvironment
+                )
+                .padding(.top, 12)
+            }
         }
     }
 
@@ -69,15 +73,19 @@ struct LibrarySegmentContent: View {
         } else if !rows.isEmpty {
             VStack(spacing: 0) {
                 ForEach(rows) { project in
-                    Button { onOpenProject(project) } label: {
-                        LibraryListRow(
-                            symbol: "folder.fill",
-                            title: project.title,
-                            lines: ["\(project.workspaceRoot) · \(LibraryTabModel.threadCountLabel(project.activeThreadCount))"]
-                        )
+                    let row = LibraryListRow(
+                        symbol: "folder.fill",
+                        title: project.title,
+                        lines: ["\(project.workspaceRoot) · \(LibraryTabModel.threadCountLabel(project.activeThreadCount))"],
+                        showsDisclosure: onOpenProject != nil
+                    )
+                    if let onOpenProject {
+                        Button { onOpenProject(project) } label: { row }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Browse \(project.title)")
+                    } else {
+                        row.accessibilityElement(children: .combine)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Browse \(project.title)")
                     Rectangle().fill(palette.border.color).frame(height: GoatTokens.Layout.hairlineWidth)
                 }
             }
@@ -200,14 +208,14 @@ struct LibraryArtifactsHost: View {
     let machine: MachineSummary
     let searchQuery: String
     let refreshKey: Int
-    let onOpenArtifact: (ArtifactViewerRoute) -> Void
+    let onOpenArtifact: ((ArtifactViewerRoute) -> Void)?
 
     init(
         machine: MachineSummary,
         client: any GoatArtifactsClientProtocol,
         searchQuery: String,
         refreshKey: Int,
-        onOpenArtifact: @escaping (ArtifactViewerRoute) -> Void
+        onOpenArtifact: ((ArtifactViewerRoute) -> Void)?
     ) {
         _model = State(initialValue: ArtifactsBrowserModel(client: client, machineID: machine.id, machineLabel: machine.name))
         self.machine = machine
@@ -223,8 +231,8 @@ struct LibraryArtifactsHost: View {
             connecting: LibraryTabModel.isConnecting(machine),
             searchQuery: searchQuery,
             refreshKey: refreshKey,
-            onOpenArtifact: { record in onOpenArtifact(route(record, actions: false)) },
-            onOpenActions: { record in onOpenArtifact(route(record, actions: true)) }
+            onOpenArtifact: onOpenArtifact.map { open in { record in open(route(record, actions: false)) } },
+            onOpenActions: onOpenArtifact.map { open in { record in open(route(record, actions: true)) } }
         )
     }
 

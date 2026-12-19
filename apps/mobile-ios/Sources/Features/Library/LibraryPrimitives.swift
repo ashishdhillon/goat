@@ -135,6 +135,7 @@ struct LibraryListRow: View {
     let symbol: String
     let title: String
     let lines: [String]
+    var showsDisclosure = true
 
     var body: some View {
         HStack(spacing: 14) {
@@ -157,10 +158,12 @@ struct LibraryListRow: View {
                 }
             }
             Spacer(minLength: 8)
-            Image(systemName: "chevron.right")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(palette.iconMuted.color)
-                .accessibilityHidden(true)
+            if showsDisclosure {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(palette.iconMuted.color)
+                    .accessibilityHidden(true)
+            }
         }
         .padding(.vertical, 10)
         .frame(minHeight: 54)

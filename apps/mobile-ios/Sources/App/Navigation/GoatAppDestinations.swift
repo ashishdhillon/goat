@@ -28,6 +28,9 @@ public enum GoatAppDestinations {
                 )
             }
         }
+        registry.register(.artifactViewer) { [weak workspace] route in
+            if let workspace { ArtifactViewerDestination.view(for: route, workspace: workspace) }
+        }
     }
 
     /// Settings rows that open another lane's screen (Decision inbox, Add Environment) go through the navigator,
