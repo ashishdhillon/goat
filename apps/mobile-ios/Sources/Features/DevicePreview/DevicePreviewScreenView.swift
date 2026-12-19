@@ -134,7 +134,7 @@ public struct DevicePreviewScreenView: View {
                 image: viewModel.displayedImage,
                 status: viewModel.streamStatus,
                 // Full screen, the controls layer sits over the stream while it shows (RN dim Pressable).
-                acceptsInput: viewModel.canControl && (isEmbedded || !viewModel.controlsVisible),
+                acceptsInput: viewModel.acceptsStreamInput(isEmbedded: isEmbedded),
                 deviceName: viewModel.selectedPreview?.name ?? "Device",
                 stalledMessage: viewModel.stalledMessage,
                 showsActionError: viewModel.actionError,
