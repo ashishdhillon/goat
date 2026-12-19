@@ -1,21 +1,13 @@
 package si.goat.mobile.features.richcontent.media
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color as AndroidColor
-import android.graphics.pdf.PdfRenderer
-import android.os.ParcelFileDescriptor
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -24,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Share
@@ -40,7 +31,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -50,11 +40,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -63,41 +49,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import si.goat.mobile.core.HostCallResult
 import si.goat.mobile.core.HostMediaPayload
 import si.goat.mobile.features.richcontent.RichContentSharing
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
-import java.io.File
-import java.util.UUID
-import kotlin.math.roundToInt
-
-private const val PDF_CACHE_FOLDER = "rich-content-pdf"
-private const val PDF_RENDER_MAX_WIDTH_PX = 1440
-private const val PDF_RENDER_MAX_HEIGHT_PX = 2880
-
-private class PdfRendererHandle(
-    val file: File,
-    val descriptor: ParcelFileDescriptor,
-    val renderer: PdfRenderer,
-    val pageCount: Int,
-) {
-    val mutex = Mutex()
-    @Volatile
-    var closed: Boolean = false
-
-    fun close() {
-        closed = true
-        runCatching { renderer.close() }
-        runCatching { descriptor.close() }
-        runCatching { file.delete() }
-    }
-}
 
 /**
  * Full-screen PDF preview dialog (`components/FilePreview.tsx:20-53`, `components/PdfPreview.android.tsx`).
@@ -107,6 +68,8 @@ internal fun PdfPreviewDialog(
     title: String,
     loadBytes: suspend () -> HostCallResult<HostMediaPayload>,
     onDismiss: () -> Unit,
+    sourceUri: String? = null,
+    initialPage: Int = sourceUri?.let(::pdfInitialPage) ?: 1,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -129,7 +92,7 @@ internal fun PdfPreviewDialog(
             }
             is HostCallResult.Failure -> {
                 payload = null
-                loadError = result.error.displayMessage ?: "The PDF could not be loaded."
+                loadError = result.error.displayMessage ?: PDF_LOAD_ERROR_FALLBACK
             }
         }
         loading = false
@@ -230,6 +193,8 @@ internal fun PdfPreviewDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
+                sourceUri = sourceUri,
+                initialPage = initialPage,
             )
         }
 
@@ -248,7 +213,8 @@ internal fun PdfPreviewDialog(
 
 /**
  * Renders PDF bytes page-by-page using [android.graphics.pdf.PdfRenderer], matching RN's
- * `PdfPreview.android.tsx` loading and failure copy.
+ * `PdfPreview.android.tsx` loading, error copy, double-tap zoom, external link handling (API 35+),
+ * and initial page scroll position.
  */
 @Composable
 internal fun PdfPagesBody(
@@ -257,65 +223,55 @@ internal fun PdfPagesBody(
     errorMessage: String?,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    sourceUri: String? = null,
+    initialPage: Int = sourceUri?.let(::pdfInitialPage) ?: 1,
 ) {
     val context = LocalContext.current
     val colors = GoatTheme.colors
-    var handle by remember(bytes) { mutableStateOf<PdfRendererHandle?>(null) }
+    var session by remember(bytes) { mutableStateOf<PdfSession?>(null) }
     var renderError by remember(bytes) { mutableStateOf<String?>(null) }
     var openingRenderer by remember(bytes) { mutableStateOf(bytes != null) }
+    var closeSignal by remember(bytes) { mutableStateOf<CompletableDeferred<Unit>?>(null) }
+    var renderRetryTick by remember(bytes) { mutableIntStateOf(0) }
 
-    LaunchedEffect(bytes) {
+    LaunchedEffect(bytes, renderRetryTick) {
         if (bytes == null) {
-            handle = null
+            session = null
             renderError = null
             openingRenderer = false
+            closeSignal = null
             return@LaunchedEffect
         }
         openingRenderer = true
         renderError = null
-        val opened = withContext(Dispatchers.IO) {
-            runCatching {
-                val folder = File(context.cacheDir, PDF_CACHE_FOLDER).apply { mkdirs() }
-                val file = File(folder, "${UUID.randomUUID()}.pdf")
-                file.writeBytes(bytes)
-                val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        val holder = createAndroidPdfSessionHolder(context.cacheDir)
+        val signal = CompletableDeferred<Unit>()
+        closeSignal = signal
+        try {
+            val openedOk = holder.runWithSession(bytes) { opened ->
+                session = opened
+                openingRenderer = false
                 try {
-                    val renderer = PdfRenderer(pfd)
-                    val count = renderer.pageCount
-                    if (count <= 0) {
-                        renderer.close()
-                        pfd.close()
-                        file.delete()
-                        null
-                    } else {
-                        PdfRendererHandle(file, pfd, renderer, count)
+                    signal.await()
+                } finally {
+                    if (session === opened) {
+                        session = null
                     }
-                } catch (cause: Throwable) {
-                    runCatching { pfd.close() }
-                    runCatching { file.delete() }
-                    throw cause
                 }
             }
-        }
-        opened.fold(
-            onSuccess = { created ->
-                if (created == null) {
-                    renderError = "The PDF could not be rendered. It may be damaged or password protected."
-                } else {
-                    handle = created
-                }
-            },
-            onFailure = {
-                renderError = "The PDF could not be rendered. It may be damaged or password protected."
-            },
-        )
-        openingRenderer = false
-    }
-
-    DisposableEffect(handle) {
-        val current = handle
-        onDispose {
-            current?.close()
+            if (!openedOk) {
+                renderError = PDF_RENDER_ERROR_COPY
+                openingRenderer = false
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Throwable) {
+            renderError = PDF_RENDER_ERROR_COPY
+            openingRenderer = false
+        } finally {
+            if (closeSignal === signal) {
+                closeSignal = null
+            }
         }
     }
 
@@ -354,7 +310,10 @@ internal fun PdfPagesBody(
                     contentAlignment = Alignment.Center,
                 ) {
                     Button(
-                        onClick = onRetry,
+                        onClick = {
+                            renderRetryTick++
+                            onRetry()
+                        },
                         shape = RoundedCornerShape(GoatTokens.CardRadius),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = colors.primary,
@@ -367,7 +326,7 @@ internal fun PdfPagesBody(
                 }
             }
         }
-        loading || openingRenderer || handle == null -> {
+        loading || openingRenderer || session == null -> {
             Column(
                 modifier = modifier
                     .fillMaxSize()
@@ -390,96 +349,17 @@ internal fun PdfPagesBody(
             }
         }
         else -> {
-            val activeHandle = handle!!
-            LazyColumn(
-                modifier = modifier
-                    .fillMaxSize()
-                    .background(colors.screen),
-                contentPadding = PaddingValues(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(count = activeHandle.pageCount, key = { index -> index }) { pageIndex ->
-                    PdfPageCard(
-                        handle = activeHandle,
-                        pageIndex = pageIndex,
-                        totalPages = activeHandle.pageCount,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PdfPageCard(
-    handle: PdfRendererHandle,
-    pageIndex: Int,
-    totalPages: Int,
-) {
-    val colors = GoatTheme.colors
-    var pageBitmap by remember(handle, pageIndex) { mutableStateOf<ImageBitmap?>(null) }
-    var aspectRatio by remember(handle, pageIndex) { mutableStateOf(0.77f) }
-
-    LaunchedEffect(handle, pageIndex) {
-        val rendered = withContext(Dispatchers.IO) {
-            handle.mutex.withLock {
-                if (handle.closed) return@withLock null
-                runCatching {
-                    handle.renderer.openPage(pageIndex).use { page ->
-                        val pageW = page.width.coerceAtLeast(1)
-                        val pageH = page.height.coerceAtLeast(1)
-                        val scale = minOf(
-                            PDF_RENDER_MAX_WIDTH_PX.toFloat() / pageW,
-                            PDF_RENDER_MAX_HEIGHT_PX.toFloat() / pageH,
-                            2f,
-                        ).coerceAtLeast(0.5f)
-                        val targetW = (pageW * scale).roundToInt().coerceAtLeast(1)
-                        val targetH = (pageH * scale).roundToInt().coerceAtLeast(1)
-                        val bitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
-                        Canvas(bitmap).drawColor(AndroidColor.WHITE)
-                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        bitmap to (pageW.toFloat() / pageH.toFloat())
-                    }
-                }.getOrNull()
-            }
-        }
-        if (rendered != null) {
-            pageBitmap = rendered.first.asImageBitmap()
-            aspectRatio = rendered.second.coerceIn(0.4f, 2.5f)
-        }
-    }
-
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = colors.card,
-        border = BorderStroke(GoatTokens.BorderWidth, colors.border),
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics { contentDescription = "Page ${pageIndex + 1} of $totalPages" },
-    ) {
-        val bitmap = pageBitmap
-        if (bitmap != null) {
-            Image(
-                bitmap = bitmap,
-                contentDescription = "Page ${pageIndex + 1} of $totalPages",
-                contentScale = ContentScale.FillWidth,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(aspectRatio),
+            val activeSession = session!!
+            PdfZoomablePageList(
+                session = activeSession,
+                sourceUri = sourceUri,
+                initialPage = initialPage,
+                onRenderError = {
+                    renderError = PDF_RENDER_ERROR_COPY
+                    closeSignal?.complete(Unit)
+                },
+                modifier = modifier,
             )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(aspectRatio),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator(
-                    color = colors.foregroundMuted,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
         }
     }
 }
