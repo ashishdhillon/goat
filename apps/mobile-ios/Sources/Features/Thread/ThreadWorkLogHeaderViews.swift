@@ -6,9 +6,9 @@ public struct ThreadWorkToggleRowView: View {
     @Environment(\.goatHaptics) private var haptics
     public let model: ThreadWorkToggleModel
     public let onToggle: () -> Void
-    public let onOpenTurnDiff: (ThreadFeedCheckpoint) -> Void
+    public let onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)?
 
-    public init(model: ThreadWorkToggleModel, onToggle: @escaping () -> Void, onOpenTurnDiff: @escaping (ThreadFeedCheckpoint) -> Void) {
+    public init(model: ThreadWorkToggleModel, onToggle: @escaping () -> Void, onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)?) {
         self.model = model
         self.onToggle = onToggle
         self.onOpenTurnDiff = onOpenTurnDiff
@@ -102,28 +102,42 @@ struct ThreadWorkLogRowButtonStyle: ButtonStyle {
 public struct ThreadTurnDiffStatView: View {
     @Environment(\.goatPalette) private var palette
     public let checkpoint: ThreadFeedCheckpoint
-    public let onOpen: (ThreadFeedCheckpoint) -> Void
+    public let onOpen: ((ThreadFeedCheckpoint) -> Void)?
 
     public var body: some View {
-        Button {
-            onOpen(checkpoint)
-        } label: {
-            HStack(spacing: 8) {
-                Text("+\(checkpoint.additions)").foregroundStyle(palette.diffAddForeground.color)
-                Text("\u{2212}\(checkpoint.deletions)").foregroundStyle(palette.diffRemoveForeground.color)
+        if let onOpen {
+            Button {
+                onOpen(checkpoint)
+            } label: {
+                stat(showsChevron: true)
+            }
+            .buttonStyle(ThreadWorkLogRowButtonStyle())
+            .fixedSize()
+            .accessibilityLabel("Review \(checkpoint.fileCount) \(checkpoint.fileCount == 1 ? "file" : "files") changed, \(checkpoint.additions) additions, \(checkpoint.deletions) deletions")
+        } else {
+            // No review screen is registered yet (GoatNavigator refuses the route), so the stat only informs.
+            stat(showsChevron: false)
+                .fixedSize()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(checkpoint.fileCount) \(checkpoint.fileCount == 1 ? "file" : "files") changed, \(checkpoint.additions) additions, \(checkpoint.deletions) deletions")
+        }
+    }
+
+    private func stat(showsChevron: Bool) -> some View {
+        HStack(spacing: 8) {
+            Text("+\(checkpoint.additions)").foregroundStyle(palette.diffAddForeground.color)
+            Text("\u{2212}\(checkpoint.deletions)").foregroundStyle(palette.diffRemoveForeground.color)
+            if showsChevron {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(palette.foregroundMuted.color)
             }
-            .font(.caption.weight(.medium))
-            .monospacedDigit()
-            .padding(.horizontal, 8)
-            .frame(minHeight: ThreadWorkLogMetrics.expandableRowMinHeight)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(ThreadWorkLogRowButtonStyle())
-        .fixedSize()
-        .accessibilityLabel("Review \(checkpoint.fileCount) \(checkpoint.fileCount == 1 ? "file" : "files") changed, \(checkpoint.additions) additions, \(checkpoint.deletions) deletions")
+        .font(.caption.weight(.medium))
+        .monospacedDigit()
+        .padding(.horizontal, 8)
+        .frame(minHeight: ThreadWorkLogMetrics.expandableRowMinHeight)
+        .contentShape(Rectangle())
     }
 }
 
@@ -133,9 +147,9 @@ public struct ThreadRunFoldRowView: View {
     @Environment(\.goatHaptics) private var haptics
     public let model: ThreadRunFoldModel
     public let onToggle: () -> Void
-    public let onOpenTurnDiff: (ThreadFeedCheckpoint) -> Void
+    public let onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)?
 
-    public init(model: ThreadRunFoldModel, onToggle: @escaping () -> Void, onOpenTurnDiff: @escaping (ThreadFeedCheckpoint) -> Void) {
+    public init(model: ThreadRunFoldModel, onToggle: @escaping () -> Void, onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)?) {
         self.model = model
         self.onToggle = onToggle
         self.onOpenTurnDiff = onOpenTurnDiff

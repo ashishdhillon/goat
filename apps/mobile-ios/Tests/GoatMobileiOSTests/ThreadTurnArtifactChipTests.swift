@@ -6,7 +6,7 @@ import XCTest
 /// `renderMessageEntry.tsx:691`).
 @MainActor
 final class ThreadTurnArtifactChipTests: XCTestCase {
-    private func height(showsMeta: Bool, artifacts: [ThreadFeedArtifactRef]) throws -> Int {
+    private func height(showsMeta: Bool, artifacts: [ThreadFeedArtifactRef], canOpenViewer: Bool = true) throws -> Int {
         let model = ThreadDetailViewModel(threadID: "thr-ios-scaffold", client: PreviewGoatCoreClient())
         let message = ThreadFeedMessage(
             item: ThreadMessageItem(id: "m", role: .assistant, authorLabel: "GOAT", body: "Saved the plan.", timestampLabel: "9:41", isStreaming: false),
@@ -15,7 +15,10 @@ final class ThreadTurnArtifactChipTests: XCTestCase {
             artifacts: artifacts
         )
         let row = ThreadFeedRow.message(ThreadFeedMessageRow(message: message, showsAssistantMeta: showsMeta, checkpoint: nil))
-        let view = ThreadFeedRowView(row: row, viewModel: model, disclose: { $0() }, onOpenThread: { _ in }, onOpenTurnDiff: { _ in })
+        let view = ThreadFeedRowView(
+            row: row, viewModel: model, disclose: { $0() }, onOpenThread: { _ in }, onOpenTurnDiff: { _ in },
+            onOpenArtifact: canOpenViewer ? { _ in } : nil
+        )
             .frame(width: 390)
             .environment(\.goatPalette, .light)
         let renderer = ImageRenderer(content: view)
@@ -29,6 +32,15 @@ final class ThreadTurnArtifactChipTests: XCTestCase {
         let withChip = try height(showsMeta: true, artifacts: refs)
         XCTAssertGreaterThanOrEqual(withChip - bare, 44, "one 44pt chip below the reply")
         XCTAssertEqual(try height(showsMeta: false, artifacts: refs), try height(showsMeta: false, artifacts: []))
+    }
+
+    func testNoChipWithoutAnArtifactViewer() throws {
+        let refs = [ThreadFeedArtifactRef(id: "a1", artifactID: "art_1", title: "Cutover plan")]
+        XCTAssertEqual(
+            try height(showsMeta: true, artifacts: refs, canOpenViewer: false),
+            try height(showsMeta: true, artifacts: []),
+            "an entry point with no registered screen stays hidden (GoatAppDestinations)"
+        )
     }
 
     func testPendingArtifactWithoutIDShowsNoChip() throws {

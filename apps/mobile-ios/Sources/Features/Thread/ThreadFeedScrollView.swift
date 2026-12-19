@@ -37,10 +37,11 @@ public struct ThreadFeedScrollView: View {
 
     private var environmentID: String { viewModel.machineID ?? "" }
 
-    /// A tapped thread link or child agent opens that thread (RN `useOpenLinkedThread`, U3-19).
+    /// A tapped thread link or child agent opens that thread (RN `useOpenLinkedThread`, U3-19). The navigator refuses
+    /// routes no screen draws (and asserts in Debug), so each entry point checks `canOpen` first.
     private var openThread: (@MainActor @Sendable (String) -> Void)? {
         if let onOpenThread { return onOpenThread }
-        guard let navigator else { return nil }
+        guard let navigator, navigator.canOpen(.thread) else { return nil }
         let environmentID = environmentID
         return { threadID in
             _ = navigator.navigate(.thread(.existing(GoatThreadRef(environmentId: environmentID, threadId: threadID))))
@@ -48,19 +49,25 @@ public struct ThreadFeedScrollView: View {
     }
 
     /// The diff stat pushes the thread's review (RN `TurnDiffStat` → `ThreadReview`, U3-23).
-    private func openTurnDiff(_ checkpoint: ThreadFeedCheckpoint) {
-        if let onOpenTurnDiff { return onOpenTurnDiff(checkpoint) }
-        _ = navigator?.navigate(.threadReview(GoatThreadRef(environmentId: environmentID, threadId: viewModel.threadID)))
+    private var openTurnDiff: ((ThreadFeedCheckpoint) -> Void)? {
+        if let onOpenTurnDiff { return onOpenTurnDiff }
+        guard let navigator, navigator.canOpen(.threadReview) else { return nil }
+        let ref = GoatThreadRef(environmentId: environmentID, threadId: viewModel.threadID)
+        return { _ in _ = navigator.navigate(.threadReview(ref)) }
     }
 
-    /// A chip pushes the artifact viewer (RN `TurnArtifactChip.tsx:22`, U3-30).
-    private func openArtifact(_ item: GoatTurnArtifactItem) {
-        if let onOpenArtifact { return onOpenArtifact(item) }
-        guard let artifactID = item.artifactId else { return }
-        var params = ["environmentId": environmentID, "artifactId": artifactID]
-        if let machine = item.machineName { params["machineLabel"] = machine }
-        if let version = item.version { params["version"] = String(version) }
-        _ = navigator?.navigate(.artifactViewer(GoatRouteParams(params)))
+    /// A chip pushes the artifact viewer (RN `TurnArtifactChip.tsx:22`, U3-30); without a viewer no chip shows.
+    private var openArtifact: ((GoatTurnArtifactItem) -> Void)? {
+        if let onOpenArtifact { return onOpenArtifact }
+        guard let navigator, navigator.canOpen(.artifactViewer) else { return nil }
+        let environmentID = environmentID
+        return { item in
+            guard let artifactID = item.artifactId else { return }
+            var params = ["environmentId": environmentID, "artifactId": artifactID]
+            if let machine = item.machineName { params["machineLabel"] = machine }
+            if let version = item.version { params["version"] = String(version) }
+            _ = navigator.navigate(.artifactViewer(GoatRouteParams(params)))
+        }
     }
 
     public var body: some View {
@@ -138,16 +145,16 @@ public struct ThreadFeedRowView: View {
     @Bindable public var viewModel: ThreadDetailViewModel
     public let disclose: (() -> Void) -> Void
     public let onOpenThread: (String) -> Void
-    public let onOpenTurnDiff: (ThreadFeedCheckpoint) -> Void
-    public let onOpenArtifact: (GoatTurnArtifactItem) -> Void
+    public let onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)?
+    public let onOpenArtifact: ((GoatTurnArtifactItem) -> Void)?
 
     public init(
         row: ThreadFeedRow,
         viewModel: ThreadDetailViewModel,
         disclose: @escaping (() -> Void) -> Void,
         onOpenThread: @escaping (String) -> Void,
-        onOpenTurnDiff: @escaping (ThreadFeedCheckpoint) -> Void,
-        onOpenArtifact: @escaping (GoatTurnArtifactItem) -> Void = { _ in }
+        onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)?,
+        onOpenArtifact: ((GoatTurnArtifactItem) -> Void)? = nil
     ) {
         self.row = row
         self.viewModel = viewModel
@@ -244,7 +251,7 @@ public struct ThreadFeedRowView: View {
             if model.showsAssistantMeta, let checkpoint = model.checkpoint {
                 ThreadTurnDiffStatView(checkpoint: checkpoint, onOpen: onOpenTurnDiff)
             }
-            if model.showsAssistantMeta, !model.message.artifacts.isEmpty {
+            if model.showsAssistantMeta, !model.message.artifacts.isEmpty, let onOpenArtifact {
                 // RN mounts the turn's artifact chips under its last reply (`renderMessageEntry.tsx:691`).
                 TurnArtifactCardsStackView(
                     items: model.message.artifacts.map { ref in
