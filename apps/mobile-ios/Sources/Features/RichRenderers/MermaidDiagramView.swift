@@ -882,7 +882,11 @@ public struct MermaidDiagramView: View {
                     .accessibilityLabel("Mermaid diagram")
                     .accessibilityHint("Opens the diagram full screen")
                     .threadMediaViewer(
-                        isPresented: Binding(get: { expandedDiagram != nil }, set: { if !$0 { expandedDiagram = nil } }),
+                        isPresented: Binding(get: { expandedDiagram != nil }, set: {
+                            guard !$0 else { return }
+                            if let expandedDiagram { MermaidDiagramExport.discard(expandedDiagram) }
+                            expandedDiagram = nil
+                        }),
                         items: expandedDiagram.map { [MermaidDiagramExport.viewerItem($0)] } ?? [], index: 0,
                         loader: ThreadMediaLoader(loadWorkspace: nil)
                     )

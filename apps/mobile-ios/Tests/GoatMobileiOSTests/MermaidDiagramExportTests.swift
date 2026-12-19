@@ -12,7 +12,8 @@ final class MermaidDiagramExportTests: XCTestCase {
         let item = MermaidDiagramExport.viewerItem(url)
         XCTAssertEqual(item.title, "Mermaid diagram")
         XCTAssertEqual(item.kind, .image)
-        XCTAssertEqual(item.actionTitles, ["Copy URL", "Copy image", "Save or share"])
-        try? FileManager.default.removeItem(at: url)
+        // P6G2-12: an exported diagram has no URL to copy (RN MermaidCodeBlock.tsx:194-205).
+        XCTAssertEqual(item.actions(workspaceRoot: nil, canOpenFile: true).map(\.title), ["Copy image", "Save or share"])
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
     }
 }

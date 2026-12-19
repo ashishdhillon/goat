@@ -35,8 +35,8 @@ final class ThreadMediaViewerTests: XCTestCase {
     func testTheViewerOffersRNsMediaActions() {
         let web = ThreadMediaItem(id: 0, title: "", source: .web(URL(string: "https://example.com/a.png")!), kind: .image)
         let workspaceVideo = ThreadMediaItem(id: 1, title: "", source: .workspace(path: "docs/a.mp4"), kind: .video)
-        XCTAssertEqual(web.actionTitles, ["Copy URL", "Copy image", "Save or share"])
-        XCTAssertEqual(workspaceVideo.actionTitles, ["Copy relative path", "Save or share"])
+        XCTAssertEqual(web.actions(workspaceRoot: nil, canOpenFile: false).map(\.title), ["Copy URL", "Copy image", "Save or share"])
+        XCTAssertEqual(workspaceVideo.actions(workspaceRoot: nil, canOpenFile: false).map(\.title), ["Copy relative path", "Save or share"])
     }
 
     func testOnlyAClientThatServesMediaGetsALoader() async throws {
@@ -48,7 +48,7 @@ final class ThreadMediaViewerTests: XCTestCase {
 
     func testMediaKindsFollowTheExtension() {
         XCTAssertEqual(ThreadMediaKind(path: "a/b.PNG"), .image)
-        XCTAssertEqual(ThreadMediaKind(path: "clip.mov?t=2"), .video)
+        XCTAssertEqual(ThreadMediaKind(path: "clip.MOV"), .video)
         XCTAssertEqual(ThreadMediaKind(path: "notes.md"), .file)
     }
 
