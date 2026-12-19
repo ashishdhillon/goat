@@ -112,4 +112,21 @@ final class ThreadMediaViewerTests: XCTestCase {
         XCTAssertEqual(calls, 1)
         XCTAssertEqual(loader.url(for: page), URL(fileURLWithPath: "/tmp/docs/b.png"))
     }
+
+    /// A thumbnail and a viewer page asking at once share one request.
+    func testOverlappingLoadsShareOneRequest() async {
+        var calls = 0
+        let loader = ThreadMediaLoader(loadWorkspace: { path in
+            calls += 1
+            try await Task.sleep(nanoseconds: 20_000_000)
+            return URL(fileURLWithPath: "/tmp/\(path)")
+        })
+        let thumbnail = ThreadMediaItem(id: 0, title: "b", source: .workspace(path: "docs/b.png"), kind: .image)
+        let page = ThreadMediaItem(id: 2, title: "b", source: .workspace(path: "docs/b.png"), kind: .image)
+        async let first: Void = loader.load(thumbnail)
+        async let second: Void = loader.load(page)
+        _ = await (first, second)
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(loader.url(for: page), URL(fileURLWithPath: "/tmp/docs/b.png"))
+    }
 }

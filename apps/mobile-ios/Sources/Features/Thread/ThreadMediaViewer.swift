@@ -103,6 +103,7 @@ final class ThreadMediaLoader: ObservableObject {
     let loadWorkspace: (@MainActor @Sendable (String) async throws -> URL)?
     @Published private(set) var urls: [String: URL] = [:]
     @Published private(set) var failed: Set<String> = []
+    private var inFlight: [String: Task<URL, any Error>] = [:]
 
     init(loadWorkspace: (@MainActor @Sendable (String) async throws -> URL)?) {
         self.loadWorkspace = loadWorkspace
@@ -118,7 +119,11 @@ final class ThreadMediaLoader: ObservableObject {
     func load(_ item: ThreadMediaItem) async {
         let key = item.sourceKey
         guard case .workspace(let path) = item.source, urls[key] == nil, !failed.contains(key), let loadWorkspace else { return }
-        do { urls[key] = try await loadWorkspace(path) } catch { failed.insert(key) }
+        // A thumbnail and a viewer page asking at once share one request.
+        let task = inFlight[key] ?? Task { try await loadWorkspace(path) }
+        inFlight[key] = task
+        do { urls[key] = try await task.value } catch { failed.insert(key) }
+        inFlight[key] = nil
     }
 }
 
