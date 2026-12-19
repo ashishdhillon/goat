@@ -56,4 +56,48 @@ Evidence: headless Robolectric renders on the demo launch, Light and Dark, uploa
 ## Progress
 
 - 2026-12-19: plan written. Bots and Library dispatched first.
+- 2026-12-19: Bots worker started the shared fleet selection store and a persistence test. The test
+  first failed on missing types, then on revision persistence, and passed after implementation with
+  `:app:testPreviewDebugUnitTest --tests si.goat.mobile.core.FleetSelectionStoreTest` (1 test). The
+  shared fleet components and the Bots tab remain unfinished; these changes are not committed.
+  NOT RUN: full Debug/Release unit suites, assemble, discipline check and headless visual evidence.
 
+
+- 2026-12-19: shared-fleet plan: port the RN list ordering/filtering and persistent selection in
+  `core/`, add the Material 3 pill and switcher under `ui/components/fleet/`, and add only the
+  approved title slot to the workspace header. Verify red-first model/UI tests, both preview unit
+  suites and Debug assembly under the shared Gradle lock, then inspect headless Light/Dark renders.
+  RN counts connecting machines in its Online filter but not in its online count
+  (`apps/mobile/src/features/fleet/fleetModel.ts:102-160`).
+- 2026-12-19: BLOCKED while the shared Gradle lock was held by another worker. The new
+  `FleetListModelTest` first failed to compile because the fleet list types did not exist; the
+  list model and host count fields are now drafted but have not been verified. New component,
+  header and cap tests are also unverified and refer to APIs not implemented yet. The waiting
+  Gradle invocation was cancelled without touching the other worker's lock. Changes are uncommitted.
+  NOT RUN: post-implementation focused tests, full Debug/Release suites, assemble, visual renders,
+  discipline check, and Gradle daemon stop (the other worker still holds the machine-wide lock).
+- 2026-12-19: shared fleet audit: RN keeps pinned/recent duplicates in the All section and
+  treats connecting as online for filtering but not the online count (`apps/mobile/src/features/fleet/fleetModel.ts:102-310`).
+  The sheet uses an Android Material bottom sheet; selection and pairing remain callback seams.
+  The machine-wide Gradle lock is held by another lane; a focused test is queued and owns no lock yet.
+  NOT RUN: current UI tests, headless captures, full suites and assembly; no completion claim.
+- 2026-12-19: red-first gate `:app:testPreviewDebugUnitTest --tests si.goat.mobile.contactsheet.FleetComponentsTest`
+  reached Kotlin compilation and failed on the missing `recordRecent`, pill presentation rules,
+  and preview hub API. Implemented those boundaries; the full preview Debug/Release unit and Debug
+  assembly gate is queued behind the next holder of the shared lock.
+  NOT RUN: post-fix tests and visual inspection.
+- 2026-12-19: the first full Debug suite ran 263 tests with five fleet UI harness failures;
+  Debug assembly completed. The harness was rendering the app's existing activity, so its initial
+  PNGs were invalid. A focused rerun with a plain Compose activity ran seven tests, two failed:
+  replacing activity content in a test and opening the hub confirmation. Its sheet render also
+  exposed a partially expanded sheet hiding the footer. Changed the test activity handling,
+  placed the confirmation within the sheet, and requested a fully expanded Material sheet.
+  NOT RUN: the post-fix rerun, Release suite, and final image inspection.
+- 2026-12-19: the focused Compose suite passed with an explicitly driven frame clock; the
+  prior failure also reproduced in a standalone state probe, isolating it to headless scheduling.
+  The Korean empty-pill regression first failed, then passed after importing the RN translations
+  for all Android locales. The full Gradle gate passed with 265 Debug and 255 Release tests,
+  zero failures or skips, and Debug assembly. The evidence harness now uses a separate activity
+  and driven clock for the sheet, after image inspection caught stale or blank renders.
+  NOT RUN: emulator/device UI (coordinator forbids an emulator on this machine); live hub service
+  (the unbound client has no fleet hub implementation).
