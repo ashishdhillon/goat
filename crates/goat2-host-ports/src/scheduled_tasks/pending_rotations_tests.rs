@@ -282,6 +282,8 @@ fn a_reused_request_id_conflicts_before_any_lookup() {
 struct RecordingGateway {
     calls: Mutex<Vec<(String, Option<String>, Option<String>)>>,
     refuse: std::sync::atomic::AtomicBool,
+    /// Runs once inside the next sync, standing in for a write that lands meanwhile.
+    during_sync: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl crate::scheduled_tasks::WebhookEndpointSync for RecordingGateway {
@@ -291,6 +293,9 @@ impl crate::scheduled_tasks::WebhookEndpointSync for RecordingGateway {
         task: Option<&TaskRecord>,
         new_secret: Option<&str>,
     ) -> Result<(), String> {
+        if let Some(write) = self.during_sync.lock().unwrap().take() {
+            write();
+        }
         if self.refuse.load(std::sync::atomic::Ordering::SeqCst) {
             return Err("gateway unavailable".to_owned());
         }
@@ -553,4 +558,38 @@ fn a_store_failure_after_the_gateway_keeps_the_journal_and_the_retry_rotates_onc
         Some(digest_webhook_secret(&secret))
     );
     assert_eq!(pending(dir.path()).unwrap().len(), 1);
+}
+
+/// Review r8 P1: the scheduler writes routine rows under the store lock alone (capture, dispatch),
+/// so one can land while a rotation waits on the gateway. The rotation patches the current row and
+/// never writes back the snapshot it took before the sync.
+#[test]
+fn a_scheduler_write_during_the_gateway_sync_survives_the_rotation() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = service(dir.path());
+    let id = webhook_task(&svc);
+    let gateway = with_gateway(&svc);
+    let db_path = dir
+        .path()
+        .join(crate::scheduled_tasks::SCHEDULED_TASKS_DB_FILE);
+    let task_id = id.clone();
+    *gateway.during_sync.lock().unwrap() = Some(Box::new(move || {
+        let db = rusqlite::Connection::open(db_path).unwrap();
+        db.execute(
+            "UPDATE scheduled_tasks SET run_count = 7, last_run_status = 'running' WHERE id = ?1",
+            rusqlite::params![task_id],
+        )
+        .unwrap();
+    }));
+
+    let out = rotate_webhook_token(dir.path(), &svc, "req-w", &id).unwrap();
+    let secret = out.webhook_secret_once.expect("live secret");
+    assert_eq!(out.task.run_count, 7, "the reply shows the current row");
+    let stored = svc.get_task(&id).unwrap().unwrap();
+    assert_eq!(stored.run_count, 7, "the scheduler's write is kept");
+    assert_eq!(stored.last_run_status.as_str(), "running");
+    assert_eq!(
+        stored.webhook_secret_digest,
+        Some(digest_webhook_secret(&secret))
+    );
 }

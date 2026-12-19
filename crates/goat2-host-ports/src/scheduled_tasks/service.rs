@@ -453,16 +453,18 @@ impl ScheduledTaskService {
                     ))
                 })?;
         }
-        let mut rotated = task;
-        rotated.webhook_secret_digest = Some(super::digest_webhook_secret(&new_secret));
-        if let Some(sig) = rotated.schedule.webhook_signature_mut() {
-            sig.secret_set = true;
-        }
-        rotated.updated_at_ms = self.now_ms();
-        self.store
+        // The scheduler may have written the row since (capture, dispatch): the store patches the
+        // current row inside its transaction and returns it.
+        let rotated = self
+            .store
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .apply_webhook_secret_rotation(&rotated, request_id)?;
+            .apply_webhook_secret_rotation(
+                id,
+                &super::digest_webhook_secret(&new_secret),
+                self.now_ms(),
+                request_id,
+            )?;
         Ok(WebhookSecretRotation::Rotated {
             view: rotated.to_view(),
             secret: new_secret,

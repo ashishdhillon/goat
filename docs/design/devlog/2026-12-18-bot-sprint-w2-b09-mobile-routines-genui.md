@@ -166,6 +166,25 @@ Red-first: with the gateway sync removed from `rotate_webhook_secret`,
 The `goat2-host` integration tests open the host without the HTTP server, so no gateway sync runs there; gateway
 liveness is proven by the `goat2-host-ports` test against a real `WebhookIngressGateway`.
 
+Astra round 7 on the merge `3e07c9f7f9`: FAIL, 2 P1. (1) A rotation that swapped before its receipt was
+classified by digest, so a later desktop secret change (#6383 `update_task`) made its retry look like an orphan
+and mint again over the desktop's secret. (2) A store failure after the gateway took the secret dropped the
+journal entry, and `update_task`'s capture bookkeeping could fail after the digest committed. Fixed in
+`df1dcebbd2`: the routine records the applied rotation's request id in `webhook_secret_rotations` (keyed by
+routine, deleted with it) in one transaction with the digest (`ScheduleStore::apply_webhook_secret_rotation`,
+which skips the capture bookkeeping); classification reads that id; classify, journal, gateway sync and the
+store transaction all run under the routine write lock; a failure after the journal write keeps the entry.
+Red-first: `a_desktop_secret_change_after_a_swap_never_makes_the_retry_mint_again` minted again on
+`3e07c9f7f9`. P2 left as fix-forward: the pre-existing client adapter shows a made-up `/webhooks/<id>` path when
+a phone gets no `webhookPath` (`packages/client-runtime/src/goat2/scheduledTasksMethods.ts`).
+
+Astra round 8 on `df1dcebbd2`: FAIL, 1 P1. The rotation wrote back the whole routine row from its snapshot taken
+before the gateway sync, and the scheduler's capture and dispatch writes take only the store lock, so a consumed
+capture could be re-armed or a committed firing erased. Fixed in the next commit: inside its `BEGIN IMMEDIATE`
+transaction the store re-reads the routine, changes only the digest, the signature's secret-set flag and
+`updatedAt`, and returns the stored row. Red-first: `a_scheduler_write_during_the_gateway_sync_survives_the_rotation`
+(a write through a second SQLite connection during the sync) lost `runCount` on `df1dcebbd2`.
+
 ## Simulator evidence
 
 `NEEDS_LOCAL_SIMULATOR_PROOF`. Xcode 27 and `GOAT Dev iPhone` are present on the lane machine, but
