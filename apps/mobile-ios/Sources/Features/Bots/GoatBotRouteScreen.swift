@@ -95,12 +95,11 @@ public struct GoatBotRouteScreen: View {
         )
     }
 
-    /// The machine an artifact opens on: its machine id when it carries one, otherwise the one machine with its label.
-    /// Two machines can share a name, so an ambiguous label opens nothing rather than another machine's artifact.
+    /// The machine an artifact opens on: its machine id (its own, or the chat's). A name is never identity: machines can
+    /// share or change names, so without an id nothing opens rather than another machine's artifact.
     static func artifactMachine(_ artifact: GoatBotArtifactRef, machines: [MachineSummary]) -> MachineSummary? {
-        if let id = artifact.machineID { return machines.first { $0.id == id } }
-        let named = machines.filter { $0.name == artifact.machineLabel }
-        return named.count == 1 ? named[0] : nil
+        guard let id = artifact.machineID else { return nil }
+        return machines.first { $0.id == id }
     }
 
     @MainActor

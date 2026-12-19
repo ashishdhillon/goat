@@ -270,11 +270,14 @@ public struct GoatBotFullBot: Identifiable, Sendable, Equatable, Hashable {
     public let acceptsAttachments: Bool
     /// The server's file limit; nil means photos only, so Choose Files is hidden (GoatBotComposerMenu.tsx:43-45).
     public let maxUploadBytes: Int?
+    /// The chat's machine (RN `environmentId`): the stable identity artifacts open on. Nil when the host did not say.
+    public let machineID: String?
 
     public init(
         id: String,
         name: String,
         machineName: String,
+        machineID: String? = nil,
         isConnected: Bool,
         chats: [GoatBotChat],
         chatTabsSupported: Bool = true,
@@ -285,6 +288,7 @@ public struct GoatBotFullBot: Identifiable, Sendable, Equatable, Hashable {
         self.id = id
         self.name = name
         self.machineName = machineName
+        self.machineID = machineID
         self.isConnected = isConnected
         self.chats = chats
         self.chatTabsSupported = chatTabsSupported

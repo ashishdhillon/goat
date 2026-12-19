@@ -488,8 +488,14 @@ public final class GoatBotFullViewModel {
     // MARK: - Artifacts and chats
 
     public func openArtifact(_ artifact: GoatBotArtifactRef) {
-        presentedArtifact = artifact
-        navigation.openArtifact(artifact)
+        // An artifact without its own machine is the open chat's (RN passes the chat's environmentId,
+        // GoatBotNativeFeed.tsx:690-697).
+        let owned = artifact.machineID != nil ? artifact : GoatBotArtifactRef(
+            artifactID: artifact.artifactID, title: artifact.title, version: artifact.version,
+            machineLabel: artifact.machineLabel, machineID: bot?.machineID
+        )
+        presentedArtifact = owned
+        navigation.openArtifact(owned)
     }
 
     public func dismissArtifact() { presentedArtifact = nil }
