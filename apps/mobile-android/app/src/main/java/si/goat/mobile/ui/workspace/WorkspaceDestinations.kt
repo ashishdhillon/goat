@@ -7,12 +7,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.lifecycle.viewmodel.compose.viewModel
 import si.goat.mobile.core.DiffScope
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.features.diffviewer.DiffViewerScreen
 import si.goat.mobile.features.newtask.NewTaskDraftDestination
 import si.goat.mobile.features.newtask.registerNewTaskDestinations
 import si.goat.mobile.features.pullrequests.PullRequestsScreen
+import si.goat.mobile.features.settingssuite.PreviewSettingsSuiteService
+import si.goat.mobile.features.settingssuite.SettingsHubScreen
+import si.goat.mobile.features.settingssuite.SettingsSuiteViewModel
+import si.goat.mobile.features.settingssuite.UnconfiguredSettingsSuiteService
 import si.goat.mobile.navigation.GoatDestinationRegistry
 import si.goat.mobile.navigation.GoatRoute
 import si.goat.mobile.navigation.GoatRouteName
@@ -55,6 +61,27 @@ internal fun GoatDestinationRegistry.registerWorkspaceDestinations(
     register(GoatRouteName.PullRequests) {
         PullRequestsDestination(coreClient, lastOpenedThreadId)
     }
+    // Lane 12F's Settings hub (Stack.tsx:289-301), mounted here until 12F registers its pages (pass-3 N1-04).
+    register(GoatRouteName.Settings) { SettingsDestination(isPreviewDemoActive) }
+}
+
+/** RN `Settings`, the Settings list (SettingsRouteScreen.tsx), drawn by lane 12F's hub. */
+@Composable
+private fun SettingsDestination(isPreviewDemoActive: Boolean) {
+    val navigator = LocalGoatNavigator.current
+    val uriHandler = LocalUriHandler.current
+    val viewModel: SettingsSuiteViewModel = viewModel {
+        SettingsSuiteViewModel(if (isPreviewDemoActive) PreviewSettingsSuiteService() else UnconfiguredSettingsSuiteService())
+    }
+    fun openPage(name: GoatRouteName) {
+        if (navigator.canOpen(name)) navigator.openSettings(checkNotNull(GoatRoute.settingsPageRoute(name)))
+    }
+    SettingsHubScreen(
+        viewModel = viewModel,
+        onOpenExternalUrl = { uriHandler.openUri(it) },
+        onOpenDiagnostics = { openPage(GoatRouteName.SettingsDiagnostics) },
+        onPairMachine = { openPage(GoatRouteName.SettingsEnvironmentNew) },
+    )
 }
 
 /**
