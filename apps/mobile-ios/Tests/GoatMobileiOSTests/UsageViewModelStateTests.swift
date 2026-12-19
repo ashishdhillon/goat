@@ -151,6 +151,27 @@ struct UsageViewModelStateTests {
         #expect(usageEnvironmentSubtitle(empty, refreshing: true) == "Loading usage…")
         #expect(usageEnvironmentSubtitle(saved, refreshing: true) == "Updating usage…")
     }
+
+    @Test func resetCreditShowsBusyUntilServiceFinishes() async {
+        let service = DelayedCreditService()
+        let vm = UsageViewModel(service: service)
+        let task = Task { await vm.redeemResetCredit(accountID: "a") }
+        while !(await service.started) { await Task.yield() }
+        #expect(vm.resettingAccountID == "a")
+        await service.finish()
+        await task.value
+        #expect(vm.resettingAccountID == nil)
+    }
+}
+
+private actor DelayedCreditService: UsageServiceProtocol {
+    private var request: CheckedContinuation<UsageResetCreditOutcome, any Error>?
+    var started: Bool { request != nil }
+    func loadUsage() async throws -> UsageSnapshot { .noEnvironments }
+    func consumeResetCredit(accountID: String) async throws -> UsageResetCreditOutcome {
+        try await withCheckedThrowingContinuation { request = $0 }
+    }
+    func finish() { request?.resume(returning: .reset); request = nil }
 }
 
 private actor DelayedUsageService: UsageServiceProtocol {
