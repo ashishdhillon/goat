@@ -5,6 +5,7 @@ import SwiftUI
 struct ThreadResponseReaderView: View {
     @Environment(\.goatPalette) private var palette
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.threadFeedStaticRendering) private var staticRendering
     let text: String
 
     var body: some View {
@@ -22,14 +23,21 @@ struct ThreadResponseReaderView: View {
                 .accessibilityLabel("Close")
                 .padding(.trailing, 8)
             }
-            ScrollView {
-                ThreadMarkdownRendererView(markdown: text)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 24)
+            if staticRendering {
+                // Headless evidence renders draw scroll views empty; lay the reply out inline instead.
+                content.frame(maxHeight: .infinity, alignment: .top).clipped()
+            } else {
+                ScrollView { content }
             }
         }
         .background(palette.sheet.color.ignoresSafeArea())
+    }
+
+    private var content: some View {
+        ThreadMarkdownRendererView(markdown: text)
+            .textSelection(.enabled)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 24)
     }
 }
 
