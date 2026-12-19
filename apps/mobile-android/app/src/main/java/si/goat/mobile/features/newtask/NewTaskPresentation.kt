@@ -15,13 +15,23 @@ fun newTaskWorkspaceLabel(mode: NewTaskWorkspaceMode, worktreePath: String?): St
     else -> "Local"
 }
 
-/** RN `resolveNewTaskBranchLabel` (new-task-context-presentation.ts:83-102), without pull request links. */
-fun newTaskBranchLabel(branchName: String?, startFromOrigin: Boolean, mode: NewTaskWorkspaceMode): String = when {
+/** RN `resolveNewTaskBranchLabel` (new-task-context-presentation.ts:83-102); GitHub's short label is "PR". */
+fun newTaskBranchLabel(
+    branchName: String?,
+    startFromOrigin: Boolean,
+    mode: NewTaskWorkspaceMode,
+    pullRequestReference: String? = null,
+): String = when {
+    mode == NewTaskWorkspaceMode.WORKTREE && pullRequestNumber(pullRequestReference) != null ->
+        "From PR #${pullRequestNumber(pullRequestReference)}"
     branchName == null -> "Choose branch"
     mode == NewTaskWorkspaceMode.LOCAL -> branchName
     startFromOrigin -> "From $branchName (remote)"
     else -> "From $branchName"
 }
+
+private fun pullRequestNumber(reference: String?): Int? =
+    reference?.let { Regex("""/pull/(\d+)""").find(it)?.groupValues?.get(1)?.toIntOrNull() }
 
 /** RN `resolveNewTaskBranchWorktreePath` (new-task-context-presentation.ts:32-45). */
 fun newTaskBranchWorktreePath(mode: NewTaskWorkspaceMode, projectCwd: String, branchWorktreePath: String?): String? =

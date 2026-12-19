@@ -24,25 +24,23 @@ data class LinkedDraftRequest(
     val provider: String?,
     val model: String?,
     val pullRequestNumber: Int?,
-) {
-    /**
-     * The notice the draft shows. A pull request's head branch needs a host lookup the native client does not
-     * have yet, so a pull-request link starts from the default branch and says so, as RN does when that lookup fails.
-     */
-    fun notice(): PendingPromptNotice = PendingPromptNotice(
-        hiddenCharacters = prompt?.hiddenCharacters ?: 0,
-        provider = provider,
-        model = model,
-        pullRequestUnavailable = pullRequestNumber,
-    )
-}
+)
 
 sealed interface PromptLinkResolution {
     /** RN "Could not open link". */
     data class Refused(val message: String) : PromptLinkResolution
 
-    /** A draft in [project] with the linked prompt. */
-    data class OpenDraft(val project: NewTaskProject, val request: LinkedDraftRequest, val title: String) : PromptLinkResolution
+    /**
+     * A draft in [project] with the linked prompt. [candidates] are every copy of the linked [repository], most
+     * recently used first: a pull request's linked thread is looked up on each (planPullRequestLink).
+     */
+    data class OpenDraft(
+        val project: NewTaskProject,
+        val request: LinkedDraftRequest,
+        val title: String,
+        val repository: PromptLinkRepository? = null,
+        val candidates: List<NewTaskProject> = emptyList(),
+    ) : PromptLinkResolution
 
     /** RN "Could not start without a project": no connected machine. */
     data object NoProjectUnavailable : PromptLinkResolution
@@ -101,5 +99,5 @@ fun resolvePromptLink(
         .sortedByDescending { lastActivity[it.environmentId + "/" + it.id] ?: 0L }
     val project = candidates.firstOrNull() ?: return PromptLinkResolution.MissingRepository(repository, request)
     val title = request.pullRequestNumber?.let { "PR #$it" } ?: project.title
-    return PromptLinkResolution.OpenDraft(project, request, title)
+    return PromptLinkResolution.OpenDraft(project, request, title, repository, candidates)
 }

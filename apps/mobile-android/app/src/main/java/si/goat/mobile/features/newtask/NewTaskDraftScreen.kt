@@ -277,7 +277,7 @@ private fun WorkspaceControls(
     val branchLabel = when {
         loading -> "Loading branches..."
         branch == null -> "Choose branch"
-        else -> newTaskBranchLabel(branch, state.startFromOrigin, state.workspaceMode)
+        else -> newTaskBranchLabel(branch, state.startFromOrigin, state.workspaceMode, state.pullRequestReference)
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         NewTaskInlineControl(

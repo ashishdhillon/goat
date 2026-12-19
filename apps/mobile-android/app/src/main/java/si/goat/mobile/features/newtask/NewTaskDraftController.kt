@@ -140,7 +140,7 @@ class NewTaskDraftController(
     fun setWorkspaceMode(requestId: String, mode: NewTaskWorkspaceMode) {
         store.update(requestId) {
             if (mode == NewTaskWorkspaceMode.LOCAL) {
-                it.copy(workspaceMode = mode, selectedBranch = null, worktreePath = null)
+                it.copy(workspaceMode = mode, selectedBranch = null, worktreePath = null, pullRequestReference = null)
             } else {
                 it.copy(workspaceMode = mode)
             }
@@ -184,6 +184,7 @@ class NewTaskDraftController(
         store.update(requestId) {
             it.copy(
                 selectedBranch = chosen.name,
+                pullRequestReference = null,
                 worktreePath = newTaskBranchWorktreePath(mode, project.workspaceRoot, chosen.worktreePath),
             )
         }
@@ -281,6 +282,7 @@ class NewTaskDraftController(
                 branch = branch,
                 worktreePath = state.worktreePath,
                 startFromOrigin = state.startFromOrigin,
+                pullRequestReference = state.pullRequestReference.takeIf { state.workspaceMode == NewTaskWorkspaceMode.WORKTREE },
                 selection = selection,
                 text = text,
                 attachments = state.attachments,

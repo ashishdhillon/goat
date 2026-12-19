@@ -25,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.UUID
+import kotlinx.coroutines.launch
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.core.NewTaskCatalog
 import si.goat.mobile.core.NewTaskProject
@@ -45,6 +47,7 @@ import si.goat.mobile.navigation.GoatThreadDraft
 import si.goat.mobile.navigation.GoatThreadTarget
 import si.goat.mobile.navigation.LocalGoatNavigator
 import si.goat.mobile.ui.components.GoatSearchField
+import si.goat.mobile.ui.features.thread.ThreadDraftStore
 import si.goat.mobile.ui.theme.GoatTheme
 
 /**
@@ -53,7 +56,12 @@ import si.goat.mobile.ui.theme.GoatTheme
  * right below, moves that draft to it. A prompt link (`goat2://new?prompt=...`) resolves here.
  */
 @Composable
-fun NewTaskProjectScreen(route: GoatRoute.NewTaskProject, coreClient: GoatCoreClient, store: NewTaskFlowStore) {
+fun NewTaskProjectScreen(
+    route: GoatRoute.NewTaskProject,
+    coreClient: GoatCoreClient,
+    store: NewTaskFlowStore,
+    threadDrafts: ThreadDraftStore,
+) {
     val navigator = LocalGoatNavigator.current
     val colors = GoatTheme.colors
     val catalog by coreClient.newTaskCatalog.collectAsStateWithLifecycle()
@@ -93,7 +101,7 @@ fun NewTaskProjectScreen(route: GoatRoute.NewTaskProject, coreClient: GoatCoreCl
         navigator.selectDetail(GoatRoute.Thread(GoatThreadTarget.Draft(chosenProjectDraft(route, store, project))))
     }
 
-    PromptLinkEffect(route, catalog, workspace.threads, store, navigator) { alert = it }
+    PromptLinkEffect(route, catalog, workspace.threads, PromptLinkTargets(coreClient, store, threadDrafts, navigator)) { alert = it }
 
     Column(Modifier.fillMaxSize().background(colors.screen)) {
         NewTaskScreenHeader(
@@ -224,30 +232,44 @@ private fun EmptyMessage(title: String, detail: String) {
     }
 }
 
+/** Where a resolved prompt link writes and goes. */
+private class PromptLinkTargets(
+    val coreClient: GoatCoreClient,
+    val store: NewTaskFlowStore,
+    val threadDrafts: ThreadDraftStore,
+    val navigator: GoatNavigator,
+)
+
 /**
  * RN usePromptLinkResolver: once the machines have answered, a `goat2://new?prompt=...` link opens a draft with
- * the prompt, or explains why it cannot. It runs once per link.
+ * the prompt, or the pull request's thread, or explains why it cannot. It runs once per link.
  */
 @Composable
 private fun PromptLinkEffect(
     route: GoatRoute.NewTaskProject,
     catalog: NewTaskCatalog,
     threads: List<si.goat.mobile.core.ThreadSummary>,
-    store: NewTaskFlowStore,
-    navigator: GoatNavigator,
+    targets: PromptLinkTargets,
     onAlert: (NewTaskAlert) -> Unit,
 ) {
     val linkParams = promptLinkParams(route.params.values) ?: return
     var handled by rememberSaveable(linkParams) { mutableStateOf(false) }
     val waiting = promptLinkWaitsForMachines(catalog)
+    val scope = rememberCoroutineScope()
+    val navigator = targets.navigator
     LaunchedEffect(linkParams, waiting, handled) {
         if (handled || waiting) return@LaunchedEffect
         handled = true
-        fun open(resolution: PromptLinkResolution.OpenDraft) {
-            val requestId = UUID.randomUUID().toString()
-            store.prefill(requestId, resolution.request.prompt?.text.orEmpty(), resolution.request.notice())
-            val draft = GoatThreadDraft(requestId, resolution.project.environmentId, resolution.project.id, defaultMachine = false)
-            navigator.push(GoatRoute.Thread(GoatThreadTarget.Draft(draft)))
+        suspend fun open(resolution: PromptLinkResolution.OpenDraft) {
+            when (val plan = planPullRequestLink(targets.coreClient, catalog, resolution)) {
+                is PullRequestLinkPlan.OpenThread -> openLinkedThread(plan, targets, onAlert)
+                is PullRequestLinkPlan.OpenDraft -> {
+                    val requestId = UUID.randomUUID().toString()
+                    plan.prefill(targets.store, requestId)
+                    val draft = GoatThreadDraft(requestId, plan.project.environmentId, plan.project.id, defaultMachine = false)
+                    navigator.push(GoatRoute.Thread(GoatThreadTarget.Draft(draft)))
+                }
+            }
         }
         when (val resolution = resolvePromptLink(linkParams, catalog, threads)) {
             is PromptLinkResolution.Refused -> onAlert(NewTaskAlert("Could not open link", resolution.message))
@@ -266,13 +288,43 @@ private fun PromptLinkEffect(
                         message = null,
                         buttons = listOfNotNull(
                             NewTaskAlertButton("Cancel"),
-                            withoutProject?.let { NewTaskAlertButton("Use without project") { open(it) } },
+                            withoutProject?.let { NewTaskAlertButton("Use without project") { scope.launch { open(it) } } },
                             clone?.let { NewTaskAlertButton("Clone") { navigator.push(it) } },
                         ),
                     ),
                 )
             }
         }
+    }
+}
+
+/**
+ * RN openThread + applyLinkedPromptToThreadDraft (prompt-link-actions.ts:16-36): the prompt fills an empty thread
+ * draft, an equal one stays, and a different one asks "Replace draft?"; then the thread opens in the chooser's place.
+ */
+private fun openLinkedThread(plan: PullRequestLinkPlan.OpenThread, targets: PromptLinkTargets, onAlert: (NewTaskAlert) -> Unit) {
+    val open = { targets.navigator.replace(GoatRoute.Thread(GoatThreadTarget.Existing(plan.thread))) }
+    val prompt = plan.prompt ?: return run { open() }
+    val notice = promptLinkNotice(prompt.hiddenCharacters)
+    val threadId = plan.thread.threadId
+    when (linkedThreadDraftAction(targets.threadDrafts.get(threadId).draftText, prompt.text)) {
+        LinkedThreadDraftAction.FILL -> {
+            fillThreadDraft(targets.threadDrafts, threadId, prompt.text)
+            onAlert(NewTaskAlert("Prompt from a link", notice, listOf(NewTaskAlertButton("OK") { open() }), onDismiss = { open() }))
+        }
+        LinkedThreadDraftAction.KEEP ->
+            onAlert(NewTaskAlert("Prompt from a link", notice, listOf(NewTaskAlertButton("OK") { open() }), onDismiss = { open() }))
+        LinkedThreadDraftAction.ASK -> onAlert(
+            NewTaskAlert(
+                title = "Linked prompt ready. Replace draft?",
+                message = notice,
+                buttons = listOf(
+                    NewTaskAlertButton("Keep mine") { open() },
+                    NewTaskAlertButton("Replace") { fillThreadDraft(targets.threadDrafts, threadId, prompt.text); open() },
+                ),
+                onDismiss = { open() },
+            ),
+        )
     }
 }
 

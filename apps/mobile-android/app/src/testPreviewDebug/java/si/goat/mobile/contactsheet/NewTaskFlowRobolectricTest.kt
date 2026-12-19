@@ -202,6 +202,15 @@ class NewTaskFlowRobolectricTest {
         shot("10-prompt-link-missing-repository", dark)
         ui.click("Use without project")
         ui.assertShows("What should we work on?")
+        nav.popToWorkspace()
+
+        // Review finding 10: a pull request with a linked thread opens that thread with the prompt in its draft.
+        assertTrue(nav.open("goat2://new?pr=goat-si/goat%236423&prompt=Review%20the%20relay"))
+        ui.assertShows("Prompt from a link")
+        shot("10b-pull-request-link-thread", dark)
+        ui.click("OK")
+        val thread = (nav.topRoute as GoatRoute.Thread).target as GoatThreadTarget.Existing
+        assertEquals("thread-m3b", thread.ref.threadId)
         session.close()
 
         val compactClient = PreviewGoatCoreClient()

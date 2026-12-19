@@ -101,6 +101,18 @@ internal class PreviewNewTaskStore(
         return CoreActionResult.Accepted
     }
 
+    /** Demo: thread-m3b on the Mac is linked to goat-si/goat#6423. */
+    fun pullRequestThread(environmentId: String, repository: String, number: Int): CoreValueResult<String?> =
+        CoreValueResult.Success("thread-m3b".takeIf { environmentId == "host-mac-lan" && repository == "goat-si/goat" && number == 6423 })
+
+    /** Demo: goat-si/goat pull requests have a head branch; other repositories are not found. */
+    fun pullRequestHead(repository: String, number: Int): CoreValueResult<NewTaskPullRequestHead> =
+        if (repository == "goat-si/goat") {
+            CoreValueResult.Success(NewTaskPullRequestHead("pr-$number", "https://github.com/$repository/pull/$number"))
+        } else {
+            CoreValueResult.Failure("Pull request #$number was not found.")
+        }
+
     private companion object {
         const val PAGE_SIZE = 50
 

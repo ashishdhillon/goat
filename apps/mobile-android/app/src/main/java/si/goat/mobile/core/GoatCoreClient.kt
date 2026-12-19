@@ -194,4 +194,20 @@ interface GoatCoreClient {
     /** RN useRememberThreadProject: saves the project a new thread last started in. */
     suspend fun rememberNewTaskProject(ref: NewTaskProjectRef): CoreActionResult =
         CoreActionResult.Unavailable(UnboundGoatCoreClient.DEFAULT_UNBOUND_REASON)
+
+    /** RN composerPullRequests.linkedThreadsUncached: the unarchived thread linked to the pull request, or null. */
+    suspend fun findPullRequestThread(
+        environmentId: String,
+        projectId: String,
+        repository: String,
+        number: Int,
+    ): CoreValueResult<String?> = newTaskNotAttached()
+
+    /** RN composerPullRequests.detail: the pull request's head branch and URL. */
+    suspend fun loadPullRequestHead(
+        environmentId: String,
+        projectId: String,
+        repository: String,
+        number: Int,
+    ): CoreValueResult<NewTaskPullRequestHead> = newTaskNotAttached()
 }

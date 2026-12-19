@@ -15,6 +15,7 @@ import si.goat.mobile.navigation.GoatDestinationRegistry
 import si.goat.mobile.navigation.GoatRoute
 import si.goat.mobile.navigation.GoatRouteName
 import si.goat.mobile.navigation.GoatThreadDraft
+import si.goat.mobile.ui.features.thread.ThreadDraftStore
 
 /**
  * Keeps the drafts and their host work across activity recreation (rotation, dark mode) and while a picker
@@ -65,9 +66,9 @@ fun rememberNewTaskFlow(coreClient: GoatCoreClient): NewTaskFlow {
  * The new-task routes lane A9 owns: NewTaskProject, NewTaskEnvironment and NewTaskBranch (Stack.tsx:825-839).
  * The draft itself is the Thread route with draft params; [NewTaskDraftDestination] draws it.
  */
-fun GoatDestinationRegistry.registerNewTaskDestinations(coreClient: GoatCoreClient) {
+fun GoatDestinationRegistry.registerNewTaskDestinations(coreClient: GoatCoreClient, threadDrafts: ThreadDraftStore) {
     register(GoatRouteName.NewTaskProject) { route ->
-        NewTaskProjectScreen(route as GoatRoute.NewTaskProject, coreClient, rememberNewTaskFlow(coreClient).store)
+        NewTaskProjectScreen(route as GoatRoute.NewTaskProject, coreClient, rememberNewTaskFlow(coreClient).store, threadDrafts)
     }
     register(GoatRouteName.NewTaskEnvironment) { NewTaskEnvironmentScreen(coreClient, rememberNewTaskFlow(coreClient).store) }
     register(GoatRouteName.NewTaskBranch) { NewTaskBranchScreen(coreClient, rememberNewTaskFlow(coreClient)) }

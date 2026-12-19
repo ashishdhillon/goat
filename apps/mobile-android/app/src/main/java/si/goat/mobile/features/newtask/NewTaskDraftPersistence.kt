@@ -69,6 +69,7 @@ class SharedPreferencesNewTaskDraftPersistence(private val prefs: SharedPreferen
         putOpt("selectedBranch", draft.selectedBranch)
         putOpt("worktreePath", draft.worktreePath)
         put("startFromOrigin", draft.startFromOrigin)
+        putOpt("pullRequestReference", draft.pullRequestReference)
         draft.selection?.let {
             put("selection", JSONObject().put("modelId", it.modelId).put("modelLabel", it.modelLabel).put("effort", it.effort).put("mode", it.mode))
         }
@@ -99,6 +100,7 @@ class SharedPreferencesNewTaskDraftPersistence(private val prefs: SharedPreferen
             selectedBranch = json.optText("selectedBranch"),
             worktreePath = json.optText("worktreePath"),
             startFromOrigin = json.getBoolean("startFromOrigin"),
+            pullRequestReference = json.optText("pullRequestReference"),
             selection = json.optJSONObject("selection")?.let {
                 ComposerSelection(it.getString("modelId"), it.getString("modelLabel"), it.getString("effort"), it.getString("mode"))
             },

@@ -63,6 +63,8 @@ data class NewTaskDraftState(
     val selectedBranch: String? = null,
     val worktreePath: String? = null,
     val startFromOrigin: Boolean = false,
+    /** The pull request a worktree draft starts from; its head is [selectedBranch]. */
+    val pullRequestReference: String? = null,
     val selection: ComposerSelection? = null,
     /** The model a draft falls back to when its selection is no longer offered (RN flow.selectedModel). */
     val defaultSelection: ComposerSelection? = null,
@@ -165,7 +167,7 @@ class NewTaskFlowStore(private val persistence: NewTaskDraftPersistence = NewTas
     /** RN setProject: the draft moves to another project and its branch and workspace start over. */
     fun resetWorkspace(requestId: String) {
         update(requestId) {
-            it.copy(workspaceMode = NewTaskWorkspaceMode.LOCAL, selectedBranch = null, worktreePath = null)
+            it.copy(workspaceMode = NewTaskWorkspaceMode.LOCAL, selectedBranch = null, worktreePath = null, pullRequestReference = null)
         }
     }
 

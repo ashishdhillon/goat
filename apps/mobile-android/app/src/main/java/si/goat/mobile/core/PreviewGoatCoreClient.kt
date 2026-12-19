@@ -96,6 +96,12 @@ class PreviewGoatCoreClient(
 
     override suspend fun rememberNewTaskProject(ref: NewTaskProjectRef) = newTaskStore.remember(ref)
 
+    override suspend fun findPullRequestThread(environmentId: String, projectId: String, repository: String, number: Int) =
+        newTaskStore.pullRequestThread(environmentId, repository, number)
+
+    override suspend fun loadPullRequestHead(environmentId: String, projectId: String, repository: String, number: Int) =
+        newTaskStore.pullRequestHead(repository, number)
+
     override fun observeStreamingDelta(threadId: String): StateFlow<String> =
         threadStore.observeStreamingDelta(threadId)
 

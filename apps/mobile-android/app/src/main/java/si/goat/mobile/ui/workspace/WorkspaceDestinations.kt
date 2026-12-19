@@ -47,7 +47,7 @@ internal fun GoatDestinationRegistry.registerWorkspaceDestinations(
             isPreviewDemoActive = isPreviewDemoActive,
         )
     }
-    registerNewTaskDestinations(coreClient)
+    registerNewTaskDestinations(coreClient, draftStore)
     register(GoatRouteName.PullRequests) {
         PullRequestsDestination(coreClient, lastOpenedThreadId)
     }

@@ -235,14 +235,19 @@ internal fun NewTaskStatusDot(connected: Boolean) {
 /** One button of an RN `Dialog.alert`. */
 data class NewTaskAlertButton(val label: String, val onClick: () -> Unit = {})
 
-/** An RN `Dialog.alert`: [buttons] in RN order, the first one is the cancel button. */
-data class NewTaskAlert(val title: String, val message: String?, val buttons: List<NewTaskAlertButton> = listOf(NewTaskAlertButton("OK")))
+/** An RN `Dialog.alert`: [buttons] in RN order, the first one is the cancel button; [onDismiss] runs when tapped away. */
+data class NewTaskAlert(
+    val title: String,
+    val message: String?,
+    val buttons: List<NewTaskAlertButton> = listOf(NewTaskAlertButton("OK")),
+    val onDismiss: (() -> Unit)? = null,
+)
 
 @Composable
 internal fun NewTaskAlertDialog(alert: NewTaskAlert, onDismiss: () -> Unit) {
     val colors = GoatTheme.colors
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { onDismiss(); alert.onDismiss?.invoke() },
         containerColor = colors.card,
         title = { Text(alert.title, color = colors.foreground) },
         text = alert.message?.let { message -> { Text(message, color = colors.foregroundMuted) } },

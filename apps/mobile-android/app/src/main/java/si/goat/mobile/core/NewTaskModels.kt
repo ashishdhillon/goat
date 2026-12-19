@@ -103,6 +103,9 @@ enum class NewTaskWorkspaceMode { LOCAL, WORKTREE }
 /** One page of a branch search; [nextCursor] asks for the next one (RN usePaginatedBranches). */
 data class NewTaskBranchPage(val branches: List<NewTaskBranch>, val nextCursor: String?)
 
+/** A pull request's head branch and URL (RN composerPullRequests.detail: headBranch, url). */
+data class NewTaskPullRequestHead(val headBranch: String, val url: String)
+
 /** The models a project's environment offers and the selection a new thread starts with. */
 data class NewTaskModelCatalog(
     val models: List<ComposerModelOption>,
@@ -123,6 +126,8 @@ data class NewTaskStartRequest(
     val branch: String?,
     val worktreePath: String?,
     val startFromOrigin: Boolean,
+    /** The pull request a worktree draft starts from (RN workspaceSelection.pullRequestReference). */
+    val pullRequestReference: String? = null,
     val selection: ComposerSelection,
     val text: String,
     val attachments: List<ComposerAttachment>,
