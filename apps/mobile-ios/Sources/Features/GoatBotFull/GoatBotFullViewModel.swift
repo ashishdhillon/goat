@@ -138,6 +138,12 @@ public final class GoatBotFullViewModel {
 
     public var currentDate: Date { now() }
 
+    /// The bot list could not be read, so no bot is open: RN's syncing line with Try again.
+    public var showsRosterRetry: Bool {
+        if case .failed = loadPhase, bot == nil { return true }
+        return false
+    }
+
     // MARK: - Loading and switching
 
     /// Lists the bots and opens the first one. Runs once.

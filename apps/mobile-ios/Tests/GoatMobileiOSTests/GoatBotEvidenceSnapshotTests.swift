@@ -36,7 +36,7 @@ final class GoatBotEvidenceSnapshotTests: XCTestCase {
 
         let message = viewModel.rows.last(where: { !$0.text.isEmpty })?.text ?? ""
         for (theme, palette, scheme) in [("light", GoatColorPalette.light, ColorScheme.light), ("dark", .dark, .dark)] {
-            try render(GoatBotRoutinesAndApprovalsView(viewModel: viewModel), palette: palette, scheme: scheme,
+            try render(GoatBotRoutinesAndApprovalsView(viewModel: viewModel), palette: palette, scheme: scheme, height: 1500,
                        to: directory.appendingPathComponent("goat-bot-run-panel-\(theme).png"))
             try render(GoatBotSelectTextSheet(text: message, onDone: {}), palette: palette, scheme: scheme,
                        to: directory.appendingPathComponent("goat-bot-select-text-\(theme).png"))
@@ -49,8 +49,14 @@ final class GoatBotEvidenceSnapshotTests: XCTestCase {
     }
 
     #if canImport(UIKit)
-    private func render(_ content: some View, palette: GoatColorPalette, scheme: ColorScheme, to url: URL) throws {
-        let size = CGSize(width: 390, height: 844)
+    private func render(
+        _ content: some View,
+        palette: GoatColorPalette,
+        scheme: ColorScheme,
+        height: CGFloat = 844,
+        to url: URL
+    ) throws {
+        let size = CGSize(width: 390, height: height)
         let controller = UIHostingController(rootView: content
             .environment(\.goatPalette, palette)
             .environment(\.colorScheme, scheme)
