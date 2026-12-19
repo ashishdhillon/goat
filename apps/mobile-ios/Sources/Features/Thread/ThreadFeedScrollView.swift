@@ -3,14 +3,17 @@ import SwiftUI
 /// Everything between the thread header and the composer: the RN feed rows (messages, turn folds, work-log
 /// headers and rows, subagents, the thinking row) in one bottom-anchored scroll view.
 ///
-/// Navigation the feed starts is handed out as closures until the shell's route table lands.
+/// Navigation the feed starts goes through the caller's closures when given, otherwise through the app's
+/// `GoatNavigator` when it can open the destination (RN routes `Thread` and `ThreadReview`). A control whose
+/// destination cannot open is drawn without its tap, never as a button that does nothing.
 public struct ThreadFeedScrollView: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(GoatNavigator.self) private var navigator: GoatNavigator?
     @Bindable public var viewModel: ThreadDetailViewModel
     public let detail: ThreadDetailSnapshot
     @Binding public var scrolledRowID: String?
-    public let onOpenThread: (String) -> Void
-    public let onOpenTurnDiff: (ThreadFeedCheckpoint) -> Void
+    public let onOpenThread: ((String) -> Void)?
+    public let onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)?
     @State private var disclosureSettling = false
     @State private var settleTask: Task<Void, Never>?
 
@@ -18,8 +21,8 @@ public struct ThreadFeedScrollView: View {
         viewModel: ThreadDetailViewModel,
         detail: ThreadDetailSnapshot,
         scrolledRowID: Binding<String?>,
-        onOpenThread: @escaping (String) -> Void = { _ in },
-        onOpenTurnDiff: @escaping (ThreadFeedCheckpoint) -> Void = { _ in }
+        onOpenThread: ((String) -> Void)? = nil,
+        onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)? = nil
     ) {
         self.viewModel = viewModel
         self.detail = detail
@@ -30,7 +33,20 @@ public struct ThreadFeedScrollView: View {
 
     private var feedState: ThreadFeedState { viewModel.feedState }
 
+    private var openThread: ((String) -> Void)? {
+        ThreadFeedNavigation.openThread(caller: onOpenThread, navigator: navigator, environmentID: viewModel.machineID ?? "")
+    }
+
+    private var openTurnDiff: ((ThreadFeedCheckpoint) -> Void)? {
+        ThreadFeedNavigation.openTurnDiff(
+            caller: onOpenTurnDiff, navigator: navigator,
+            thread: GoatThreadRef(environmentId: viewModel.machineID ?? "", threadId: viewModel.threadID)
+        )
+    }
+
     public var body: some View {
+        let openThread = openThread
+        let openTurnDiff = openTurnDiff
         let resolved = ThreadFeedSourceResolver.resolve(
             feed: detail.feed,
             messages: detail.messages,
@@ -44,8 +60,8 @@ public struct ThreadFeedScrollView: View {
                         row: row,
                         viewModel: viewModel,
                         disclose: disclose,
-                        onOpenThread: onOpenThread,
-                        onOpenTurnDiff: onOpenTurnDiff
+                        onOpenThread: openThread,
+                        onOpenTurnDiff: openTurnDiff
                     )
                     .id(row.id)
                 }
@@ -93,20 +109,44 @@ public struct ThreadFeedScrollView: View {
 }
 
 
+/// Where the feed's links go. Each returns nil when neither the caller nor the app's navigator can open the
+/// destination, and the control is then drawn without a tap.
+enum ThreadFeedNavigation {
+    /// A child agent's row opens its thread (RN `thread-work-log.tsx:1297-1309`, `thread-subagent-group.tsx:94-235`).
+    @MainActor
+    static func openThread(caller: ((String) -> Void)?, navigator: GoatNavigator?, environmentID: String) -> ((String) -> Void)? {
+        if let caller { return caller }
+        guard let navigator, navigator.canOpen(.thread) else { return nil }
+        return { threadID in
+            _ = navigator.navigate(.thread(.existing(GoatThreadRef(environmentId: environmentID, threadId: threadID))))
+        }
+    }
+
+    /// The diff stat pushes the thread's review (RN `TurnDiffStat.tsx:17-20`, `ThreadFeed.tsx:159-168`, U3-23).
+    @MainActor
+    static func openTurnDiff(
+        caller: ((ThreadFeedCheckpoint) -> Void)?, navigator: GoatNavigator?, thread: GoatThreadRef
+    ) -> ((ThreadFeedCheckpoint) -> Void)? {
+        if let caller { return caller }
+        guard let navigator, navigator.canOpen(.threadReview) else { return nil }
+        return { _ in _ = navigator.navigate(.threadReview(thread)) }
+    }
+}
+
 /// One feed row (RN `renderFeedEntry`, `features/threads/thread-feed/renderFeedEntry.tsx:34-345`).
 public struct ThreadFeedRowView: View {
     public let row: ThreadFeedRow
     @Bindable public var viewModel: ThreadDetailViewModel
     public let disclose: (() -> Void) -> Void
-    public let onOpenThread: (String) -> Void
-    public let onOpenTurnDiff: (ThreadFeedCheckpoint) -> Void
+    public let onOpenThread: ((String) -> Void)?
+    public let onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)?
 
     public init(
         row: ThreadFeedRow,
         viewModel: ThreadDetailViewModel,
         disclose: @escaping (() -> Void) -> Void,
-        onOpenThread: @escaping (String) -> Void,
-        onOpenTurnDiff: @escaping (ThreadFeedCheckpoint) -> Void
+        onOpenThread: ((String) -> Void)?,
+        onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)?
     ) {
         self.row = row
         self.viewModel = viewModel

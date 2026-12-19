@@ -6,9 +6,9 @@ public struct ThreadWorkToggleRowView: View {
     @Environment(\.goatHaptics) private var haptics
     public let model: ThreadWorkToggleModel
     public let onToggle: () -> Void
-    public let onOpenTurnDiff: (ThreadFeedCheckpoint) -> Void
+    public let onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)?
 
-    public init(model: ThreadWorkToggleModel, onToggle: @escaping () -> Void, onOpenTurnDiff: @escaping (ThreadFeedCheckpoint) -> Void) {
+    public init(model: ThreadWorkToggleModel, onToggle: @escaping () -> Void, onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)?) {
         self.model = model
         self.onToggle = onToggle
         self.onOpenTurnDiff = onOpenTurnDiff
@@ -102,28 +102,42 @@ struct ThreadWorkLogRowButtonStyle: ButtonStyle {
 public struct ThreadTurnDiffStatView: View {
     @Environment(\.goatPalette) private var palette
     public let checkpoint: ThreadFeedCheckpoint
-    public let onOpen: (ThreadFeedCheckpoint) -> Void
+    public let onOpen: ((ThreadFeedCheckpoint) -> Void)?
 
     public var body: some View {
-        Button {
-            onOpen(checkpoint)
-        } label: {
-            HStack(spacing: 8) {
-                Text("+\(checkpoint.additions)").foregroundStyle(palette.diffAddForeground.color)
-                Text("\u{2212}\(checkpoint.deletions)").foregroundStyle(palette.diffRemoveForeground.color)
+        if let onOpen {
+            Button {
+                onOpen(checkpoint)
+            } label: {
+                stat(showsChevron: true)
+            }
+            .buttonStyle(ThreadWorkLogRowButtonStyle())
+            .fixedSize()
+            .accessibilityLabel("Review \(checkpoint.fileCount) \(checkpoint.fileCount == 1 ? "file" : "files") changed, \(checkpoint.additions) additions, \(checkpoint.deletions) deletions")
+        } else {
+            // No review screen can open, so the stat only informs: no chevron, no tap.
+            stat(showsChevron: false)
+                .fixedSize()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(checkpoint.fileCount) \(checkpoint.fileCount == 1 ? "file" : "files") changed, \(checkpoint.additions) additions, \(checkpoint.deletions) deletions")
+        }
+    }
+
+    private func stat(showsChevron: Bool) -> some View {
+        HStack(spacing: 8) {
+            Text("+\(checkpoint.additions)").foregroundStyle(palette.diffAddForeground.color)
+            Text("\u{2212}\(checkpoint.deletions)").foregroundStyle(palette.diffRemoveForeground.color)
+            if showsChevron {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(palette.foregroundMuted.color)
             }
-            .font(.caption.weight(.medium))
-            .monospacedDigit()
-            .padding(.horizontal, 8)
-            .frame(minHeight: ThreadWorkLogMetrics.expandableRowMinHeight)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(ThreadWorkLogRowButtonStyle())
-        .fixedSize()
-        .accessibilityLabel("Review \(checkpoint.fileCount) \(checkpoint.fileCount == 1 ? "file" : "files") changed, \(checkpoint.additions) additions, \(checkpoint.deletions) deletions")
+        .font(.caption.weight(.medium))
+        .monospacedDigit()
+        .padding(.horizontal, 8)
+        .frame(minHeight: ThreadWorkLogMetrics.expandableRowMinHeight)
+        .contentShape(Rectangle())
     }
 }
 
@@ -133,9 +147,9 @@ public struct ThreadRunFoldRowView: View {
     @Environment(\.goatHaptics) private var haptics
     public let model: ThreadRunFoldModel
     public let onToggle: () -> Void
-    public let onOpenTurnDiff: (ThreadFeedCheckpoint) -> Void
+    public let onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)?
 
-    public init(model: ThreadRunFoldModel, onToggle: @escaping () -> Void, onOpenTurnDiff: @escaping (ThreadFeedCheckpoint) -> Void) {
+    public init(model: ThreadRunFoldModel, onToggle: @escaping () -> Void, onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)?) {
         self.model = model
         self.onToggle = onToggle
         self.onOpenTurnDiff = onOpenTurnDiff
@@ -223,7 +237,7 @@ public struct ThreadSubagentGroupView: View {
     public let model: ThreadSubagentGroupModel
     public let isExpanded: Bool
     public let onToggle: () -> Void
-    public let onOpenThread: (String) -> Void
+    public let onOpenThread: ((String) -> Void)?
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -323,7 +337,7 @@ public struct ThreadSubagentGroupView: View {
 struct ThreadSubagentRowView: View {
     @Environment(\.goatPalette) private var palette
     let subagent: ThreadFeedSubagent
-    let onOpenThread: (String) -> Void
+    let onOpenThread: ((String) -> Void)?
 
     var body: some View { ThreadSubagentRowContent(subagent: subagent, onOpenThread: onOpenThread) }
 }
@@ -349,11 +363,14 @@ struct ThreadSubagentProviderMark: View {
 private struct ThreadSubagentRowContent: View {
     @Environment(\.goatPalette) private var palette
     let subagent: ThreadFeedSubagent
-    let onOpenThread: (String) -> Void
+    let onOpenThread: ((String) -> Void)?
+
+    /// The child thread a tap opens, when there is one and a thread screen can open it.
+    private var openableChild: String? { onOpenThread == nil ? nil : subagent.childThreadID }
 
     var body: some View {
         Button {
-            if let child = subagent.childThreadID { onOpenThread(child) }
+            if let child = openableChild { onOpenThread?(child) }
         } label: {
             HStack(alignment: .top, spacing: 12) {
                 Circle()
@@ -375,7 +392,7 @@ private struct ThreadSubagentRowContent: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         ThreadSubagentElapsedView(subagents: [subagent])
-                        if subagent.childThreadID != nil {
+                        if openableChild != nil {
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(ThreadRNFeedStyle.footerIconSubtle(for: palette).color)
@@ -400,8 +417,8 @@ private struct ThreadSubagentRowContent: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(ThreadWorkLogRowButtonStyle())
-        .disabled(subagent.childThreadID == nil)
-        .accessibilityHint(subagent.childThreadID == nil ? "Provider-managed agent" : "Opens this agent's thread")
+        .disabled(openableChild == nil)
+        .accessibilityHint(subagent.childThreadID == nil ? "Provider-managed agent" : openableChild == nil ? "" : "Opens this agent's thread")
     }
 
     private var dotColor: Color {
