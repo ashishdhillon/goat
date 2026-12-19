@@ -143,6 +143,14 @@ struct UsageViewModelStateTests {
         #expect(vm.fleetLedgerNotice == "Couldn't read the other machines' usage. Try again.")
         #expect(vm.snapshot.fleetLedgerMachines.first?.status.notice(name: "Laptop") == "Laptop didn't answer. It may be offline or asleep.")
     }
+
+    @Test func environmentSubtitleReportsRefreshProgress() {
+        let empty = UsageEnvironmentRecord(id: "a", label: "A", enabled: true, connected: true)
+        let saved = UsageEnvironmentRecord(id: "b", label: "B", enabled: true, connected: true,
+                                           totals: UsageTotals(totalTokens: 1))
+        #expect(usageEnvironmentSubtitle(empty, refreshing: true) == "Loading usage…")
+        #expect(usageEnvironmentSubtitle(saved, refreshing: true) == "Updating usage…")
+    }
 }
 
 private actor DelayedUsageService: UsageServiceProtocol {
