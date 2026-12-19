@@ -148,50 +148,19 @@ class M3IntAndroidE2EFixesTest {
         }
 
     @Test
-    fun finding4_liveHostFramesPopulateCardsInboxThreadFeedPingPongAndAutoReconnect() =
+    fun finding4a_pingFrameTriggersImmediatePongKeepalive() =
         runTest(UnconfinedTestDispatcher()) {
-            val nowSec = 1_800_000_000L
-            val qrLink = buildPenQrV2Link(
-                relay = "wss://158-180-76-7.sslip.io",
-                directIpv4 = byteArrayOf(100, 64, 1, 22),
-                directPort = 47021,
-                expiresAtSeconds = nowSec + 300L,
-            )
-            val bridge = FakeNativeClientBridge()
-            bridge.pairPollResponses.addLast(
-                PenPairingHttpResponse(
-                    200,
-                    """{"deviceId":"dev-emu","environmentId":"env-demo-mac","label":"Demo Mac"}""",
-                ),
-            )
-            bridge.rpcResponder = { true to "{}" }
-            val client = LiveGoatCoreClient(
-                penChannel = PenChannel.DEV,
-                bridge = bridge,
-                secretStore = null,
-                ioDispatcher = UnconfinedTestDispatcher(testScheduler),
-                clockMs = { nowSec * 1000L },
-            )
-
-            assertEquals(CoreActionResult.Accepted, client.submitPairingLink(qrLink))
-            bridge.emitChange(
-                NativeClientChange(
-                    kind = NativeChangeKind.SOCKET_STATE_CHANGED,
-                    environmentId = "env-demo-mac",
-                    socketId = "pen-env-demo-mac-1",
-                    connected = true,
-                    attachmentEpoch = 1L,
-                    revision = 1L,
-                ),
-            )
-
-            // 1. Ping -> immediate Pong reply prevents 90s host silence disconnect.
+            val (bridge, _) = createPairedConnectedClient(UnconfinedTestDispatcher(testScheduler))
             val pong = UniFFIPenSocketProxy.buildPongReplyIfPing("""{"type":"ping","at":"2026-12-19T02:49:00Z"}""")
             assertTrue(pong != null && pong.contains("\"pong\"") && pong.contains("2026-12-19T02:49:00Z"))
             bridge.emitInboundFrame("env-demo-mac", "pen-env-demo-mac-1", """{"type":"ping","at":"2026-12-19T02:49:00Z"}""")
             assertTrue(bridge.sentRawTextFrames.any { it.second.contains("\"type\":\"pong\"") })
+        }
 
-            // 2. Real HostFrame::CardChanged populates all 17 threads in workspace.
+    @Test
+    fun finding4b_cardChangedHostFramesPopulateAll17Threads() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (bridge, client) = createPairedConnectedClient(UnconfinedTestDispatcher(testScheduler))
             for (i in 1..17) {
                 val cardFrame = JSONObject().apply {
                     put("type", "card_changed")
@@ -214,8 +183,12 @@ class M3IntAndroidE2EFixesTest {
             }
             bridge.emitInboundFrame("env-demo-mac", "pen-env-demo-mac-1", """{"type":"cards_caught_up","subId":"sub-cards","cursor":{}}""")
             assertEquals(17, client.workspace.value.threads.size)
+        }
 
-            // 3. Real HostFrame::Inbox populates 2 pending items and dispatches exact resolve_request payloads.
+    @Test
+    fun finding4c_inboxHostFramePopulatesItemsAndDispatchesResolveRequest() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (bridge, client) = createPairedConnectedClient(UnconfinedTestDispatcher(testScheduler))
             val inboxFrame = JSONObject().apply {
                 put("type", "inbox")
                 put("subId", "sub-inbox")
@@ -289,8 +262,12 @@ class M3IntAndroidE2EFixesTest {
             assertEquals("req-q-2", questionParams.getString("requestId"))
             assertEquals("answered", questionParams.getString("outcome"))
             assertEquals("Staging", questionParams.getJSONObject("answers").getString("env_choice"))
+        }
 
-            // 4. Real HostFrame::ThreadEventBatch unwraps item.completed, skips lifecycle lines, applies request.resolved.
+    @Test
+    fun finding4d_threadEventBatchUnwrapsItemCompletedAndAppliesRequestResolved() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (bridge, client) = createPairedConnectedClient(UnconfinedTestDispatcher(testScheduler))
             val threadFlow = client.observeThread("env-demo-mac::thr-1")
             val batchFrame = """
                 {
@@ -317,8 +294,12 @@ class M3IntAndroidE2EFixesTest {
             assertEquals("All clean!", feedItems[1].body)
             assertEquals(ThreadMessageKind.APPROVAL, feedItems[2].kind)
             assertEquals(InlineDecisionState.APPROVED, feedItems[2].approval?.decisionState)
+        }
 
-            // 5. Non-revoked disconnect triggers automatic reconnect.
+    @Test
+    fun finding4e_nonRevokedDisconnectTriggersAutoReconnect() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (bridge, _) = createPairedConnectedClient(UnconfinedTestDispatcher(testScheduler))
             val opensBefore = bridge.openedManagedSockets.size
             bridge.emitChange(
                 NativeClientChange(
@@ -335,6 +316,45 @@ class M3IntAndroidE2EFixesTest {
             runCurrent()
             assertEquals(opensBefore + 1, bridge.openedManagedSockets.size)
         }
+
+    private suspend fun createPairedConnectedClient(
+        dispatcher: kotlinx.coroutines.CoroutineDispatcher,
+    ): Pair<FakeNativeClientBridge, LiveGoatCoreClient> {
+        val nowSec = 1_800_000_000L
+        val qrLink = buildPenQrV2Link(
+            relay = "wss://158-180-76-7.sslip.io",
+            directIpv4 = byteArrayOf(100, 64, 1, 22),
+            directPort = 47021,
+            expiresAtSeconds = nowSec + 300L,
+        )
+        val bridge = FakeNativeClientBridge()
+        bridge.pairPollResponses.addLast(
+            PenPairingHttpResponse(
+                200,
+                """{"deviceId":"dev-emu","environmentId":"env-demo-mac","label":"Demo Mac"}""",
+            ),
+        )
+        bridge.rpcResponder = { true to "{}" }
+        val client = LiveGoatCoreClient(
+            penChannel = PenChannel.DEV,
+            bridge = bridge,
+            secretStore = null,
+            ioDispatcher = dispatcher,
+            clockMs = { nowSec * 1000L },
+        )
+        assertEquals(CoreActionResult.Accepted, client.submitPairingLink(qrLink))
+        bridge.emitChange(
+            NativeClientChange(
+                kind = NativeChangeKind.SOCKET_STATE_CHANGED,
+                environmentId = "env-demo-mac",
+                socketId = "pen-env-demo-mac-1",
+                connected = true,
+                attachmentEpoch = 1L,
+                revision = 1L,
+            ),
+        )
+        return bridge to client
+    }
 
     private fun buildPenQrV2Link(
         relay: String,
