@@ -127,19 +127,24 @@ internal class WorkspaceComposerHooks(
 /**
  * The hooks as wired today: New thread is lane A9's `startNewTask` (RN handleStartNewTask), shown while its
  * destinations (Thread drafts, Choose project) are registered. The terminal launcher, the Terminals filter and
- * the fleet selection are not wired yet.
+ * the fleet selection comes from lane A2's FleetSelectionStore.
  */
 @Composable
-internal fun rememberWorkspaceComposerHooks(navigator: GoatNavigator, coreClient: GoatCoreClient): WorkspaceComposerHooks {
+internal fun rememberWorkspaceComposerHooks(
+    navigator: GoatNavigator,
+    coreClient: GoatCoreClient,
+    selectedMachineId: String?,
+): WorkspaceComposerHooks {
     val canStartNewTask = navigator.canDraw(GoatRoute.Thread(GoatThreadTarget.Draft(GoatThreadDraft()))) &&
         navigator.canOpen(GoatRouteName.NewTaskProject)
-    return remember(navigator, coreClient, canStartNewTask) {
+    return remember(navigator, coreClient, canStartNewTask, selectedMachineId) {
         WorkspaceComposerHooks(
             startNewTask = if (canStartNewTask) {
                 { navigator.startNewTask(coreClient.newTaskCatalog.value) }
             } else {
                 null
             },
+            selectedMachineId = selectedMachineId,
         )
     }
 }

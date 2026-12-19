@@ -37,6 +37,7 @@ internal class WorkspaceShellScenarios(
         threadsFilterAndActionsSurviveRecreation()
         aVisitedTabKeepsItsScrollPosition()
         phonesRequestPortrait()
+        newThreadAndTheMachinePillGoThroughTheNavigator()
         ShellEvidenceCaptures(ui, launch, removeWindowsExcept).captureAll()
     }
 
@@ -142,6 +143,22 @@ internal class WorkspaceShellScenarios(
         ui.click("Bots")
         ui.click("Library")
         assertEquals(before, tabListOffset(), 0.5f)
+        close(controller)
+    }
+
+    private fun newThreadAndTheMachinePillGoThroughTheNavigator() {
+        val controller = launch(null)
+        // Bots: the header title is the machine pill (BotsTabScreen.tsx:761-774); it opens the fleet sheet.
+        ui.click("All machines, 2 of 3 online")
+        ui.assertShows("cc-03 (Linux Builder)")
+        ui.click("cc-03 (Linux Builder)")
+        ui.assertShows("cc-03 (Linux Builder), ")
+        // Threads: New thread runs lane A9's startNewTask, a draft over Home (AdaptiveWorkspaceLayout.tsx:504-566).
+        ui.click("Threads")
+        ui.click("New thread")
+        ui.assertShows("What should we build")
+        back(controller)
+        ui.assertShows("Load older threads")
         close(controller)
     }
 

@@ -129,8 +129,10 @@ fun GoatWorkspaceApp(
     }
 
     val snapshot by coreClient.workspace.collectAsStateWithLifecycle()
-    val hooks = rememberWorkspaceComposerHooks(navigator, coreClient)
+    val fleet = rememberWorkspaceFleet()
+    val hooks = rememberWorkspaceComposerHooks(navigator, coreClient, fleet.selection.selectedMachineId)
     var menuOpen by rememberSaveable { mutableStateOf(false) }
+    var fleetSheetOpen by rememberSaveable { mutableStateOf(false) }
     val openThread: (String) -> Unit = { threadId ->
         if (threadId.isNotBlank()) {
             lastOpenedThreadId = threadId
@@ -147,7 +149,8 @@ fun GoatWorkspaceApp(
             accountInitial = snapshot.accountInitial,
             onOpenAccount = { menuOpen = true },
             trailingAction = WorkspaceTabHeaderSlots.trailing(tab, tabs),
-            titleSlot = WorkspaceTabHeaderSlots.title(tab, tabs),
+            titleSlot = WorkspaceTabHeaderSlots.title(tab, tabs)
+                ?: if (tab == WorkspaceTab.BOTS) botsMachinePillTitle(snapshot, fleet, navigator) { fleetSheetOpen = true } else null,
         )
     }
     val withHeader: @Composable (WorkspaceTab) -> Unit = { tab ->
@@ -171,6 +174,7 @@ fun GoatWorkspaceApp(
                 }
             },
         )
+        WorkspaceFleetSheet(fleetSheetOpen, { fleetSheetOpen = false }, snapshot, fleet, navigator)
         WorkspaceAccountMenu(menuOpen, { menuOpen = false }, navigator, snapshot, hooks)
     }
 }
