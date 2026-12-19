@@ -14,6 +14,17 @@ final class Wave11ARemoteBrowserPressParityTests: XCTestCase {
         XCTAssertEqual(touch.ended(at: CGPoint(x: 20, y: 0), time: 0.3), [])
     }
 
+    func testCancelledPressAndMovementOutsideSlopDoNotClick() {
+        var touch = RemoteBrowserGestureInterpreter()
+        XCTAssertEqual(touch.ended(at: .zero, time: 0), [])
+        _ = touch.began(at: .zero, time: 0)
+        touch.cancel()
+        XCTAssertEqual(touch.ended(at: .zero, time: 0), [])
+        _ = touch.began(at: .zero, time: 0)
+        _ = touch.changed(to: CGPoint(x: 8, y: 0), time: 0)
+        XCTAssertEqual(touch.ended(at: .zero, time: 0), [])
+    }
+
     func testLongTextIsSentToHost() {
         let text = String(repeating: "a", count: 10_001)
         XCTAssertEqual(RemoteBrowserInputFactory.text(text), .success(.text(text)))
