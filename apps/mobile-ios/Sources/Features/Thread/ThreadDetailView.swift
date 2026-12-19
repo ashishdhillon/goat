@@ -1,42 +1,38 @@
 import SwiftUI
 
-/// Presented developer surface sheet owning its ViewModel identity for the full sheet lifetime
-/// so parent re-renders (e.g., 120Hz thread streaming) never reset or freeze an open sheet.
-public enum ThreadDevSurfaceSheet: Identifiable {
-    case diff(DiffViewerViewModel)
-    case files(FilesBrowserViewModel)
-    case terminal(TerminalViewModel)
-    case pullRequests(PullRequestsViewModel)
-
-    public var id: String {
-        switch self {
-        case .diff(let vm): return "diff-\(ObjectIdentifier(vm))"
-        case .files(let vm): return "files-\(ObjectIdentifier(vm))"
-        case .terminal(let vm): return "terminal-\(ObjectIdentifier(vm))"
-        case .pullRequests(let vm): return "prs-\(ObjectIdentifier(vm))"
-        }
-    }
-}
-
 /// 120Hz bottom-anchored Thread Detail surface using `ScrollView` + `LazyVStack` +
 /// `.defaultScrollAnchor(.bottom)` + `.scrollPosition(id:anchor:.bottom)` +
 /// `.onScrollGeometryChange` + `.onScrollPhaseChange` (zero `List`, zero `scaleY: -1`).
 public struct ThreadDetailView: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(\.threadHeaderLayout) private var headerLayoutOverride
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
     @Bindable public var viewModel: ThreadDetailViewModel
+    @State private var chrome: ThreadChromeViewModel
     @State private var scrolledMessageID: String?
-    @State private var activeDevSheet: ThreadDevSurfaceSheet?
-    @State private var pendingSheetAfterDismiss: ThreadDevSurfaceSheet?
+    @State private var windowMetrics: ThreadWindowMetrics?
+    private let destinations: ThreadChromeDestinations
 
-    public init(viewModel: ThreadDetailViewModel) {
+    /// `destinations` come from the shell's navigator; a destination left nil hides its control.
+    /// `boardService` makes the thread's Board reachable from Thread actions.
+    public init(
+        viewModel: ThreadDetailViewModel,
+        destinations: ThreadChromeDestinations = .none,
+        boardService: (any ThreadBoardServiceProtocol)? = nil
+    ) {
         self.viewModel = viewModel
+        self.destinations = destinations
+        _chrome = State(initialValue: ThreadChromeViewModel(
+            threadID: viewModel.threadID,
+            client: viewModel.client,
+            boardService: boardService
+        ))
     }
 
     public var body: some View {
         VStack(spacing: 0) {
-            devSurfaceToolbarStrip
-            Divider().overlay(palette.border.color)
-
             ZStack(alignment: .bottomTrailing) {
                 feedBody
 
@@ -48,6 +44,9 @@ public struct ThreadDetailView: View {
                     .padding(.trailing, GoatTokens.Layout.screenHorizontalPadding)
                     .padding(.bottom, 12)
                 }
+            }
+            .overlay(alignment: .top) {
+                findBar
             }
 
             Divider().overlay(palette.border.color)
@@ -62,6 +61,21 @@ public struct ThreadDetailView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .modifier(ThreadNavigationSubtitle(subtitle: navigationSubtitle))
+        .toolbar { headerToolbar }
+        #if os(iOS)
+        .navigationBarBackButtonHidden(headerLayout.usesSplitView)
+        .background { ThreadWindowMetricsReader(metrics: $windowMetrics) }
+        #endif
+        .alert(
+            chrome.alert?.title ?? "",
+            isPresented: Binding(get: { chrome.alert != nil }, set: { if !$0 { chrome.alert = nil } }),
+            presenting: chrome.alert
+        ) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { alert in
+            Text(alert.message)
+        }
         .sheet(isPresented: $viewModel.isModelPickerPresented) {
             ComposerModelPickerSheet(
                 models: viewModel.availableModels,
@@ -71,116 +85,95 @@ public struct ThreadDetailView: View {
             }
             .environment(\.goatPalette, palette)
         }
-        .sheet(
-            item: $activeDevSheet,
-            onDismiss: {
-                if let next = pendingSheetAfterDismiss {
-                    pendingSheetAfterDismiss = nil
-                    activeDevSheet = next
-                }
+        .sheet(isPresented: boardPresented) {
+            if let board = chrome.boardViewModel {
+                ThreadBoardSheet(viewModel: board, window: windowMetrics) { chrome.closeBoard() }
+                    .environment(\.goatPalette, palette)
             }
-        ) { sheet in
-            devSurfaceSheetContent(for: sheet)
-                .environment(\.goatPalette, palette)
+        }
+        .onChange(of: viewModel.messages) { _, messages in
+            chrome.updateFindEntries(messages)
         }
         .task(id: viewModel.loadTaskKey) {
             await viewModel.load()
             scrolledMessageID = viewModel.messages.last?.id
             viewModel.markJumpedToBottom()
         }
+        .task(id: viewModel.threadID) {
+            await chrome.load()
+        }
+    }
+
+    private var boardPresented: Binding<Bool> {
+        Binding(
+            get: { chrome.boardViewModel != nil },
+            set: { presented in if !presented { chrome.closeBoard() } }
+        )
     }
 
     private var navigationTitle: String {
         if case .loaded(let detail) = viewModel.loadState {
-            return detail.summary.title
+            return ThreadHeaderLogic.title(snapshot: chrome.snapshot, threadTitle: detail.summary.title)
         }
         return "Thread"
     }
 
-    private var devSurfaceToolbarStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                devToolButton(title: "Diff", symbol: "doc.text.magnifyingglass") {
-                    activeDevSheet = .diff(
-                        DiffViewerViewModel(
-                            threadID: viewModel.threadID,
-                            initialScope: .workingTree,
-                            client: viewModel.client
-                        )
-                    )
-                }
-                devToolButton(title: "Files", symbol: "folder") {
-                    activeDevSheet = .files(
-                        FilesBrowserViewModel(
-                            threadID: viewModel.threadID,
-                            client: viewModel.client
-                        )
-                    )
-                }
-                devToolButton(title: "Terminal", symbol: "terminal") {
-                    activeDevSheet = .terminal(
-                        TerminalViewModel(
-                            threadID: viewModel.threadID,
-                            client: viewModel.client
-                        )
-                    )
-                }
-                devToolButton(title: "PRs", symbol: "arrow.triangle.pull") {
-                    activeDevSheet = .pullRequests(
-                        PullRequestsViewModel(client: viewModel.client)
-                    )
-                }
-            }
-            .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
-            .padding(.vertical, 6)
-        }
-        .background(ThreadRNFeedStyle.threadCanvas(for: palette).color)
+    private var navigationSubtitle: String? {
+        guard case .loaded(let detail) = viewModel.loadState else { return nil }
+        return ThreadHeaderLogic.subtitle(
+            snapshot: chrome.snapshot,
+            projectName: detail.summary.projectName,
+            machineName: detail.summary.machineName
+        )
     }
 
-    private func devToolButton(title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: symbol)
-                    .font(.system(size: 13, weight: .medium))
-                Text(title)
-                    .font(GoatTokens.Typography.pill)
-            }
-            .foregroundStyle(palette.foreground.color)
-            .padding(.horizontal, 12)
-            .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-            .background(palette.groupedCard.color)
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
-                    .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Open \(title)")
+    private var headerLayout: ThreadHeaderLayout {
+        if let headerLayoutOverride { return headerLayoutOverride }
+        #if os(iOS)
+        return ThreadHeaderLayout.derive(
+            isPad: UIDevice.current.userInterfaceIdiom == .pad,
+            horizontalRegular: horizontalSizeClass == .regular,
+            window: windowMetrics
+        )
+        #else
+        return .phone
+        #endif
     }
 
+    @ToolbarContentBuilder
+    private var headerToolbar: some ToolbarContent {
+        let available = chrome.available(with: destinations)
+        let snapshot = chrome.snapshot
+        let layout = headerLayout
+        ThreadHeaderToolbar(
+            items: ThreadHeaderLogic.items(snapshot: snapshot, layout: layout, available: available),
+            gitEntries: ThreadGitMenuLogic.menuEntries(snapshot: snapshot, available: available),
+            terminalEntries: ThreadHeaderLogic.terminalMenuEntries(snapshot: snapshot, available: available),
+            threadActionEntries: ThreadHeaderLogic.threadActionEntries(snapshot: snapshot, layout: layout, available: available),
+            tint: palette.foreground.color,
+            showsNewTask: ThreadHeaderLogic.showsNewTask(snapshot: snapshot, layout: layout, available: available),
+            onAction: { action in
+                chrome.perform(action, destinations: destinations, messages: viewModel.messages)
+            }
+        )
+    }
+
+    /// RN mounts the find bar over the top of the conversation (`ThreadDetailScreen.tsx:1543-1557`).
     @ViewBuilder
-    private func devSurfaceSheetContent(for sheet: ThreadDevSurfaceSheet) -> some View {
-        switch sheet {
-        case .diff(let vm):
-            DiffViewerView(viewModel: vm)
-        case .files(let vm):
-            FilesBrowserView(viewModel: vm)
-        case .terminal(let vm):
-            TerminalView(viewModel: vm)
-        case .pullRequests(let vm):
-            PullRequestsView(
-                viewModel: vm,
-                onJumpToDiff: { _ in
-                    pendingSheetAfterDismiss = .diff(
-                        DiffViewerViewModel(
-                            threadID: viewModel.threadID,
-                            initialScope: .branchBase,
-                            client: viewModel.client
-                        )
-                    )
-                }
+    private var findBar: some View {
+        if let find = chrome.findViewModel {
+            let available = chrome.available(with: destinations)
+            ConversationFindBarView(
+                viewModel: find,
+                placeholder: "Find in thread",
+                onReveal: { match in scrolledMessageID = match.entryId },
+                onSearchHistory: ThreadHeaderLogic.showsSearchHistory(snapshot: chrome.snapshot, available: available)
+                    ? destinations.openHistorySearch
+                    : nil,
+                onClose: { chrome.closeFind() }
             )
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
         }
     }
 
@@ -229,7 +222,6 @@ public struct ThreadDetailView: View {
                 }
                 .defaultScrollAnchor(.bottom)
                 .scrollPosition(id: $scrolledMessageID, anchor: .bottom)
-                .scrollDismissesKeyboard(.interactively)
                 .onScrollGeometryChange(for: Bool.self) { geometry in
                     let bottomOffset = geometry.contentOffset.y + geometry.containerSize.height
                     let threshold = max(0, geometry.contentSize.height - 48)
@@ -247,5 +239,22 @@ public struct ThreadDetailView: View {
                 }
             }
         }
+    }
+}
+
+/// iOS 26 shows the RN glass header's subtitle line (`useThreadHeaderOptions.tsx:140`); earlier systems show none, as RN does.
+private struct ThreadNavigationSubtitle: ViewModifier {
+    let subtitle: String?
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if #available(iOS 26.0, *), let subtitle {
+            content.navigationSubtitle(subtitle)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
     }
 }

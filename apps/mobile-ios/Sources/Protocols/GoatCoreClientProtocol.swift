@@ -104,9 +104,17 @@ public protocol GoatCoreClientProtocol: Sendable {
     func loadPullRequestDetail(prID: String) async throws -> PrDetailItem
     func setPullRequestWatched(prID: String, watched: Bool) async throws -> PrSummaryItem
     func performPullRequestAction(prID: String, action: PrActionKind) async throws -> PrDetailItem
+
+    /// The thread screen's header data (git status, workspace, terminals, board, side chat).
+    func loadThreadChrome(threadID: String) async throws -> ThreadChromeSnapshot
 }
 
 public extension GoatCoreClientProtocol {
+    /// Clients without a core binding have no header data: throw like every unbound operation.
+    func loadThreadChrome(threadID: String) async throws -> ThreadChromeSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "loadThreadChrome")
+    }
+
     func subscribeTerminalOutput(sessionID: String) async throws -> AsyncThrowingStream<Data, any Error> {
         throw GoatCoreError.coreBindingNotAttached(operation: "subscribeTerminalOutput")
     }

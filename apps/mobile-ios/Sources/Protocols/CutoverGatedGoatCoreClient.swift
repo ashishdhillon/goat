@@ -353,4 +353,9 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         try await ensureCutoverAllowed(operation: "performing pull request action")
         return try await underlying.performPullRequestAction(prID: prID, action: action)
     }
+
+    public func loadThreadChrome(threadID: String) async throws -> ThreadChromeSnapshot {
+        try await ensureCutoverAllowed(operation: "loading thread header")
+        return try await underlying.loadThreadChrome(threadID: threadID)
+    }
 }
