@@ -45,10 +45,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.core.NewTaskConnectionPhase
+import si.goat.mobile.core.NewTaskFleetStatus
 import si.goat.mobile.core.NewTaskProjectRef
 import si.goat.mobile.core.NewTaskWorkspaceMode
 import si.goat.mobile.navigation.GoatNavigator
 import si.goat.mobile.navigation.GoatRoute
+import si.goat.mobile.navigation.GoatRouteParams
 import si.goat.mobile.navigation.GoatThreadDraft
 import si.goat.mobile.navigation.GoatThreadTarget
 import si.goat.mobile.navigation.LocalGoatNavigator
@@ -94,18 +96,36 @@ fun NewTaskEnvironmentScreen(coreClient: GoatCoreClient, store: NewTaskFlowStore
                 NewTaskGroupedCard {
                     catalog.environments.forEachIndexed { index, environment ->
                         if (index > 0) NewTaskRowDivider()
-                        val status = environment.statusText.ifEmpty { environment.phase.statusText() }
+                        val fleet = environment.fleet
+                        // A fleet machine shows its status and the paired machine that relays it; only an online or
+                        // connecting one can be picked (RN FleetEnvironmentPickerRow).
+                        val status = if (fleet != null) fleetStatusLine(catalog, environment) else environment.statusText.ifEmpty { environment.phase.statusText() }
+                        val reachable = if (fleet != null) fleet.status == NewTaskFleetStatus.ONLINE else environment.phase == NewTaskConnectionPhase.CONNECTED
                         NewTaskSelectionRow(
                             title = environment.label,
                             subtitle = status,
                             selected = environment.environmentId == draft?.environmentId,
+                            enabled = fleet?.status?.selectable != false,
                             leading = { Icon(Icons.Outlined.Computer, null, tint = colors.foregroundMuted, modifier = Modifier.size(20.dp)) },
-                            trailing = { NewTaskStatusDot(environment.phase == NewTaskConnectionPhase.CONNECTED) },
+                            trailing = { NewTaskStatusDot(reachable) },
                             onClick = {
+                                if (draft == null || environment.environmentId == draft.environmentId) {
+                                    navigator.goBack()
+                                    return@NewTaskSelectionRow
+                                }
+                                val target = when {
+                                    fleet == null -> project?.let { projectOnEnvironment(catalog, it, environment.environmentId) }
+                                        ?: noProjectStartLocation(environment.environmentId)
+                                    else -> when (val switch = project?.let { fleetSwitch(catalog, it, environment.environmentId) }) {
+                                        is FleetSwitch.Switched -> switch.project
+                                        // No single copy of the draft's project there: the draft stays; pick one of that machine's projects.
+                                        FleetSwitch.ChooseProject, null -> {
+                                            navigator.replace(GoatRoute.NewTaskProject(params = GoatRouteParams(mapOf("machine" to environment.environmentId))))
+                                            return@NewTaskSelectionRow
+                                        }
+                                    }
+                                }
                                 navigator.goBack()
-                                if (draft == null || environment.environmentId == draft.environmentId) return@NewTaskSelectionRow
-                                val target = project?.let { projectOnEnvironment(catalog, it, environment.environmentId) }
-                                    ?: noProjectStartLocation(environment.environmentId)
                                 store.resetWorkspace(draft.requestId)
                                 navigator.navigate(
                                     GoatRoute.Thread(GoatThreadTarget.Draft(draft.copy(environmentId = target.environmentId, projectId = target.id))),

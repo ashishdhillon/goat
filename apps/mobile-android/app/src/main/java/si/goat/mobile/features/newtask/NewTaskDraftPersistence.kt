@@ -63,6 +63,7 @@ class SharedPreferencesNewTaskDraftPersistence(private val prefs: SharedPreferen
 
     private fun encode(draft: NewTaskDraftState, order: Long) = JSONObject().apply {
         put("requestId", draft.requestId)
+        put("commandId", draft.commandId)
         put("order", order)
         draft.project?.let { put("environmentId", it.environmentId); put("projectId", it.projectId) }
         put("workspaceMode", draft.workspaceMode.name)
@@ -95,6 +96,7 @@ class SharedPreferencesNewTaskDraftPersistence(private val prefs: SharedPreferen
         val projectId = json.optText("projectId")
         val draft = NewTaskDraftState(
             requestId = json.getString("requestId"),
+            commandId = json.optText("commandId") ?: java.util.UUID.randomUUID().toString(),
             project = if (environmentId != null && projectId != null) NewTaskProjectRef(environmentId, projectId) else null,
             workspaceMode = NewTaskWorkspaceMode.valueOf(json.getString("workspaceMode")),
             selectedBranch = json.optText("selectedBranch"),

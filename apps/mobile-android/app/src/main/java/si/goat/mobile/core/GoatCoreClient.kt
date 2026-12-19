@@ -217,6 +217,17 @@ interface GoatCoreClient {
         number: Int,
     ): CoreValueResult<NewTaskPullRequestHead> = newTaskNotAttached()
 
+    /** RN prepareFleetStartAttachments (composer-attachment-uploads.ts:318-340): uploads to the relaying host. */
+    suspend fun prepareFleetStartAttachments(
+        transportEnvironmentId: String,
+        requestId: String,
+        attachments: List<ComposerAttachment>,
+    ): CoreValueResult<List<NewTaskUploadedAttachment>> = newTaskNotAttached()
+
+    /** RN threadEnvironment.startTurn through the relaying host (NewTaskDraftScreen.tsx:938-989). */
+    suspend fun startFleetThread(request: NewTaskFleetStartRequest): NewTaskFleetStartResult =
+        NewTaskFleetStartResult.Refused(UnboundGoatCoreClient.DEFAULT_UNBOUND_REASON)
+
     // Command palette (lane A10). Defaults fail as not attached until the live client implements them.
 
     /** RN useProjects (features/keyboard/CommandPalette.tsx:214): every project of the paired machines. */

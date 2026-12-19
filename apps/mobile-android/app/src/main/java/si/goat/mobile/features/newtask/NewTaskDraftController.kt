@@ -7,6 +7,9 @@ import si.goat.mobile.core.CoreValueResult
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.core.NewTaskBranch
 import si.goat.mobile.core.NewTaskConnectionPhase
+import si.goat.mobile.core.NewTaskFleetMachine
+import si.goat.mobile.core.NewTaskFleetStartRequest
+import si.goat.mobile.core.NewTaskFleetStartResult
 import si.goat.mobile.core.NewTaskProject
 import si.goat.mobile.core.NewTaskProjectRef
 import si.goat.mobile.core.NewTaskStartRequest
@@ -248,10 +251,13 @@ class NewTaskDraftController(
      */
     suspend fun start(requestId: String, project: NewTaskProject): NewTaskStartOutcome {
         val state = store.get(requestId)
-        val environment = coreClient.newTaskCatalog.value.environment(project.environmentId)
-        val connected = environment?.phase == NewTaskConnectionPhase.CONNECTED
+        val catalog = coreClient.newTaskCatalog.value
+        val environment = catalog.environment(project.environmentId)
+        // A fleet machine's draft talks to the paired host that relays it: that host's connection and scopes apply.
+        val connection = catalog.connectionOf(environment)
+        val connected = connection?.phase == NewTaskConnectionPhase.CONNECTED
         // RN: a connected machine this device may not operate sends nothing.
-        if (connected && environment?.canOperate == false) return NewTaskStartOutcome.Ignored
+        if (connected && connection?.canOperate == false) return NewTaskStartOutcome.Ignored
         // RN resolveSelectableModelSelection: a model the host no longer offers gives way to the default.
         val offered = state.selection?.takeIf { selection -> state.models !is NewTaskLoad.Loaded || state.availableModels.any { it.id == selection.modelId } }
         val selection = offered ?: state.defaultSelection ?: return NewTaskStartOutcome.Ignored
@@ -271,6 +277,8 @@ class NewTaskDraftController(
         if (state.attachments.size > NEW_TASK_MAX_ATTACHMENTS) {
             return NewTaskStartOutcome.Refused("Too many attachments", "Remove attachments until there are at most $NEW_TASK_MAX_ATTACHMENTS.")
         }
+        val fleet = environment?.fleet
+        if (fleet != null) return startOnFleetMachine(requestId, project, environment.label, fleet, selection, text, branch)
         store.update(requestId) { it.copy(submitting = true) }
         val result = coreClient.startNewTask(
             NewTaskStartRequest(
@@ -299,6 +307,61 @@ class NewTaskDraftController(
             }
             is CoreValueResult.Success -> {
                 val started = NewTaskStartOutcome.Started(GoatThreadRef(result.value.environmentId, result.value.threadId))
+                store.update(requestId) { it.copy(submitting = false, startResult = started) }
+                started
+            }
+        }
+    }
+
+    /**
+     * RN startOnFleetMachine (NewTaskDraftScreen.tsx:938-989): the draft's attachments are uploaded to the relaying
+     * host first, then the thread starts there. Nothing is queued: a refusal keeps the draft and says which machine.
+     */
+    private suspend fun startOnFleetMachine(
+        requestId: String,
+        project: NewTaskProject,
+        machineLabel: String,
+        fleet: NewTaskFleetMachine,
+        selection: ComposerSelection,
+        text: String,
+        branch: String?,
+    ): NewTaskStartOutcome {
+        fun failure(message: String?) = NewTaskStartOutcome.Refused(
+            "Could not start the thread on $machineLabel",
+            message?.trim()?.takeIf { it.isNotEmpty() } ?: "$machineLabel did not answer. Try again.",
+        ).also { refused -> store.update(requestId) { it.copy(submitting = false, startResult = refused) } }
+        store.update(requestId) { it.copy(submitting = true) }
+        val state = store.get(requestId)
+        val uploaded = if (state.attachments.isEmpty()) {
+            emptyList()
+        } else {
+            when (val result = coreClient.prepareFleetStartAttachments(fleet.transportEnvironmentId, requestId, state.attachments)) {
+                is CoreValueResult.Failure -> return failure(result.message)
+                is CoreValueResult.Success -> result.value
+            }
+        }
+        val result = coreClient.startFleetThread(
+            NewTaskFleetStartRequest(
+                transportEnvironmentId = fleet.transportEnvironmentId,
+                machineEnvironmentId = project.environmentId,
+                projectId = project.id,
+                workspaceRoot = project.workspaceRoot,
+                workspaceMode = state.workspaceMode,
+                branch = branch,
+                worktreePath = state.worktreePath.takeIf { state.workspaceMode == NewTaskWorkspaceMode.LOCAL },
+                startFromOrigin = state.startFromOrigin,
+                selection = selection,
+                text = text,
+                uploadedAttachments = uploaded,
+                commandId = state.commandId,
+            ),
+        )
+        return when (result) {
+            is NewTaskFleetStartResult.Refused -> failure(result.message)
+            is NewTaskFleetStartResult.UnknownOutcome -> failure(result.message)
+            is NewTaskFleetStartResult.Started -> {
+                // RN submittedThreadParams(transport, created): the thread lives on the relaying host's side.
+                val started = NewTaskStartOutcome.Started(GoatThreadRef(fleet.transportEnvironmentId, result.threadId))
                 store.update(requestId) { it.copy(submitting = false, startResult = started) }
                 started
             }

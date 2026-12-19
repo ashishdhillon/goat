@@ -106,6 +106,11 @@ class PreviewGoatCoreClient(
     override suspend fun loadPullRequestHead(environmentId: String, projectId: String, repository: String, number: Int) =
         newTaskStore.pullRequestHead(repository, number)
 
+    override suspend fun prepareFleetStartAttachments(transportEnvironmentId: String, requestId: String, attachments: List<ComposerAttachment>) =
+        newTaskStore.uploadForFleet(attachments)
+
+    override suspend fun startFleetThread(request: NewTaskFleetStartRequest) = newTaskStore.startOnFleet(request)
+
     override fun observeStreamingDelta(threadId: String): StateFlow<String> =
         threadStore.observeStreamingDelta(threadId)
 

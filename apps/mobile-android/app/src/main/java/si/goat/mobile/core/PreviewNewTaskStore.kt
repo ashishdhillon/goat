@@ -21,6 +21,8 @@ internal class PreviewNewTaskStore(
         project("host-mac-lan", "goat-fix-relay", "fix-relay", "/Users/dev/.goat2/worktrees/goat/fix-relay", null),
         project("host-cc03-ts", "goat", "goat", "/home/dev/goat", "github.com/goat-si/goat"),
         project("host-cc03-ts", "pen", "pen", "/home/dev/pen", "github.com/goat-si/pen"),
+        // A machine of the Mac's fleet, reached through the Mac.
+        project(STUDIO_FLEET_ID, "goat", "goat", "/Users/studio/goat", "github.com/goat-si/goat"),
     )
 
     private val _catalog = MutableStateFlow(
@@ -34,7 +36,12 @@ internal class PreviewNewTaskStore(
                     label = it.name,
                     phase = if (it.isOnline) NewTaskConnectionPhase.CONNECTED else NewTaskConnectionPhase.OFFLINE,
                 )
-            },
+            } + NewTaskEnvironment(
+                environmentId = STUDIO_FLEET_ID,
+                label = "Studio 2",
+                phase = NewTaskConnectionPhase.CONNECTED,
+                fleet = NewTaskFleetMachine("host-mac-lan", NewTaskFleetStatus.ONLINE),
+            ),
             projects = projects,
             threadProjects = mapOf(
                 "thread-m3b" to NewTaskProjectRef("host-mac-lan", "goat"),
@@ -101,6 +108,20 @@ internal class PreviewNewTaskStore(
         return CoreActionResult.Accepted
     }
 
+    /** Demo uploads: every attachment gets a relay reference. */
+    fun uploadForFleet(attachments: List<ComposerAttachment>): CoreValueResult<List<NewTaskUploadedAttachment>> =
+        CoreValueResult.Success(attachments.map { NewTaskUploadedAttachment(it.id, "relay/" + it.id) })
+
+    /** Demo relayed start: a demo thread on the relaying host's side. */
+    suspend fun startOnFleet(request: NewTaskFleetStartRequest): NewTaskFleetStartResult {
+        val transport = _catalog.value.environment(request.transportEnvironmentId)
+            ?: return NewTaskFleetStartResult.Refused("That machine's relay is not paired with this device.")
+        val title = request.text.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(80) ?: "New thread"
+        val threadId = createThread(title) ?: return NewTaskFleetStartResult.UnknownOutcome("The relay did not answer.")
+        placeThread(threadId, transport.environmentId, transport.label, find(request.machineEnvironmentId, request.projectId)?.title ?: "No project")
+        return NewTaskFleetStartResult.Started(threadId)
+    }
+
     /** Demo: thread-m3b on the Mac is linked to goat-si/goat#6423. */
     fun pullRequestThread(environmentId: String, repository: String, number: Int): CoreValueResult<String?> =
         CoreValueResult.Success("thread-m3b".takeIf { environmentId == "host-mac-lan" && repository == "goat-si/goat" && number == 6423 })
@@ -115,6 +136,7 @@ internal class PreviewNewTaskStore(
 
     private companion object {
         const val PAGE_SIZE = 50
+        const val STUDIO_FLEET_ID = "fleet:host-mac-lan:studio2"
 
         fun project(environmentId: String, id: String, title: String, root: String, repository: String?) = NewTaskProject(
             environmentId = environmentId,

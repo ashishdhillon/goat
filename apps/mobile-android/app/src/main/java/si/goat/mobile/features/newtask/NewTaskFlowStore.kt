@@ -1,6 +1,7 @@
 package si.goat.mobile.features.newtask
 
 import kotlinx.coroutines.Job
+import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -83,6 +84,8 @@ data class NewTaskDraftState(
     val branchSearch: BranchSearch? = null,
     /** The send's outcome, kept until the draft screen opens the thread or shows the refusal. */
     val startResult: NewTaskStartOutcome? = null,
+    /** RN creationMetadata.commandId: the idempotency key of this draft's relayed start. */
+    val commandId: String = UUID.randomUUID().toString(),
 ) {
     val availableModels: List<ComposerModelOption>
         get() = (models as? NewTaskLoad.Loaded)?.value.orEmpty()

@@ -134,12 +134,17 @@ fun NewTaskDraftScreen(draft: GoatThreadDraft, coreClient: GoatCoreClient, flow:
         }
         val environment = catalog.environment(project.environmentId)
         val environmentLabel = environment?.label ?: "Environment"
-        val connected = environment?.phase == NewTaskConnectionPhase.CONNECTED
+        // A fleet machine uses its relaying host's connection, and reads as offline while it cannot be picked.
+        val connected = catalog.connectionOf(environment)?.phase == NewTaskConnectionPhase.CONNECTED &&
+            environment?.fleet?.status?.selectable != false
         val chooseProject = { if (!state.submitting) navigator.navigate(GoatRoute.NewTaskProject()) }
         val environmentControl: @Composable () -> Unit = {
             NewTaskInlineControl(
                 label = "on $environmentLabel",
-                accessibilityLabel = draftEnvironmentAccessibilityLabel(environmentLabel, environment?.phase),
+                accessibilityLabel = draftEnvironmentAccessibilityLabel(
+                    environmentLabel,
+                    if (connected) NewTaskConnectionPhase.CONNECTED else NewTaskConnectionPhase.OFFLINE,
+                ),
                 icon = Icons.Outlined.Computer,
                 enabled = !state.submitting && navigator.canOpen(GoatRouteName.NewTaskEnvironment),
                 onClick = { navigator.navigate(GoatRoute.NewTaskEnvironment) },

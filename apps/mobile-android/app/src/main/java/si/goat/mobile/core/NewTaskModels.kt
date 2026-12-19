@@ -87,7 +87,52 @@ data class NewTaskEnvironment(
     val connectionError: String? = null,
     /** This device may start work there (RN AuthOrchestrationOperateScope); without it a send is not made. */
     val canOperate: Boolean = true,
+    /** Set for a machine of a paired host's fleet, reached through that host (RN NewTaskFleetMachine). */
+    val fleet: NewTaskFleetMachine? = null,
 )
+
+/** RN NewTaskFleetMachineStatus (lib/fleetLaunchMachines.ts:9-14). */
+enum class NewTaskFleetStatus(val label: String) {
+    ONLINE("Online"),
+    CONNECTING("Connecting"),
+    OFFLINE("Offline"),
+    SWITCHED_OFF("Switched off"),
+    UPDATE_NEEDED("Needs a GOAT 2 update"),
+    ;
+
+    /** RN newTaskFleetMachineSelectable: only an online or connecting machine can be picked. */
+    val selectable: Boolean get() = this == ONLINE || this == CONNECTING
+}
+
+/** A fleet machine: the paired host whose socket relays it, and the status that host reports. */
+data class NewTaskFleetMachine(val transportEnvironmentId: String, val status: NewTaskFleetStatus)
+
+/** A draft attachment uploaded to the relaying host (RN UploadedMobileAttachment). */
+data class NewTaskUploadedAttachment(val attachmentId: String, val reference: String)
+
+/** RN buildFleetThreadStart's start_thread input (use-new-task-fleet.ts:180-220). */
+data class NewTaskFleetStartRequest(
+    val transportEnvironmentId: String,
+    val machineEnvironmentId: String,
+    val projectId: String,
+    val workspaceRoot: String,
+    val workspaceMode: NewTaskWorkspaceMode,
+    val branch: String?,
+    val worktreePath: String?,
+    val startFromOrigin: Boolean,
+    val selection: ComposerSelection,
+    val text: String,
+    val uploadedAttachments: List<NewTaskUploadedAttachment>,
+    /** RN creationMetadata.commandId: the host's idempotency key for this start. */
+    val commandId: String,
+)
+
+/** How a relayed start ended. [UnknownOutcome] is RN's unknown_outcome: the start may have happened. */
+sealed interface NewTaskFleetStartResult {
+    data class Started(val threadId: String) : NewTaskFleetStartResult
+    data class Refused(val message: String) : NewTaskFleetStartResult
+    data class UnknownOutcome(val message: String) : NewTaskFleetStartResult
+}
 
 /** RN `VcsRef`. */
 data class NewTaskBranch(
