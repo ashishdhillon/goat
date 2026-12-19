@@ -25,8 +25,6 @@ public enum M4BScreenFactory {
             MemoryScreen(client: clients.memory, onBack: onBack)
         case .mediaStudio:
             MediaStudioScreen(client: clients.mediaStudio, onBack: onBack)
-        case .liveView:
-            LiveViewScreen(client: clients.liveView, onBack: onBack)
         }
     }
 

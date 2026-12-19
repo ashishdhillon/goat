@@ -22,11 +22,21 @@ public protocol GoatCoreClientProtocol: Sendable {
     // Priority Inbox
     func resolveDecision(decisionID: String, action: InboxDecisionAction) async throws
     func answerDecision(decisionID: String, answer: String) async throws
-    func snoozeInboxItem(itemID: String, durationLabel: String) async throws
-    func unsnoozeInboxItem(itemID: String) async throws
-    func markInboxItemRead(itemID: String) async throws
-    func markAllInboxRead() async throws
-
+    /// Answers every question of a request at once, keyed by question id (RN `respondToThreadUserInput`:
+    /// `runtime-request.respond` with `answers: Record<questionId, string | string[]>`,
+    /// `packages/client-runtime/src/operations/commands.ts:210-214` and `:941-954`). An optional question left
+    /// blank has no entry.
+    func answerDecision(decisionID: String, answers: [String: ThreadUserInputAnswer]) async throws
+    /// Closes a question without an answer (RN `dismissThreadUserInput`: `thread.user-input.dismiss`,
+    /// `packages/client-runtime/src/operations/commands.ts:216-218` and `:956-965`).
+    func dismissDecisionQuestion(decisionID: String) async throws
+    func loadKeptItemOutput(threadID: String, itemID: String) async throws -> String
+    /// A local file URL holding a workspace image or video the feed shows (RN `useMarkdownImageSource` and
+    /// `resolveMarkdownMediaPreview`, `thread-feed/useThreadFeedMarkdown.tsx:196-206, 290-298`). `path` is the
+    /// workspace-relative or absolute path the reply named.
+    func loadWorkspaceMedia(threadID: String, path: String) async throws -> URL
+    /// False while no binding can serve workspace media; the feed then draws the alt text without a tap.
+    var canLoadWorkspaceMedia: Bool { get }
     // Thread Detail & Composer
     func loadThreadDetail(threadID: String, machineID: String?) async throws -> ThreadDetailSnapshot
     func sendMessage(
@@ -63,6 +73,23 @@ public protocol GoatCoreClientProtocol: Sendable {
     func searchFiles(threadID: String?, query: String, limit: Int) async throws -> [FileSearchMatchItem]
     func invalidateFilePath(threadID: String?, path: String) async throws -> FilesSnapshot
 
+    // MARK: Files host operations (s6b)
+    /// RN `useWorkspaceNewFolder.tsx:23-25,62` creates a workspace directory.
+    func createDirectory(scope: FilesScope, path: String) async throws
+    /// RN `ThreadFilesRouteScreen.tsx:615,976-985` reads text and its truncation flag.
+    func loadFileContent(scope: FilesScope, path: String) async throws -> GoatFileContent
+    /// RN `ThreadFilesRouteScreen.tsx:636-649` resolves an image asset URL.
+    func fileAssetURL(scope: FilesScope, path: String) async throws -> URL
+    /// RN `ThreadFilesRouteScreen.tsx:557-562,619` distinguishes directories from files.
+    func fileKind(scope: FilesScope, path: String) async throws -> FileEntryKind
+    /// RN `useWorkspaceNewFolder.tsx:23-25` requires filesystem:write.
+    func canWriteFiles(scope: FilesScope) async throws -> Bool
+    /// RN `useFileTreeEntries.ts` / `FileTreeBrowser.tsx` read the tree of the screen's scope (project or thread folder).
+    func loadFilesSnapshot(scope: FilesScope, dirPath: String) async throws -> FilesSnapshot
+    func setDirectoryExpanded(scope: FilesScope, dirPath: String, expanded: Bool) async throws -> FilesSnapshot
+    func searchFiles(scope: FilesScope, query: String, limit: Int) async throws -> [FileSearchMatchItem]
+    func invalidateFilePath(scope: FilesScope, path: String) async throws -> FilesSnapshot
+
     func loadTerminalSnapshot(threadID: String?) async throws -> TerminalSnapshot
     func selectTerminalSession(sessionID: String) async throws -> TerminalSnapshot
     func createTerminalSession(threadID: String?, cwd: String?, title: String?) async throws -> TerminalSessionItem
@@ -71,13 +98,79 @@ public protocol GoatCoreClientProtocol: Sendable {
     func reconnectTerminalSession(sessionID: String) async throws -> TerminalSessionItem
     func closeTerminalSession(sessionID: String) async throws -> TerminalSnapshot
 
+    // MARK: Terminal host operations (s6b)
+    /// RN ThreadTerminalRouteScreen.tsx streams PTY output to NativeTerminalSurface.
+    func subscribeTerminalOutput(sessionID: String) async throws -> AsyncThrowingStream<Data, any Error>
+    /// RN ThreadTerminalRouteScreen.tsx:117-129 checks read and operation access.
+    func terminalAccess(environmentID: String) async throws -> TerminalAccess
+    /// RN ThreadTerminalRouteScreen.tsx:123-140 opens the resolved terminal ID.
+    func openTerminal(threadID: String?, terminalID: String) async throws -> TerminalSnapshot
+    /// RN ThreadTerminalRouteScreen.tsx:203,600 resizes the shared PTY grid.
+    func resizeTerminal(sessionID: String, cols: Int, rows: Int) async throws -> TerminalSessionItem
+    /// RN ThreadRouteScreen.tsx:883-950 stages and launches the selected project script.
+    func runTerminalProjectScript(threadID: String?, scriptID: String) async throws -> TerminalSnapshot
+
     func loadPullRequests(filter: PrFilter) async throws -> PrSnapshot
     func loadPullRequestDetail(prID: String) async throws -> PrDetailItem
     func setPullRequestWatched(prID: String, watched: Bool) async throws -> PrSummaryItem
     func performPullRequestAction(prID: String, action: PrActionKind) async throws -> PrDetailItem
+
+    /// The thread screen's header data (git status, workspace, terminals, board, side chat).
+    func loadThreadChrome(threadID: String) async throws -> ThreadChromeSnapshot
 }
 
 public extension GoatCoreClientProtocol {
+    /// Clients without a core binding have no header data: throw like every unbound operation.
+    func loadThreadChrome(threadID: String) async throws -> ThreadChromeSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "loadThreadChrome")
+    }
+
+    func subscribeTerminalOutput(sessionID: String) async throws -> AsyncThrowingStream<Data, any Error> {
+        throw GoatCoreError.coreBindingNotAttached(operation: "subscribeTerminalOutput")
+    }
+
+    func createDirectory(scope: FilesScope, path: String) async throws {
+        throw GoatCoreError.coreBindingNotAttached(operation: "createDirectory")
+    }
+
+    func loadFileContent(scope: FilesScope, path: String) async throws -> GoatFileContent {
+        throw GoatCoreError.coreBindingNotAttached(operation: "loadFileContent")
+    }
+
+    func fileAssetURL(scope: FilesScope, path: String) async throws -> URL {
+        throw GoatCoreError.coreBindingNotAttached(operation: "fileAssetURL")
+    }
+
+    func fileKind(scope: FilesScope, path: String) async throws -> FileEntryKind {
+        throw GoatCoreError.coreBindingNotAttached(operation: "fileKind")
+    }
+
+    func canWriteFiles(scope: FilesScope) async throws -> Bool {
+        throw GoatCoreError.coreBindingNotAttached(operation: "canWriteFiles")
+    }
+
+    /// A thread-only scope is what the thread-keyed calls serve; any other scope needs a bound client.
+    func loadFilesSnapshot(scope: FilesScope, dirPath: String) async throws -> FilesSnapshot {
+        guard scope.isThreadOnly else { throw GoatCoreError.coreBindingNotAttached(operation: "loadFilesSnapshot(scope:)") }
+        return try await loadFilesSnapshot(threadID: scope.threadId, dirPath: dirPath)
+    }
+
+    func setDirectoryExpanded(scope: FilesScope, dirPath: String, expanded: Bool) async throws -> FilesSnapshot {
+        guard scope.isThreadOnly else { throw GoatCoreError.coreBindingNotAttached(operation: "setDirectoryExpanded(scope:)") }
+        return try await setDirectoryExpanded(threadID: scope.threadId, dirPath: dirPath, expanded: expanded)
+    }
+
+    func searchFiles(scope: FilesScope, query: String, limit: Int) async throws -> [FileSearchMatchItem] {
+        guard scope.isThreadOnly else { throw GoatCoreError.coreBindingNotAttached(operation: "searchFiles(scope:)") }
+        return try await searchFiles(threadID: scope.threadId, query: query, limit: limit)
+    }
+
+    func invalidateFilePath(scope: FilesScope, path: String) async throws -> FilesSnapshot {
+        guard scope.isThreadOnly else { throw GoatCoreError.coreBindingNotAttached(operation: "invalidateFilePath(scope:)") }
+        return try await invalidateFilePath(threadID: scope.threadId, path: path)
+    }
+
+
     /// Convenience overload matching M2-B signature for plain-text sends.
     func sendMessage(threadID: String, text: String) async throws -> ThreadMessageItem {
         try await sendMessage(threadID: threadID, text: text, attachments: [], configuration: nil)
@@ -87,6 +180,44 @@ public extension GoatCoreClientProtocol {
     func loadThreadDetail(threadID: String) async throws -> ThreadDetailSnapshot {
         try await loadThreadDetail(threadID: threadID, machineID: nil)
     }
+
+    /// Default for clients that only bind the single-answer call. It forwards one typed answer or one single choice
+    /// to `answerDecision(decisionID:answer:)`, the one shape that call can carry. Several answers, a multi-select or
+    /// an empty set throw instead: joining them into one string would send the host an answer the user never gave.
+    func answerDecision(decisionID: String, answers: [String: ThreadUserInputAnswer]) async throws {
+        guard answers.count == 1, case .text(let answer)? = answers.values.first else {
+            throw GoatCoreError.coreBindingNotAttached(operation: "answerDecision(\(decisionID), \(answers.count) answers)")
+        }
+        try await answerDecision(decisionID: decisionID, answer: answer)
+    }
+
+    func dismissDecisionQuestion(decisionID: String) async throws {
+        throw GoatCoreError.coreBindingNotAttached(operation: "dismissDecisionQuestion(\(decisionID))")
+    }
+    func terminalAccess(environmentID: String) async throws -> TerminalAccess {
+        throw GoatCoreError.coreBindingNotAttached(operation: "terminalAccess")
+    }
+    func openTerminal(threadID: String?, terminalID: String) async throws -> TerminalSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "openTerminal")
+    }
+    func resizeTerminal(sessionID: String, cols: Int, rows: Int) async throws -> TerminalSessionItem {
+        throw GoatCoreError.coreBindingNotAttached(operation: "resizeTerminal")
+    }
+    func runTerminalProjectScript(threadID: String?, scriptID: String) async throws -> TerminalSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "runTerminalProjectScript")
+    }
+
+
+
+    func loadKeptItemOutput(threadID: String, itemID: String) async throws -> String {
+        throw GoatCoreError.coreBindingNotAttached(operation: "loadKeptItemOutput")
+    }
+
+    func loadWorkspaceMedia(threadID: String, path: String) async throws -> URL {
+        throw GoatCoreError.coreBindingNotAttached(operation: "loadWorkspaceMedia")
+    }
+
+    var canLoadWorkspaceMedia: Bool { false }
 }
 
 /// Honest production default used before `M1-INT` UniFFI + `M2-A` `GoatMobileKit` are linked into the app target.
@@ -136,22 +267,6 @@ public struct UnconfiguredGoatCoreClient: GoatCoreClientProtocol {
 
     public func answerDecision(decisionID: String, answer: String) async throws {
         throw GoatCoreError.coreBindingNotAttached(operation: "answerDecision(\(decisionID))")
-    }
-
-    public func snoozeInboxItem(itemID: String, durationLabel: String) async throws {
-        throw GoatCoreError.coreBindingNotAttached(operation: "snoozeInboxItem(\(itemID))")
-    }
-
-    public func unsnoozeInboxItem(itemID: String) async throws {
-        throw GoatCoreError.coreBindingNotAttached(operation: "unsnoozeInboxItem(\(itemID))")
-    }
-
-    public func markInboxItemRead(itemID: String) async throws {
-        throw GoatCoreError.coreBindingNotAttached(operation: "markInboxItemRead(\(itemID))")
-    }
-
-    public func markAllInboxRead() async throws {
-        throw GoatCoreError.coreBindingNotAttached(operation: "markAllInboxRead")
     }
 
     public func loadThreadDetail(threadID: String, machineID: String?) async throws -> ThreadDetailSnapshot {
