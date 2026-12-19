@@ -1,5 +1,8 @@
 package si.goat.mobile.core
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import si.goat.mobile.features.reviewdecisions.DecisionEnvironment
 import si.goat.mobile.features.reviewdecisions.DecisionHistoryPage
 import si.goat.mobile.features.reviewdecisions.DecisionHistoryQuery
@@ -128,6 +131,15 @@ interface Wave12GReviewCoreCalls {
     suspend fun loadLiveDecisionInbox(): CoreValueResult<LiveDecisionInboxSnapshot> =
         reviewNotAttached()
 
+    /**
+     * Observable stream of the live pending decision inbox. Default emits the not-attached
+     * failure state once until the live client (`M3-INT`) attaches a live projection.
+     *
+     * RN truth: apps/mobile/src/features/decisions/useDecisionInbox.ts:118-121.
+     */
+    fun observeLiveDecisionInbox(): StateFlow<CoreValueResult<LiveDecisionInboxSnapshot>> =
+        LIVE_DECISION_INBOX_NOT_ATTACHED_FLOW
+
     /** RN: apps/mobile/src/features/decisions/DecisionsRouteScreen.tsx:100,270. */
     suspend fun answerLiveDecision(
         environmentId: String,
@@ -160,6 +172,9 @@ interface Wave12GReviewCoreCalls {
 
 private fun reviewNotAttached(): CoreValueResult<Nothing> =
     CoreValueResult.Failure(UnboundGoatCoreClient.DEFAULT_UNBOUND_REASON, isUnavailable = true)
+
+private val LIVE_DECISION_INBOX_NOT_ATTACHED_FLOW: StateFlow<CoreValueResult<LiveDecisionInboxSnapshot>> =
+    MutableStateFlow<CoreValueResult<LiveDecisionInboxSnapshot>>(reviewNotAttached()).asStateFlow()
 
 private fun reviewActionNotAttached(): CoreActionResult =
     CoreActionResult.Unavailable(UnboundGoatCoreClient.DEFAULT_UNBOUND_REASON)

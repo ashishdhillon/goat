@@ -40,6 +40,7 @@ data class LiveDecisionsUiState(
     val overflowThreads: List<LiveOverflowThreadRef> = emptyList(),
     val unlistedApprovals: Int = 0,
     val loadError: String? = null,
+    val selectedItemId: String? = null,
     val skippedIds: List<String> = emptyList(),
     val decisionDraftsById: Map<String, String> = emptyMap(),
     val userInputDraftsById: Map<String, Map<String, UserInputQuestionDraft>> = emptyMap(),
@@ -48,17 +49,19 @@ data class LiveDecisionsUiState(
 ) {
     /** Non-skipped items first, then skipped items in skip order (orderDecisionQueue). */
     val queue: List<LiveDecisionItem>
+        get() = orderLiveDecisionQueue(items, skippedIds)
+
+    /** Selected item if still present in [queue], otherwise queue head (useDecisionInbox.ts:155-167). */
+    val current: LiveDecisionItem?
+        get() = selectedItemId?.let { id -> queue.firstOrNull { it.id == id } } ?: queue.firstOrNull()
+
+    /** 1-based position of [current] in [queue] (useDecisionInbox.ts:186). */
+    val position: Int
         get() {
-            if (skippedIds.isEmpty()) return items
-            val skippedOrder = skippedIds.withIndex().associate { (index, id) -> id to index }
-            val active = items.filter { it.id !in skippedOrder }
-            val skipped = items.filter { it.id in skippedOrder }.sortedBy { skippedOrder[it.id] }
-            return active + skipped
+            val active = current ?: return 0
+            val idx = queue.indexOfFirst { it.id == active.id }
+            return if (idx >= 0) idx + 1 else 0
         }
-
-    val current: LiveDecisionItem? get() = queue.firstOrNull()
-
-    val position: Int get() = if (current == null) 0 else 1
 
     val responding: Boolean
         get() = current?.id?.let { busyById[it] == true } ?: false
@@ -141,32 +144,56 @@ class LiveDecisionsViewModel(
     private val _uiState = MutableStateFlow(LiveDecisionsUiState())
     val uiState: StateFlow<LiveDecisionsUiState> = _uiState.asStateFlow()
 
-    private var loadGeneration = 0L
+    private var snapshotGeneration = 0L
+    private val inFlightTokens = LinkedHashMap<String, Any>()
 
-    fun refresh() {
-        val generation = ++loadGeneration
-        _uiState.value = _uiState.value.copy(loading = true, loadError = null)
+    init {
         viewModelScope.launch {
-            val result = repository.loadLiveDecisionInbox()
-            if (generation != loadGeneration) return@launch
-            result.fold(
-                onSuccess = { snapshot -> applySnapshot(snapshot) },
-                onFailure = { cause ->
-                    _uiState.value = _uiState.value.copy(
-                        loading = false,
-                        loadError = DecisionHistoryFormat.formatSettingsError(
-                            cause,
-                            "Some decisions could not be loaded.",
-                        ),
-                    )
-                },
-            )
+            repository.observeLiveDecisionInbox().collect { result ->
+                snapshotGeneration++
+                applyInboxResult(result)
+            }
         }
     }
 
+    /** Explicit reload / Retry handler (`useDecisionInbox.ts:483-492`). */
+    fun refresh() {
+        val generation = ++snapshotGeneration
+        _uiState.value = _uiState.value.copy(loading = true, loadError = null)
+        viewModelScope.launch {
+            val result = repository.loadLiveDecisionInbox()
+            if (generation != snapshotGeneration) return@launch
+            applyInboxResult(result)
+        }
+    }
+
+    private fun applyInboxResult(result: Result<LiveDecisionInboxSnapshot>) {
+        result.fold(
+            onSuccess = { snapshot -> applySnapshot(snapshot) },
+            onFailure = { cause ->
+                _uiState.value = _uiState.value.copy(
+                    loading = false,
+                    loadError = DecisionHistoryFormat.formatSettingsError(
+                        cause,
+                        "Some decisions could not be loaded.",
+                    ),
+                )
+            },
+        )
+    }
+
+    /**
+     * Reconciles a live inbox snapshot while preserving drafts, Skip state, selection, and
+     * in-flight submissions for still-open items (RN `useDecisionInbox.ts:137-252`).
+     */
     private fun applySnapshot(snapshot: LiveDecisionInboxSnapshot) {
         val state = _uiState.value
-        val activeIds = snapshot.items.map { it.id }.toSet()
+        val activeIds = snapshot.items.mapTo(HashSet()) { it.id }
+        inFlightTokens.keys.retainAll(activeIds)
+        val keptSkipped = state.skippedIds.filter { it in activeIds }
+        val nextQueue = orderLiveDecisionQueue(snapshot.items, keptSkipped)
+        val preservedSelection = state.selectedItemId?.takeIf { it in activeIds }
+            ?: nextQueue.firstOrNull()?.id
         _uiState.value = state.copy(
             loading = false,
             items = snapshot.items,
@@ -174,24 +201,30 @@ class LiveDecisionsViewModel(
             overflowThreads = snapshot.overflowThreads,
             unlistedApprovals = snapshot.unlistedApprovals,
             loadError = null,
-            skippedIds = state.skippedIds.filter { it in activeIds },
+            selectedItemId = preservedSelection,
+            skippedIds = keptSkipped,
             decisionDraftsById = state.decisionDraftsById.filterKeys { it in activeIds },
             userInputDraftsById = state.userInputDraftsById.filterKeys { it in activeIds },
-            busyById = state.busyById.filterKeys { it in activeIds },
+            busyById = state.busyById.filterKeys { it in activeIds && it in inFlightTokens },
             errorsById = state.errorsById.filterKeys { it in activeIds },
         )
     }
 
-    /** Moves the current item to the end of the queue while preserving drafts (useDecisionInbox.ts). */
+    /** Moves the current item to the end of the queue while preserving drafts (`useDecisionInbox.ts:475-481`). */
     fun skip() {
         val state = _uiState.value
         val current = state.current ?: return
-        if (state.responding) return
+        if (state.responding || current.id in inFlightTokens) return
         val nextSkipped = state.skippedIds.filterNot { it == current.id } + current.id
-        _uiState.value = state.copy(skippedIds = nextSkipped)
+        val nextSelected = orderLiveDecisionQueue(state.items, nextSkipped).firstOrNull()?.id
+        _uiState.value = state.copy(
+            skippedIds = nextSkipped,
+            selectedItemId = nextSelected,
+        )
     }
 
     fun selectDecisionOption(itemId: String, optionId: String) {
+        if (itemId in inFlightTokens) return
         val state = _uiState.value
         _uiState.value = state.copy(
             decisionDraftsById = state.decisionDraftsById + (itemId to optionId),
@@ -220,6 +253,7 @@ class LiveDecisionsViewModel(
     }
 
     fun selectUserInputOption(itemId: String, questionId: String, optionValue: String) {
+        if (itemId in inFlightTokens) return
         val state = _uiState.value
         val itemDrafts = state.userInputDraftsById[itemId].orEmpty()
         val currentDraft = itemDrafts[questionId] ?: UserInputQuestionDraft()
@@ -232,6 +266,7 @@ class LiveDecisionsViewModel(
     }
 
     fun updateUserInputCustomAnswer(itemId: String, questionId: String, text: String) {
+        if (itemId in inFlightTokens) return
         val state = _uiState.value
         val itemDrafts = state.userInputDraftsById[itemId].orEmpty()
         val currentDraft = itemDrafts[questionId] ?: UserInputQuestionDraft()
@@ -252,30 +287,55 @@ class LiveDecisionsViewModel(
         }
     }
 
+    /** RN `runResponse` (`useDecisionInbox.ts:284-323`). */
     private fun runResponse(itemId: String, block: suspend () -> Result<Unit>) {
+        if (itemId in inFlightTokens) return
+        val token = Any()
+        inFlightTokens[itemId] = token
         _uiState.value = _uiState.value.copy(
             busyById = _uiState.value.busyById + (itemId to true),
             errorsById = _uiState.value.errorsById - itemId,
         )
         viewModelScope.launch {
             val result = block()
+            // Live snapshot removal may already have released this exact submission.
+            if (inFlightTokens[itemId] !== token) return@launch
+            inFlightTokens.remove(itemId)
             val after = _uiState.value
             result.fold(
                 onSuccess = {
                     _uiState.value = after.copy(busyById = after.busyById - itemId)
-                    refresh()
+                    if (after.items.any { it.id == itemId }) {
+                        val generation = ++snapshotGeneration
+                        val reloaded = repository.loadLiveDecisionInbox()
+                        if (generation == snapshotGeneration) {
+                            applyInboxResult(reloaded)
+                        }
+                    }
                 },
                 onFailure = { cause ->
                     val message = DecisionHistoryFormat.formatSettingsError(
                         cause,
                         "Could not submit your response. Try again.",
                     )
+                    val stillPresent = after.items.any { it.id == itemId }
                     _uiState.value = after.copy(
                         busyById = after.busyById - itemId,
-                        errorsById = after.errorsById + (itemId to message),
+                        errorsById = if (stillPresent) after.errorsById + (itemId to message) else after.errorsById - itemId,
                     )
                 },
             )
         }
     }
+}
+
+private fun orderLiveDecisionQueue(
+    items: List<LiveDecisionItem>,
+    skippedIds: List<String>,
+): List<LiveDecisionItem> {
+    if (skippedIds.isEmpty()) return items
+    val skippedOrder = skippedIds.withIndex().associate { (index, id) -> id to index }
+    val active = items.filter { it.id !in skippedOrder }
+    val skipped = items.filter { it.id in skippedOrder }.sortedBy { skippedOrder[it.id] }
+    return active + skipped
 }

@@ -47,7 +47,8 @@ class ReviewAndDecisionsViewModel(
     private val repository: ReviewDecisionsRepository,
     environments: List<DecisionEnvironment> = emptyList(),
     projects: List<DecisionProjectScope> = emptyList(),
-    private val attachmentReleaser: ReviewCommentAttachmentReleaser = ReviewCommentAttachmentReleaser.NoOp,
+    private val attachmentReleaser: ReviewCommentAttachmentReleaser =
+        AppOwnedReviewAttachmentReleaser.forRegisteredAppDirectories(),
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(
         ReviewDecisionsUiState(

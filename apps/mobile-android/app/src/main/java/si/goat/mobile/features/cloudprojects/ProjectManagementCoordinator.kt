@@ -18,7 +18,7 @@ internal data class ProjectMutationOutcome(
  */
 internal class ProjectManagementCoordinator(
     private val repository: CloudProjectsRepository,
-    private val draftCleaner: RemovedProjectDraftCleaner,
+    private val draftCleaner: RemovedProjectDraftCleaner?,
 ) {
     fun refuseOperateAlert(members: List<ProjectCheckout>): ProjectAlert? {
         val denied = members.firstOrNull { !it.canOperate } ?: return null
@@ -50,12 +50,14 @@ internal class ProjectManagementCoordinator(
                 )
             }
             anyDeleted = true
-            try {
-                draftCleaner.clearDraftsForProject(member.environmentId, member.projectId)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // SettingsProjectOverviewRouteScreen.tsx:296-298: draft cleanup failure never aborts removal.
+            if (draftCleaner != null) {
+                try {
+                    draftCleaner.clearDraftsForProject(member.environmentId, member.projectId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // SettingsProjectOverviewRouteScreen.tsx:296-298: draft cleanup failure never aborts removal.
+                }
             }
         }
         return ProjectMutationOutcome(projects = repository.projects().getOrNull())

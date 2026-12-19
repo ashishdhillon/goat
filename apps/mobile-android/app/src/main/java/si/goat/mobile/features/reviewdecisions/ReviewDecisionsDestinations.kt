@@ -2,6 +2,7 @@ package si.goat.mobile.features.reviewdecisions
 
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -27,14 +28,19 @@ import si.goat.mobile.navigation.LocalGoatNavigator
 internal fun GoatDestinationRegistry.registerReviewDecisionsDestinations(coreClient: GoatCoreClient) {
     register(GoatRouteName.SettingsDecisionInbox) {
         val navigator = LocalGoatNavigator.current
+        val context = LocalContext.current
         val repository = remember(coreClient) { CoreReviewDecisionsRepository(coreClient) }
+        val attachmentReleaser = remember(context) { AppOwnedReviewAttachmentReleaser(context) }
         val owner = LocalViewModelStoreOwner.current
         val viewModel: ReviewAndDecisionsViewModel = if (owner != null) {
-            val factory = remember(repository) {
+            val factory = remember(repository, attachmentReleaser) {
                 object : ViewModelProvider.Factory {
                     @Suppress("UNCHECKED_CAST")
                     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                        ReviewAndDecisionsViewModel(repository) as T
+                        ReviewAndDecisionsViewModel(
+                            repository = repository,
+                            attachmentReleaser = attachmentReleaser,
+                        ) as T
                 }
             }
             viewModel(
@@ -43,7 +49,12 @@ internal fun GoatDestinationRegistry.registerReviewDecisionsDestinations(coreCli
                 factory = factory,
             )
         } else {
-            remember(repository) { ReviewAndDecisionsViewModel(repository) }
+            remember(repository, attachmentReleaser) {
+                ReviewAndDecisionsViewModel(
+                    repository = repository,
+                    attachmentReleaser = attachmentReleaser,
+                )
+            }
         }
         LaunchedEffect(viewModel, repository) {
             repository.loadEnvironments().onSuccess { environments ->

@@ -1,6 +1,14 @@
 package si.goat.mobile.features.reviewdecisions
 
+import android.content.Context
+import android.net.Uri
+import java.io.File
+import java.net.URI
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArraySet
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Attachment limits and validation policy for inline review comment images.
@@ -16,6 +24,7 @@ import java.util.UUID
 const val REVIEW_COMMENT_MAX_ATTACHMENTS = 100
 const val REVIEW_COMMENT_MAX_IMAGE_BYTES = 10L * 1024L * 1024L
 const val REVIEW_COMMENT_PASTE_ALERT_TITLE = "Could not paste image"
+const val REVIEW_COMMENT_ATTACHMENT_DIR = "review-comment-attachments"
 
 val REVIEW_COMMENT_SUPPORTED_IMAGE_MIME_TYPES: Set<String> = setOf(
     "image/gif",
@@ -45,12 +54,158 @@ data class ReviewCommentAttachmentCommit(
     val overflowError: String?,
 )
 
-/** Releases sheet-owned image files when removed or dismissed without submitting. */
+/**
+ * Releases sheet-owned image files when removed, rejected, or dismissed without submitting.
+ * RN truth: apps/mobile/src/features/review/ReviewCommentComposerSheet.tsx:44-48,105-128,336-342.
+ */
 fun interface ReviewCommentAttachmentReleaser {
     fun release(attachments: List<ReviewCommentImageAttachment>)
+}
+
+/**
+ * Production [ReviewCommentAttachmentReleaser] that deletes only app-owned local files under
+ * the application's cache or files directories, never touching user-owned originals or external
+ * `content://` URIs.
+ *
+ * RN truth:
+ * - apps/mobile/src/features/review/ReviewCommentComposerSheet.tsx:44-48,105-128,336-342
+ * - apps/mobile/src/lib/composerAttachmentFiles.ts:35-63,103-125
+ */
+class AppOwnedReviewAttachmentReleaser(
+    private val ownedRootsProvider: () -> List<File>,
+) : ReviewCommentAttachmentReleaser {
+    constructor(ownedRoots: List<File>) : this({ ownedRoots })
+
+    constructor(context: Context) : this(
+        listOfNotNull(
+            context.applicationContext.cacheDir,
+            context.applicationContext.filesDir,
+        ),
+    ) {
+        registerAppDirectories(context)
+    }
+
+    override fun release(attachments: List<ReviewCommentImageAttachment>) {
+        if (attachments.isEmpty()) return
+        val canonicalRoots = canonicalOwnedRoots()
+        if (canonicalRoots.isEmpty()) return
+        val uris = LinkedHashSet<String>()
+        for (attachment in attachments) {
+            if (attachment.fileUri.isNotBlank()) uris += attachment.fileUri
+            if (attachment.previewUri.isNotBlank()) uris += attachment.previewUri
+        }
+        for (uriString in uris) {
+            deleteOwnedFile(uriString, canonicalRoots)
+        }
+    }
+
+    private fun canonicalOwnedRoots(): List<String> =
+        ownedRootsProvider().mapNotNull { dir ->
+            runCatching { dir.canonicalFile.path.trimEnd(File.separatorChar) + File.separator }
+                .getOrNull()
+        }.distinct()
+
+    private fun deleteOwnedFile(uriString: String, canonicalRoots: List<String>) {
+        val candidate = parseLocalFileUri(uriString) ?: return
+        val canonicalFile = runCatching { candidate.canonicalFile }.getOrNull() ?: return
+        val canonicalPath = canonicalFile.path
+        val insideOwnedRoot = canonicalRoots.any { rootPrefix -> canonicalPath.startsWith(rootPrefix) }
+        if (!insideOwnedRoot) return
+        if (!canonicalFile.isFile) return
+        runCatching { canonicalFile.delete() }
+    }
 
     companion object {
-        val NoOp = ReviewCommentAttachmentReleaser { _ -> }
+        private val registeredDirs = CopyOnWriteArraySet<File>()
+
+        /** Records the app's cache and files directories for production cleanup. */
+        fun registerAppDirectories(context: Context) {
+            val appContext = context.applicationContext ?: context
+            appContext.cacheDir?.let(registeredDirs::add)
+            appContext.filesDir?.let(registeredDirs::add)
+        }
+
+        internal fun resetRegisteredDirectoriesForTest() {
+            registeredDirs.clear()
+        }
+
+        /**
+         * Production releaser targeting the app's registered cache/files directories.
+         * Destinations construct and pass `AppOwnedReviewAttachmentReleaser(context)` directly.
+         */
+        fun forRegisteredAppDirectories(): ReviewCommentAttachmentReleaser =
+            AppOwnedReviewAttachmentReleaser { registeredDirs.toList() }
+
+        /**
+         * Parses only `file://` URIs without host, query, fragment, NUL, backslash, or `..` segments.
+         * RN: apps/mobile/src/lib/composerAttachmentFiles.ts:35-49.
+         */
+        internal fun parseLocalFileUri(uriString: String): File? {
+            val parsed = runCatching { URI(uriString) }.getOrNull() ?: return null
+            if (!parsed.scheme.equals("file", ignoreCase = true)) return null
+            if (!parsed.authority.isNullOrEmpty() || parsed.rawQuery != null || parsed.rawFragment != null) {
+                return null
+            }
+            val path = parsed.path ?: return null
+            if (path.isEmpty() || '\u0000' in path || '\\' in path) return null
+            if (path.split('/').any { it == ".." }) return null
+            return File(path)
+        }
+    }
+}
+
+/**
+ * Copies picked or pasted image streams into an app-owned cache directory so the sheet owns its
+ * temporary files and [AppOwnedReviewAttachmentReleaser] can delete them without touching user
+ * originals (RN: apps/mobile/src/lib/composerImages.ts, composerAttachmentFiles.ts).
+ */
+object ReviewCommentAttachmentStorage {
+    suspend fun stageUriToCache(
+        context: Context,
+        sourceUri: Uri,
+        attachmentId: String,
+        displayName: String,
+        maxBytes: Long = REVIEW_COMMENT_MAX_IMAGE_BYTES,
+        dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): String? = withContext(dispatcher) {
+        val appContext = context.applicationContext ?: context
+        AppOwnedReviewAttachmentReleaser.registerAppDirectories(appContext)
+        val appCache = appContext.cacheDir ?: return@withContext null
+        val dir = File(appCache, REVIEW_COMMENT_ATTACHMENT_DIR)
+        if (!dir.exists() && !dir.mkdirs()) return@withContext null
+        val safeName = displayName
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .takeLast(64)
+            .ifBlank { "image.jpg" }
+        val safeId = attachmentId.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48)
+        val dest = File(dir, "${UUID.randomUUID()}-$safeId-$safeName")
+        runCatching {
+            val input = appContext.contentResolver.openInputStream(sourceUri) ?: return@runCatching null
+            var total = 0L
+            input.use { stream ->
+                dest.outputStream().use { out ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = stream.read(buffer)
+                        if (read <= 0) break
+                        total += read.toLong()
+                        if (total > maxBytes) {
+                            out.close()
+                            dest.delete()
+                            return@runCatching null
+                        }
+                        out.write(buffer, 0, read)
+                    }
+                }
+            }
+            if (total <= 0L) {
+                dest.delete()
+                return@runCatching null
+            }
+            Uri.fromFile(dest).toString()
+        }.onFailure {
+            dest.delete()
+        }.getOrNull()
     }
 }
 

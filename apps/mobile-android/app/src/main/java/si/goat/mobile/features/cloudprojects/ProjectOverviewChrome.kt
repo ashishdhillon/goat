@@ -1,19 +1,27 @@
 package si.goat.mobile.features.cloudprojects
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -29,8 +37,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -40,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import si.goat.mobile.navigation.GoatNavigator
 import si.goat.mobile.navigation.LocalGoatNavigator
 import si.goat.mobile.ui.theme.GoatTheme
+import si.goat.mobile.ui.theme.GoatTokens
 
 private enum class OverviewFilterSubmenu { ROOT, ENVIRONMENTS, PROJECTS }
 
@@ -128,6 +139,66 @@ internal fun ProjectOverviewEmptyState(
         color = GoatTheme.colors.foregroundMuted,
         modifier = modifier.padding(horizontal = 4.dp),
     )
+}
+
+/**
+ * Recoverable error banner for failed or not-attached project overview loads, matching RN
+ * `SettingsErrorNotice` (`apps/mobile/src/features/settings/components/SettingsStates.tsx:114-154`,
+ * `SettingsProjectOverviewRouteScreen.tsx:214,279`, `settingsErrorCopy.ts:16-39`).
+ */
+@Composable
+internal fun ProjectOverviewErrorState(
+    message: String,
+    loading: Boolean,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = GoatTheme.colors
+    val shape = RoundedCornerShape(GoatTokens.CardRadius)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(colors.card, shape)
+            .border(GoatTokens.BorderWidth, colors.danger, shape)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.ErrorOutline,
+                contentDescription = null,
+                tint = colors.danger,
+                modifier = Modifier.size(18.dp).padding(top = 2.dp),
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.danger,
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+        Button(
+            onClick = onRetry,
+            enabled = !loading,
+            shape = shape,
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .semantics { contentDescription = ProjectOverviewFilterLogic.RETRY_LABEL },
+            colors = ButtonDefaults.buttonColors(
+                containerColor = colors.secondarySurface,
+                contentColor = colors.foreground,
+                disabledContainerColor = colors.secondarySurface,
+                disabledContentColor = colors.foregroundMuted,
+            ),
+        ) {
+            Text(ProjectOverviewFilterLogic.RETRY_LABEL, style = MaterialTheme.typography.labelMedium)
+        }
+    }
 }
 
 /**

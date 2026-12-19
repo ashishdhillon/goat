@@ -66,7 +66,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import si.goat.mobile.ui.features.thread.ImageScalingHelper
 import si.goat.mobile.ui.theme.GoatTheme
@@ -95,37 +97,65 @@ internal fun CommentSheet(
 ) {
     val colors = GoatTheme.colors
     val context = LocalContext.current
+    val releaser = remember(context) { AppOwnedReviewAttachmentReleaser(context) }
     val scope = rememberCoroutineScope()
 
     fun ingestUris(uris: List<Uri>, isPaste: Boolean) {
         if (uris.isEmpty()) return
         scope.launch {
-            val candidates = uris.map { uri ->
-                val scaled = ImageScalingHelper.buildDraftAttachmentFromUri(
-                    context = context,
-                    uri = uri,
-                    maxFileBytes = REVIEW_COMMENT_MAX_IMAGE_BYTES,
-                )
-                if (scaled != null) {
-                    ReviewCommentImageAttachment(
-                        id = scaled.id,
-                        name = scaled.displayName,
-                        mimeType = scaled.mimeType,
-                        sizeBytes = scaled.sizeBytes,
-                        fileUri = scaled.uriString,
-                        previewUri = scaled.uriString,
+            val stagedAttachments = mutableListOf<ReviewCommentImageAttachment>()
+            try {
+                val candidates = uris.map { uri ->
+                    val scaled = ImageScalingHelper.buildDraftAttachmentFromUri(
+                        context = context,
+                        uri = uri,
+                        maxFileBytes = REVIEW_COMMENT_MAX_IMAGE_BYTES,
                     )
-                } else {
-                    ReviewCommentImageAttachment(
-                        id = "unreadable-${UUID.randomUUID()}",
-                        name = if (isPaste) "pasted-image.png" else "image.jpg",
-                        mimeType = if (isPaste) "image/png" else "image/jpeg",
-                        sizeBytes = 0L,
-                        fileUri = uri.toString(),
-                    )
+                    if (scaled != null) {
+                        val stagedUri = if (
+                            ReviewCommentAttachmentPolicy.isSupportedImageMimeType(scaled.mimeType) &&
+                            scaled.sizeBytes in 1L..REVIEW_COMMENT_MAX_IMAGE_BYTES
+                        ) {
+                            ReviewCommentAttachmentStorage.stageUriToCache(
+                                context = context,
+                                sourceUri = uri,
+                                attachmentId = scaled.id,
+                                displayName = scaled.displayName,
+                            )
+                        } else {
+                            null
+                        }
+                        val finalUri = stagedUri ?: scaled.uriString
+                        ReviewCommentImageAttachment(
+                            id = scaled.id,
+                            name = scaled.displayName,
+                            mimeType = scaled.mimeType,
+                            sizeBytes = scaled.sizeBytes,
+                            fileUri = finalUri,
+                            previewUri = finalUri,
+                        ).also { attachment ->
+                            if (stagedUri != null) stagedAttachments += attachment
+                        }
+                    } else {
+                        ReviewCommentImageAttachment(
+                            id = "unreadable-${UUID.randomUUID()}",
+                            name = if (isPaste) "pasted-image.png" else "image.jpg",
+                            mimeType = if (isPaste) "image/png" else "image/jpeg",
+                            sizeBytes = 0L,
+                            fileUri = uri.toString(),
+                        )
+                    }
                 }
+                // RN ReviewCommentComposerSheet.tsx:116-120: release staged files if sheet unmounted mid-pick.
+                if (!isActive) {
+                    releaser.release(stagedAttachments)
+                    return@launch
+                }
+                if (isPaste) onPasteImages(candidates) else onPickImages(candidates)
+            } catch (cancelled: CancellationException) {
+                releaser.release(stagedAttachments)
+                throw cancelled
             }
-            if (isPaste) onPasteImages(candidates) else onPickImages(candidates)
         }
     }
 

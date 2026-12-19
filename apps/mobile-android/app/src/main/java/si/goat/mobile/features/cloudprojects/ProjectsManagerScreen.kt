@@ -133,7 +133,27 @@ fun ProjectsManagerScreen(
                 .padding(top = 16.dp, bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            when (val body = ProjectOverviewFilterLogic.resolveBodyState(state.projects, state.overviewFilter)) {
+            val body = ProjectOverviewFilterLogic.resolveBodyState(
+                projects = state.projects,
+                state = state.overviewFilter,
+                loadError = state.projectsLoadError,
+            )
+            val refreshError = state.projectsLoadError
+            if (refreshError != null && body !is ProjectOverviewBodyState.LoadFailed) {
+                ProjectOverviewErrorState(
+                    message = refreshError,
+                    loading = state.projectsLoading,
+                    onRetry = viewModel::loadProjects,
+                )
+            }
+            when (body) {
+                is ProjectOverviewBodyState.LoadFailed -> {
+                    ProjectOverviewErrorState(
+                        message = body.message,
+                        loading = state.projectsLoading,
+                        onRetry = viewModel::loadProjects,
+                    )
+                }
                 ProjectOverviewBodyState.ChooseProject -> {
                     ProjectOverviewEmptyState(ProjectOverviewFilterLogic.EMPTY_CHOOSE_PROJECT)
                 }

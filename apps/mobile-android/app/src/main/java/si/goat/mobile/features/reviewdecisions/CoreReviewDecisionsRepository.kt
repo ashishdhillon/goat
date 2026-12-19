@@ -1,5 +1,8 @@
 package si.goat.mobile.features.reviewdecisions
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import si.goat.mobile.core.CoreActionResult
 import si.goat.mobile.core.CoreValueResult
 import si.goat.mobile.core.LiveDecisionInboxSnapshot
@@ -10,6 +13,13 @@ import si.goat.mobile.core.Wave12GReviewCoreCalls
  * Host contract for the live `Decisions` route (`DecisionsRouteScreen.tsx`).
  */
 interface LiveDecisionInboxRepository {
+    /**
+     * Live inbox stream (`apps/mobile/src/features/decisions/useDecisionInbox.ts:118-121`).
+     * Snapshot-only fakes inherit a single initial emission from [loadLiveDecisionInbox].
+     */
+    fun observeLiveDecisionInbox(): Flow<Result<LiveDecisionInboxSnapshot>> = flow {
+        emit(loadLiveDecisionInbox())
+    }
     suspend fun loadLiveDecisionInbox(): Result<LiveDecisionInboxSnapshot>
     suspend fun answerLiveDecision(environmentId: String, decisionId: String, answer: String): Result<Unit>
     suspend fun respondLiveApproval(
@@ -43,6 +53,10 @@ class CoreReviewDecisionsRepository(
     /** Project groups available for the Settings scope filter submenu. */
     suspend fun loadProjects(): Result<List<DecisionProjectScope>> =
         coreClient.loadDecisionHistoryProjects().toResult()
+
+    /** Live inbox stream (`apps/mobile/src/features/decisions/useDecisionInbox.ts:118-121`). */
+    override fun observeLiveDecisionInbox(): Flow<Result<LiveDecisionInboxSnapshot>> =
+        coreClient.observeLiveDecisionInbox().map { it.toResult() }
 
     /** Pending items for the live `Decisions` route (DecisionsRouteScreen.tsx). */
     override suspend fun loadLiveDecisionInbox(): Result<LiveDecisionInboxSnapshot> =

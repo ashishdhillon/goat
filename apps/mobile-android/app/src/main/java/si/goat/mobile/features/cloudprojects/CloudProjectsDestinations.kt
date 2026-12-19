@@ -15,12 +15,13 @@ import si.goat.mobile.navigation.GoatRouteName
  * - `SettingsProjectOverview` -> [ProjectsManagerScreen]
  *   (RN: apps/mobile/src/Stack.tsx:405,
  *   apps/mobile/src/features/settings/SettingsProjectOverviewRouteScreen.tsx:54-136).
- * - `AddProject*` routes (apps/mobile/src/Stack.tsx:840-866) stay unregistered until step 2
- *   adds their screens.
+ *
+ * @param draftCleaner Nullable A9 hook: `NewTaskFlowStore` must index drafts by environment and
+ * project and expose `removeDraftsFor(environmentId, projectId)`. Skipped when `null`.
  */
 internal fun GoatDestinationRegistry.registerCloudProjectsDestinations(
     coreClient: GoatCoreClient,
-    draftCleaner: RemovedProjectDraftCleaner = RemovedProjectDraftCleaner.NoOp,
+    draftCleaner: RemovedProjectDraftCleaner? = null,
 ) {
     register(GoatRouteName.SettingsProjectOverview) {
         val repository = remember(coreClient) { CoreCloudProjectsRepository(coreClient) }

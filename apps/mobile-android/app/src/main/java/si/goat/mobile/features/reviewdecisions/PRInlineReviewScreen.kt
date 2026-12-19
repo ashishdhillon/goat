@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -69,6 +70,8 @@ fun PRInlineReviewScreen(
     viewModel: ReviewAndDecisionsViewModel,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    remember(context) { AppOwnedReviewAttachmentReleaser.registerAppDirectories(context) }
     val state by viewModel.uiState.collectAsState()
     PRInlineReviewContent(
         state = state,

@@ -15,8 +15,10 @@ import kotlinx.coroutines.sync.withLock
 
 /**
  * Account, cloud-run status, project overview/removal, QR approval, and incoming share inbox.
- * Removal stops at the first failure, clears removed checkouts' drafts, and refreshes remaining
- * groups after partial failures (SettingsProjectOverviewRouteScreen.tsx:259-299).
+ * Removal stops at the first failure, clears removed checkouts' drafts when the A9 hook
+ * (`NewTaskFlowStore` must index drafts by environment and project and expose
+ * `removeDraftsFor(environmentId, projectId)`) is wired, and refreshes remaining groups after
+ * partial failures (SettingsProjectOverviewRouteScreen.tsx:259-299).
  * QR approval provisions when needed, re-checks expiry immediately before signing, and refuses any
  * signer that is not Android Keystore biometric AES (QrApprovalSheet.tsx:411-490, biometricGate.ts:122).
  */
@@ -26,7 +28,7 @@ class CloudAndProjectsViewModel(
     nowSec: (() -> Long)? = null,
     private val nowMs: () -> Long = { nowSec?.invoke()?.times(1000L) ?: System.currentTimeMillis() },
     generateGrantId: () -> String = ::generateWebGrantId,
-    draftCleaner: RemovedProjectDraftCleaner = RemovedProjectDraftCleaner.NoOp,
+    draftCleaner: RemovedProjectDraftCleaner? = null,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(CloudProjectsUiState())
     val uiState: StateFlow<CloudProjectsUiState> = _uiState.asStateFlow()

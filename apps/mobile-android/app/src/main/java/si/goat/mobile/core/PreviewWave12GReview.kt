@@ -1,5 +1,9 @@
 package si.goat.mobile.core
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import si.goat.mobile.features.reviewdecisions.DecisionEnvironment
 import si.goat.mobile.features.reviewdecisions.DecisionHistoryPage
 import si.goat.mobile.features.reviewdecisions.DecisionHistoryQuery
@@ -31,23 +35,13 @@ internal class PreviewWave12GReview(
         ),
     )
 
-    private val answeredLiveIds = HashSet<String>()
+    private val _liveDecisionInbox = MutableStateFlow<CoreValueResult<LiveDecisionInboxSnapshot>>(
+        CoreValueResult.Success(buildSampleLiveSnapshot()),
+    )
 
-    override suspend fun loadDecisionHistoryEnvironments(): CoreValueResult<List<DecisionEnvironment>> =
-        CoreValueResult.Success(environments)
-
-    override suspend fun loadDecisionHistoryProjects(): CoreValueResult<List<DecisionProjectScope>> =
-        CoreValueResult.Success(projects)
-
-    override suspend fun loadDecisionHistory(query: DecisionHistoryQuery): CoreValueResult<DecisionHistoryPage> =
-        previewRepository.loadDecisions(query).fold(
-            onSuccess = { CoreValueResult.Success(it) },
-            onFailure = { CoreValueResult.Failure(it.message ?: "Could not load decisions.") },
-        )
-
-    override suspend fun loadLiveDecisionInbox(): CoreValueResult<LiveDecisionInboxSnapshot> {
+    private fun buildSampleLiveSnapshot(): LiveDecisionInboxSnapshot {
         val sample = PreviewReviewDecisionsRepository.samplePage().items
-            .filter { it.status == DecisionStatus.OPEN && it.id !in answeredLiveIds }
+            .filter { it.status == DecisionStatus.OPEN }
             .map { record ->
                 LiveDecisionItem(
                     id = record.id,
@@ -62,8 +56,53 @@ internal class PreviewWave12GReview(
                     canOperate = true,
                 )
             }
-        return CoreValueResult.Success(LiveDecisionInboxSnapshot(items = sample))
+        return LiveDecisionInboxSnapshot(items = sample)
     }
+
+    /** Pushes a new snapshot onto the preview live decision stream (for demos and tests). */
+    fun updateLiveDecisionInbox(snapshot: LiveDecisionInboxSnapshot) {
+        _liveDecisionInbox.value = CoreValueResult.Success(snapshot)
+    }
+
+    /** Pushes any [CoreValueResult] onto the preview live decision stream (for demos and tests). */
+    fun publishLiveDecisionInbox(result: CoreValueResult<LiveDecisionInboxSnapshot>) {
+        _liveDecisionInbox.value = result
+    }
+
+    private fun removeLiveItem(idOrRequestId: String) {
+        _liveDecisionInbox.update { current ->
+            when (current) {
+                is CoreValueResult.Success -> CoreValueResult.Success(
+                    current.value.copy(
+                        items = current.value.items.filterNot { item ->
+                            item.id == idOrRequestId ||
+                                item.requestId == idOrRequestId ||
+                                item.record?.id == idOrRequestId
+                        },
+                    ),
+                )
+                is CoreValueResult.Failure -> current
+            }
+        }
+    }
+
+    override suspend fun loadDecisionHistoryEnvironments(): CoreValueResult<List<DecisionEnvironment>> =
+        CoreValueResult.Success(environments)
+
+    override suspend fun loadDecisionHistoryProjects(): CoreValueResult<List<DecisionProjectScope>> =
+        CoreValueResult.Success(projects)
+
+    override suspend fun loadDecisionHistory(query: DecisionHistoryQuery): CoreValueResult<DecisionHistoryPage> =
+        previewRepository.loadDecisions(query).fold(
+            onSuccess = { CoreValueResult.Success(it) },
+            onFailure = { CoreValueResult.Failure(it.message ?: "Could not load decisions.") },
+        )
+
+    override suspend fun loadLiveDecisionInbox(): CoreValueResult<LiveDecisionInboxSnapshot> =
+        _liveDecisionInbox.value
+
+    override fun observeLiveDecisionInbox(): StateFlow<CoreValueResult<LiveDecisionInboxSnapshot>> =
+        _liveDecisionInbox.asStateFlow()
 
     override suspend fun answerLiveDecision(
         environmentId: String,
@@ -71,7 +110,7 @@ internal class PreviewWave12GReview(
         answer: String,
     ): CoreActionResult {
         if (answer.isBlank()) return CoreActionResult.Rejected("Select or enter an answer.")
-        answeredLiveIds += decisionId
+        removeLiveItem(decisionId)
         return CoreActionResult.Accepted
     }
 
@@ -81,7 +120,7 @@ internal class PreviewWave12GReview(
         requestId: String,
         decision: String,
     ): CoreActionResult {
-        answeredLiveIds += requestId
+        removeLiveItem(requestId)
         return CoreActionResult.Accepted
     }
 
@@ -92,7 +131,7 @@ internal class PreviewWave12GReview(
         answers: Map<String, String>,
     ): CoreActionResult {
         if (answers.isEmpty()) return CoreActionResult.Rejected("Fill in the pending answers.")
-        answeredLiveIds += requestId
+        removeLiveItem(requestId)
         return CoreActionResult.Accepted
     }
 

@@ -1,5 +1,7 @@
 package si.goat.mobile.features.cloudprojects
 
+import kotlinx.coroutines.CancellationException
+
 /**
  * Environment entry surfaced in the Settings Project Overview scope filter.
  *
@@ -35,6 +37,9 @@ data class ScopedProjectOverview(
  * RN truth: `apps/mobile/src/features/settings/SettingsProjectOverviewRouteScreen.tsx:106-131`.
  */
 sealed interface ProjectOverviewBodyState {
+    /** Loading projects failed or the core client is not attached (`SettingsStates.tsx:114-154`). */
+    data class LoadFailed(val message: String) : ProjectOverviewBodyState
+
     /** `selectedProjectKey === null`. */
     data object ChooseProject : ProjectOverviewBodyState
 
@@ -101,6 +106,42 @@ object ProjectOverviewFilterLogic {
     /** `SettingsProjectOverviewRouteScreen.tsx:113`. */
     const val EMPTY_NO_CHECKOUT =
         "This project has no checkout on the selected connected environments. Change the filter above."
+
+    /** `SettingsProjectOverviewRouteScreen.tsx:214,279`. */
+    const val LOAD_ERROR_FALLBACK = "An error occurred."
+
+    /** `SettingsStates.tsx:114-154`, `SettingsAccountRouteScreen.tsx:300`. */
+    const val RETRY_LABEL = "Retry"
+
+    private val rawTechnicalDumpPattern = Regex(
+        """(?:^|\b)(?:TypeError|ReferenceError|SyntaxError|RangeError|URIError|AbortError|FetchError):|(?:JSON\s+Parse\s+error|Unexpected\s+token\s+.+\s+in\s+JSON|Unexpected\s+end\s+of\s+JSON|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|Network\s+request\s+failed|Failed\s+to\s+fetch|Load\s+failed|Malformed\s+[\w\s-]+\s+response\s+from\s+host)|<!doctype\s+html|<html[\s>]""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val stackFrameLinePattern = Regex("""^\s*at\s+\S+\s+\(.+:\d+:\d+\)""", RegexOption.MULTILINE)
+    private val rawObjectStringPattern = Regex("""^\[object\s+\w+]$""")
+
+    /**
+     * Exact port of RN `formatSettingsError` (`apps/mobile/src/features/settings/components/settingsErrorCopy.ts:16-39`):
+     * preserves clean actionable host/domain messages and falls back to [fallback] for blank messages,
+     * stack traces, `[object ...]`, or raw transport/JS dumps.
+     */
+    fun formatSettingsError(error: Throwable?, fallback: String = LOAD_ERROR_FALLBACK): String =
+        formatSettingsError(error?.message, fallback)
+
+    fun formatSettingsError(raw: String?, fallback: String = LOAD_ERROR_FALLBACK): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return fallback
+        if (rawObjectStringPattern.matches(trimmed)) return fallback
+        val candidate = if (stackFrameLinePattern.containsMatchIn(trimmed)) {
+            trimmed.split(Regex("\r?\n")).firstOrNull()?.trim().orEmpty()
+        } else {
+            trimmed
+        }
+        if (candidate.isEmpty()) return fallback
+        if (stackFrameLinePattern.containsMatchIn(candidate)) return fallback
+        if (rawTechnicalDumpPattern.containsMatchIn(candidate)) return fallback
+        return candidate
+    }
 
     fun knownEnvironments(
         projects: List<ProjectGroup>,
@@ -225,11 +266,15 @@ object ProjectOverviewFilterLogic {
         return state.copy(selectedProjectKey = initial)
     }
 
-    /** `SettingsProjectOverviewRouteScreen.tsx:85-90,106-131`. */
+    /** `SettingsProjectOverviewRouteScreen.tsx:85-90,106-131` and `SettingsStates.tsx:114-154`. */
     fun resolveBodyState(
         projects: List<ProjectGroup>,
         state: ProjectOverviewFilterState,
+        loadError: String? = null,
     ): ProjectOverviewBodyState {
+        if (loadError != null && projects.isEmpty()) {
+            return ProjectOverviewBodyState.LoadFailed(loadError)
+        }
         val selectedKey = state.selectedProjectKey ?: return ProjectOverviewBodyState.ChooseProject
         val group = projects.firstOrNull { it.id == selectedKey }
             ?: return ProjectOverviewBodyState.NoCheckoutInScope
@@ -272,18 +317,42 @@ internal class ProjectOverviewController(
     private val readState: () -> CloudProjectsUiState,
     private val update: (CloudProjectsUiState.() -> CloudProjectsUiState) -> Unit,
 ) {
+    private var loadGeneration = 0L
     private var removalGeneration = 0L
     private var pendingRemovalGroupId: String? = null
 
     suspend fun loadProjects() {
-        repository.projects().onSuccess { groups ->
-            update {
-                copy(
-                    projects = groups,
-                    overviewFilter = ProjectOverviewFilterLogic.onProjectsLoaded(groups, overviewFilter),
-                )
-            }
+        val generation = ++loadGeneration
+        update { copy(projectsLoading = true, projectsLoadError = null) }
+        val result = try {
+            repository.projects()
+        } catch (cancelled: CancellationException) {
+            if (generation == loadGeneration) update { copy(projectsLoading = false) }
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
         }
+        if (generation != loadGeneration) return
+        result.fold(
+            onSuccess = { groups ->
+                update {
+                    copy(
+                        projects = groups,
+                        projectsLoading = false,
+                        projectsLoadError = null,
+                        overviewFilter = ProjectOverviewFilterLogic.onProjectsLoaded(groups, overviewFilter),
+                    )
+                }
+            },
+            onFailure = { cause ->
+                update {
+                    copy(
+                        projectsLoading = false,
+                        projectsLoadError = ProjectOverviewFilterLogic.formatSettingsError(cause),
+                    )
+                }
+            },
+        )
     }
 
     fun setEnvironments(environments: List<OverviewEnvironment>) =

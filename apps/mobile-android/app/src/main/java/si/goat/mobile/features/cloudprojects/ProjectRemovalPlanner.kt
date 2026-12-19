@@ -73,14 +73,14 @@ data class ProjectCheckoutActions(
 /**
  * Hook for lane A9 (`features/newtask/NewTaskFlowStore`) to clear new-task drafts referencing a
  * removed project checkout.
+ *
+ * Lane A9 hook: `NewTaskFlowStore` must index drafts by environment and project and expose
+ * `removeDraftsFor(environmentId, projectId)`.
+ *
  * RN truth: apps/mobile/src/features/settings/SettingsProjectOverviewRouteScreen.tsx:284-298.
  */
 fun interface RemovedProjectDraftCleaner {
     suspend fun clearDraftsForProject(environmentId: String, projectId: String)
-
-    companion object {
-        val NoOp: RemovedProjectDraftCleaner = RemovedProjectDraftCleaner { _, _ -> }
-    }
 }
 
 data class ProjectCheckout(
