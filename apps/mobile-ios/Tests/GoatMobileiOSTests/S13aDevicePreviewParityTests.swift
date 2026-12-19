@@ -199,7 +199,10 @@ final class S13aDevicePreviewLiveInputTests: XCTestCase {
     func testViewerLoadFailureShowsTheRNSentence() async {
         let client = PreviewDevicePreviewClient()
         await client.setStreamFailure(.transport("socket closed"))
-        let model = DevicePreviewViewModel(threadId: DeviceServiceSnapshot.previewThreadId, client: client, sleeper: { _ in })
+        let timer = ManualTimer()
+        let model = DevicePreviewViewModel(
+            threadId: DeviceServiceSnapshot.previewThreadId, client: client, sleeper: { _ in try await timer.park() }
+        )
         await model.load()
         await waitUntil("failed") { if case .error = model.streamStatus { return true } else { return false } }
         XCTAssertEqual(model.streamStatus, .error(DevicePreviewViewModel.viewerLoadFailedMessage))
