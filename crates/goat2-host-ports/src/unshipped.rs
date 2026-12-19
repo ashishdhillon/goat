@@ -10,8 +10,6 @@ use crate::api::{ErrorCode, SurfaceError, SurfaceResult};
 /// An option or feed a caller can ask for that this host does not serve yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unshipped {
-    /// A webhook schedule trigger.
-    WebhookSchedule,
     /// `thread.fork` from a checkpoint source point.
     CheckpointFork,
     /// `thread.merge_back` from a checkpoint source point.
@@ -27,9 +25,6 @@ impl Unshipped {
     /// The refusal text, byte-identical on every path that refuses this option.
     pub const fn message(self) -> &'static str {
         match self {
-            Self::WebhookSchedule => {
-                "webhook scheduled tasks are not available yet; use interval or fixed_time schedules"
-            }
             Self::CheckpointFork => "checkpoint fork is not available yet",
             Self::CheckpointMergeBack => "checkpoint merge-back is not available yet",
             Self::Feed => "this feed is not available yet",

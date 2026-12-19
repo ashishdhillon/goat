@@ -313,9 +313,8 @@ async fn mcp_schedule_describe_crud_idempotency_and_scheduler_status() {
     assert_eq!(mismatch["status"], "error");
     assert_eq!(mismatch["error"]["reason"], "idempotency_mismatch");
 
-    // 6. The unavailable webhook trigger (`type: "webhook"`) returns `not_available`
-    // BEFORE reserving clientRequestId (no stubs presented as working).
-    let wh_refused = goat_call(
+    // 6. A signed webhook routine is created (B-01) and its secret never comes back.
+    let wh_created = goat_call(
         &env.mcp_url,
         &token,
         "schedule.create",
@@ -331,20 +330,22 @@ async fn mcp_schedule_describe_crud_idempotency_and_scheduler_status() {
                     "secret": "super-secret-do-not-leak"
                 }
             },
-            "clientRequestId": "idem-unavail-1"
+            "clientRequestId": "idem-webhook-1"
         }),
     )
     .await;
-    assert_eq!(wh_refused["status"], "error");
-    assert_eq!(wh_refused["error"]["code"], "unavailable");
-    assert_eq!(wh_refused["error"]["reason"], "not_available");
+    assert_eq!(wh_created["status"], "ok", "{wh_created}");
+    assert_eq!(wh_created["value"]["webhookAuth"], "hmac");
     assert!(
-        !wh_refused.to_string().contains("super-secret-do-not-leak"),
-        "raw webhook secret must never appear in error output"
+        wh_created["value"].get("webhookPath").is_none(),
+        "the URL token never reaches an agent"
+    );
+    assert!(
+        !wh_created.to_string().contains("super-secret-do-not-leak"),
+        "raw webhook secret must never appear in tool output"
     );
 
-    // Reuse the same clientRequestId with a valid fixed_time schedule via legacy alias `schedule_task`
-    // (proving the unavailable refusals above did NOT burn the idempotency key).
+    // A valid fixed_time schedule via the legacy alias `schedule_task`.
     let fixed_created = goat_call(
         &env.mcp_url,
         &token,
@@ -407,7 +408,8 @@ async fn mcp_schedule_describe_crud_idempotency_and_scheduler_status() {
     // 7. schedule.list (and legacy alias list_scheduled_tasks)
     let listed = goat_call(&env.mcp_url, &token, "list_scheduled_tasks", json!({})).await;
     assert_eq!(listed["status"], "ok");
-    assert_eq!(listed["value"]["tasks"].as_array().unwrap().len(), 2);
+    // Interval, fixed time and the webhook routine created in step 6.
+    assert_eq!(listed["value"]["tasks"].as_array().unwrap().len(), 3);
 
     // 8. schedule.update: unbinding important_updates without policy change is refused
     let bad_unbind = goat_call(
@@ -422,19 +424,20 @@ async fn mcp_schedule_describe_crud_idempotency_and_scheduler_status() {
     .await;
     assert_eq!(bad_unbind["status"], "error");
 
-    // schedule.update refuses webhook triggers with not_available (freshSession ships: B-14)
+    // schedule.update refuses a signed webhook trigger without its secret with invalid_params
+    // (the task is left unchanged); freshSession ships (B-14, covered below).
     let upd_wh = goat_call(
         &env.mcp_url,
         &token,
         "schedule.update",
         json!({
             "scheduledTaskId": task_id,
-            "schedule": { "type": "webhook" }
+            "schedule": { "type": "webhook", "signature": { "header": "x-signature" } }
         }),
     )
     .await;
     assert_eq!(upd_wh["status"], "error");
-    assert_eq!(upd_wh["error"]["reason"], "not_available");
+    assert_eq!(upd_wh["error"]["reason"], "invalid_params");
 
     // Pause clears nextRunAt; resume recomputes it
     let paused = goat_call(
