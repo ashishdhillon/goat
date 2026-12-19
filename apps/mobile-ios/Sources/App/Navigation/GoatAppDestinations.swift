@@ -18,7 +18,7 @@ public enum GoatAppDestinations {
     public static func register(into registry: GoatDestinationRegistry, workspace: WorkspaceViewModel) {
         registerSettings(into: registry, workspace: workspace)
         registry.register(.goatBot) { [weak workspace] route in
-            if let workspace { GoatBotRouteScreen(route: route, client: workspace.client) }
+            if let workspace { GoatBotRouteScreen(route: route, workspace: workspace) }
         }
     }
 
