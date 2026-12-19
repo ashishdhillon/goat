@@ -43,9 +43,20 @@ public actor PreviewDevicePreviewClient: DevicePreviewClientProtocol {
     private var actionFailure: DevicePreviewError?
     public private(set) var calls: [Call] = []
 
-    public init(snapshot: DeviceServiceSnapshot = .preview, liveAccess: DeviceLiveAccessReading = .supported(.control)) {
+    private let followsRequestedThread: Bool
+    private let demoStreams: Bool
+    private var demoSeq: UInt64 = 0
+
+    /// followsRequestedThread: every session belongs to the thread that asks (Preview mode opens any thread).
+    /// demoStreams: a new stream streams at once with a drawn demo frame and input connected.
+    public init(
+        snapshot: DeviceServiceSnapshot = .preview, liveAccess: DeviceLiveAccessReading = .supported(.control),
+        followsRequestedThread: Bool = false, demoStreams: Bool = false
+    ) {
         self.snapshot = snapshot
         self.reading = liveAccess
+        self.followsRequestedThread = followsRequestedThread
+        self.demoStreams = demoStreams
     }
 
     // Test hooks.
@@ -88,7 +99,12 @@ public actor PreviewDevicePreviewClient: DevicePreviewClientProtocol {
             await withCheckedContinuation { heldLoad = $0 }
         }
         if let loadFailure { throw loadFailure }
-        return snapshot
+        guard followsRequestedThread else { return snapshot }
+        var followed = snapshot
+        followed.sessions = snapshot.sessions.map {
+            DeviceSessionRecord(threadId: threadId, hostId: $0.hostId, deviceId: $0.deviceId, platform: $0.platform, openedAt: $0.openedAt)
+        }
+        return followed
     }
 
     public func liveAccess() async -> DeviceLiveAccessReading { reading }
@@ -104,6 +120,12 @@ public actor PreviewDevicePreviewClient: DevicePreviewClientProtocol {
         let (stream, continuation) = AsyncStream<DeviceStreamEvent>.makeStream(bufferingPolicy: .bufferingNewest(64))
         continuations[deviceKey] = continuation
         if let initialStatus { continuation.yield(.status(initialStatus)) }
+        if demoStreams {
+            demoSeq &+= 1
+            continuation.yield(.status(.streaming))
+            continuation.yield(.frame(DevicePreviewDemoFrames.frame(seq: demoSeq)))
+            continuation.yield(.inputConnected(true))
+        }
         return stream
     }
 

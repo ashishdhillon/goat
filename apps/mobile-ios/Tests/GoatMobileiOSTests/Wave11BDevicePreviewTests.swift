@@ -301,7 +301,7 @@ final class Wave11BDevicePreviewLogicTests: XCTestCase {
     func testDevicePreviewSourcesPassNativeDesignGate() throws {
         let directory = NativeDesignGateTests.sourcesDirectory.appendingPathComponent("Features/DevicePreview", isDirectory: true)
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }
-        XCTAssertEqual(files.count, 8)
+        XCTAssertEqual(files.count, 9)
         var violations: [String] = []
         for file in files {
             violations += try NativeDesignGateTests.violations(in: String(contentsOf: file, encoding: .utf8), path: file.lastPathComponent)

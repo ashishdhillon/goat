@@ -24,7 +24,7 @@ public struct DevicePreviewScreenView: View {
     public static let barInset: CGFloat = 4
 
     /// RN Math.max(insets.top, 12), measured from the screen edge.
-    public static func barTopInset(safeAreaTop: CGFloat) -> CGFloat {
+    public nonisolated static func barTopInset(safeAreaTop: CGFloat) -> CGFloat {
         max(safeAreaTop, 12)
     }
     private var isEmbedded: Bool { onMaximize != nil }
