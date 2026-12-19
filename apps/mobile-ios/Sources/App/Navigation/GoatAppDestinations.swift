@@ -17,6 +17,7 @@ import SwiftUI
 public enum GoatAppDestinations {
     public static func register(into registry: GoatDestinationRegistry, workspace: WorkspaceViewModel) {
         registerSettings(into: registry, workspace: workspace)
+        PullRequestsDestinations.register(into: registry, workspace: workspace)
     }
 
     // MARK: - Settings (RN Settings tab and its pages)

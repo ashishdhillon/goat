@@ -75,6 +75,41 @@ public protocol GoatCoreClientProtocol: Sendable {
     func loadPullRequestDetail(prID: String) async throws -> PrDetailItem
     func setPullRequestWatched(prID: String, watched: Bool) async throws -> PrSummaryItem
     func performPullRequestAction(prID: String, action: PrActionKind) async throws -> PrDetailItem
+
+    // Pull Requests V2 (RN parity: apps/mobile/src/features/pull-requests & thread PR links)
+    func loadPullRequestList(request: PullRequestListRequest) async throws -> PullRequestListPage
+    func loadPullRequestListStats(environmentID: String, refs: [PullRequestReference]) async throws -> [String: PullRequestDiffCounts]
+    func invalidatePullRequests(environmentID: String, reference: PullRequestReference?) async throws
+    func searchPullRequestFilterOptions(request: PullRequestFilterOptionsRequest) async throws -> PullRequestFilterOptionsResult
+    func loadPullRequestDetailV2(target: GoatPullRequestTarget) async throws -> PullRequestDetailRecord
+    func loadPullRequestChecks(target: GoatPullRequestTarget) async throws -> [PrCheckRunItem]
+    func loadPullRequestActivity(target: GoatPullRequestTarget) async throws -> PullRequestActivityRecord
+    func loadPullRequestDiff(target: GoatPullRequestTarget, commit: String?, cursor: String?) async throws -> PullRequestDiffPage
+    func loadPullRequestWithheldDiff(target: GoatPullRequestTarget, path: String, revision: String?) async throws -> DiffFileDetail
+    func loadPullRequestChangeBreakdown(target: GoatPullRequestTarget) async throws -> [PullRequestChangeBreakdownItem]
+    func loadPullRequestFilesViewed(target: GoatPullRequestTarget) async throws -> Set<String>
+    func setPullRequestFilesViewed(target: GoatPullRequestTarget, updates: [String: Bool]) async throws -> Set<String>
+    func loadPullRequestStack(target: GoatPullRequestTarget) async throws -> PullRequestStackRecord?
+    func loadPullRequestLinkedThreads(target: GoatPullRequestTarget) async throws -> [PullRequestLinkedThread]
+    func loadPullRequestReviewGuide(target: GoatPullRequestTarget) async throws -> PullRequestReviewGuideEnvelope
+    func generatePullRequestReviewGuide(target: GoatPullRequestTarget) async throws -> PullRequestReviewGuideEnvelope
+    func runPullRequestAction(target: GoatPullRequestTarget, action: PullRequestMutationAction) async throws -> PullRequestDetailRecord
+    func updatePullRequest(target: GoatPullRequestTarget, update: PullRequestFieldUpdate) async throws -> PullRequestDetailRecord
+    func submitPullRequestReview(target: GoatPullRequestTarget, submission: PRReviewSubmission) async throws
+    func postPullRequestComment(target: GoatPullRequestTarget, body: String) async throws
+    func updatePullRequestComment(target: GoatPullRequestTarget, commentID: String, kind: PullRequestCommentKind, body: String) async throws
+    func replyToPullRequestThread(target: GoatPullRequestTarget, threadID: String, body: String) async throws -> ReviewThreadComment
+    func setPullRequestThreadResolution(target: GoatPullRequestTarget, threadID: String, resolved: Bool) async throws -> ReviewThread
+    func loadPullRequestThreadComments(target: GoatPullRequestTarget, threadID: String, cursor: String) async throws -> PullRequestThreadCommentsPage
+    func setPullRequestReaction(target: GoatPullRequestTarget, subjectID: String?, content: PullRequestReactionKind, reacted: Bool) async throws
+    func loadPullRequestLabelCandidates(target: GoatPullRequestTarget) async throws -> PullRequestLabelCandidatesResult
+    func setPullRequestLabels(target: GoatPullRequestTarget, labels: [String], applied: Bool) async throws -> [PullRequestLabelItem]
+    func loadPullRequestReviewerCandidates(target: GoatPullRequestTarget, query: String?) async throws -> PullRequestReviewerCandidatesResult
+    func requestPullRequestReviewers(target: GoatPullRequestTarget, reviewers: [PullRequestReviewerInput], requested: Bool) async throws
+    func loadThreadLinkedPullRequests(thread: GoatThreadRef) async throws -> [ThreadLinkedPullRequestRecord]
+    func linkThreadPullRequest(thread: GoatThreadRef, input: String) async throws -> [ThreadLinkedPullRequestRecord]
+    func unlinkThreadPullRequest(thread: GoatThreadRef, pullRequestURL: String) async throws -> [ThreadLinkedPullRequestRecord]
+    func setThreadPullRequestWatch(thread: GoatThreadRef, pullRequestURL: String, watching: Bool) async throws -> [ThreadLinkedPullRequestRecord]
 }
 
 public extension GoatCoreClientProtocol {

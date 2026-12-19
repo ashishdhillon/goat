@@ -1,0 +1,250 @@
+import Foundation
+import SwiftUI
+import XCTest
+@testable import GoatMobileiOSCore
+
+/// Lane S12 Pull Requests parity tests: route registration (13 RN routes), account menu entry point,
+/// per-environment filter persistence (U5-25), saved views, query/activity/file rules, word wrap (U5-30),
+/// detail tab reset (U5-26), thread linked PRs, and anti-fabrication checks (TICKET-19, U5-23..U5-29).
+@MainActor
+final class S12PullRequestsTests: XCTestCase {
+    private let sampleTarget = GoatPullRequestTarget(
+        environmentId: "mac-studio",
+        projectId: "proj-goat",
+        repository: "goat-si/goat",
+        number: 6528
+    )
+
+    // MARK: - Route Registration & Account Menu Entry Point
+
+    func testAllThirteenPullRequestRoutesRegisterAndDrawThroughAppDestinations() {
+        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
+        let navigator = workspace.navigator
+        XCTAssertFalse(workspace.accountMenuItems.contains(.pullRequests), "Hidden before registration")
+
+        GoatAppDestinations.register(into: navigator.registry, workspace: workspace)
+
+        XCTAssertEqual(PullRequestsDestinations.allRouteNames.count, 13)
+        for name in PullRequestsDestinations.allRouteNames {
+            XCTAssertTrue(navigator.canOpen(name), "\(name.rawValue) must be registered")
+        }
+
+        // Account menu Pull requests row appears automatically and pushes PullRequests as a card.
+        XCTAssertTrue(workspace.accountMenuItems.contains(.pullRequests))
+        workspace.selectAccountMenuItem(.pullRequests)
+        XCTAssertEqual(navigator.path, [.pullRequests])
+        XCTAssertTrue(navigator.presentations.isEmpty, "PullRequests pushes as a card (U5-23)")
+
+        let ref = GoatThreadRef(environmentId: "mac-studio", threadId: "thr-ios-scaffold")
+        let routes: [GoatRoute] = [
+            .pullRequests,
+            .threadPullRequests(ref),
+            .pullRequest(environmentId: "mac-studio", projectId: "proj-goat", repository: "goat-si/goat", number: 6528),
+            .pullRequestGuideStop(GoatPullRequestGuideStopParams(target: sampleTarget, position: 0, guideHeadSha: "4f1c2a9", guideGeneratedAt: "2026-12-19T02:00:00Z")),
+            .pullRequestFile(GoatPullRequestFileParams(target: sampleTarget, path: "apps/mobile-ios/README.md")),
+            .pullRequestFiles(GoatPullRequestDiffParams(target: sampleTarget)),
+            .pullRequestReviewers(sampleTarget),
+            .pullRequestLabels(sampleTarget),
+            .pullRequestFilterSearch(GoatPullRequestFilterSearchParams(kind: .labels, environmentIds: ["mac-studio"], suggestions: ["ios"])),
+            .pullRequestDiscussion(GoatPullRequestDiscussionParams(target: sampleTarget, discussionId: "thread-1")),
+            .pullRequestInlineComment(GoatPullRequestInlineCommentParams(
+                target: sampleTarget, path: "apps/mobile-ios/README.md", side: "right",
+                oldLine: nil, newLine: 13, positionKind: "added", headSha: "4f1c2a9", code: "line"
+            )),
+            .pullRequestReview(GoatPullRequestReviewParams(target: sampleTarget, mode: .comment)),
+            .pullRequestEdit(GoatPullRequestEditParams(target: sampleTarget, field: .title)),
+        ]
+        for route in routes {
+            XCTAssertNotNil(navigator.registry.view(for: route), "Route \(route.name.rawValue) must draw")
+        }
+    }
+
+    // MARK: - Per-Environment Filter Persistence & Saved Views (U5-25)
+
+    func testFiltersPersistPerEnvironmentAcrossRelaunch() {
+        let storage = MemoryPullRequestStorage()
+        let settings = SettingsPreferences(storage: MemoryPreferenceStorage())
+        let store1 = PullRequestPreferencesStore(storage: storage, settingsPreferences: settings)
+
+        store1.selectEnvironment("mac-studio")
+        store1.updateControls { $0.state = .closed; $0.involvement = .authored }
+        store1.selectEnvironment("cc-linux-01")
+        store1.updateControls { $0.state = .merged; $0.filters.checks = .failing }
+
+        let store2 = PullRequestPreferencesStore(storage: storage, settingsPreferences: settings)
+        XCTAssertEqual(store2.selectedEnvironmentId, "cc-linux-01")
+        XCTAssertEqual(store2.activeControls.state, .merged)
+        XCTAssertEqual(store2.activeControls.filters.checks, .failing)
+
+        store2.selectEnvironment("mac-studio")
+        XCTAssertEqual(store2.activeControls.state, .closed)
+        XCTAssertEqual(store2.activeControls.involvement, .authored)
+    }
+
+    func testSavedViewsCRUDLimitAndUnreadableRecovery() {
+        let storage = MemoryPullRequestStorage()
+        storage.saveData(Data("not-json-array".utf8), forKey: "goat.pr.pullRequestSavedViews")
+        let settings = SettingsPreferences(storage: MemoryPreferenceStorage())
+        let unreadableStore = PullRequestPreferencesStore(storage: storage, settingsPreferences: settings)
+        XCTAssertEqual(unreadableStore.savedViewsStatus, .unreadable)
+        XCTAssertFalse(unreadableStore.canAddSavedView)
+
+        unreadableStore.clearUnreadableSavedViews()
+        XCTAssertEqual(unreadableStore.savedViewsStatus, .ok)
+        XCTAssertTrue(unreadableStore.canAddSavedView)
+
+        let created = unreadableStore.createSavedView(
+            name: "PRs Requesting My Review",
+            environmentId: "mac-studio",
+            controls: PullRequestListControls(state: .open, involvement: .reviewing),
+            query: "label:ios"
+        )
+        XCTAssertNotNil(created)
+        XCTAssertNil(unreadableStore.createSavedView(
+            name: "prs requesting my review",
+            environmentId: nil,
+            controls: .defaultControls,
+            query: ""
+        ), "Duplicate case-insensitive view name must be rejected")
+
+        if let id = created?.id {
+            XCTAssertTrue(unreadableStore.renameSavedView(id: id, to: "My iOS Reviews"))
+            XCTAssertEqual(unreadableStore.savedViews.first?.name, "My iOS Reviews")
+            unreadableStore.deleteSavedView(id: id)
+            XCTAssertTrue(unreadableStore.savedViews.isEmpty)
+        }
+    }
+
+    // MARK: - Word Wrap Persisted via Appearance `codeWordBreak` (U5-30)
+
+    func testWordWrapTogglesAndPersistsSettingsCodeWordBreak() {
+        let prefStorage = MemoryPreferenceStorage()
+        let settings1 = SettingsPreferences(storage: prefStorage)
+        let prPrefs1 = PullRequestPreferencesStore(storage: MemoryPullRequestStorage(), settingsPreferences: settings1)
+
+        XCTAssertFalse(prPrefs1.codeWordBreak)
+        prPrefs1.toggleCodeWordBreak()
+        XCTAssertTrue(prPrefs1.codeWordBreak)
+        XCTAssertTrue(settings1.document.resolvedCodeWordBreak)
+
+        let settings2 = SettingsPreferences(storage: prefStorage)
+        let prPrefs2 = PullRequestPreferencesStore(storage: MemoryPullRequestStorage(), settingsPreferences: settings2)
+        XCTAssertTrue(prPrefs2.codeWordBreak, "Word wrap must survive relaunch via Appearance codeWordBreak")
+    }
+
+    // MARK: - Query, File & Activity Filter Rules
+
+    func testQueryParserFileClassifierDirectoryGroupingAndActivityFilter() {
+        let parsed = PullRequestFilterRules.parseQuery("label:ios -label:wip author:@me draft:false review:approved checks:passing fix")
+        XCTAssertEqual(parsed.labels, ["ios"])
+        XCTAssertEqual(parsed.excludedLabels, ["wip"])
+        XCTAssertEqual(parsed.author, "me")
+        XCTAssertEqual(parsed.draft, .hide)
+        XCTAssertEqual(parsed.review, .approved)
+        XCTAssertEqual(parsed.checks, .passing)
+        XCTAssertEqual(parsed.freeText, "fix")
+
+        XCTAssertTrue(PullRequestFilterRules.isTestOrMockFile("apps/mobile-ios/Tests/GoatMobileiOSTests/FooTests.swift"))
+        XCTAssertTrue(PullRequestFilterRules.isTestOrMockFile("src/__mocks__/client.ts"))
+        XCTAssertFalse(PullRequestFilterRules.isTestOrMockFile("apps/mobile-ios/Sources/Features/PullRequests/PullRequestsView.swift"))
+
+        let choices = PullRequestFilterRules.filterChoices(selected: ["ios"], loaded: ["ios", "parity", "bug"], hosted: ["docs", "bug"], query: "")
+        XCTAssertEqual(choices, ["ios", "parity", "bug", "docs"])
+
+        let activity = PullRequestActivityRecord(
+            comments: [
+                PullRequestActivityComment(id: "bot-1", author: PullRequestActor(login: "bot", isBot: true), body: "CI", createdAtMs: 10),
+                PullRequestActivityComment(id: "human-1", author: PullRequestActor(login: "jun"), body: "LGTM", createdAtMs: 20),
+            ],
+            discussions: [
+                PullRequestActivityThread(
+                    id: "d-1",
+                    thread: ReviewThread(id: "d-1", path: "a.swift", line: 1, isResolved: true, comments: [ReviewThreadComment(id: "c1", authorLogin: "mina", body: "Done", createdAtMs: 15)]),
+                    createdAtMs: 15
+                ),
+            ],
+            commits: [PullRequestActivityCommit(oid: "abc1234", messageHeadline: "Initial", committedAtMs: 5)]
+        )
+        let defaultResult = PullRequestActivityFilterRules.rows(from: activity, kind: .all, visibility: PullRequestActivityVisibility(), newestFirst: true)
+        XCTAssertEqual(defaultResult.hiddenCount, 2, "Bot comments and resolved discussions hidden by default")
+        XCTAssertEqual(defaultResult.rows.map(\.id), ["comment:human-1", "commit:abc1234"])
+
+        let showAll = PullRequestActivityFilterRules.rows(from: activity, kind: .all, visibility: PullRequestActivityVisibility(bots: true, resolved: true), newestFirst: false)
+        XCTAssertEqual(showAll.hiddenCount, 0)
+        XCTAssertEqual(showAll.rows.map(\.id), ["commit:abc1234", "comment:bot-1", "discussion:d-1", "comment:human-1"])
+    }
+
+    // MARK: - Detail Tab Reset & Actions (U5-26, U5-27)
+
+    func testDetailTabDefaultsToOverviewAndResetsAcrossInstances() async {
+        let prefs = PullRequestPreferencesStore(
+            storage: MemoryPullRequestStorage(),
+            settingsPreferences: SettingsPreferences(storage: MemoryPreferenceStorage())
+        )
+        let coordinator = PullRequestCoordinatorStore(client: PreviewGoatCoreClient(), preferences: prefs)
+
+        let vm1 = PullRequestDetailViewModel(target: sampleTarget, coordinator: coordinator)
+        await vm1.loadAll()
+        XCTAssertEqual(vm1.selectedTab, .overview)
+        XCTAssertEqual(vm1.availableTabs, [.overview, .guide, .activity])
+        vm1.selectedTab = .activity
+
+        let vm2 = PullRequestDetailViewModel(target: sampleTarget, coordinator: coordinator)
+        XCTAssertEqual(vm2.selectedTab, .overview, "Leaving and re-entering PR resets to Overview (U5-26)")
+
+        let timelineTarget = GoatPullRequestTarget(
+            environmentId: "mac-studio", projectId: "proj-goat", repository: "goat-si/goat", number: 6528,
+            navigationUrl: "https://github.com/goat-si/goat/pull/6528#timeline"
+        )
+        let vmTimeline = PullRequestDetailViewModel(target: timelineTarget, coordinator: coordinator)
+        XCTAssertEqual(vmTimeline.selectedTab, .activity)
+    }
+
+    // MARK: - Thread Linked Pull Requests & Mention Detector
+
+    func testThreadLinkedPullRequestsLinkWatchAndUnlink() async throws {
+        let client = PreviewGoatCoreClient()
+        let ref = GoatThreadRef(environmentId: "mac-studio", threadId: "thr-ios-scaffold")
+        let initial = try await client.loadThreadLinkedPullRequests(thread: ref)
+        XCTAssertEqual(initial.count, 2)
+
+        let linked = try await client.linkThreadPullRequest(thread: ref, input: "#6555")
+        XCTAssertEqual(linked.count, 3)
+
+        let watched = try await client.setThreadPullRequestWatch(thread: ref, pullRequestURL: linked[2].url, watching: true)
+        XCTAssertEqual(watched.first(where: { $0.url == linked[2].url })?.isWatching, true)
+
+        let unlinked = try await client.unlinkThreadPullRequest(thread: ref, pullRequestURL: linked[2].url)
+        XCTAssertEqual(unlinked.count, 2)
+
+        let token = try XCTUnwrap(PullRequestMentionDetector.detect(in: "cc @mi", allowMentions: true, referenceSigils: ["#"]))
+        XCTAssertEqual(token.sigil, "@")
+        XCTAssertEqual(token.query, "mi")
+        let applied = PullRequestMentionDetector.apply(
+            item: PullRequestFilterOptionItem(value: "mina", label: "mina"),
+            to: "cc @mi",
+            token: token
+        )
+        XCTAssertEqual(applied, "cc @mina ")
+    }
+
+    // MARK: - Anti-Fabrication Source Guard (TICKET-19, U5-23, U5-24, U5-27)
+
+    func testPullRequestsFeatureShipsZeroWatchBellDoneButtonOrInlineApproveButtons() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/Features/PullRequests")
+        let listSource = try String(contentsOf: root.appendingPathComponent("PullRequestsView.swift"), encoding: .utf8)
+        let componentsSource = try String(contentsOf: root.appendingPathComponent("PullRequestsComponents.swift"), encoding: .utf8)
+        let overviewSource = try String(contentsOf: root.appendingPathComponent("PullRequestOverviewContentView.swift"), encoding: .utf8)
+
+        XCTAssertFalse(listSource.contains("Filter watched pull requests"), "Watch bell removed (U5-24)")
+        XCTAssertFalse(listSource.contains("Button(\"Done\")"), "PullRequests is a pushed route without Done (U5-23)")
+        XCTAssertFalse(listSource.contains("NavigationStack"), "PullRequests must not nest a NavigationStack")
+        XCTAssertFalse(componentsSource.contains("PrDetailSheetView"), "Row pushes PullRequest, never a sheet (U5-23)")
+        XCTAssertFalse(overviewSource.contains("Inspect Diff"), "Inspect Diff removed in favor of PullRequestFiles/PullRequestFile (U5-28)")
+        XCTAssertFalse(overviewSource.contains("Request Changes"), "Inline Request Changes removed in favor of PullRequestReview sheet (U5-27)")
+    }
+}

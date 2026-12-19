@@ -1,0 +1,362 @@
+import Foundation
+
+// MARK: - Query Parsing & List Filtering (RN pullRequestQuery.ts & pullRequestList.ts)
+
+public struct ParsedPullRequestQuery: Sendable, Equatable {
+    public var freeText: String
+    public var labels: [String]
+    public var excludedLabels: [String]
+    public var author: String?
+    public var draft: PullRequestDraftFilter?
+    public var review: PullRequestReviewFilter?
+    public var checks: PullRequestChecksFilter?
+
+    public init(
+        freeText: String = "",
+        labels: [String] = [],
+        excludedLabels: [String] = [],
+        author: String? = nil,
+        draft: PullRequestDraftFilter? = nil,
+        review: PullRequestReviewFilter? = nil,
+        checks: PullRequestChecksFilter? = nil
+    ) {
+        self.freeText = freeText
+        self.labels = labels
+        self.excludedLabels = excludedLabels
+        self.author = author
+        self.draft = draft
+        self.review = review
+        self.checks = checks
+    }
+}
+
+public enum PullRequestFilterRules {
+    /// RN `parsePullRequestQuery` (`pullRequestQuery.ts:53-206`).
+    public static func parseQuery(_ raw: String) -> ParsedPullRequestQuery {
+        let limited = String(raw.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+        guard !limited.isEmpty else { return ParsedPullRequestQuery() }
+        var result = ParsedPullRequestQuery()
+        var words: [String] = []
+        let ignoredPrefixes: Set<String> = ["is", "archived", "state", "repo", "org", "user", "sort", "type"]
+
+        for token in tokenize(limited) {
+            let lower = token.lowercased()
+            if lower.hasPrefix("-label:") {
+                let val = stripQuotes(String(token.dropFirst(7)))
+                if !val.isEmpty && result.excludedLabels.count < 10 { result.excludedLabels.append(val) }
+            } else if lower.hasPrefix("label:") {
+                let val = stripQuotes(String(token.dropFirst(6)))
+                if !val.isEmpty && result.labels.count < 10 { result.labels.append(val) }
+            } else if lower.hasPrefix("author:") {
+                let val = stripQuotes(String(token.dropFirst(7)))
+                if !val.isEmpty { result.author = val == "@me" ? "me" : val }
+            } else if lower == "draft:true" || lower == "is:draft" {
+                result.draft = .only
+            } else if lower == "draft:false" || lower == "-is:draft" || lower == "-draft:true" {
+                result.draft = .hide
+            } else if lower.hasPrefix("review:") {
+                switch String(lower.dropFirst(7)) {
+                case "approved": result.review = .approved
+                case "changes_requested", "changes-requested": result.review = .changesRequested
+                case "required", "review-required": result.review = .reviewRequired
+                case "none": result.review = .none
+                default: words.append(token)
+                }
+            } else if lower.hasPrefix("status:") || lower.hasPrefix("checks:") {
+                let val = lower.hasPrefix("status:") ? String(lower.dropFirst(7)) : String(lower.dropFirst(7))
+                switch val {
+                case "success", "passing": result.checks = .passing
+                case "failure", "failing": result.checks = .failing
+                default: words.append(token)
+                }
+            } else if let colon = lower.firstIndex(of: ":") {
+                let prefix = String(lower[..<colon])
+                if ignoredPrefixes.contains(prefix) { continue }
+                words.append(token)
+            } else {
+                words.append(token)
+            }
+        }
+        result.freeText = words.joined(separator: " ")
+        return result
+    }
+
+    /// RN `filterPullRequestList` (`pullRequestList.ts:502-566`).
+    public static func filterList(
+        _ entries: [PullRequestListEntry],
+        controls: PullRequestListControls,
+        query: String,
+        environmentId: String?
+    ) -> [PullRequestListEntry] {
+        let parsed = parseQuery(query)
+        let effectiveDraft = parsed.draft ?? controls.filters.draft
+        let effectiveReview = parsed.review ?? controls.filters.review
+        let effectiveChecks = parsed.checks ?? controls.filters.checks
+        let effectiveAuthor = parsed.author ?? controls.filters.author
+        let requiredLabels = controls.filters.selectedLabels + parsed.labels
+        let excludedLabels = Set((controls.filters.excludedLabels + parsed.excludedLabels).map { $0.lowercased() })
+        let words = parsed.freeText.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+
+        var seen: [String: PullRequestListEntry] = [:]
+        var orderedKeys: [String] = []
+        for entry in entries {
+            if let env = environmentId, !env.isEmpty, entry.environmentId != env { continue }
+            if let projectId = controls.projectId, !projectId.isEmpty, entry.projectId != projectId { continue }
+
+            switch controls.state {
+            case .open:
+                guard entry.state == .open || entry.state == .draft else { continue }
+            case .closed:
+                guard entry.state == .closed else { continue }
+            case .merged:
+                guard entry.state == .merged else { continue }
+            case .all:
+                break
+            }
+
+            switch controls.involvement {
+            case .all: break
+            case .reviewing: guard entry.viewerReviewRequested else { continue }
+            case .authored: guard entry.viewerIsAuthor else { continue }
+            }
+
+            if let draft = effectiveDraft {
+                let isDraft = entry.isDraft || entry.state == .draft
+                if draft == .only && !isDraft { continue }
+                if draft == .hide && isDraft { continue }
+            }
+
+            if let review = effectiveReview {
+                switch review {
+                case .approved: guard entry.reviewDecision == .approved else { continue }
+                case .changesRequested: guard entry.reviewDecision == .changesRequested else { continue }
+                case .reviewRequired: guard entry.reviewDecision == .reviewRequired || entry.viewerReviewRequested else { continue }
+                case .none: guard entry.reviewDecision == .none && !entry.viewerReviewRequested else { continue }
+                }
+            }
+
+            if let checks = effectiveChecks {
+                switch checks {
+                case .passing: guard entry.checksState == .passing else { continue }
+                case .failing: guard entry.checksState == .failing else { continue }
+                }
+            }
+
+            if let author = effectiveAuthor, !author.isEmpty {
+                if author.caseInsensitiveCompare("me") == .orderedSame {
+                    guard entry.viewerIsAuthor else { continue }
+                } else {
+                    guard entry.author?.login.caseInsensitiveCompare(author) == .orderedSame else { continue }
+                }
+            }
+
+            let entryLabels = Set(entry.labels.map { $0.name.lowercased() })
+            if !requiredLabels.allSatisfy({ entryLabels.contains($0.lowercased()) }) { continue }
+            if !excludedLabels.isEmpty && !excludedLabels.isDisjoint(with: entryLabels) { continue }
+
+            if !words.isEmpty {
+                let haystack = [
+                    entry.repository,
+                    "#\(entry.number)",
+                    entry.title,
+                    entry.author?.login ?? "",
+                    entry.headBranch,
+                    entry.baseBranch,
+                    entry.labels.map(\.name).joined(separator: " "),
+                ].joined(separator: " ").lowercased()
+                guard words.allSatisfy({ haystack.contains($0) }) else { continue }
+            }
+
+            let key = entry.dedupeKey
+            if seen[key] == nil {
+                orderedKeys.append(key)
+                seen[key] = entry
+            }
+        }
+
+        let deduped = orderedKeys.compactMap { seen[$0] }
+        return deduped.sorted { lhs, rhs in
+            switch controls.sort {
+            case .updated: return lhs.updatedAtMs > rhs.updatedAtMs
+            case .created: return lhs.createdAtMs > rhs.createdAtMs
+            case .oldest: return lhs.updatedAtMs < rhs.updatedAtMs
+            }
+        }
+    }
+
+    /// RN `pullRequestFilterChoices` (`pullRequestList.ts:437-454`): max 100 case-insensitive unique items.
+    public static func filterChoices(
+        selected: [String],
+        loaded: [String],
+        hosted: [String],
+        query: String
+    ) -> [String] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let matchingLoaded = loaded.filter { needle.isEmpty || $0.lowercased().contains(needle) }
+        let ordered = selected + Array(matchingLoaded.prefix(50)) + hosted + Array(matchingLoaded.dropFirst(50))
+        var seen = Set<String>()
+        var result: [String] = []
+        for item in ordered {
+            let key = item.lowercased()
+            if seen.insert(key).inserted {
+                result.append(item)
+                if result.count >= 100 { break }
+            }
+        }
+        return result
+    }
+
+    /// RN `classifyChangedFile` (`pullRequestFileFilters.ts:5-27`): hides test and mock files when enabled.
+    public static func isTestOrMockFile(_ path: String) -> Bool {
+        let lower = path.lowercased()
+        let components = lower.split(separator: "/").map(String.init)
+        if components.contains(where: { $0 == "__tests__" || $0 == "__mocks__" || $0 == "tests" || $0 == "test" || $0 == "mocks" }) {
+            return true
+        }
+        let filename = components.last ?? lower
+        let patterns = [".test.", ".spec.", "_test.", "tests.swift", "test.swift", "mock.swift", "mocks.swift"]
+        return patterns.contains { filename.contains($0) }
+    }
+
+    /// RN `groupByDirectory` (`pullRequestFileSections.ts:17-37`): preserves order, starts a new group when adjacent directories differ.
+    public static func groupFilesByDirectory(_ files: [DiffFileDetail]) -> [(directory: String, files: [DiffFileDetail])] {
+        var groups: [(directory: String, files: [DiffFileDetail])] = []
+        for file in files {
+            let dir = directoryName(for: file.summary.path)
+            if let last = groups.last, last.directory == dir {
+                groups[groups.count - 1].files.append(file)
+            } else {
+                groups.append((directory: dir, files: [file]))
+            }
+        }
+        return groups
+    }
+
+    public static func directoryName(for path: String) -> String {
+        guard let slash = path.lastIndex(of: "/") else { return "" }
+        return String(path[..<slash])
+    }
+
+    public static func fileBasename(for path: String) -> String {
+        guard let slash = path.lastIndex(of: "/") else { return path }
+        return String(path[path.index(after: slash)...])
+    }
+
+    private static func tokenize(_ text: String) -> [String] {
+        var tokens: [String] = []
+        var current = ""
+        var inQuotes = false
+        for char in text {
+            if char == "\"" {
+                inQuotes.toggle()
+                current.append(char)
+            } else if char.isWhitespace && !inQuotes {
+                if !current.isEmpty { tokens.append(current); current = "" }
+            } else {
+                current.append(char)
+            }
+        }
+        if !current.isEmpty { tokens.append(current) }
+        return tokens
+    }
+
+    private static func stripQuotes(_ value: String) -> String {
+        if value.count >= 2, value.hasPrefix("\""), value.hasSuffix("\"") {
+            return String(value.dropFirst().dropLast())
+        }
+        return value
+    }
+}
+
+// MARK: - Activity Filtering (RN pullRequestActivityFilter.ts)
+
+public enum PullRequestActivityKindFilter: String, CaseIterable, Identifiable, Sendable, Equatable {
+    case all
+    case comments
+    case commits
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .all: return "All activity"
+        case .comments: return "Comments"
+        case .commits: return "Commits"
+        }
+    }
+}
+
+public enum PullRequestTimelineRow: Identifiable, Sendable, Equatable {
+    case comment(PullRequestActivityComment)
+    case discussion(PullRequestActivityThread)
+    case commit(PullRequestActivityCommit)
+
+    public var id: String {
+        switch self {
+        case .comment(let c): return "comment:\(c.id)"
+        case .discussion(let d): return "discussion:\(d.id)"
+        case .commit(let c): return "commit:\(c.oid)"
+        }
+    }
+
+    public var timestampMs: UInt64 {
+        switch self {
+        case .comment(let c): return c.createdAtMs
+        case .discussion(let d): return d.createdAtMs
+        case .commit(let c): return c.committedAtMs
+        }
+    }
+}
+
+public enum PullRequestActivityFilterRules {
+    public static func rows(
+        from activity: PullRequestActivityRecord,
+        kind: PullRequestActivityKindFilter,
+        visibility: PullRequestActivityVisibility,
+        newestFirst: Bool
+    ) -> (rows: [PullRequestTimelineRow], hiddenCount: Int) {
+        var rows: [PullRequestTimelineRow] = []
+        var hiddenCount = 0
+
+        if kind != .commits {
+            for comment in activity.comments {
+                let isVerdict = comment.reviewState == "APPROVED" || comment.reviewState == "CHANGES_REQUESTED"
+                if !visibility.bots && (comment.author?.isBot == true) && !isVerdict {
+                    hiddenCount += 1
+                    continue
+                }
+                if !visibility.resolved && comment.reviewState?.uppercased() == "DISMISSED" {
+                    hiddenCount += 1
+                    continue
+                }
+                rows.append(.comment(comment))
+            }
+            for disc in activity.discussions {
+                if !visibility.resolved && disc.thread.isResolved {
+                    hiddenCount += 1
+                    continue
+                }
+                let allBots = !disc.thread.comments.isEmpty
+                    && disc.nextCommentsCursor == nil
+                    && disc.thread.comments.allSatisfy { disc.commentMetadataByID[$0.id]?.isBot == true }
+                if !visibility.bots && allBots {
+                    hiddenCount += 1
+                    continue
+                }
+                rows.append(.discussion(disc))
+            }
+        }
+
+        if kind != .comments {
+            for commit in activity.commits {
+                rows.append(.commit(commit))
+            }
+        }
+
+        rows.sort { lhs, rhs in
+            if lhs.timestampMs == rhs.timestampMs { return lhs.id < rhs.id }
+            return newestFirst ? lhs.timestampMs > rhs.timestampMs : lhs.timestampMs < rhs.timestampMs
+        }
+        return (rows, hiddenCount)
+    }
+}
