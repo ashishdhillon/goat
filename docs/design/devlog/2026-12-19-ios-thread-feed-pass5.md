@@ -29,6 +29,16 @@ row, except the three media rows, which share one viewer file and land in one co
 
 ## Verification
 
+Independent review (codex gpt-6.1-terra xhigh, macbookpro2) on `e573f8c508de`: PASS, no P0/P1. P2 dispositions:
+
+- A labelled template directive (`::artifact-template[label]{…}`) was rejected before parsing: fixed, with a test.
+- A checkpoint without a turn count kept the previous review section: now cleared, with a test (RN always has the count,
+  `reviewModel.ts:506-510`).
+- Overlapping media loads for one source each made a request: the loader now shares the in-flight request, with a test.
+- A pre-rendered Mermaid SVG is not tappable (`MermaidDiagramView.swift`, the `preRenderedSVG` branch): no feed caller passes
+  one (`ThreadRichFenceRoute.swift:72` passes the source only), so the feed's diagrams take the tappable branch. Left as is.
+- `ThreadReviewSelection` has no reader until the review screen registers; listed under hooks.
+
 - `swift build --build-tests -Xswiftc -warnings-as-errors` exit 0; `swift test -j 4` exit 0: XCTest 713 tests, 13 skipped, 0 failures;
   Swift Testing 125 passed; `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD` 0 findings.
 - `xcodebuild -scheme GoatMobileiOS -destination 'generic/platform=iOS Simulator'`: BUILD SUCCEEDED; with
