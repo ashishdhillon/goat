@@ -78,13 +78,16 @@ fun GoatNavigationHost(
 
     CompositionLocalProvider(LocalGoatNavigator provides navigator) {
         Box(modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().then(if (top != null) Modifier.clearAndSetSemantics {} else Modifier)) {
+            // Nothing under an open route or sheet is reachable by TalkBack (pass-3 N1-06).
+            Box(Modifier.fillMaxSize().then(if (stack.isNotEmpty()) Modifier.clearAndSetSemantics {} else Modifier)) {
                 CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides router.homeOwner) {
                     holder.SaveableStateProvider(HOME_KEY) { home() }
                 }
             }
             // While the back gesture runs, the screen it returns to shows under the moving card.
-            if (top != null && backProgress > 0f && below != null) {
+            // A gesture on a sheet moves only the sheet; the page under it stays put.
+            val pageGesture = sheets.isEmpty() && backProgress > 0f
+            if (top != null && pageGesture && below != null) {
                 EntryContent(below, navigator, holder, router, fill = true)
             }
             AnimatedContent(
@@ -95,8 +98,8 @@ fun GoatNavigationHost(
             ) { entry ->
                 if (entry != null) {
                     Box(
-                        Modifier.fillMaxSize().graphicsLayer {
-                            if (entry.key == top?.key && backProgress > 0f) {
+                        Modifier.fillMaxSize().then(if (sheets.isNotEmpty()) Modifier.clearAndSetSemantics {} else Modifier).graphicsLayer {
+                            if (entry.key == top?.key && pageGesture) {
                                 // Material predictive back for an in-app page: the page shrinks and moves aside.
                                 val scale = 1f - 0.1f * backProgress
                                 scaleX = scale

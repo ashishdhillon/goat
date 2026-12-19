@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -79,9 +80,52 @@ class WorkspaceNavigationRobolectricTest {
         aCancelledBackGestureKeepsThePageAndACompletedOnePopsIt()
         anOpenThreadSurvivesRecreationAndBackReturnsToTheList()
         aSheetRouteOpensAtItsDetentAndBackOrTheScrimClosesIt()
+        aSheetHidesEverythingUnderItFromAccessibilityAndOnlyTheSheetFollowsTheGesture()
         backReachesThePageBeforeThePopAndHomeLastWhateverTheCompositionOrder()
         afterRecreationBackClosesTheDiffBeforeThePullRequestsPage()
         WorkspaceShellScenarios(ui, ::launch, ::removeWindowsExcept).runAll()
+    }
+
+    private fun aSheetHidesEverythingUnderItFromAccessibilityAndOnlyTheSheetFollowsTheGesture() {
+        val controller = launch()
+        val activity = controller.get()
+        val registry = GoatDestinationRegistry().apply {
+            register(GoatRouteName.PullRequests) { TextButton(onClick = {}) { Text("Page button") } }
+            register(GoatRouteName.GitOverview) { TextButton(onClick = {}) { Text("Sheet button") } }
+        }
+        val navigator = GoatNavigator(GoatNavigationState(), registry)
+        activity.setContent {
+            GoatNativeTheme(darkTheme = false, dynamicColor = false) {
+                GoatNavigationHost(navigator) { TextButton(onClick = {}) { Text("Home button") } }
+            }
+        }
+        ui.settle()
+        navigator.navigate(GoatRoute.GitOverview(GoatThreadRef("env-1", "t-1")))
+        ui.settle()
+        // A sheet over Home: Home is not reachable (pass-3 N1-06).
+        assertTrue(ui.describeClickables().contains("Sheet button"))
+        assertFalse(ui.describeClickables().contains("Home button"))
+        navigator.goBack()
+        navigator.navigate(GoatRoute.PullRequests)
+        navigator.navigate(GoatRoute.GitOverview(GoatThreadRef("env-1", "t-1")))
+        ui.settle()
+        // A sheet over a page: neither the page nor Home is reachable.
+        assertFalse(ui.describeClickables().contains("Page button"))
+        assertFalse(ui.describeClickables().contains("Home button"))
+        // A back gesture on the sheet: a cancelled one leaves both, a completed one closes only the sheet.
+        val dispatcher = activity.onBackPressedDispatcher
+        dispatcher.dispatchOnBackStarted(BackEventCompat(10f, 400f, 0f, BackEventCompat.EDGE_LEFT))
+        dispatcher.dispatchOnBackProgressed(BackEventCompat(200f, 400f, 0.6f, BackEventCompat.EDGE_LEFT))
+        ui.settle(300)
+        dispatcher.dispatchOnBackCancelled()
+        ui.settle()
+        assertEquals(listOf(GoatRouteName.PullRequests, GoatRouteName.GitOverview), navigator.stack.map { it.route.name })
+        dispatcher.onBackPressed()
+        ui.settle()
+        assertEquals(listOf(GoatRouteName.PullRequests), navigator.stack.map { it.route.name })
+        assertTrue(ui.describeClickables().contains("Page button"))
+        controller.pause().stop().destroy()
+        removeWindowsExcept(keep = null)
     }
 
     private fun backReachesThePageBeforeThePopAndHomeLastWhateverTheCompositionOrder() {
