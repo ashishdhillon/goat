@@ -1,4 +1,5 @@
 import java.io.File
+import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.android.application)
@@ -179,7 +180,32 @@ tasks.register("testDebugUnitTest") {
         "testPreviewDebugUnitTest",
         "testDevDebugUnitTest",
         "testProductionDebugUnitTest",
+        "contactSheetPreviewDebug",
     )
+}
+
+// The headless contact sheet and other app-driving Robolectric tests under
+// src/testPreviewDebug/.../contactsheet run without the Compose test rule, so they depend on Compose's
+// process-wide recomposer getting frames. After other Compose tests in the same JVM it can stop getting
+// them under Robolectric, and clicks no longer recompose. These tests therefore run in their own task,
+// one fresh JVM per test class, and the regular preview debug unit-test task skips them.
+val contactSheetTestPattern = "si.goat.mobile.contactsheet.*"
+tasks.withType<Test>().configureEach {
+    if (name == "testPreviewDebugUnitTest") {
+        filter.excludeTestsMatching(contactSheetTestPattern)
+    }
+}
+afterEvaluate {
+    val previewDebugUnitTest = tasks.named<Test>("testPreviewDebugUnitTest")
+    tasks.register<Test>("contactSheetPreviewDebug") {
+        group = "verification"
+        description = "Runs the headless contact sheet walk (preview debug) with one JVM per test class."
+        testClassesDirs = previewDebugUnitTest.get().testClassesDirs
+        classpath = previewDebugUnitTest.get().classpath
+        filter.includeTestsMatching(contactSheetTestPattern)
+        forkEvery = 1
+        outputs.upToDateWhen { false }
+    }
 }
 
 // Guard M5 production cutover releases against accidentally shipping default versionCode=1.
@@ -192,3 +218,38 @@ tasks.matching { it.name == "assembleProductionRelease" || it.name == "bundlePro
             }
         }
     }
+
+// The debug-only demo launch (src/debug/java/si/goat/mobile/DemoLaunch.kt) must leave no trace in
+// release: neither the launch extra nor the preview fixtures it boots on may reach the minified APK.
+val demoOnlyReleaseStrings = listOf(
+    "si.goat.mobile.DEMO",
+    "@android-builder",
+    "Android Compose build & verification bot",
+)
+
+tasks.register("verifyPreviewReleaseExcludesDemoLaunch") {
+    group = "verification"
+    description = "Fails when the preview release APK carries the debug demo launch or its fixtures."
+    dependsOn("assemblePreviewRelease")
+    val apkDir = layout.buildDirectory.dir("outputs/apk/preview/release")
+    doLast {
+        val apks = apkDir.get().asFile.listFiles { file -> file.extension == "apk" }.orEmpty()
+        require(apks.isNotEmpty()) { "No preview release APK in ${apkDir.get().asFile}" }
+        apks.forEach { apk ->
+            ZipFile(apk).use { zip ->
+                val dexEntries = zip.entries().asSequence()
+                    .filter { Regex("classes\\d*\\.dex").matches(it.name) }
+                    .toList()
+                require(dexEntries.isNotEmpty()) { "${apk.name} has no classes.dex" }
+                dexEntries.forEach { entry ->
+                    val dexText = String(zip.getInputStream(entry).readBytes(), Charsets.ISO_8859_1)
+                    demoOnlyReleaseStrings.forEach { needle ->
+                        require(!dexText.contains(needle)) {
+                            "${apk.name}/${entry.name} contains the demo-only string '$needle'"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

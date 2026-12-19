@@ -1,5 +1,6 @@
 package si.goat.mobile.ui.features.thread
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
@@ -11,6 +12,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,8 +25,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.rememberScrollState
@@ -36,10 +40,12 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,6 +58,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -83,6 +91,8 @@ import kotlin.math.roundToInt
 import si.goat.mobile.core.AttachmentKind
 import si.goat.mobile.core.ComposerModelOption
 import si.goat.mobile.core.ComposerSelection
+import si.goat.mobile.ui.components.GoatGlyphRenderingMode
+import si.goat.mobile.ui.components.GoatProviderGlyph
 import si.goat.mobile.ui.components.GoatSearchField
 import si.goat.mobile.ui.theme.GoatColorTokens
 import si.goat.mobile.ui.theme.GoatTheme
@@ -95,6 +105,12 @@ internal enum class ModelPickerStage {
 
     /** Stage 2: search and the model list, inside the same sheet. */
     MODELS,
+}
+
+/** One tab of the Stage 2 horizontal provider dock: Favorites (`★`) followed by one tab per provider. */
+internal sealed interface ModelPickerProviderTab {
+    data object Favorites : ModelPickerProviderTab
+    data class Provider(val name: String) : ModelPickerProviderTab
 }
 
 /** One provider group of the Stage 2 model list. */
@@ -144,8 +160,78 @@ internal data class ModelPickerState(
     val draft: ComposerSelection,
     val stage: ModelPickerStage = ModelPickerStage.EFFORT,
     val query: String = "",
+    /** The dock tab chosen in Stage 2; null follows the current model's provider. */
+    val chosenTab: ModelPickerProviderTab? = null,
+    val favoriteModelIds: Set<String> = emptySet(),
 ) {
-    fun openModelList(): ModelPickerState = copy(stage = ModelPickerStage.MODELS, query = "")
+    fun openModelList(): ModelPickerState = copy(
+        stage = ModelPickerStage.MODELS,
+        query = "",
+        chosenTab = null,
+    )
+
+    fun selectTab(tab: ModelPickerProviderTab): ModelPickerState = copy(
+        chosenTab = tab,
+        query = "",
+    )
+
+    fun isFavorite(modelId: String): Boolean = modelId in favoriteModelIds
+
+    fun toggleFavorite(modelId: String): ModelPickerState = copy(
+        favoriteModelIds = if (modelId in favoriteModelIds) {
+            favoriteModelIds - modelId
+        } else {
+            favoriteModelIds + modelId
+        },
+    )
+
+    fun activeTab(models: List<ComposerModelOption>): ModelPickerProviderTab {
+        val availableProviders = providers(models)
+        when (val current = chosenTab) {
+            ModelPickerProviderTab.Favorites -> return current
+            is ModelPickerProviderTab.Provider -> if (current.name in availableProviders) return current
+            null -> Unit
+        }
+        val selectedProvider = models.firstOrNull { it.id == draft.modelId }?.provider
+        if (!selectedProvider.isNullOrBlank()) {
+            return ModelPickerProviderTab.Provider(selectedProvider)
+        }
+        return availableProviders.firstOrNull()?.let { ModelPickerProviderTab.Provider(it) }
+            ?: ModelPickerProviderTab.Favorites
+    }
+
+    /** Rows of the active Stage 2 dock tab: one provider's models, or favorites (all models while searching). */
+    fun visibleModels(models: List<ComposerModelOption>): List<ComposerModelOption> {
+        val needle = query.trim()
+        val scoped = when (val tab = activeTab(models)) {
+            ModelPickerProviderTab.Favorites -> {
+                if (needle.isEmpty()) models.filter { it.id in favoriteModelIds } else models
+            }
+            is ModelPickerProviderTab.Provider -> {
+                models.filter { it.provider == tab.name }
+            }
+        }
+        if (needle.isEmpty()) return scoped
+        return scoped.filter { option ->
+            option.label.contains(needle, ignoreCase = true) ||
+                option.provider.contains(needle, ignoreCase = true) ||
+                option.id.contains(needle, ignoreCase = true)
+        }
+    }
+
+    fun searchPlaceholder(models: List<ComposerModelOption>): String = when (val tab = activeTab(models)) {
+        is ModelPickerProviderTab.Provider -> "Search ${tab.name} models"
+        ModelPickerProviderTab.Favorites -> "Search all models"
+    }
+
+    fun emptyStateText(models: List<ComposerModelOption>): String {
+        val needle = query.trim()
+        return when {
+            activeTab(models) == ModelPickerProviderTab.Favorites && needle.isEmpty() -> "No favorite models"
+            needle.isNotEmpty() -> "No models match \"$needle\""
+            else -> "No available models"
+        }
+    }
 
     /** Picking a model returns to Stage 1 and keeps the effort and mode when the model has them. */
     fun chooseModel(option: ComposerModelOption): ModelPickerState {
@@ -214,8 +300,22 @@ internal data class ModelPickerState(
     fun committedSelection(): ComposerSelection? = draft.takeIf { it != original }
 
     companion object {
-        fun open(selection: ComposerSelection): ModelPickerState =
-            ModelPickerState(original = selection, draft = selection)
+        fun open(
+            selection: ComposerSelection,
+            favoriteModelIds: Set<String> = emptySet(),
+        ): ModelPickerState = ModelPickerState(
+            original = selection,
+            draft = selection,
+            favoriteModelIds = favoriteModelIds,
+        )
+
+        /** Distinct providers in catalog first-seen order. */
+        fun providers(models: List<ComposerModelOption>): List<String> =
+            models.map { it.provider }.distinct()
+
+        /** Stage 2 horizontal provider dock tabs: Favorites first, then one tab per provider. */
+        fun dockTabs(models: List<ComposerModelOption>): List<ModelPickerProviderTab> =
+            listOf(ModelPickerProviderTab.Favorites) + providers(models).map { ModelPickerProviderTab.Provider(it) }
 
         /** Effort rail steps. Persistent is its own option (infinity), never a rail step. */
         fun effortSteps(model: ComposerModelOption?): List<String> =
@@ -300,6 +400,37 @@ internal data class ModelPickerState(
     }
 }
 
+private object ModelPickerFavoritesStore {
+    private const val PREFS_NAME = "goat2_model_picker_prefs"
+    private const val KEY_FAVORITE_MODEL_IDS = "favorite_model_ids"
+
+    @Volatile
+    private var memoryCache: Set<String>? = null
+
+    fun load(context: Context): Set<String> {
+        memoryCache?.let { return it }
+        val persisted = runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getStringSet(KEY_FAVORITE_MODEL_IDS, null)
+                ?.toSet()
+        }.getOrNull() ?: emptySet()
+        memoryCache = persisted
+        return persisted
+    }
+
+    fun save(context: Context, next: Set<String>) {
+        memoryCache = next
+        runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putStringSet(KEY_FAVORITE_MODEL_IDS, next.toSet())
+                .apply()
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ComposerModelPickerSheet(
@@ -307,11 +438,17 @@ internal fun ComposerModelPickerSheet(
     selection: ComposerSelection,
     onSelect: (ComposerSelection) -> Unit,
     onDismiss: () -> Unit,
+    initialFavoriteModelIds: Set<String>? = null,
+    onFavoritesChanged: ((Set<String>) -> Unit)? = null,
 ) {
     val colors = GoatTheme.colors
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    var picker by remember { mutableStateOf(ModelPickerState.open(selection)) }
+    var picker by remember {
+        val loadedFavorites = initialFavoriteModelIds ?: ModelPickerFavoritesStore.load(context)
+        mutableStateOf(ModelPickerState.open(selection, favoriteModelIds = loadedFavorites))
+    }
     var finished by remember { mutableStateOf(false) }
 
     fun finish() {
@@ -361,11 +498,20 @@ internal fun ComposerModelPickerSheet(
 
                 ModelPickerStage.MODELS -> PickerModelStage(
                     models = models,
-                    draft = picker.draft,
-                    query = picker.query,
+                    picker = picker,
+                    onSelectTab = { picker = picker.selectTab(it) },
                     onQueryChange = { picker = picker.updateQuery(it) },
                     onBack = { picker = picker.back() ?: picker },
                     onChoose = { picker = picker.chooseModel(it) },
+                    onToggleFavorite = { modelId ->
+                        val next = picker.toggleFavorite(modelId)
+                        picker = next
+                        if (onFavoritesChanged != null) {
+                            onFavoritesChanged(next.favoriteModelIds)
+                        } else {
+                            ModelPickerFavoritesStore.save(context, next.favoriteModelIds)
+                        }
+                    },
                 )
             }
         }
@@ -406,10 +552,12 @@ private fun PickerEffortStage(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                ComposerProviderMark(
-                    provider = model?.provider.orEmpty(),
+                GoatProviderGlyph(
+                    provider = model?.provider,
                     modelId = draft.modelId,
                     size = 22.dp,
+                    renderingMode = GoatGlyphRenderingMode.MONOCHROME,
+                    tint = colors.foreground,
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -719,14 +867,24 @@ private fun OptionsRow(
 @Composable
 private fun PickerModelStage(
     models: List<ComposerModelOption>,
-    draft: ComposerSelection,
-    query: String,
+    picker: ModelPickerState,
+    onSelectTab: (ModelPickerProviderTab) -> Unit,
     onQueryChange: (String) -> Unit,
     onBack: () -> Unit,
     onChoose: (ComposerModelOption) -> Unit,
+    onToggleFavorite: (String) -> Unit,
 ) {
     val colors = GoatTheme.colors
-    val groups = ModelPickerState.groups(models, query)
+    val tabs = ModelPickerState.dockTabs(models)
+    val activeTab = picker.activeTab(models)
+    val visibleModels = picker.visibleModels(models)
+    val listState = rememberLazyListState()
+    LaunchedEffect(activeTab, picker.draft.modelId) {
+        val selectedIndex = visibleModels.indexOfFirst { it.id == picker.draft.modelId }
+        if (selectedIndex >= 0) {
+            listState.scrollToItem(selectedIndex)
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -753,46 +911,111 @@ private fun PickerModelStage(
                 modifier = Modifier.semantics { heading() },
             )
         }
+        ProviderDockRow(
+            tabs = tabs,
+            activeTab = activeTab,
+            onSelectTab = onSelectTab,
+        )
         GoatSearchField(
-            query = query,
-            placeholder = "Search models",
+            query = picker.query,
+            placeholder = picker.searchPlaceholder(models),
             onQueryChange = onQueryChange,
         )
-        // Fixed list height so filtering never resizes the sheet (PHIL-04).
+        // Fixed list height so switching tabs or filtering never resizes the sheet (PHIL-04).
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(360.dp)
                 .selectableGroup(),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            if (groups.isEmpty()) {
+            if (visibleModels.isEmpty()) {
                 item(key = "empty") {
                     Text(
-                        text = "No models match \"" + query.trim() + "\"",
+                        text = picker.emptyStateText(models),
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.foregroundMuted,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 16.dp),
                     )
                 }
             }
-            groups.forEach { group ->
-                item(key = "provider:" + group.provider) {
-                    Text(
-                        text = group.provider,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.foregroundMuted,
-                        modifier = Modifier
-                            .padding(start = 12.dp, top = 10.dp, bottom = 4.dp)
-                            .semantics { heading() },
+            items(visibleModels, key = { "model:${it.provider}:${it.id}" }) { option ->
+                ModelListRow(
+                    option = option,
+                    marking = ModelPickerState.rowMarking(option, picker.draft),
+                    isFavorite = picker.isFavorite(option.id),
+                    onClick = { onChoose(option) },
+                    onToggleFavorite = { onToggleFavorite(option.id) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProviderDockRow(
+    tabs: List<ModelPickerProviderTab>,
+    activeTab: ModelPickerProviderTab,
+    onSelectTab: (ModelPickerProviderTab) -> Unit,
+) {
+    val colors = GoatTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        tabs.forEach { tab ->
+            val active = tab == activeTab
+            val label = when (tab) {
+                ModelPickerProviderTab.Favorites -> "Favorites"
+                is ModelPickerProviderTab.Provider -> tab.name
+            }
+            val contentColor = if (active) colors.foreground else colors.foregroundMuted
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                modifier = Modifier
+                    .widthIn(min = GoatTokens.MinTouchTarget)
+                    .heightIn(min = GoatTokens.MinTouchTarget)
+                    .background(
+                        color = if (active) colors.groupedCard else Color.Transparent,
+                        shape = RoundedCornerShape(12.dp),
                     )
-                }
-                items(group.models, key = { "model:" + it.id }) { option ->
-                    ModelListRow(
-                        option = option,
-                        marking = ModelPickerState.rowMarking(option, draft),
-                        onClick = { onChoose(option) },
+                    .selectable(
+                        selected = active,
+                        role = Role.Tab,
+                        onClick = { onSelectTab(tab) },
                     )
+                    .semantics { contentDescription = label }
+                    .padding(horizontal = 12.dp),
+            ) {
+                when (tab) {
+                    ModelPickerProviderTab.Favorites -> {
+                        Icon(
+                            imageVector = if (active) Icons.Rounded.Star else Icons.Outlined.StarOutline,
+                            contentDescription = null,
+                            tint = contentColor,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    is ModelPickerProviderTab.Provider -> {
+                        GoatProviderGlyph(
+                            provider = tab.name,
+                            size = 14.dp,
+                            renderingMode = GoatGlyphRenderingMode.MONOCHROME,
+                            tint = contentColor,
+                        )
+                        Text(
+                            text = tab.name,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = contentColor,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
@@ -803,15 +1026,21 @@ private fun PickerModelStage(
 private fun ModelListRow(
     option: ComposerModelOption,
     marking: ModelRowMarking,
+    isFavorite: Boolean,
     onClick: () -> Unit,
+    onToggleFavorite: () -> Unit,
 ) {
     val colors = GoatTheme.colors
     val rowColors = modelRowColors(marking, colors)
+    val starTint = when {
+        marking.selectedFill -> rowColors.content
+        isFavorite -> colors.foreground
+        else -> colors.foregroundMuted
+    }
     // Selected fill only: no border and no trailing checkmark on a filled row (PHIL-01). The fill is
     // the full-bodied ink, so the choice keeps >= 3:1 against the card.
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = GoatTokens.MinTouchTarget)
@@ -819,36 +1048,60 @@ private fun ModelListRow(
                 color = rowColors.container,
                 shape = RoundedCornerShape(12.dp),
             )
-            .selectable(
-                selected = marking.selectedFill,
-                role = Role.RadioButton,
-                onClick = onClick,
-            )
-            .padding(horizontal = 12.dp),
+            .padding(start = 12.dp),
     ) {
-        ComposerProviderMark(
-            provider = option.provider,
-            modelId = option.id,
-            size = 18.dp,
-            inkTint = rowColors.content,
-        )
-        Column(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
-            Text(
-                text = option.label,
-                style = MaterialTheme.typography.bodyLarge,
-                color = rowColors.content,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = GoatTokens.MinTouchTarget)
+                .selectable(
+                    selected = marking.selectedFill,
+                    role = Role.RadioButton,
+                    onClick = onClick,
+                )
+                .semantics {
+                    contentDescription = "${option.label}, ${option.provider}"
+                },
+        ) {
+            GoatProviderGlyph(
+                provider = option.provider,
+                modelId = option.id,
+                size = 18.dp,
+                renderingMode = GoatGlyphRenderingMode.MONOCHROME,
+                tint = rowColors.content,
             )
-            if (option.efforts.isNotEmpty()) {
+            Column(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
                 Text(
-                    text = ModelPickerState.effortSteps(option).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = rowColors.secondaryContent,
+                    text = option.label,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = rowColors.content,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (option.efforts.isNotEmpty()) {
+                    Text(
+                        text = ModelPickerState.effortSteps(option).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = rowColors.secondaryContent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
+        }
+        IconButton(
+            onClick = onToggleFavorite,
+            modifier = Modifier.size(GoatTokens.MinTouchTarget),
+        ) {
+            Icon(
+                imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Outlined.StarOutline,
+                contentDescription = (if (isFavorite) "Remove from" else "Add to") +
+                    " favorites: ${option.provider}, ${option.label}",
+                tint = starTint,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
