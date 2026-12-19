@@ -13,8 +13,6 @@ public enum M4BScreenFactory {
         switch route {
         case .mediaStudio:
             MediaStudioScreen(client: clients.mediaStudio, onBack: onBack)
-        case .liveView:
-            LiveViewScreen(client: clients.liveView, onBack: onBack)
         }
     }
 

@@ -62,6 +62,18 @@ enum GoatLinkMatcher {
             guard let environmentId = p["environmentId"], let threadId = p["threadId"] else { return nil }
             return GoatThreadRef(environmentId: environmentId, threadId: threadId)
         }
+        // RN ThreadFiles / ThreadFile also read machine, project, folder and project name from the query
+        // (`ThreadFilesRouteScreen.tsx:248-289`).
+        func filesContext(projectId: String? = nil) -> GoatFilesContext? {
+            GoatFilesContext.fromRouteParams(
+                environmentId: p["environmentId"],
+                machineId: query["machineId"],
+                threadId: p["threadId"],
+                projectId: projectId ?? query["projectId"],
+                cwd: query["cwd"],
+                projectName: query["projectName"]
+            )
+        }
         switch match.name {
         case .mediaStudio: return p["environmentId"].map { .mediaStudio(environmentId: $0) }
         case .notes: return .notes
@@ -96,12 +108,14 @@ enum GoatLinkMatcher {
         case .threadReview: return ref().map { .threadReview($0) }
         case .threadReviewComment: return ref().map { .threadReviewComment($0) }
         case .projectFiles:
-            guard let environmentId = p["environmentId"], let projectId = p["projectId"] else { return nil }
-            return .projectFiles(environmentId: environmentId, projectId: projectId)
-        case .threadFiles: return ref().map { .threadFiles($0) }
+            guard let context = filesContext(projectId: p["projectId"]), let projectId = context.projectId else { return nil }
+            return .projectFiles(
+                environmentId: context.environmentId, projectId: projectId, cwd: context.cwd, projectName: context.projectName
+            )
+        case .threadFiles: return filesContext().map { .threadFiles($0) }
         case .threadFile:
-            guard let ref = ref(), let path = p["path"] else { return nil }
-            return .threadFile(ref, path: path)
+            guard let context = filesContext(), let path = p["path"] else { return nil }
+            return .threadFile(context, path: path, line: GoatFilesContext.normalizedLine(query["line"]))
         case .threadMcpApp:
             guard let ref = ref(), let itemId = p["itemId"] else { return nil }
             return .threadMcpApp(ref, itemId: itemId)

@@ -11,12 +11,16 @@ public struct WorkspaceTabHeader<CenterContent: View>: View {
     public let trailingAccessibilityLabel: String
     public let onAccountTap: () -> Void
     public let onTrailingTap: () -> Void
+    /// False hides the trailing button and keeps its slot, so the centre stays centred (a tab hides an action whose
+    /// destination is not registered).
+    public let trailingVisible: Bool
     @ViewBuilder public let center: () -> CenterContent
 
     public init(
         accountInitials: String,
         trailingSymbol: String,
         trailingAccessibilityLabel: String,
+        trailingVisible: Bool = true,
         onAccountTap: @escaping () -> Void,
         onTrailingTap: @escaping () -> Void,
         @ViewBuilder center: @escaping () -> CenterContent
@@ -24,6 +28,7 @@ public struct WorkspaceTabHeader<CenterContent: View>: View {
         self.accountInitials = accountInitials
         self.trailingSymbol = trailingSymbol
         self.trailingAccessibilityLabel = trailingAccessibilityLabel
+        self.trailingVisible = trailingVisible
         self.onAccountTap = onAccountTap
         self.onTrailingTap = onTrailingTap
         self.center = center
@@ -53,6 +58,7 @@ public struct WorkspaceTabHeader<CenterContent: View>: View {
             center()
                 .frame(maxWidth: .infinity, alignment: .center)
 
+            if trailingVisible {
             Button(action: onTrailingTap) {
                 ZStack(alignment: .trailing) {
                     Image(systemName: trailingSymbol)
@@ -74,6 +80,11 @@ public struct WorkspaceTabHeader<CenterContent: View>: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(trailingAccessibilityLabel)
+            } else {
+                Color.clear
+                    .frame(width: GoatTokens.Layout.minTouchTarget, height: GoatTokens.Layout.minTouchTarget)
+                    .accessibilityHidden(true)
+            }
         }
         .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
         .frame(height: GoatTokens.Layout.workspaceHeaderHeight)

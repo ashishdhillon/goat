@@ -1,11 +1,9 @@
 import Foundation
 
-/// Canonical route identifiers for the remaining M4-B parity domain surfaces (`mediaStudio`, `liveView`).
-/// `gitWrite`, `notes`, and `memory` were deleted per pass-1 TICKET-20 / TICKET-22 (owner ruling: Notes is dropped;
-/// Memory is Library's `HostMemoryBrowser`; Git uses RN `GitOverview`/`GitCommit`/`GitBranches`/`GitConfirm`).
+/// Canonical route identifiers for the remaining M4-B parity domain surface (`mediaStudio`).
+/// `gitWrite`, `notes`, `memory` (lane S10) and `liveView` (PR #6546) were removed or replaced by RN routes.
 public enum M4BRoute: String, CaseIterable, Identifiable, Sendable, Hashable {
     case mediaStudio = "m4b/media-studio"
-    case liveView = "m4b/live-view"
 
     public var id: String { rawValue }
 
@@ -17,8 +15,6 @@ public enum M4BRoute: String, CaseIterable, Identifiable, Sendable, Hashable {
         switch self {
         case .mediaStudio:
             return "media_studio"
-        case .liveView:
-            return "live_view"
         }
     }
 
@@ -26,8 +22,6 @@ public enum M4BRoute: String, CaseIterable, Identifiable, Sendable, Hashable {
         switch self {
         case .mediaStudio:
             return "Media Studio"
-        case .liveView:
-            return "Live View"
         }
     }
 
@@ -35,8 +29,6 @@ public enum M4BRoute: String, CaseIterable, Identifiable, Sendable, Hashable {
         switch self {
         case .mediaStudio:
             return "Gallery, generation progress, preview, export & delete"
-        case .liveView:
-            return "Fail-closed privacy curtain, control lease & input"
         }
     }
 
@@ -45,8 +37,6 @@ public enum M4BRoute: String, CaseIterable, Identifiable, Sendable, Hashable {
         switch self {
         case .mediaStudio:
             return "photo.on.rectangle.angled"
-        case .liveView:
-            return "display"
         }
     }
 
@@ -55,8 +45,6 @@ public enum M4BRoute: String, CaseIterable, Identifiable, Sendable, Hashable {
         switch self {
         case .mediaStudio:
             return "PhotoLibrary"
-        case .liveView:
-            return "DesktopWindows"
         }
     }
 }
@@ -95,34 +83,29 @@ public struct M4BRouteDescriptor: Identifiable, Equatable, Sendable, Hashable {
     }
 }
 
-/// Dependency container bundling the remaining M4-B domain client protocols (`mediaStudio`, `liveView`).
+/// Dependency container bundling the remaining M4-B domain client protocol (`mediaStudio`).
 public struct M4BParityClients: Sendable {
     public let mediaStudio: any MediaStudioClientProtocol
-    public let liveView: any LiveViewClientProtocol
 
     public init(
-        mediaStudio: any MediaStudioClientProtocol,
-        liveView: any LiveViewClientProtocol
+        mediaStudio: any MediaStudioClientProtocol
     ) {
         self.mediaStudio = mediaStudio
-        self.liveView = liveView
     }
 
     /// Deterministic in-memory preview clients matching Rust M1-H2 invariants for offline/preview shells.
     public static func preview(isOffline: Bool = false) -> M4BParityClients {
         M4BParityClients(
-            mediaStudio: PreviewMediaStudioClient(isOffline: isOffline),
-            liveView: PreviewLiveViewClient(isOffline: isOffline)
+            mediaStudio: PreviewMediaStudioClient(isOffline: isOffline)
         )
     }
 }
 
-/// Static route registry seam for the remaining M4-B surfaces (`mediaStudio`, `liveView`).
+/// Static route registry seam for the remaining M4-B surface (`mediaStudio`).
 public enum M4BRouteRegistry {
     /// Fixed canonical order of the remaining M4-B parity domain surfaces.
     public static let allRoutes: [M4BRoute] = [
         .mediaStudio,
-        .liveView,
     ]
 
     /// Descriptors for every remaining M4-B route in canonical order.
@@ -135,7 +118,7 @@ public enum M4BRouteRegistry {
             subtitle: route.subtitle,
             sfSymbol: route.sfSymbol,
             androidIconToken: route.androidIconToken,
-            hasSafetyGate: route == .liveView
+            hasSafetyGate: false
         )
     }
 
@@ -149,7 +132,7 @@ public enum M4BRouteRegistry {
             subtitle: route.subtitle,
             sfSymbol: route.sfSymbol,
             androidIconToken: route.androidIconToken,
-            hasSafetyGate: route == .liveView
+            hasSafetyGate: false
         )
     }
 
@@ -162,13 +145,13 @@ public enum M4BRouteRegistry {
         return allRoutes.first { $0.routePath == normalized }
     }
 
-    /// Resolve a route by its Rust `M1-H2` domain key (`media_studio`, `live_view`).
+    /// Resolve a route by its Rust `M1-H2` domain key (`media_studio`).
     public static func resolve(domainKey: String) -> M4BRoute? {
         let normalized = domainKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return allRoutes.first { $0.domainKey == normalized }
     }
 
-    /// Returns `true` when `path` belongs to the remaining M4-B surfaces.
+    /// Returns `true` when `path` belongs to the remaining M4-B surface.
     public static func handles(path: String) -> Bool {
         resolve(path: path) != nil
     }
