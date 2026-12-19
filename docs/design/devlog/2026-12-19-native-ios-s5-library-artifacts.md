@@ -55,3 +55,15 @@ Tickets: TICKET-05, TICKET-12 (Library part), U1-24, U1-35 (Library), U2-29..U2-
 - Remote machine keys (`parseRemoteMachineKey`): "Files/Memory/Artifacts are not available for this machine."
 - GOAT 1 `MobileBotLibrary` / `MobileBotMemory` (gated on `goatBotLibrary` / `goatBotNotes` server capabilities).
 - Machine ordering by pin rank and latest activity (no such fields on `MachineSummary`).
+
+## Pass 4 (coordinator parity pass, P4S3)
+- P4S3-04: the Files sheet fallback is gone. Project rows target RN `ProjectFiles` (`.projectFiles(environmentId:projectId:)`)
+  and offer no tap while it has no screen. BLOCKED on registration: the trunk files browser is a self-contained sheet
+  (own `NavigationStack`, Done) whose client takes a thread (`loadFilesSnapshot(threadID:dirPath:)`), not a project root.
+- `ArtifactViewer` is registered (partial: only routes that name an artifact draw) in
+  `App/Navigation/GoatAppDestinations.swift` and pushed through the navigator with RN params, which also fixes the iPad
+  push. Listed records reach the viewer from an in-memory record cache.
+- Add Environment controls (zero-machine chip, pair card "Scan QR code") hide while `SettingsEnvironmentNew` is
+  unregistered. Retry loading artifacts hides for a core client without artifact calls.
+- Review: codex gpt-6.1-terra xhigh, PASS-WITH-FIXES (two P2s fixed).
+- Checks: `swift test -j 4` 605 tests, 0 failures, 7 skipped; check-discipline 0 findings; renders re-uploaded.
