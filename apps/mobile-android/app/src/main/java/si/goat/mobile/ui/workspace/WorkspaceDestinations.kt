@@ -11,10 +11,14 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.lifecycle.viewmodel.compose.viewModel
 import si.goat.mobile.core.DiffScope
 import si.goat.mobile.core.GoatCoreClient
+import si.goat.mobile.features.devicepreview.DevicePreviewDestination
+import si.goat.mobile.features.devicepreview.DevicePreviewSource
 import si.goat.mobile.features.diffviewer.DiffViewerScreen
 import si.goat.mobile.features.newtask.NewTaskDraftDestination
 import si.goat.mobile.features.newtask.registerNewTaskDestinations
 import si.goat.mobile.features.pullrequests.PullRequestsScreen
+import si.goat.mobile.features.remotebrowser.RemoteBrowserDestination
+import si.goat.mobile.features.remotebrowser.RemoteBrowserSource
 import si.goat.mobile.features.settingssuite.PreviewSettingsSuiteService
 import si.goat.mobile.features.settingssuite.SettingsHubScreen
 import si.goat.mobile.features.settingssuite.SettingsSuiteViewModel
@@ -34,11 +38,16 @@ import si.goat.mobile.ui.features.thread.ThreadDraftStore
  * The native screens behind RN routes. A lane mounts its screen with one line here, for example
  * `registry.register(GoatRouteName.SettingsUsage) { UsageScreen(coreClient) }`. A route without a line stays
  * closed: the navigator refuses it and entry points gated on `canOpen` stay hidden.
+ *
+ * `ThreadBrowserPreview` and `ThreadDevicePreview` open only with a host source for their streams. The Android
+ * core client carries none yet, so the shell passes none and both stay closed until a transport provides one.
  */
 internal fun GoatDestinationRegistry.registerWorkspaceDestinations(
     coreClient: GoatCoreClient,
     draftStore: ThreadDraftStore,
     isPreviewDemoActive: Boolean,
+    remoteBrowserSource: RemoteBrowserSource? = null,
+    devicePreviewSource: DevicePreviewSource? = null,
     lastOpenedThreadId: () -> String?,
 ) {
     // An existing thread, or a new-thread draft (lane A9, AdaptiveWorkspaceLayout.tsx:547-566).
@@ -63,6 +72,18 @@ internal fun GoatDestinationRegistry.registerWorkspaceDestinations(
     }
     // Lane 12F's Settings hub (Stack.tsx:289-301), mounted here until 12F registers its pages (pass-3 N1-04).
     register(GoatRouteName.Settings) { SettingsDestination(isPreviewDemoActive) }
+    if (remoteBrowserSource != null) {
+        register(GoatRouteName.ThreadBrowserPreview) { route ->
+            val navigator = LocalGoatNavigator.current
+            RemoteBrowserDestination(checkNotNull(route.threadRef).threadId, remoteBrowserSource) { navigator.goBack() }
+        }
+    }
+    if (devicePreviewSource != null) {
+        register(GoatRouteName.ThreadDevicePreview) { route ->
+            val navigator = LocalGoatNavigator.current
+            DevicePreviewDestination(checkNotNull(route.threadRef).threadId, devicePreviewSource) { navigator.goBack() }
+        }
+    }
 }
 
 /** RN `Settings`, the Settings list (SettingsRouteScreen.tsx), drawn by lane 12F's hub. */
