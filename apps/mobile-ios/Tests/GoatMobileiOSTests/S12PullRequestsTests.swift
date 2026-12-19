@@ -367,9 +367,9 @@ final class S12PullRequestsTests: XCTestCase {
     func testFileFocusResolverAndJumpConsumption() {
         let lines = [
             DiffLineItem(kind: .context, oldLine: 10, newLine: 10, content: "let a = 1"),
-            DiffLineItem(kind: .removed, oldLine: 11, newLine: nil, content: "let b = 2"),
-            DiffLineItem(kind: .added, oldLine: nil, newLine: 11, content: "let b = 3"),
-            DiffLineItem(kind: .added, oldLine: nil, newLine: 12, content: "let c = 4"),
+            DiffLineItem(kind: .deletion, oldLine: 11, newLine: nil, content: "let b = 2"),
+            DiffLineItem(kind: .addition, oldLine: nil, newLine: 11, content: "let b = 3"),
+            DiffLineItem(kind: .addition, oldLine: nil, newLine: 12, content: "let c = 4"),
         ]
         XCTAssertEqual(
             PullRequestFileFocusResolver.lineIndex(in: lines, focus: GoatPullRequestDiffFocus(side: "left", start: 11, end: 11)),
@@ -398,7 +398,7 @@ final class S12PullRequestsTests: XCTestCase {
         func makeFile(_ name: String, line: Int = 10) -> DiffFileDetail {
             DiffFileDetail(
                 summary: DiffFileSummaryItem(path: name, status: .modified, additions: 1, deletions: 0),
-                hunks: [DiffHunkItem(header: "@@ -1,1 +1,1 @@", oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, lines: [DiffLineItem(kind: .added, oldLine: nil, newLine: line, content: "+x")])]
+                hunks: [DiffHunkItem(header: "@@ -1,1 +1,1 @@", oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, lines: [DiffLineItem(kind: .addition, oldLine: nil, newLine: line, content: "+x")])]
             )
         }
         // 1) Target on page 12 (> 8 pages) with focus resolves exact line anchor.
@@ -442,7 +442,7 @@ final class S12PullRequestsTests: XCTestCase {
         // 3) Concurrent jump during in-flight pagination is preserved and resolved after in-flight fetch returns.
         let concurrentSeeker = PullRequestDiffTargetSeeker()
         concurrentSeeker.reset(with: PullRequestDiffPage(headSha: "sha", files: [makeFile("p0.swift")], nextCursor: "p1"))
-        var gate: CheckedContinuation<PullRequestDiffPage, Error>?
+        var gate: CheckedContinuation<PullRequestDiffPage, any Error>?
         let firstTask = Task { @MainActor in
             await concurrentSeeker.seekTarget(path: "first.swift") { cursor in
                 if cursor == "p1" {
