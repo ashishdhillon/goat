@@ -7,7 +7,12 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import si.goat.mobile.core.ConnectionRouteKind
 import si.goat.mobile.core.HostConnectionSummary
+import si.goat.mobile.core.BotRunStatus
+import si.goat.mobile.core.BotSummary
+import si.goat.mobile.navigation.GoatDestinationRegistry
 import si.goat.mobile.navigation.GoatNavigationState
+import si.goat.mobile.navigation.GoatNavigator
+import si.goat.mobile.navigation.GoatRoute
 import si.goat.mobile.navigation.GoatRouteName
 
 /** RN Android shell rules (WorkspaceMuseDock.tsx, AccountMenuPopover.tsx, workspace-tabs-state.ts). */
@@ -81,6 +86,18 @@ class WorkspaceShellRulesTest {
         assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, phoneOrientation(411, inMultiWindow = false))
         assertEquals(ActivityInfo.SCREEN_ORIENTATION_FULL_USER, phoneOrientation(600, inMultiWindow = false))
         assertEquals(ActivityInfo.SCREEN_ORIENTATION_FULL_USER, phoneOrientation(411, inMultiWindow = true))
+    }
+
+    @Test
+    fun aBotCardOpensItsGoatBotChatOnlyWhileThatRouteIsRegistered() {
+        val bot = BotSummary("bot-7", "Release Bot", "Mac Studio", BotRunStatus.RUNNING, "", activeThreadCount = 0)
+        // Unregistered: no action, so the card is not a tap target (never a "bot:" thread in its place).
+        assertNull(botCardAction(GoatNavigator(GoatNavigationState(), GoatDestinationRegistry())))
+        // Registered: RN selectDetail GoatBot with the bot's id (BotsTabScreen.tsx:495-507).
+        val registry = GoatDestinationRegistry().apply { register(GoatRouteName.GoatBot) { } }
+        val navigator = GoatNavigator(GoatNavigationState(), registry)
+        checkNotNull(botCardAction(navigator)).invoke(bot)
+        assertEquals(listOf<GoatRoute>(GoatRoute.GoatBot(botId = "bot-7")), navigator.stack.map { it.route })
     }
 
     @Test

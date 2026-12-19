@@ -3,8 +3,11 @@ package si.goat.mobile.ui.workspace
 import android.content.pm.ActivityInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import si.goat.mobile.core.BotSummary
 import si.goat.mobile.core.HostConnectionSummary
 import si.goat.mobile.core.LibrarySectionId
+import si.goat.mobile.navigation.GoatNavigator
+import si.goat.mobile.navigation.GoatRoute
 import si.goat.mobile.navigation.GoatRouteName
 
 /** What the dock's composer row offers (RN WorkspaceMuseDock.tsx:147-171). */
@@ -50,6 +53,18 @@ fun androidFallbackBackTab(current: WorkspaceTab): WorkspaceTab? = WorkspaceTab.
  */
 fun workspaceNavigableLibrarySections(canOpen: (GoatRouteName) -> Boolean): Set<LibrarySectionId> =
     if (canOpen(GoatRouteName.PullRequests)) setOf(LibrarySectionId.PULL_REQUESTS) else emptySet()
+
+/**
+ * What a bot card does (BotsTabScreen.tsx:495-507): RN opens the bot's GOAT Bot chat with selectDetail. Null while
+ * GoatBot has no registered screen, so the card is not a tap target; never a thread in its place (pass-3 N1-03,
+ * the trunk's "bot:" thread). The native roster has no roster environment, so only the bot id is passed.
+ */
+fun botCardAction(navigator: GoatNavigator): ((BotSummary) -> Unit)? =
+    if (navigator.canOpen(GoatRouteName.GoatBot)) {
+        { bot -> navigator.selectDetail(GoatRoute.GoatBot(botId = bot.id)) }
+    } else {
+        null
+    }
 
 /** The account menu rows, in RN order and groups (AccountMenuPopover.tsx:294-346). */
 enum class AccountMenuRow { ACCOUNT, PAIRED_HOSTS, PULL_REQUESTS, MEDIA_STUDIO, USAGE, SETTINGS, PAIR_MACHINE }

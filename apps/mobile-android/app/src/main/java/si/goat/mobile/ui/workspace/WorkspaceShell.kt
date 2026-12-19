@@ -194,12 +194,7 @@ private fun WorkspaceTabBody(
     // Entry points whose RN route has no registered screen are hidden (null), never a substitute (pass-3 N1-03).
     // RN's pairing entry is Add Environment over Settings (BotsTabScreen.tsx:768-770).
     val openPairing: (() -> Unit)? = pairingEntry(navigator)
-    // RN opens the bot's GoatBot conversation (BotsTabScreen.tsx:495-510).
-    val openBot: ((BotSummary) -> Unit)? = if (navigator.canOpen(GoatRouteName.GoatBot)) {
-        { bot -> navigator.selectDetail(GoatRoute.GoatBot(botId = bot.id)) }
-    } else {
-        null
-    }
+    val openBot: ((BotSummary) -> Unit)? = botCardAction(navigator)
     // Only sections with a registered RN destination are navigable; RN's Library has no Archive section
     // (LibraryTabScreen.tsx:383-385), so the old switch to the Threads archive filter is gone.
     val navigableLibrarySections = workspaceNavigableLibrarySections(navigator::canOpen)
