@@ -10,6 +10,8 @@ final class ThreadFeedRestRenderTests: XCTestCase {
             let view = content(palette)
                 .padding(16)
                 .frame(width: 393, alignment: .topLeading)
+                // The feed's LazyVStack sizes each row at its ideal height.
+                .fixedSize(horizontal: false, vertical: true)
                 .background(ThreadRNFeedStyle.threadCanvas(for: palette).color)
                 .environment(\.goatPalette, palette)
                 .environment(\.colorScheme, scheme)

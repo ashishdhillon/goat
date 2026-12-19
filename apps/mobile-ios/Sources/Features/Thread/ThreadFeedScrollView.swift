@@ -3,16 +3,17 @@ import SwiftUI
 /// Everything between the thread header and the composer: the RN feed rows (messages, turn folds, work-log
 /// headers and rows, subagents, the thinking row) in one bottom-anchored scroll view.
 ///
-/// Navigation the feed starts is handed out as closures until the shell's route table lands.
+/// Navigation the feed starts goes through the caller's closures when given, otherwise through the app's
+/// `GoatNavigator` (RN routes `Thread`, `ThreadReview`, `ArtifactViewer`).
 public struct ThreadFeedScrollView: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(GoatNavigator.self) private var navigator: GoatNavigator?
     @Bindable public var viewModel: ThreadDetailViewModel
     public let detail: ThreadDetailSnapshot
     @Binding public var scrolledRowID: String?
-    /// Nil until the shell route table lands; links then keep their previous system handling.
     public let onOpenThread: (@MainActor @Sendable (String) -> Void)?
-    public let onOpenTurnDiff: (ThreadFeedCheckpoint) -> Void
-    public let onOpenArtifact: (GoatTurnArtifactItem) -> Void
+    public let onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)?
+    public let onOpenArtifact: ((GoatTurnArtifactItem) -> Void)?
     @State private var disclosureSettling = false
     @State private var settleTask: Task<Void, Never>?
 
@@ -21,8 +22,8 @@ public struct ThreadFeedScrollView: View {
         detail: ThreadDetailSnapshot,
         scrolledRowID: Binding<String?>,
         onOpenThread: (@MainActor @Sendable (String) -> Void)? = nil,
-        onOpenTurnDiff: @escaping (ThreadFeedCheckpoint) -> Void = { _ in },
-        onOpenArtifact: @escaping (GoatTurnArtifactItem) -> Void = { _ in }
+        onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)? = nil,
+        onOpenArtifact: ((GoatTurnArtifactItem) -> Void)? = nil
     ) {
         self.viewModel = viewModel
         self.detail = detail
@@ -34,7 +35,36 @@ public struct ThreadFeedScrollView: View {
 
     private var feedState: ThreadFeedState { viewModel.feedState }
 
+    private var environmentID: String { viewModel.machineID ?? "" }
+
+    /// A tapped thread link or child agent opens that thread (RN `useOpenLinkedThread`, U3-19).
+    private var openThread: (@MainActor @Sendable (String) -> Void)? {
+        if let onOpenThread { return onOpenThread }
+        guard let navigator else { return nil }
+        let environmentID = environmentID
+        return { threadID in
+            _ = navigator.navigate(.thread(.existing(GoatThreadRef(environmentId: environmentID, threadId: threadID))))
+        }
+    }
+
+    /// The diff stat pushes the thread's review (RN `TurnDiffStat` → `ThreadReview`, U3-23).
+    private func openTurnDiff(_ checkpoint: ThreadFeedCheckpoint) {
+        if let onOpenTurnDiff { return onOpenTurnDiff(checkpoint) }
+        _ = navigator?.navigate(.threadReview(GoatThreadRef(environmentId: environmentID, threadId: viewModel.threadID)))
+    }
+
+    /// A chip pushes the artifact viewer (RN `TurnArtifactChip.tsx:22`, U3-30).
+    private func openArtifact(_ item: GoatTurnArtifactItem) {
+        if let onOpenArtifact { return onOpenArtifact(item) }
+        guard let artifactID = item.artifactId else { return }
+        var params = ["environmentId": environmentID, "artifactId": artifactID]
+        if let machine = item.machineName { params["machineLabel"] = machine }
+        if let version = item.version { params["version"] = String(version) }
+        _ = navigator?.navigate(.artifactViewer(GoatRouteParams(params)))
+    }
+
     public var body: some View {
+        let openThread = openThread
         let resolved = ThreadFeedSourceResolver.resolve(
             feed: detail.feed,
             messages: detail.messages,
@@ -48,9 +78,9 @@ public struct ThreadFeedScrollView: View {
                         row: row,
                         viewModel: viewModel,
                         disclose: disclose,
-                        onOpenThread: { threadID in onOpenThread?(threadID) },
-                        onOpenTurnDiff: onOpenTurnDiff,
-                        onOpenArtifact: onOpenArtifact
+                        onOpenThread: { threadID in openThread?(threadID) },
+                        onOpenTurnDiff: openTurnDiff,
+                        onOpenArtifact: openArtifact
                     )
                     .id(row.id)
                 }
@@ -82,7 +112,7 @@ public struct ThreadFeedScrollView: View {
             feedState.observeLatestRun(latest)
         }
         // goat-thread links and thread chips open the thread in the app (RN `useThreadFeedMarkdown.tsx:181-194`, U3-19).
-        .environment(\.goatOpenThreadReference, onOpenThread.map { open in
+        .environment(\.goatOpenThreadReference, openThread.map { open in
             { @Sendable threadID in Task { @MainActor in open(threadID) } }
         })
     }
