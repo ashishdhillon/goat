@@ -24,7 +24,8 @@ TICKET-11 and the attachment/lightbox half of TICKET-46).
 
 ## Results
 
-Code head `c5aa662799`, trunk `5454b173f` merged in.
+Code head `bcfd288ed` (review-passed code `c5aa662799` with trunk `24a069cba` merged in; the only conflict was the
+one-line route registration in `WorkspaceDestinations.kt`).
 
 - Built as planned: the coordinator's base layer and six worker slices (Antigravity `gemini-4-neon`), then
   three fix slices from review (`gemini-4-neon`) and coordinator fixes.
@@ -48,10 +49,14 @@ Code head `c5aa662799`, trunk `5454b173f` merged in.
     in `AdaptiveWorkspaceLayout` (Stack.tsx:587), 96dp above the bottom.
   - Host calls default to "not attached": the trunk has no bound core client (`UnboundGoatCoreClient` for every
     surface); `PreviewRichContentHost` answers them on demo data.
-- Proof (observed at `c5aa662799`, `--rerun-tasks`, one flavor at a time): `:app:testPreviewDebugUnitTest`, `:app:testDevDebugUnitTest` and `:app:testProductionDebugUnitTest` 503 tests each, 0 failed, `:app:assemblePreviewDebug` passed,
+- Proof (observed at `bcfd288ed`, `--rerun-tasks`, one flavor at a time): `:app:testPreviewDebugUnitTest`, `:app:testDevDebugUnitTest` and `:app:testProductionDebugUnitTest` 849 tests each, 0 failed, 1 skipped (the trunk's `Wave12GHeadlessRenderTest`), `:app:assemblePreviewDebug` passed,
   `:app:contactSheetPreviewDebug --tests '*RichContentEvidenceTest'` passed (32 PNGs, Light and Dark,
   build/outputs/a12-evidence), `node scripts/check-discipline.ts` 0 findings.
-- NOT RUN: emulator or device checks (no emulator on the lane machine; evidence is headless Robolectric).
+- Emulator (goat-dev, Android 15): the preview debug APK of `bcfd288ed` installed and the demo launch ran. No A12
+  screen has an in-app entry yet (Library body is A2, the feed is A3, and `MainActivity` does not open launch
+  links), so the A12 screens are headless only. Phone Use could not drive the emulator: ref taps on the Library tab
+  returned `unknown_outcome` (`unknown_action_effect`) with the screen unchanged, and a coordinate tap was refused
+  unsent (`phone_refused`, `unimplemented`); no adb input was used instead.
   WebViews do not draw under Robolectric, so live-html, sandboxed HTML/SVG artifacts and the MCP app are
   covered by unit tests only, and the live-html shot shows only the card chrome.
 - Open:
