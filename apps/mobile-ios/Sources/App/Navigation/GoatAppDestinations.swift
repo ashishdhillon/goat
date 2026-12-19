@@ -189,7 +189,7 @@ private struct WorkspaceAddEnvironmentPage: View {
                 model.onFinished = { [weak owner] in
                     guard let workspace = owner else { return }
                     if workspace.navigator.path.last?.name == .settingsEnvironmentNew {
-                        workspace.navigator.goBack()
+                        workspace.navigator.leaveSettingsPage(fallback: .settingsEnvironments)
                     }
                     workspace.dismissPairing()
                     Task { await workspace.refresh() }
