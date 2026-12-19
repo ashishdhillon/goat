@@ -100,4 +100,35 @@ struct UsageViewModelStateTests {
         vm.selectAllEnvironments()
         #expect(vm.selectedEnvironmentIDs == nil)
     }
+
+    @Test func newestReloadWinsWhenRequestsCompleteOutOfOrder() async {
+        let service = DelayedUsageService()
+        let vm = UsageViewModel(service: service)
+        let first = Task { await vm.refresh() }
+        while await service.count < 1 { await Task.yield() }
+        let second = Task { await vm.refresh() }
+        while await service.count < 2 { await Task.yield() }
+        await service.complete(1, label: "new")
+        await second.value
+        await service.complete(0, label: "old")
+        await first.value
+        #expect(vm.snapshot.environments.first?.label == "new")
+    }
+}
+
+private actor DelayedUsageService: UsageServiceProtocol {
+    private var requests: [CheckedContinuation<UsageSnapshot, any Error>] = []
+    var count: Int { requests.count }
+
+    func loadUsage() async throws -> UsageSnapshot {
+        try await withCheckedThrowingContinuation { requests.append($0) }
+    }
+
+    func complete(_ index: Int, label: String) {
+        requests[index].resume(returning: UsageSnapshot(environments: [
+            UsageEnvironmentRecord(id: label, label: label, enabled: true, connected: true),
+        ]))
+    }
+
+    func consumeResetCredit(accountID: String) async throws -> UsageResetCreditOutcome { .reset }
 }
