@@ -144,6 +144,8 @@ public final class GoatBotFullViewModel {
     public var triggerSources: GoatBotTriggerSources?
     /// The trigger whose menu the person closed ("kind:start"), until the text moves to another trigger.
     var dismissedTriggerKey: String?
+    /// The text length when the menu was closed; shorter text reopens it (RN minLength).
+    var dismissedTriggerMinLength = 0
     /// The bot the route asked for (RN `botId`); nil opens the main bot, the first listed.
     public var requestedBotID: String?
 

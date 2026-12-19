@@ -38,14 +38,17 @@ extension GoatBotFullViewModel {
     public func dismissSuggestions() {
         guard let trigger = composerTrigger else { return }
         dismissedTriggerKey = Self.key(trigger)
+        dismissedTriggerMinLength = composerText.utf16.count
     }
 
-    /// RN syncDismissedTrigger (GoatBotComposer.tsx:185-192): a dismissal lasts while the same trigger is being typed;
-    /// once the text no longer ends in it (deleted, or moved to another trigger) the menu can open again.
+    /// RN syncDismissedTrigger (GoatBotComposer.tsx:184-192): a dismissal lasts while the same trigger is being typed
+    /// on; text shorter than at the dismissal, or text that no longer ends in that trigger, opens the menu again.
     func syncDismissedTrigger() {
         guard let dismissed = dismissedTriggerKey else { return }
         let next = detectComposerTrigger(text: composerText, cursorUTF16: composerText.utf16.count)
-        if next.map(Self.key) != dismissed { dismissedTriggerKey = nil }
+        if next.map(Self.key) != dismissed || composerText.utf16.count < dismissedTriggerMinLength {
+            dismissedTriggerKey = nil
+        }
     }
 
     /// RN send intercept: exactly "/clear" with no attachments resets the session and sends nothing.
