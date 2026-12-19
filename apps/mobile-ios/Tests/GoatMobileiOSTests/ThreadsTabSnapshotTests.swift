@@ -65,7 +65,7 @@ final class ThreadsTabSnapshotTests: XCTestCase {
 
         let searchVM = viewModel(expanded: false)
         let searchWorkspace = await loadedWorkspace(PreviewGoatCoreClient(), vm: searchVM)
-        searchVM.openSearch(topRowID: nil)
+        searchVM.openSearch(entryOffset: nil)
         searchVM.searchQuery = "keychian"
         shots.append(("search-open", AnyView(ThreadsTabView(workspace: searchWorkspace, destinations: destinations, viewModel: searchVM))))
 

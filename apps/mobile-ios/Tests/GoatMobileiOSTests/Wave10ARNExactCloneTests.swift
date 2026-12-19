@@ -334,10 +334,10 @@ final class Wave10ARNExactCloneTests: XCTestCase {
 
         let threadsVM = ThreadListFixtures.viewModel()
         XCTAssertFalse(threadsVM.isSearchPresented)
-        threadsVM.openSearch(topRowID: "row:thr-ios-scaffold")
+        threadsVM.openSearch(entryOffset: 320)
         XCTAssertTrue(threadsVM.isSearchPresented)
         threadsVM.searchQuery = "Keychain"
-        XCTAssertEqual(threadsVM.cancelSearch(), "row:thr-ios-scaffold", "Cancel returns the pre-search row")
+        XCTAssertEqual(threadsVM.cancelSearch(), 320, "Cancel returns the pre-search offset")
         XCTAssertFalse(threadsVM.isSearchPresented)
         XCTAssertEqual(threadsVM.searchQuery, "", "Closing search must clear active query")
 

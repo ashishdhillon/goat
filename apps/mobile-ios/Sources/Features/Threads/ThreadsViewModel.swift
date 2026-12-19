@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Observation
 
@@ -50,8 +51,8 @@ public final class ThreadsViewModel {
 
     public var searchQuery: String = ""
     public private(set) var isSearchPresented = false
-    /// The top row when search opened; cancel scrolls back to it (RN `searchEntryOffset`).
-    public private(set) var searchEntryAnchorID: String?
+    /// The list's scroll offset when search opened; cancel restores it (RN `searchEntryOffset`).
+    public private(set) var searchEntryOffset: CGFloat?
     public private(set) var searchMatches: [ThreadSummary] = []
     public private(set) var isSearchPending = false
     public private(set) var searchFailed = false
@@ -155,29 +156,29 @@ public final class ThreadsViewModel {
 
     // MARK: Search (RN ThreadsTabHeader.tsx:40-118)
 
-    public func openSearch(topRowID: String?) {
+    public func openSearch(entryOffset: CGFloat?) {
         guard !isSearchPresented else { return }
         tabFilter.selection = .all
-        searchEntryAnchorID = topRowID
+        searchEntryOffset = entryOffset
         isSearchPresented = true
     }
 
-    /// Closes search and returns the row to scroll back to.
+    /// Closes search and returns the offset to scroll back to.
     @discardableResult
-    public func cancelSearch() -> String? {
-        let anchor = searchEntryAnchorID
+    public func cancelSearch() -> CGFloat? {
+        let anchor = searchEntryOffset
         searchGeneration &+= 1
         isSearchPresented = false
         searchQuery = ""
         searchMatches = []
         isSearchPending = false
         searchFailed = false
-        searchEntryAnchorID = nil
+        searchEntryOffset = nil
         return anchor
     }
 
     /// RN cancels search when a phone opens a thread over the list (`HomeRouteScreen.tsx:120-132`).
-    public func threadWillOpen(stackedLayout: Bool) -> String? {
+    public func threadWillOpen(stackedLayout: Bool) -> CGFloat? {
         guard stackedLayout, isSearchPresented, !searchQuery.isEmpty else { return nil }
         return cancelSearch()
     }

@@ -444,7 +444,7 @@ final class CutoverSQLiteAndRaceTests: XCTestCase {
         XCTAssertNil(libraryVM.settings)
 
         let threadsVM = ThreadListFixtures.viewModel()
-        threadsVM.openSearch(topRowID: nil)
+        threadsVM.openSearch(entryOffset: nil)
         threadsVM.searchQuery = "keychain"
         await threadsVM.runSearch(using: ws.client)
         XCTAssertTrue(threadsVM.searchMatches.isEmpty)

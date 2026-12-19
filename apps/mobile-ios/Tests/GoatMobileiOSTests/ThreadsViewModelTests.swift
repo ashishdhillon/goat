@@ -21,21 +21,21 @@ final class ThreadsViewModelTests: XCTestCase {
         let vm = F.viewModel()
         vm.toggleTerminals()
         XCTAssertTrue(vm.showsTerminals)
-        vm.openSearch(topRowID: "row:b")
+        vm.openSearch(entryOffset: 240)
         XCTAssertFalse(vm.showsTerminals)
         vm.searchQuery = "fix"
-        XCTAssertEqual(vm.cancelSearch(), "row:b")
+        XCTAssertEqual(vm.cancelSearch(), 240)
         XCTAssertEqual(vm.searchQuery, "")
         XCTAssertFalse(vm.isSearchPresented)
     }
 
     func testOpeningAThreadOnAPhoneCancelsAnActiveSearchOnly() {
         let vm = F.viewModel()
-        vm.openSearch(topRowID: "row:a")
+        vm.openSearch(entryOffset: 512)
         XCTAssertNil(vm.threadWillOpen(stackedLayout: true), "an empty query keeps search open")
         vm.searchQuery = "fix"
         XCTAssertNil(vm.threadWillOpen(stackedLayout: false), "split layouts keep the query")
-        XCTAssertEqual(vm.threadWillOpen(stackedLayout: true), "row:a")
+        XCTAssertEqual(vm.threadWillOpen(stackedLayout: true), 512)
         XCTAssertFalse(vm.isSearchPresented)
     }
 
@@ -48,7 +48,7 @@ final class ThreadsViewModelTests: XCTestCase {
         XCTAssertTrue(vm.showsTerminalsChip(terminalRouteAvailable: true))
         XCTAssertTrue(vm.showsTerminalsRoster(terminalRouteAvailable: true))
         vm.toggleTerminals()
-        vm.openSearch(topRowID: nil)
+        vm.openSearch(entryOffset: nil)
         XCTAssertFalse(vm.showsTerminalsChip(terminalRouteAvailable: true), "RN hides the chip while searching")
     }
 

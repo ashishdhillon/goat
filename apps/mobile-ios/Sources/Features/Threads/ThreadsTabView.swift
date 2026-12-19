@@ -7,8 +7,8 @@ public struct ThreadsTabView: View {
     @Bindable public var workspace: WorkspaceViewModel
     private let destinationsOverride: ThreadsTabDestinations?
     @State private var viewModel = ThreadsViewModel()
-    @State private var visibleItemIDs: Set<String> = []
-    @State private var scrollTarget: String?
+    @State private var scrollOffset = ThreadsScrollOffsetHandle()
+    @State private var scrollTarget: CGFloat?
 
     public init(workspace: WorkspaceViewModel, destinations: ThreadsTabDestinations? = nil) {
         self.workspace = workspace
@@ -84,8 +84,7 @@ public struct ThreadsTabView: View {
             if viewModel.isSearchPresented {
                 scrollTarget = viewModel.cancelSearch()
             } else {
-                let items = viewModel.layout(threads: threads, selectedThreadID: workspace.selectedThreadID).items
-                viewModel.openSearch(topRowID: items.first { visibleItemIDs.contains($0.id) }?.id)
+                viewModel.openSearch(entryOffset: scrollOffset.offset)
             }
         }
     }
@@ -130,15 +129,13 @@ public struct ThreadsTabView: View {
     @ViewBuilder
     private func list(_ layout: ThreadListLayout) -> some View {
         if case .loaded(let snapshot) = workspace.loadState, layout.hasAnyThreads || snapshot.hasMoreThreads {
-            ScrollViewReader { proxy in
                 List {
                     ForEach(layout.items) { item in
                         itemView(item, layout: layout)
+                            .threadsScrollOffset(scrollOffset)
                             .listRowInsets(EdgeInsets())
                             .listRowSeparator(.hidden)
                             .listRowBackground(palette.screen.color)
-                            .onAppear { visibleItemIDs.insert(item.id) }
-                            .onDisappear { visibleItemIDs.remove(item.id) }
                     }
                     if layout.items.isEmpty, let empty = listEmpty() {
                         ThreadsMessageView(title: empty.title, detail: empty.detail,
@@ -164,10 +161,13 @@ public struct ThreadsTabView: View {
                 }
                 .onChange(of: scrollTarget) { _, target in
                     guard let target else { return }
-                    proxy.scrollTo(target, anchor: .top)
                     scrollTarget = nil
+                    // Restore after the full list replaces the search results in this update.
+                    Task { @MainActor in
+                        await Task.yield()
+                        scrollOffset.restore(target)
+                    }
                 }
-            }
         } else {
             emptyState
         }
