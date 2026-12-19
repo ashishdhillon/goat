@@ -1,9 +1,14 @@
 package si.goat.mobile.core
 
 import si.goat.mobile.features.agentawareness.BackgroundTask
+import si.goat.mobile.features.agentawareness.ChildThreadInputNotice
+import si.goat.mobile.features.agentawareness.ConnectionPhase
 import si.goat.mobile.features.agentawareness.MentionQuery
+import si.goat.mobile.features.agentawareness.ProviderGoalSnapshot
 import si.goat.mobile.features.agentawareness.PullRequestCandidate
+import si.goat.mobile.features.agentawareness.RunStartHold
 import si.goat.mobile.features.agentawareness.RunStopState
+import si.goat.mobile.features.agentawareness.StopHeldTurnOutcome
 import si.goat.mobile.features.agentawareness.SubagentEntry
 import si.goat.mobile.features.agentawareness.TriggerCandidate
 import si.goat.mobile.features.agentawareness.TurnRun
@@ -44,6 +49,19 @@ data class ThreadAgentAwarenessSnapshot(
     val parentBusy: Boolean = false,
     val canOperate: Boolean = true,
     val queuedCount: Int = 0,
+    val environmentId: String = "",
+    val devicePreviewCount: Int = 0,
+    val browserTabCount: Int = 0,
+    val extensionStatuses: List<String> = emptyList(),
+    val compacting: Boolean = false,
+    val preparingLabel: String? = null,
+    val goal: ProviderGoalSnapshot? = null,
+    val startHold: RunStartHold? = null,
+    val childInputs: List<ChildThreadInputNotice> = emptyList(),
+    val connectionState: ConnectionPhase = ConnectionPhase.CONNECTED,
+    val environmentLabel: String? = null,
+    val connectionError: String? = null,
+    val canStopHeldTurn: Boolean = false,
 )
 
 /**
@@ -66,6 +84,18 @@ interface Wave12GAgentCoreCalls {
     /** RN: apps/mobile/src/features/threads/ThreadDetailScreen.tsx:746-756 (interrupt thread/subagent). */
     suspend fun interruptAgentThread(threadId: String): CoreActionResult =
         agentActionNotAttached()
+
+    /** RN: apps/mobile/src/features/threads/SubagentStopButton.tsx:29,42 (threadEnvironment.interruptTurn). */
+    suspend fun interruptAgentSubagent(threadId: String, subagentId: String): CoreActionResult =
+        agentActionNotAttached()
+
+    /** RN: apps/mobile/src/features/threads/SubagentStopButton.tsx:28,41 (orchestrationEnvironment.stopWorkflow). */
+    suspend fun stopAgentWorkflow(threadId: String, subagentId: String): CoreActionResult =
+        agentActionNotAttached()
+
+    /** RN: apps/mobile/src/features/threads/floating-working-status.ts:87-103 (orchestrationEnvironment.stopHeldTurn). */
+    suspend fun stopHeldAgentTurn(threadId: String, nativeTurnId: String): CoreValueResult<StopHeldTurnOutcome> =
+        agentNotAttached()
 
     /** RN: apps/mobile/src/features/threads/ThreadDetailScreen.tsx:608-638 (forceStopThread). */
     suspend fun forceStopAgentRun(threadId: String, runId: String? = null): CoreValueResult<ForceStopResult> =

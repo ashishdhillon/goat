@@ -15,33 +15,52 @@ class CoreAgentAwarenessRepository(
     private val parentThreadId: String = "",
 ) : AgentAwarenessRepository {
     override suspend fun mentionCandidates(query: MentionQuery): List<TriggerCandidate> =
-        when (val result = coreClient.loadAgentMentionCandidates(query)) {
-            is CoreValueResult.Success -> result.value
-            is CoreValueResult.Failure -> emptyList()
-        }
+        loadMentionCandidates(query).getOrDefault(emptyList())
 
     override suspend fun skillCandidates(query: String): List<TriggerCandidate> =
-        when (val result = coreClient.loadAgentSkillCandidates(query)) {
-            is CoreValueResult.Success -> result.value
-            is CoreValueResult.Failure -> emptyList()
-        }
+        loadSkillCandidates(query).getOrDefault(emptyList())
 
     override suspend fun pullRequestCandidates(query: String): List<PullRequestCandidate> =
+        loadPullRequestCandidates(query).getOrDefault(emptyList())
+
+    override suspend fun loadMentionCandidates(query: MentionQuery): Result<List<TriggerCandidate>> =
+        when (val result = coreClient.loadAgentMentionCandidates(query)) {
+            is CoreValueResult.Success -> Result.success(result.value)
+            is CoreValueResult.Failure -> Result.failure(IllegalStateException(result.message))
+        }
+
+    override suspend fun loadSkillCandidates(query: String): Result<List<TriggerCandidate>> =
+        when (val result = coreClient.loadAgentSkillCandidates(query)) {
+            is CoreValueResult.Success -> Result.success(result.value)
+            is CoreValueResult.Failure -> Result.failure(IllegalStateException(result.message))
+        }
+
+    override suspend fun loadPullRequestCandidates(query: String): Result<List<PullRequestCandidate>> =
         when (val result = coreClient.loadAgentPullRequestCandidates(query)) {
-            is CoreValueResult.Success -> result.value
-            is CoreValueResult.Failure -> emptyList()
+            is CoreValueResult.Success -> Result.success(result.value)
+            is CoreValueResult.Failure -> Result.failure(IllegalStateException(result.message))
         }
 
     override suspend fun interruptThread(threadId: String): Result<Unit> =
-        when (val result = coreClient.interruptAgentThread(threadId)) {
-            CoreActionResult.Accepted -> Result.success(Unit)
-            is CoreActionResult.QueuedOffline -> Result.success(Unit)
-            is CoreActionResult.Unavailable -> Result.failure(IllegalStateException(result.reason))
-            is CoreActionResult.Rejected -> Result.failure(IllegalStateException(result.message))
+        coreClient.interruptAgentThread(threadId).toUnitResult()
+
+    override suspend fun interruptSubagent(
+        threadId: String,
+        subagentId: String,
+        childThreadId: String?,
+    ): Result<Unit> = coreClient.interruptAgentSubagent(threadId, subagentId).toUnitResult()
+
+    override suspend fun stopWorkflow(threadId: String, subagentId: String): Result<Unit> =
+        coreClient.stopAgentWorkflow(threadId, subagentId).toUnitResult()
+
+    override suspend fun stopHeldTurn(threadId: String, nativeTurnId: String): Result<StopHeldTurnOutcome> =
+        when (val result = coreClient.stopHeldAgentTurn(threadId, nativeTurnId)) {
+            is CoreValueResult.Success -> Result.success(result.value)
+            is CoreValueResult.Failure -> Result.failure(IllegalStateException(result.message))
         }
 
-    override suspend fun forceStop(runId: String): Result<Unit> =
-        forceStopWithOutcome(threadId = parentThreadId.ifEmpty { runId }, runId = runId).map { Unit }
+    override suspend fun forceStop(runId: String): Result<ForceStopResult> =
+        forceStopWithOutcome(threadId = parentThreadId.ifEmpty { runId }, runId = runId)
 
     /** Structured force-stop outcome (`stopped`, `releasing`, `shared` + count). ThreadDetailScreen.tsx:624-638. */
     suspend fun forceStopWithOutcome(threadId: String, runId: String? = null): Result<ForceStopResult> =
@@ -51,9 +70,16 @@ class CoreAgentAwarenessRepository(
         }
 
     /** Subagent roster, background tasks, stop state, and queued count for a thread. */
-    suspend fun loadThreadAwareness(threadId: String): Result<ThreadAgentAwarenessSnapshot> =
+    override suspend fun loadThreadAwareness(threadId: String): Result<ThreadAgentAwarenessSnapshot> =
         when (val result = coreClient.loadThreadAgentAwareness(threadId)) {
             is CoreValueResult.Success -> Result.success(result.value)
             is CoreValueResult.Failure -> Result.failure(IllegalStateException(result.message))
         }
+
+    private fun CoreActionResult.toUnitResult(): Result<Unit> = when (this) {
+        CoreActionResult.Accepted -> Result.success(Unit)
+        is CoreActionResult.QueuedOffline -> Result.success(Unit)
+        is CoreActionResult.Unavailable -> Result.failure(IllegalStateException(reason))
+        is CoreActionResult.Rejected -> Result.failure(IllegalStateException(message))
+    }
 }

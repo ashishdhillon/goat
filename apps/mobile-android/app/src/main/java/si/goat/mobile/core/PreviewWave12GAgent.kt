@@ -5,6 +5,7 @@ import si.goat.mobile.features.agentawareness.MentionQuery
 import si.goat.mobile.features.agentawareness.PreviewAgentAwarenessRepository
 import si.goat.mobile.features.agentawareness.PullRequestCandidate
 import si.goat.mobile.features.agentawareness.RunStopState
+import si.goat.mobile.features.agentawareness.StopHeldTurnOutcome
 import si.goat.mobile.features.agentawareness.SubagentEntry
 import si.goat.mobile.features.agentawareness.SubagentStatus
 import si.goat.mobile.features.agentawareness.TriggerCandidate
@@ -32,9 +33,27 @@ internal class PreviewWave12GAgent(
             onFailure = { CoreActionResult.Rejected(it.message ?: "Could not stop thread.") },
         )
 
+    override suspend fun interruptAgentSubagent(threadId: String, subagentId: String): CoreActionResult =
+        previewRepository.interruptSubagent(threadId, subagentId).fold(
+            onSuccess = { CoreActionResult.Accepted },
+            onFailure = { CoreActionResult.Rejected(it.message ?: "Could not stop agent") },
+        )
+
+    override suspend fun stopAgentWorkflow(threadId: String, subagentId: String): CoreActionResult =
+        previewRepository.stopWorkflow(threadId, subagentId).fold(
+            onSuccess = { CoreActionResult.Accepted },
+            onFailure = { CoreActionResult.Rejected(it.message ?: "Could not stop workflow") },
+        )
+
+    override suspend fun stopHeldAgentTurn(threadId: String, nativeTurnId: String): CoreValueResult<StopHeldTurnOutcome> =
+        previewRepository.stopHeldTurn(threadId, nativeTurnId).fold(
+            onSuccess = { CoreValueResult.Success(it) },
+            onFailure = { CoreValueResult.Failure(it.message ?: "Could not stop the Codex turn") },
+        )
+
     override suspend fun forceStopAgentRun(threadId: String, runId: String?): CoreValueResult<ForceStopResult> =
         previewRepository.forceStop(runId ?: threadId).fold(
-            onSuccess = { CoreValueResult.Success(ForceStopResult(ForceStopOutcome.STOPPED)) },
+            onSuccess = { CoreValueResult.Success(it) },
             onFailure = { CoreValueResult.Failure(it.message ?: "Could not force stop the agent") },
         )
 
