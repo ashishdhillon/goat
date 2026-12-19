@@ -105,7 +105,57 @@ public final class MediaStudioSessionCache {
     }
 }
 
+/// Normalized picked photo ready for upload as a Media Studio reference (`MobileMediaPromptCapsule.tsx:76-87`).
+public struct MediaStudioPickedImage: Sendable, Equatable {
+    public let data: Data
+    public let mimeType: String
+    public let previewURL: String?
+
+    public init(data: Data, mimeType: String, previewURL: String? = nil) {
+        self.data = data
+        self.mimeType = mimeType
+        self.previewURL = previewURL
+    }
+}
+
 public extension MediaStudioViewModel {
+    /// Maximum references accepted by the photo picker, matching RN `PROVIDER_SEND_TURN_MAX_ATTACHMENTS`
+    /// in `pickComposerImages` (`apps/mobile/src/lib/composerImages.ts:987,1038`).
+    static let maxPhotoPickerReferences = 100
+
+    /// Remaining slots available for the multi-select photo picker.
+    var remainingPhotoPickerSlots: Int {
+        max(0, Self.maxPhotoPickerReferences - draft.references.count)
+    }
+
+    /// Uploads a batch of picked photos sequentially, matching RN `pickPhotos` (`MobileMediaPromptCapsule.tsx:76-87`).
+    /// Continues through remaining valid images if an individual item fails, setting `capsuleHint = "Could not add image"`.
+    @discardableResult
+    func uploadReferences(_ pickedImages: [MediaStudioPickedImage]) async -> Bool {
+        guard !pickedImages.isEmpty else { return true }
+        let slots = remainingPhotoPickerSlots
+        guard slots > 0 else {
+            capsuleHint = "Could not add image"
+            return false
+        }
+        var allSucceeded = pickedImages.count <= slots
+        if !allSucceeded {
+            capsuleHint = "Could not add image"
+        }
+        for image in pickedImages.prefix(slots) {
+            guard remainingPhotoPickerSlots > 0 else {
+                capsuleHint = "Could not add image"
+                allSucceeded = false
+                break
+            }
+            let ok = await uploadReference(data: image.data, mimeType: image.mimeType, previewURL: image.previewURL)
+            if !ok {
+                allSucceeded = false
+            }
+        }
+        return allSucceeded
+    }
+
     // MARK: - Providers Sheet Mutations
 
     func toggleProvider(_ provider: String, enabled: Bool) async {
