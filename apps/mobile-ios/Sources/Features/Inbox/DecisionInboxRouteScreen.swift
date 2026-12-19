@@ -45,6 +45,8 @@ public struct ClientDecisionHistoryService: DecisionHistoryService {
 /// Natively the known machines come from the loaded workspace snapshot, so the history opens only on a loaded
 /// workspace: before that the route waits, and a failed load shows that error with Retry.
 public enum DecisionInboxRouteContent: Equatable, Sendable {
+    /// The client has no decision calls: the not-attached notice, whatever the workspace state.
+    case unattached
     case waiting
     case failed(String)
     case history
@@ -68,12 +70,18 @@ public struct DecisionInboxRouteScreen: View {
         self.workspace = workspace
     }
 
-    static func content(for loadState: WorkspaceLoadState) -> DecisionInboxRouteContent {
-        switch loadState {
+    static func content(for loadState: WorkspaceLoadState, attached: Bool = true) -> DecisionInboxRouteContent {
+        guard attached else { return .unattached }
+        return switch loadState {
         case .idle, .loading: .waiting
         case .failed(let message): .failed(message)
         case .loaded: .history
         }
+    }
+
+    /// Whether the client can list decisions: the preview client, or one that provides the decision calls.
+    static func isAttached(_ client: any GoatCoreClientProtocol) -> Bool {
+        client is PreviewGoatCoreClient || client is any DecisionHistoryClientCalls
     }
 
     static func service(for workspace: WorkspaceViewModel) -> any DecisionHistoryService {
@@ -84,7 +92,9 @@ public struct DecisionInboxRouteScreen: View {
     }
 
     public var body: some View {
-        switch Self.content(for: workspace.loadState) {
+        switch Self.content(for: workspace.loadState, attached: Self.isAttached(workspace.client)) {
+        case .unattached:
+            waitingOrFailed { GoatUnattachedStateView(state: .decisionInbox) }
         case .waiting:
             waitingOrFailed { GoatLoadingSkeletonView(label: "Loading decisions", rowCount: 3) }
         case .failed(let message):

@@ -18,6 +18,7 @@ public struct GoatBotRouteScreen: View {
     @State private var viewModel: GoatBotFullViewModel
     @State private var state: GoatBotRouteState
     private let botID: String?
+    private let attached: Bool
 
     public init(route: GoatRoute, workspace: WorkspaceViewModel) {
         if case .goatBot(let botId, _) = route {
@@ -27,6 +28,7 @@ public struct GoatBotRouteScreen: View {
         }
         let state = GoatBotRouteState()
         _state = State(initialValue: state)
+        attached = Self.isAttached(workspace.client)
         _viewModel = State(initialValue: GoatBotFullViewModel(
             service: Self.service(for: workspace.client),
             navigation: Self.navigation(workspace: workspace, state: state, openURL: Self.openExternal)
@@ -35,6 +37,11 @@ public struct GoatBotRouteScreen: View {
 
     static func service(for client: any GoatCoreClientProtocol) -> any GoatBotFullServicing {
         client is PreviewGoatCoreClient ? PreviewGoatBotFullService() : ClientGoatBotFullService(client: client)
+    }
+
+    /// Whether the client can serve GOAT Bot at all: the preview client, or one that provides the bot calls.
+    static func isAttached(_ client: any GoatCoreClientProtocol) -> Bool {
+        client is PreviewGoatCoreClient || client is any GoatBotClientCalls
     }
 
     /// What the chat's controls open. Home shows the bot Home sheet, Open thread selects the thread the way RN's
@@ -66,8 +73,16 @@ public struct GoatBotRouteScreen: View {
     }
 
     public var body: some View {
+        if attached {
+            chat
+        } else {
+            GoatUnattachedStateView(state: .goatBot)
+        }
+    }
+
+    private var chat: some View {
         @Bindable var state = state
-        GoatBotChatView(viewModel: viewModel)
+        return GoatBotChatView(viewModel: viewModel)
             .onChange(of: viewModel.bots.map(\.id)) { _, ids in
                 guard let botID, ids.contains(botID), viewModel.bot?.id != botID else { return }
                 viewModel.open(botID: botID)
