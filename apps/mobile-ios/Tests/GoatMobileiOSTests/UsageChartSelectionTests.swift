@@ -29,11 +29,18 @@ struct UsageChartSelectionTests {
 
     @Test func hoursStartAtLocalMidnight() {
         let zone = TimeZone(secondsFromGMT: 9 * 3600)!
-        let now = Date(timeIntervalSince1970: 1_797_694_440)
+        let now = Date(timeIntervalSince1970: 1_797_694_440 + 15 * 3600) // 15:34 local
         let hours = usageDayHours(now: now, timeZone: zone)
-        #expect(hours.count == 24)
+        #expect(hours.count == 16)
         #expect(formatUsageHour(hours[0], timeZone: zone) == "12 AM")
         #expect(formatUsageHour(hours[13], timeZone: zone) == "1 PM")
+    }
+
+    @Test func anHourStartingNowIsNotYetAColumn() {
+        let zone = TimeZone(secondsFromGMT: 9 * 3600)!
+        let midnight = Date(timeIntervalSince1970: 1_797_694_440 - 34 * 60)
+        #expect(usageDayHours(now: midnight.addingTimeInterval(9 * 3600), timeZone: zone).count == 9)
+        #expect(usageDayHours(now: midnight, timeZone: zone).count == 1)
     }
     @Test func selectedColumnDrivesInspectionAndDimmedPeers() {
         let columns = [

@@ -218,7 +218,7 @@ struct UsageViewModelStateTests {
 private actor DelayedCreditService: UsageServiceProtocol {
     private var request: CheckedContinuation<UsageResetCreditOutcome, any Error>?
     var started: Bool { request != nil }
-    func loadUsage() async throws -> UsageSnapshot { .noEnvironments }
+    func loadUsage(window: UsageWindow) async throws -> UsageSnapshot { .noEnvironments }
     func consumeResetCredit(accountID: String) async throws -> UsageResetCreditOutcome {
         try await withCheckedThrowingContinuation { request = $0 }
     }
@@ -229,7 +229,7 @@ private actor DelayedUsageService: UsageServiceProtocol {
     private var requests: [CheckedContinuation<UsageSnapshot, any Error>] = []
     var count: Int { requests.count }
 
-    func loadUsage() async throws -> UsageSnapshot {
+    func loadUsage(window: UsageWindow) async throws -> UsageSnapshot {
         try await withCheckedThrowingContinuation { requests.append($0) }
     }
 

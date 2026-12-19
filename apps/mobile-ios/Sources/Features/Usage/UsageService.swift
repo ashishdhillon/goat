@@ -2,7 +2,8 @@ import Foundation
 
 /// The usage screen's data seam. The packaged app boots `UnconfiguredGoatCoreClient` and passes nil.
 public protocol UsageServiceProtocol: Sendable {
-    func loadUsage() async throws -> UsageSnapshot
+    /// Usage for the selected range window (RN useUsage(window), UsageRouteScreen.tsx:133-136).
+    func loadUsage(window: UsageWindow) async throws -> UsageSnapshot
     func consumeResetCredit(accountID: String) async throws -> UsageResetCreditOutcome
 }
 
@@ -16,7 +17,8 @@ public struct PreviewUsageService: UsageServiceProtocol {
         return .reset
     }
 
-    public func loadUsage() async throws -> UsageSnapshot {
+    public func loadUsage(window: UsageWindow) async throws -> UsageSnapshot {
+        _ = window
         let codex = UsageProviderAmount(provider: .codex, totalTokens: 1_200_000, costUsd: 6.4)
         let claude = UsageProviderAmount(provider: .claude, totalTokens: 800_000, costUsd: 4.1)
         let days = ["2026-12-13", "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18", "2026-12-19"]

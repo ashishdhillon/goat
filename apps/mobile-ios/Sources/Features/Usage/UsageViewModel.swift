@@ -64,6 +64,7 @@ public final class UsageViewModel {
         return chartKind == .heatmap ? .bar : chartKind
     }
 
+    /// The window a load asks for. It follows the selected range.
     public var window: UsageWindow {
         usageRangeWindow(range, now: now, timeZone: timeZone)
     }
@@ -155,9 +156,14 @@ public final class UsageViewModel {
         choice = tab
     }
 
-    public func selectRange(_ range: UsageRange) {
+    /// Selecting a range loads that window, like RN's windowSelection feeding useUsage. The returned task lets a
+    /// caller await the load; views ignore it.
+    @discardableResult
+    public func selectRange(_ range: UsageRange) -> Task<Void, Never>? {
         self.range = range
         selectedDayKey = nil
+        guard let service else { return nil }
+        return Task { await reload(service, refreshing: false) }
     }
 
     public func selectMetric(_ metric: UsageChartMetric) {
@@ -237,7 +243,7 @@ public final class UsageViewModel {
             isLoading = true
         }
         do {
-            let result = try await service.loadUsage()
+            let result = try await service.loadUsage(window: window)
             guard generation == reloadGeneration else { return }
             snapshot = result
             loadError = nil

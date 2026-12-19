@@ -16,7 +16,7 @@ final class UsageSnapshotTests: XCTestCase {
         }
         let directory = URL(fileURLWithPath: path, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let snapshot = try await PreviewUsageService().loadUsage()
+        let snapshot = try await PreviewUsageService().loadUsage(window: usageRangeWindow(.sevenDays))
         let names = ["usage-fleet", "usage-remaining", "usage-tokens-bar-7d", "usage-tokens-line-7d",
                      "usage-tokens-heatmap-30d", "usage-tokens-1d", "usage-empty"]
         for name in names {

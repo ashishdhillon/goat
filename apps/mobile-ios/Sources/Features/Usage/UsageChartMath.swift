@@ -106,11 +106,22 @@ func groupUsageChartColumns(_ columns: [UsageChartColumn], maxColumns: Int = 120
     return result.reversed()
 }
 
+/// Hour starts from local midnight up to the window end, as RN enumerateHourStarts (usageFormat.ts:159-167) over
+/// the 1D window, whose end is now floored to the minute and at least midnight plus one minute (usageRange.ts:27-35).
+/// Absolute hour steps keep DST days right: a skipped hour never appears and a repeated one appears twice.
 func usageDayHours(now: Date, timeZone: TimeZone) -> [Date] {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = timeZone
-    let start = calendar.startOfDay(for: now)
-    return (0..<24).map { start.addingTimeInterval(Double($0) * 3600) }
+    let midnight = calendar.startOfDay(for: now)
+    let flooredNow = Date(timeIntervalSince1970: (now.timeIntervalSince1970 / 60).rounded(.down) * 60)
+    let end = max(flooredNow, midnight.addingTimeInterval(60))
+    var hour = midnight
+    var hours: [Date] = []
+    while hour < end {
+        hours.append(hour)
+        hour = hour.addingTimeInterval(3600)
+    }
+    return hours
 }
 
 func formatUsageHour(_ date: Date, timeZone: TimeZone) -> String {
