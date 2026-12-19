@@ -44,6 +44,9 @@ const SUMMARY_SIGNALS: &[&str] = &[
 /// `curtainSignals` lists that only name the `FLAG_SECURE` windows found.
 const FLAG_SECURE_LISTS: &[&str] = &["s1DexSecureWindowPackages"];
 
+/// `curtainSignals` counters that only say how often a read was retried.
+const COUNT_SIGNALS: &[&str] = &["nullRootRetries"];
+
 /// `curtainSignals.fired` labels of the `FLAG_SECURE` probes (S1 window flags, S4 black frame).
 const FLAG_SECURE_FIRED: &[&str] = &["S1", "S4"];
 
@@ -88,8 +91,9 @@ impl PhoneGuardToggles {
         }
     }
 
-    /// Applies the curtain choice to one sidecar RPC result: with the curtain off, every receipt
-    /// detail whose only security finding is Android `FLAG_SECURE` reads as an unsecured screen.
+    /// Applies the curtain choice to one sidecar RPC result: with the curtain off, a confirmed
+    /// receipt (or bare observation) whose only security finding is Android `FLAG_SECURE` reads
+    /// as an unsecured screen. Refused receipts and contradictory top-level fields are left alone.
     pub fn relax_sidecar_result(&self, result: Option<&mut Value>) {
         if self.secure_screen_curtain() {
             return;
@@ -97,16 +101,48 @@ impl PhoneGuardToggles {
         let Some(result) = result else {
             return;
         };
-        relax_flag_secure(result);
-        if let Some(detail) = result.get_mut("detail") {
-            relax_flag_secure(detail);
-        }
+        relax_receipt(result);
         if let Some(Value::Array(receipts)) = result.get_mut("receipts") {
-            for detail in receipts.iter_mut().filter_map(|r| r.get_mut("detail")) {
-                relax_flag_secure(detail);
-            }
+            receipts.iter_mut().for_each(relax_receipt);
         }
     }
+}
+
+/// One receipt: only a confirmed (or verdict-less) one, and its `detail` only while the receipt's
+/// own top-level security fields are clear.
+fn relax_receipt(receipt: &mut Value) {
+    if receipt
+        .get("verdict")
+        .is_some_and(|v| v.as_str() != Some("confirmed"))
+    {
+        return;
+    }
+    relax_flag_secure(receipt);
+    if top_level_blocks(receipt) {
+        return;
+    }
+    if let Some(detail) = receipt.get_mut("detail") {
+        relax_flag_secure(detail);
+    }
+}
+
+/// True when a receipt's own fields report (or garble) any security finding.
+fn top_level_blocks(receipt: &Value) -> bool {
+    let Some(obj) = receipt.as_object() else {
+        return true;
+    };
+    [
+        "secureScreenDetected",
+        "privacyCurtainActive",
+        "hasPasswordField",
+        "has_password_field",
+    ]
+    .iter()
+    .any(|k| flag(obj, k) != Some(false))
+        || obj.get("locked").is_some_and(|l| l != &Value::Bool(false))
+        || obj
+            .get("banners")
+            .is_some_and(|b| b.as_array().is_none_or(|items| !items.is_empty()))
 }
 
 /// The adapter's sensitive-app policy: the Tier A denylist while `blockSensitiveApps` is on,
@@ -177,9 +213,10 @@ impl Deref for ToggledDenylist {
 /// `FLAG_SECURE` banners and signals are dropped, and `flagSecureWindow: true` says why the
 /// picture may be black. Returns whether it changed anything.
 ///
-/// It changes nothing unless the detail names an Android platform, reports `locked: false`,
-/// has no password field, carries positive `FLAG_SECURE` evidence, and every other banner or
-/// raised signal is one of the `FLAG_SECURE` ones. Anything unknown keeps the curtain.
+/// It changes nothing unless the detail names an Android platform, reports `locked: false`, has
+/// no password field, secure element, masked region or transient curtain, carries positive
+/// `FLAG_SECURE` evidence, and every other banner or raised signal is one of the `FLAG_SECURE`
+/// ones. A value of an unknown shape anywhere in those fields keeps the curtain.
 pub fn relax_flag_secure(detail: &mut Value) -> bool {
     let Some(obj) = detail.as_object_mut() else {
         return false;
@@ -188,13 +225,26 @@ pub fn relax_flag_secure(detail: &mut Value) -> bool {
         .get("platform")
         .and_then(Value::as_str)
         .is_some_and(|p| p.to_ascii_lowercase().contains("android"));
-    let curtained = ["secureScreenDetected", "privacyCurtainActive"]
-        .iter()
-        .any(|k| obj.get(*k) == Some(&Value::Bool(true)));
-    let password = ["hasPasswordField", "has_password_field"]
-        .iter()
-        .any(|k| obj.get(*k) == Some(&Value::Bool(true)));
-    if !android || !curtained || password || obj.get("locked") != Some(&Value::Bool(false)) {
+    let (Some(secure), Some(curtain)) = (
+        flag(obj, "secureScreenDetected"),
+        flag(obj, "privacyCurtainActive"),
+    ) else {
+        return false;
+    };
+    if !android || !(secure || curtain) || obj.get("locked") != Some(&Value::Bool(false)) {
+        return false;
+    }
+    let other_findings = [
+        "hasPasswordField",
+        "has_password_field",
+        "transientTransition",
+        "transient_transition",
+        "elementsMalformed",
+    ];
+    if other_findings.iter().any(|k| flag(obj, k) != Some(false))
+        || !regions_empty(obj.get("maskedRegions"))
+        || !elements_clear(obj.get("elements"))
+    {
         return false;
     }
     let Some(banner_evidence) = banners_only_flag_secure(obj.get("banners")) else {
@@ -216,6 +266,36 @@ pub fn relax_flag_secure(detail: &mut Value) -> bool {
     obj.insert("privacyCurtainActive".to_owned(), Value::Bool(false));
     obj.insert("flagSecureWindow".to_owned(), Value::Bool(true));
     true
+}
+
+/// `Some(value)` for an absent, null or boolean flag; `None` for any other shape.
+fn flag(obj: &Map<String, Value>, key: &str) -> Option<bool> {
+    match obj.get(key) {
+        None | Some(Value::Null) => Some(false),
+        Some(Value::Bool(b)) => Some(*b),
+        Some(_) => None,
+    }
+}
+
+fn regions_empty(regions: Option<&Value>) -> bool {
+    match regions {
+        None | Some(Value::Null) => true,
+        Some(Value::Array(items)) => items.is_empty(),
+        Some(_) => false,
+    }
+}
+
+/// No element is (or might be) a secure field.
+fn elements_clear(elements: Option<&Value>) -> bool {
+    match elements {
+        None | Some(Value::Null) => true,
+        Some(Value::Array(items)) => items.iter().all(|el| {
+            el.as_object().is_some_and(|o| {
+                flag(o, "isSecure") == Some(false) && flag(o, "is_secure") == Some(false)
+            })
+        }),
+        Some(_) => false,
+    }
 }
 
 fn is_flag_secure_banner(banner: &str) -> bool {
@@ -259,9 +339,13 @@ fn scan_signals(map: &Map<String, Value>) -> Option<bool> {
         match value {
             Value::Bool(true) if FLAG_SECURE_SIGNALS.contains(&key) => evidence = true,
             Value::Bool(true) if SUMMARY_SIGNALS.contains(&key) => {}
-            Value::Bool(true) => return None,
+            Value::Bool(false) | Value::Null => {}
             Value::Object(inner) => evidence |= scan_signals(inner)?,
-            Value::Array(_) if FLAG_SECURE_LISTS.contains(&key) => {}
+            Value::Array(items) if FLAG_SECURE_LISTS.contains(&key) => {
+                if !items.iter().all(Value::is_string) {
+                    return None;
+                }
+            }
             Value::Array(items) if key == "fired" => {
                 if !items.iter().all(|i| {
                     i.as_str().is_some_and(|s| {
@@ -272,11 +356,20 @@ fn scan_signals(map: &Map<String, Value>) -> Option<bool> {
                 }
                 evidence |= !items.is_empty();
             }
-            Value::Array(items) if !items.is_empty() => return None,
-            _ => {}
+            Value::Array(items) if items.is_empty() => {}
+            Value::String(reason) if key == "reason" && is_flag_secure_reason(reason) => {}
+            Value::Number(_) if COUNT_SIGNALS.contains(&key) => {}
+            _ => return None,
         }
     }
     Some(evidence)
+}
+
+fn is_flag_secure_reason(reason: &str) -> bool {
+    is_flag_secure_banner(reason)
+        || FLAG_SECURE_SIGNALS
+            .iter()
+            .any(|s| reason.eq_ignore_ascii_case(s))
 }
 
 fn clear_flag_secure_signals(map: &mut Map<String, Value>) {

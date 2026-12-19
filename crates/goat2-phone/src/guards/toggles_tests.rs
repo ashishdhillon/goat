@@ -176,6 +176,58 @@ fn anything_beyond_flag_secure_keeps_the_curtain() {
             Box::new(|d| d["banners"] = json!("flag_secure_window")),
         ),
         (
+            "malformed password flag",
+            Box::new(|d| d["hasPasswordField"] = json!("true")),
+        ),
+        (
+            "secure element",
+            Box::new(|d| d["elements"] = json!([{ "isSecure": true }])),
+        ),
+        (
+            "malformed element flag",
+            Box::new(|d| d["elements"] = json!([{ "is_secure": 1 }])),
+        ),
+        (
+            "elements not a list",
+            Box::new(|d| d["elements"] = json!({})),
+        ),
+        (
+            "elements malformed",
+            Box::new(|d| d["elementsMalformed"] = json!(true)),
+        ),
+        (
+            "masked region",
+            Box::new(|d| d["maskedRegions"] = json!([{ "x": 0 }])),
+        ),
+        (
+            "top-level transient",
+            Box::new(|d| d["transientTransition"] = json!(true)),
+        ),
+        (
+            "curtain flag not a bool",
+            Box::new(|d| d["privacyCurtainActive"] = json!("yes")),
+        ),
+        (
+            "signal string",
+            Box::new(|d| d["curtainSignals"]["keyguard"] = json!("active")),
+        ),
+        (
+            "signal number",
+            Box::new(|d| d["curtainSignals"]["biometric"] = json!(1)),
+        ),
+        (
+            "platform not an object",
+            Box::new(|d| d["curtainSignals"]["platform"] = json!("bad")),
+        ),
+        (
+            "other reason",
+            Box::new(|d| d["curtainSignals"]["reason"] = json!("biometric_prompt")),
+        ),
+        (
+            "package list not strings",
+            Box::new(|d| d["curtainSignals"]["s1DexSecureWindowPackages"] = json!([1])),
+        ),
+        (
             "no evidence",
             Box::new(|d| {
                 d["banners"] = json!([]);
@@ -205,4 +257,43 @@ fn clear_frames_and_non_objects_are_left_alone() {
     assert_eq!(clear, before);
     assert!(!relax_flag_secure(&mut json!(null)));
     PhoneGuardToggles::default().relax_sidecar_result(None);
+}
+
+#[test]
+fn only_confirmed_receipts_with_clear_top_level_fields_are_relaxed() {
+    let toggles = PhoneGuardToggles::default();
+    let mut refused = json!({ "verdict": "refused", "detail": android_flag_secure() });
+    let before = refused.clone();
+    toggles.relax_sidecar_result(Some(&mut refused));
+    assert_eq!(refused, before, "a refusal keeps its own diagnostics");
+
+    let mut locked_top =
+        json!({ "verdict": "confirmed", "locked": true, "detail": android_flag_secure() });
+    toggles.relax_sidecar_result(Some(&mut locked_top));
+    assert_eq!(locked_top["detail"]["secureScreenDetected"], json!(true));
+
+    let mut batch = json!({ "receipts": [
+        { "verdict": "refused", "detail": android_flag_secure() },
+        { "verdict": "confirmed", "detail": android_flag_secure() }
+    ] });
+    toggles.relax_sidecar_result(Some(&mut batch));
+    assert_eq!(
+        batch["receipts"][0]["detail"]["secureScreenDetected"],
+        json!(true)
+    );
+    assert_eq!(
+        batch["receipts"][1]["detail"]["secureScreenDetected"],
+        json!(false)
+    );
+}
+
+#[test]
+fn known_summary_and_counter_signals_still_relax() {
+    let mut detail = android_flag_secure();
+    detail["curtainSignals"]["reason"] = json!("flag_secure_window");
+    detail["curtainSignals"]["nullRootRetries"] = json!(0);
+    detail["curtainSignals"]["s1DexSecureWindowPackages"] = json!(["com.example.secure"]);
+    detail["maskedRegions"] = json!([]);
+    detail["elements"] = json!([{ "role": "button", "isSecure": false }]);
+    assert!(relax_flag_secure(&mut detail));
 }
