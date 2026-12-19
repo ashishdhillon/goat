@@ -32,16 +32,20 @@ enum GoatBotMessageAction: String, CaseIterable, Sendable {
 @MainActor
 final class GoatBotSelectTextState {
     var text: String?
+    /// The message VoiceOver's Share action shares; the menu's Share is a ShareLink.
+    var shareText: String?
 
     func perform(_ action: GoatBotMessageAction, text message: String) {
         switch action {
         case .copy: GoatBotPasteboard.copy(message)
         case .selectText: text = message
-        case .share: break
+        case .share: shareText = message
         }
     }
 
     func close() { text = nil }
+
+    func closeShare() { shareText = nil }
 }
 
 extension View {
@@ -68,11 +72,30 @@ private struct GoatBotMessageActionsModifier: ViewModifier {
             }
             .accessibilityAction(named: GoatBotMessageAction.copy.title) { selection.perform(.copy, text: text) }
             .accessibilityAction(named: GoatBotMessageAction.selectText.title) { selection.perform(.selectText, text: text) }
+            .accessibilityAction(named: GoatBotMessageAction.share.title) { selection.perform(.share, text: text) }
             .sheet(isPresented: Binding(get: { selection.text != nil }, set: { if !$0 { selection.close() } })) {
                 GoatBotSelectTextSheet(text: selection.text ?? "") { selection.close() }
             }
+            #if canImport(UIKit)
+            .sheet(isPresented: Binding(get: { selection.shareText != nil }, set: { if !$0 { selection.closeShare() } })) {
+                GoatBotShareSheet(text: selection.shareText ?? "")
+            }
+            #endif
     }
 }
+
+#if canImport(UIKit)
+/// The system share sheet for VoiceOver's Share action (the menu uses ShareLink).
+private struct GoatBotShareSheet: UIViewControllerRepresentable {
+    let text: String
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [text], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+#endif
 
 /// RN GoatBotSelectTextSheet (GoatBotMessageActions.tsx:150-200): the whole message in a page sheet of its own, a
 /// "Select text" header with Done, and read-only text in which any range can be selected.

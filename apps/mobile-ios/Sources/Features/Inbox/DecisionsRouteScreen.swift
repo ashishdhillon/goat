@@ -173,6 +173,12 @@ public struct DecisionsRouteScreen: View {
                 GoatCardActionButton("Skip", isDisabled: responding) { viewModel.advanceFocus(in: items) }
                 GoatCardActionButton("Go to thread") { openThread(item) }
             }
+            // Go to thread can stop on an ambiguous machine; say why, as the Inbox tab does.
+            if let error = viewModel.actionErrorMessage {
+                Text(error)
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.danger.color)
+            }
             muted("To answer with attachments, open the thread.", size: 12)
         }
         .id(item.id)
