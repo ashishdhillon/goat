@@ -69,6 +69,8 @@ final class BotsTabSnapshotTests: XCTestCase {
         ] {
             for (name, snapshot, load) in screens {
                 let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(snapshot: snapshot), identity: .preview)
+                // The app's registrations, so controls show or hide the way they do in the app.
+                GoatAppDestinations.register(into: workspace.navigator.registry, workspace: workspace)
                 if load { await workspace.refresh() }
                 let file = directory.appendingPathComponent(name + "-" + themeName + ".png")
                 try render(
