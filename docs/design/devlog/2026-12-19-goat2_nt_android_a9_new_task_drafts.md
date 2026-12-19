@@ -42,7 +42,8 @@ draft, or Choose project when no project can be chosen (`features/layout/Adaptiv
   No project, Folder path, both prompt-link outcomes, compact height, not attached and no model, Light and Dark.
 - `node --experimental-strip-types scripts/check-discipline.ts origin/goat2_native_android_trunk HEAD`: 0 findings.
 - Headless renders: `apps/mobile-android/app/build/outputs/new-task-renders/`.
-- NOT RUN: the new unit tests were written before the code but never run red; their first run was green.
+- NOT RUN: red-first runs. The logic was written before its tests and the tests' first run was green, so no failing
+  run before the fix exists.
 - NOT RUN: emulator or device run (no emulator on this host); live host (M3-INT client not linked).
 
 ## Not ported here
