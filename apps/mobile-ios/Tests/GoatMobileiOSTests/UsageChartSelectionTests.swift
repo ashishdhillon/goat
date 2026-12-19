@@ -77,6 +77,7 @@ struct UsageChartSelectionTests {
         #expect(UsageFormatting.formatPercent(0.9996) == ">99.9%")
         #expect(UsageFormatting.formatCount(1200) == "1,200")
         #expect(UsageFormatting.formatDayShort("2026-12-19") == "Dec 19")
+        #expect(UsageFormatting.formatDayLong("2026-12-19") == "Sat, Dec 19, 2026")
         #expect(UsageFormatting.formatDuration(90 * 60_000) == "1h 30m")
         #expect(UsageFormatting.formatDuration(2 * 86_400_000 + 3 * 3_600_000) == "2d 3h")
         #expect(UsageFormatting.formatDuration(5 * 60_000) == "5m")
