@@ -85,6 +85,20 @@ pub(crate) fn spawn_stderr_drain(
     })
 }
 
+/// Synchronously terminates the sidecar process tree: sends `SIGKILL` to the Unix process group
+/// while the leader is unreaped (without `unsafe`), closes the Windows kill-on-close Job Object,
+/// and sends a direct kill to the child handle.
+pub(crate) fn kill_child_tree_now(child: &mut tokio::process::Child, tree: &ProcessTree) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id()
+        && pid > 1
+    {
+        send_unix_signal(pid, "-KILL");
+    }
+    tree.close();
+    let _ = child.start_kill();
+}
+
 /// Sends `SIGTERM` to the spawned sidecar's process group on Unix (without `unsafe` code),
 /// waits up to [`GRACEFUL_SHUTDOWN_GRACE`] (`1.5s`) for clean exit, and escalates to `SIGKILL`
 /// (process group on Unix, Job Object close on Windows) + bounded reap if still alive.
@@ -107,12 +121,10 @@ pub(crate) async fn graceful_shutdown_child(child: &mut tokio::process::Child, t
                 tree.close();
                 return;
             }
-            send_unix_signal(pid, "-KILL");
         }
     }
 
-    tree.close();
-    let _ = child.start_kill();
+    kill_child_tree_now(child, tree);
     let _ = tokio::time::timeout(FORCE_KILL_REAP_TIMEOUT, child.wait()).await;
 }
 

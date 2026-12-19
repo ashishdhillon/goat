@@ -41,7 +41,7 @@ pub(crate) mod uds;
 pub mod winpipe;
 pub use ios_handle::PhysicalIosSidecarHandle;
 pub use lifecycle::{GRACEFUL_SHUTDOWN_GRACE, SIDECAR_STDERR_RING_BYTES, StderrRingBuffer};
-use lifecycle::{graceful_shutdown_child, spawn_stderr_drain};
+use lifecycle::{graceful_shutdown_child, kill_child_tree_now, spawn_stderr_drain};
 pub(crate) use secret_fill::scrub_receipt_secret;
 pub use secret_fill::{PrepareFillSecretResult, SidecarCapabilities};
 pub use winpipe::{
@@ -295,14 +295,11 @@ impl std::fmt::Debug for SidecarTransport {
 impl Drop for SidecarTransport {
     fn drop(&mut self) {
         self.daemon_generation.fetch_add(1, Ordering::SeqCst);
-        if let Ok(mut guard) = self.spawned.try_lock()
-            && let Some(mut s) = guard.take()
-        {
+        if let Some(mut s) = self.spawned.get_mut().take() {
             if let Some(drain) = s.stderr_drain.take() {
                 drain.abort();
             }
-            s.tree.close();
-            let _ = s.child.start_kill();
+            kill_child_tree_now(&mut s.child, &s.tree);
             let _ = s.child.try_wait();
             cleanup_owned_socket(&s.socket_path, s.owned_socket_dir.as_deref());
         }

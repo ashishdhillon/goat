@@ -55,16 +55,61 @@ mod win {
                 other => panic!("unknown role {other:?}"),
             }
         }
-        if args.iter().any(|a| a == "--list") {
-            println!("{TEST_NAME}: test");
+        let mut list = false;
+        let mut ignored_only = false;
+        let mut exact = false;
+        let mut after_double_dash = false;
+        let mut filters: Vec<&str> = Vec::new();
+        let mut skips: Vec<&str> = Vec::new();
+        let mut i = 0;
+        while i < args.len() {
+            let arg = args[i].as_str();
+            if after_double_dash {
+                filters.push(arg);
+                i += 1;
+                continue;
+            }
+            match arg {
+                "--" => after_double_dash = true,
+                "--list" => list = true,
+                "--ignored" => ignored_only = true,
+                "--exact" => exact = true,
+                "--skip" => {
+                    if let Some(val) = args.get(i + 1) {
+                        skips.push(val.as_str());
+                        i += 1;
+                    }
+                }
+                "--color" | "--format" | "--test-threads" | "--logfile" | "--shuffle-seed"
+                | "--report-time" | "--ensure-time" | "-Z" => {
+                    // Consume the flag's separate value so it is not treated as a test filter.
+                    i += 1;
+                }
+                _ if arg.starts_with("--skip=") => {
+                    skips.push(&arg["--skip=".len()..]);
+                }
+                _ if arg.starts_with('-') => {}
+                _ => filters.push(arg),
+            }
+            i += 1;
+        }
+        if ignored_only {
             return;
         }
-        let filters: Vec<&str> = args
-            .iter()
-            .map(String::as_str)
-            .filter(|a| !a.starts_with('-'))
-            .collect();
-        if !filters.is_empty() && !filters.iter().any(|f| TEST_NAME.contains(f)) {
+        let matches = |pat: &str| {
+            if exact {
+                TEST_NAME == pat
+            } else {
+                TEST_NAME.contains(pat)
+            }
+        };
+        let selected = (filters.is_empty() || filters.iter().any(|p| matches(p)))
+            && !skips.iter().any(|p| matches(p));
+        if !selected {
+            return;
+        }
+        if list {
+            println!("{TEST_NAME}: test");
             return;
         }
         sidecar_exits_when_owner_killed_abruptly();
