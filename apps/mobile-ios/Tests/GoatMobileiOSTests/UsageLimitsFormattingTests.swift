@@ -30,6 +30,7 @@ struct UsageLimitsFormattingTests {
     @Test func blockedRowSaysWhenItFrees() {
         #expect(UsageFormatting.freesIn(releaseAt: nil) == "Release time unknown")
         #expect(UsageFormatting.freesIn(durationMs: 2 * 3_600_000) == "Frees in 2h 0m")
+        #expect(UsageFormatting.freesIn(releaseAt: Date().addingTimeInterval(2 * 3_600 + 30)) == "Frees in 2h 0m")
     }
 
     @Test func resetCreditChoiceCopy() {
