@@ -48,3 +48,28 @@ the trunk yet.
 
 NOT RUN: live-host file access, permissions and reconnect (the app root still uses `UnconfiguredGoatCoreClient`).
 
+
+## Pass-6 audit rows (2026-12-19, branch goat2_nt_ios_s6d_files_terminal_fixes)
+
+Follow-up to #6561 against the trunk, one commit per row:
+
+- P6G2-01: closing or exiting a terminal moves to the previous live terminal (RN `previousLiveTerminalId`) or
+  leaves the screen; the "No terminal" state is gone. Tests: `TerminalViewModelTests` (RN picker cases, close to
+  previous, close last, shell exit), failed against inert stubs first.
+- P6G2-02, 03, 07: reconnecting pill in place of the invented banner and Reconnect button, key bar only as the
+  keyboard accessory with Dismiss keyboard, keyboard-down row with Compose and a floating Show keyboard, "Tap to fit"
+  overlaid on the viewport, "Back to chat" in split view. Proof is the Light and Dark renders.
+  "Attach output" / "Attach visible output" stay hidden: the native composer has no attachment hand-off yet.
+- P6G2-04: a `ThreadFile` path that is a folder shows the Files browser alone (Files, folder path as subtitle) and
+  pushes files in the route context.
+- P6G2-05: the thread header's Close terminal submenu confirms with RN's copy and closes on the host, with RN's
+  failure alert.
+- P6G2-06: New folder focuses its field; Return closes when empty, else creates or explains.
+- P6G2-08: Library project rows pass the project folder and title to ProjectFiles.
+- P6G2-09: word wrap is the shared `codeWordBreak` appearance preference; Files search is the system search bar.
+- Soft breaks: the Markdown preview joins single newlines with a space (RN FileMarkdownPreview).
+
+Rows 04, 05, 06, 08 and 09 were each checked by breaking the fix and watching the new test fail.
+NOT RUN: live host terminal exit and close, simulator interaction (keyboard show and hide, search), composited
+captures (the app target needs XcodeGen).
+

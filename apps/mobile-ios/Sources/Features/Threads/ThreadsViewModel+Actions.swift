@@ -130,7 +130,9 @@ extension ThreadsViewModel {
         guard let list = ThreadListClientResolver.resolve(client) else { return }
         let generation = claim?.0 ?? beginAction(on: thread.id, .snooze(until: until))
         let sequence = claim?.1 ?? lastActionSequence
-        if until <= now() {
+        // Not `until <= now()`: the macOS 27.2 / iOS 27 Foundation runtime lacks the weakly linked `Date.<=` that
+        // the 27.2 SDK declares, so that call jumps to address 0 (seen as a SIGSEGV in swift test on this host).
+        if !(until > now()) {
             alert = ThreadsAlert(title: "Could not snooze thread", message: "That snooze time has passed. Choose another time.")
             return
         }

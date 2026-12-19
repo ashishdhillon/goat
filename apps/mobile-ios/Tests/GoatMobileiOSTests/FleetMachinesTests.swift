@@ -177,6 +177,29 @@ final class FleetMachinesTests: XCTestCase {
         XCTAssertEqual(store.recentIds, [])
     }
 
+    // Threads/Inbox/Bots set the shared selection, All machines included; Library keeps its pick
+    // (ThreadListFilters.tsx:466-468, InboxTabScreen.tsx:1607, LibraryTabScreen.tsx:191-202,714-716).
+    @MainActor
+    func testSheetPickSetsSharedSelectionExceptLibrary() throws {
+        let suite = "goat.fleet.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = FleetUIStore(defaults: defaults)
+
+        XCTAssertEqual(store.recordPick("studio", from: .threads), .shared("studio"))
+        XCTAssertEqual(store.selectedEnvironmentId, "studio")
+        XCTAssertEqual(store.recordPick(nil, from: .threads), .allMachines)
+        XCTAssertNil(store.selectedEnvironmentId)
+        XCTAssertEqual(store.recentIds, ["studio"])
+        XCTAssertNil(FleetUIStore(defaults: defaults).selectedEnvironmentId, "All machines persists across relaunch")
+
+        XCTAssertEqual(store.recordPick("nas", from: .library), .libraryOnly("nas"))
+        XCTAssertNil(store.selectedEnvironmentId, "a Library pick never changes the shared selection")
+        XCTAssertEqual(store.recentIds, ["nas", "studio"])
+        XCTAssertEqual(store.recordPick(nil, from: .library), .ignored)
+        XCTAssertEqual(store.recordPick("mbp", from: .inbox), .shared("mbp"))
+    }
+
     // Pill rules (BotsTabScreen.tsx:768-771, InboxTabScreen.tsx:914-917, ThreadListFilters.tsx:368, LibraryTabScreen.tsx:274-279,424-428).
     func testMachinePillActions() {
         XCTAssertEqual(MachinePillSurface.bots.action(machineCount: 0), .pairMachine)

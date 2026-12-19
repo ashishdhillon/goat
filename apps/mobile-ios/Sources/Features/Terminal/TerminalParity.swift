@@ -121,3 +121,15 @@ public func terminalMenuStatus(_ status: TerminalStatus) -> String {
     case .reconnecting: return "Reconnecting"
     }
 }
+
+/// RN `previousLiveTerminalId` (terminalMenu.ts): after a terminal exits or closes, the nearest running or starting
+/// terminal below it in natural id order, else the first live one above; nil when none is live.
+public func previousLiveTerminalId(sessions: [TerminalSessionItem], exited: String) -> String? {
+    let live = sessions
+        .filter { $0.sessionID != exited && ($0.status == .running || $0.status == .starting) }
+        .map(\.sessionID)
+        .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    guard !live.isEmpty else { return nil }
+    let below = live.filter { $0.localizedStandardCompare(exited) == .orderedAscending }
+    return below.last ?? live.first
+}

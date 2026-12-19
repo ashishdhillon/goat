@@ -24,7 +24,7 @@ final class ThreadChromeSnapshotTests: XCTestCase {
     private static var allWired: ThreadChromeDestinations {
         ThreadChromeDestinations(
             openReview: {}, openGitOverview: {}, openFiles: {}, openTerminal: { _ in }, openNewTerminal: { _ in },
-            closeTerminals: { _ in }, runProjectScript: { _ in }, openChangeRequest: { _ in true }, pullBranch: {},
+            runProjectScript: { _ in }, openChangeRequest: { _ in true }, pullBranch: {},
             runGitAction: { _ in }, confirmGitAction: { _ in }, mergeBack: {}, copyThread: {}, openSideChat: {},
             backToMainThread: {}, archiveSideChat: {}, openComputerUseHistory: {}, followThread: {}, stopFollowing: {},
             startNewTask: {}, openHistorySearch: { _ in }

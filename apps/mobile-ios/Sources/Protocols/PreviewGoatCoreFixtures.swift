@@ -382,7 +382,6 @@ public enum PreviewGoatCoreFixtures {
 
     public static var sampleLibrarySections: [LibrarySectionSummary] {
         [
-            LibrarySectionSummary(id: "notes", title: "Notes", subtitle: "Workspace markdown notes", sfSymbol: "doc.text", itemCount: 12),
             LibrarySectionSummary(id: "artifacts", title: "Artifacts", subtitle: "Generated specs and visuals", sfSymbol: "square.stack.3d.up", itemCount: 8),
             LibrarySectionSummary(id: "pull-requests", title: "Pull Requests", subtitle: "Open reviews and CI checks", sfSymbol: "arrow.triangle.pull", itemCount: 4),
             LibrarySectionSummary(id: "archive", title: "Archive", subtitle: "Completed threads", sfSymbol: "archivebox", itemCount: 19),

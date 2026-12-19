@@ -366,8 +366,120 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         return try await underlying.performPullRequestAction(prID: prID, action: action)
     }
 
+    public func loadThreadReview(thread: GoatThreadRef) async throws -> ThreadReviewSnapshot {
+        try await ensureCutoverAllowed(operation: "loading thread review")
+        return try await underlying.loadThreadReview(thread: thread)
+    }
+
+    public func appendReviewCommentDraft(thread: GoatThreadRef, formattedComment: String) async throws {
+        try await ensureCutoverAllowed(operation: "saving review comment")
+        try await underlying.appendReviewCommentDraft(thread: thread, formattedComment: formattedComment)
+    }
+
+    public func loadThreadGitStatus(thread: GoatThreadRef) async throws -> ThreadGitStatusSnapshot {
+        try await ensureCutoverAllowed(operation: "loading git status")
+        return try await underlying.loadThreadGitStatus(thread: thread)
+    }
+
+    public func loadThreadGitBranches(thread: GoatThreadRef, cursor: String?) async throws -> ThreadGitBranchPage {
+        try await ensureCutoverAllowed(operation: "loading git branches")
+        return try await underlying.loadThreadGitBranches(thread: thread, cursor: cursor)
+    }
+
+    public func runThreadGitAction(thread: GoatThreadRef, input: ThreadGitActionRequest) async throws -> ThreadGitActionOutcome {
+        try await ensureCutoverAllowed(operation: "running git action")
+        return try await underlying.runThreadGitAction(thread: thread, input: input)
+    }
+
+    public func pullThreadGitBranch(thread: GoatThreadRef) async throws -> ThreadGitActionOutcome {
+        try await ensureCutoverAllowed(operation: "pulling latest branch")
+        return try await underlying.pullThreadGitBranch(thread: thread)
+    }
+
+    public func createThreadGitBranch(thread: GoatThreadRef, branchName: String) async throws -> ThreadGitStatusSnapshot {
+        try await ensureCutoverAllowed(operation: "creating branch")
+        return try await underlying.createThreadGitBranch(thread: thread, branchName: branchName)
+    }
+
+    public func checkoutThreadGitBranch(thread: GoatThreadRef, branchName: String) async throws -> ThreadGitStatusSnapshot {
+        try await ensureCutoverAllowed(operation: "checking out branch")
+        return try await underlying.checkoutThreadGitBranch(thread: thread, branchName: branchName)
+    }
+
+    public func createThreadGitWorktree(thread: GoatThreadRef, input: ThreadGitCreateWorktreeInput) async throws -> ThreadGitStatusSnapshot {
+        try await ensureCutoverAllowed(operation: "creating worktree")
+        return try await underlying.createThreadGitWorktree(thread: thread, input: input)
+    }
+
     public func loadThreadChrome(threadID: String) async throws -> ThreadChromeSnapshot {
         try await ensureCutoverAllowed(operation: "loading thread header")
         return try await underlying.loadThreadChrome(threadID: threadID)
+    }
+
+    // MARK: - Media Studio
+
+    public func fetchMediaCapabilities(environmentId: String) async throws -> MediaCapabilitiesResponse {
+        try await ensureCutoverAllowed(operation: "loading media capabilities")
+        return try await underlying.fetchMediaCapabilities(environmentId: environmentId)
+    }
+
+    public func fetchMediaLibrary(environmentId: String, query: MediaLibraryQuery) async throws -> MediaLibraryPage {
+        try await ensureCutoverAllowed(operation: "loading media library")
+        return try await underlying.fetchMediaLibrary(environmentId: environmentId, query: query)
+    }
+
+    public func updateMediaLibraryItem(environmentId: String, itemId: String, saved: Bool) async throws -> MediaLibraryItem {
+        try await ensureCutoverAllowed(operation: "updating media item")
+        return try await underlying.updateMediaLibraryItem(environmentId: environmentId, itemId: itemId, saved: saved)
+    }
+
+    public func deleteMediaLibraryItem(environmentId: String, itemId: String) async throws {
+        try await ensureCutoverAllowed(operation: "deleting media item")
+        try await underlying.deleteMediaLibraryItem(environmentId: environmentId, itemId: itemId)
+    }
+
+    public func generateMedia(environmentId: String, request: MediaGenerateRequest) async throws -> MediaGenerationResult {
+        try await ensureCutoverAllowed(operation: "generating media")
+        return try await underlying.generateMedia(environmentId: environmentId, request: request)
+    }
+
+    public func uploadMediaInput(environmentId: String, data: Data, mimeType: String) async throws -> MediaInputUploadResult {
+        try await ensureCutoverAllowed(operation: "uploading media reference")
+        return try await underlying.uploadMediaInput(environmentId: environmentId, data: data, mimeType: mimeType)
+    }
+
+    public func setMediaProviderEnabled(environmentId: String, provider: String, enabled: Bool) async throws -> MediaCapabilitiesResponse {
+        try await ensureCutoverAllowed(operation: "updating media provider")
+        return try await underlying.setMediaProviderEnabled(environmentId: environmentId, provider: provider, enabled: enabled)
+    }
+
+    public func saveMediaProviderKey(environmentId: String, provider: String, apiKey: String) async throws -> MediaCapabilitiesResponse {
+        try await ensureCutoverAllowed(operation: "saving media provider key")
+        return try await underlying.saveMediaProviderKey(environmentId: environmentId, provider: provider, apiKey: apiKey)
+    }
+
+    public func deleteMediaProviderKey(environmentId: String, provider: String) async throws -> MediaCapabilitiesResponse {
+        try await ensureCutoverAllowed(operation: "removing media provider key")
+        return try await underlying.deleteMediaProviderKey(environmentId: environmentId, provider: provider)
+    }
+
+    public func resolveMediaFileURL(environmentId: String, path: String) async throws -> URL {
+        try await ensureCutoverAllowed(operation: "loading media file")
+        return try await underlying.resolveMediaFileURL(environmentId: environmentId, path: path)
+    }
+
+    public func downloadMediaFile(
+        environmentId: String,
+        path: String,
+        fileName: String?,
+        mimeType: String?
+    ) async throws -> MediaDownloadedFile {
+        try await ensureCutoverAllowed(operation: "downloading media file")
+        return try await underlying.downloadMediaFile(
+            environmentId: environmentId,
+            path: path,
+            fileName: fileName,
+            mimeType: mimeType
+        )
     }
 }

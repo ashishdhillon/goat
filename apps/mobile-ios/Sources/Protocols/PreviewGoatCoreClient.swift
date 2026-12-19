@@ -18,6 +18,8 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
     var storageBreakdown: StorageCacheBreakdown
     let devSurfaces = PreviewDevSurfaceBacking()
     let prV2State = PreviewPullRequestV2Backing()
+    let reviewAndGit = PreviewReviewAndGitBacking()
+    let mediaStudioBacking = PreviewMediaStudioClient()
 
     private var _forcedError: GoatCoreError?
     private var _simulateOfflineForThreadIDs: Set<String> = []

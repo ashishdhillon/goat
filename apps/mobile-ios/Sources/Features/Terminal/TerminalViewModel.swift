@@ -82,9 +82,25 @@ public final class TerminalViewModel {
         return snap.sessions.first
     }
 
-    public var showsDisconnectedBanner: Bool {
-        guard let status = activeSession?.status else { return false }
-        return status == .reconnecting || status == .error || status == .exited || status == .closed
+    /// Set when the screen should leave: its terminal closed or exited and no other terminal of the thread is live.
+    public private(set) var exitRequested = false
+
+    /// RN `useTerminalExitNavigation`: a shell that exited moves the screen to the previous live terminal of the
+    /// thread, else the screen leaves (`ThreadTerminalRouteScreen.tsx:255-263,276`).
+    public func activeSessionExited() async {
+        guard let id = activeSession?.sessionID else { exitRequested = true; return }
+        await leave(exited: id)
+    }
+
+    /// A screen with no terminal to show leaves (RN never shows an empty terminal screen).
+    public func requestExit() { exitRequested = true }
+
+    private func leave(exited id: String) async {
+        if let next = previousLiveTerminalId(sessions: sessions, exited: id) {
+            await openSession(next)
+        } else {
+            exitRequested = true
+        }
     }
 
     public func load() async {
@@ -253,7 +269,9 @@ public final class TerminalViewModel {
             loadState = .loaded(Self.clampedSnapshot(try await client.closeTerminalSession(sessionID: id)))
             reconnectingInputs.removeValue(forKey: id)
         }
-        catch { closeFailed = true }
+        catch { closeFailed = true; return }
+        // RN `onClosed: exitNavigation.exited` (ThreadTerminalRouteScreen.tsx:681).
+        await leave(exited: id)
     }
 
     /// Serializes scrollback clears with input writes per session so a late clear never erases subsequent output

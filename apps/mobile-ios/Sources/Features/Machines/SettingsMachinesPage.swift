@@ -23,6 +23,8 @@ public struct SettingsMachinesPage: View {
                     .listRowBackground(Color.clear)
                 }
             }
+            // No empty section when neither row applies (SettingsEnvironmentsRouteScreen.tsx:164-198).
+            if model.showsPairing || model.retryMachineID != nil {
             Section {
                 if model.showsPairing {
                     Button(action: model.openPairing) {
@@ -39,6 +41,7 @@ public struct SettingsMachinesPage: View {
                     .buttonStyle(.plain)
                     .listRowBackground(palette.groupedCard.color)
                 }
+            }
             }
             if model.showsHubCard {
                 Section {

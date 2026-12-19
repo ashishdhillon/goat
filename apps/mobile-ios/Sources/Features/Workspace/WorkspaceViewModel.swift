@@ -61,6 +61,12 @@ public final class WorkspaceViewModel {
     /// Set by the Library tab: a pick in the Machines sheet opened from Library stays Library's own
     /// (`LibraryTabScreen.tsx:154-185`) and does not change the shared machine.
     @ObservationIgnored public var libraryMachinePick: ((String) -> Void)?
+    /// Set by the Library tab: the machine Library shows, checked in the Machines sheet opened from Library
+    /// (LibraryTabScreen.tsx:708 passes effectiveEnvId).
+    @ObservationIgnored public var librarySelectedMachineID: (() -> String?)?
+    /// Pinned, recent and selected machines (goat.fleet.ui.v1). Bots, Inbox and Threads filter on
+    /// fleetUI.selectedEnvironmentId (nil = All machines).
+    public let fleetUI = FleetUIStore()
     /// Top-left account avatar menu (RN `AccountMenuPopover`), opened from every tab header.
     public var isAccountMenuPresented: Bool = false
     /// The popover shows its inline machine list for Media Studio (`AccountMenuPopover.tsx:194-204`).
@@ -69,11 +75,12 @@ public final class WorkspaceViewModel {
     /// `fleetUi.selectedEnvironmentId`, which starts as `null`, `fleetModel.ts:535-541`). The core's active
     /// host is not a user choice.
     public private(set) var fleetSelectedMachineID: String?
-    /// What the Threads dock pill starts: RN swaps it to New terminal while the Terminals filter is on
-    /// (`WorkspaceMuseDock.tsx:149-168`). Set by the Threads tab.
-    public var threadsComposer: ThreadsComposerKind = .thread
-    /// Opens RN's `NewTerminalSheet`; set by the lane that owns the terminal launcher.
-    @ObservationIgnored public var newTerminalAction: (@MainActor () -> Void)?
+    /// The Threads tab's All / Terminals choice (RN `useThreadsTabFilter`, `WorkspaceRootScreen.tsx:275,558`):
+    /// while it is Terminals the Threads dock pill reads New terminal (`WorkspaceMuseDock.tsx:149-168`).
+    @ObservationIgnored public var threadsTabFilter: ThreadsTabFilterStore = .shared
+    /// Opens RN's `NewTerminalSheet` (`WorkspaceRootScreen.tsx:273-274,561`), shared by the dock pill and the
+    /// Terminals roster; set by the lane that owns the terminal launcher. Nil hides both.
+    public var newTerminalAction: (@MainActor () -> Void)?
     /// RN `newTaskDestination` (`AdaptiveWorkspaceLayout.tsx:504-566`) picks a Thread draft or Choose project;
     /// set by the lane that owns the draft. Without it New thread opens Choose project.
     @ObservationIgnored public var newTaskDestination: (@MainActor () -> GoatRoute)?

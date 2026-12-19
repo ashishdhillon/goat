@@ -38,3 +38,15 @@ public enum MachinePillSurface: Sendable, Equatable {
         }
     }
 }
+
+extension WorkspaceTab {
+    /// The machine pill surface of each tab.
+    public var machinePillSurface: MachinePillSurface {
+        switch self {
+        case .bots: return .bots
+        case .threads: return .threads
+        case .inbox: return .inbox
+        case .library: return .library
+        }
+    }
+}

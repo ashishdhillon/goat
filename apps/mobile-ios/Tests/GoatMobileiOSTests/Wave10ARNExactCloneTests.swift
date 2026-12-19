@@ -156,7 +156,8 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         )
         XCTAssertEqual(workspace.accountMenuItems.map(\.group), [.primary, .primary, .primary, .primary, .primary, .secondary, .secondary])
         XCTAssertEqual(workspace.accountMenuTitle, "GOAT")
-        XCTAssertEqual(workspace.accountMenuSubtitle, "2 of 3 paired hosts online")
+        // Two online hosts and the degraded relay: RN counts every connected host (use-fleet-machine-counts.ts:122).
+        XCTAssertEqual(workspace.accountMenuSubtitle, "3 of 3 paired hosts online")
         XCTAssertEqual(workspace.accountMenuBadge(for: .pairedHosts), "3")
         XCTAssertNil(workspace.accountMenuBadge(for: .pullRequests), "RN passes no open PR count outside demo")
         XCTAssertNil(workspace.accountMenuBadge(for: .settings))
