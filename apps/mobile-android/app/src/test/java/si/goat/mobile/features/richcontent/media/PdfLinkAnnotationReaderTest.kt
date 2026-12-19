@@ -338,6 +338,43 @@ class PdfLinkAnnotationReaderTest {
         assertEquals(listOf(platformLink), extracted)
     }
 
+    @Test
+    fun extractPdfPageLinks_objectStreamEntriesSharingOneOffset_parseItOnceWithinTheDocumentBudget() {
+        // 20,000 entries all pointing at one 4,096-item array: parsing each entry separately would build
+        // about 82 million values from a small file.
+        val bigArray = (0 until PDF_LINK_MAX_COLLECTION_ITEMS).joinToString(" ", prefix = "[", postfix = "]") { "0" }
+        val header = (1..20_000).joinToString(" ") { "${it + 10} 0" } + " "
+        val compressed = deflateZlib((header + bigArray).toByteArray(Charsets.ISO_8859_1))
+        val out = ByteArrayOutputStream()
+        fun writeAscii(s: String) = out.write(s.toByteArray(Charsets.ISO_8859_1))
+        writeAscii("%PDF-1.5\n")
+        writeAscii("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+        writeAscii("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n")
+        writeAscii("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] >>\nendobj\n")
+        writeAscii(
+            "6 0 obj\n<< /Type /ObjStm /N 20000 /First ${header.length} /Filter /FlateDecode /Length ${compressed.size} >>\nstream\n",
+        )
+        out.write(compressed)
+        writeAscii("\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n")
+
+        val budget = PdfParseBudget()
+        val links = extractPdfPageLinks(out.toByteArray(), budget = budget)
+
+        assertTrue(links.isEmpty())
+        // The array is parsed once: its items plus the few page objects, far below one copy per entry.
+        assertTrue("parsed ${budget.values} values", budget.values < 2 * PDF_LINK_MAX_COLLECTION_ITEMS)
+    }
+
+    @Test
+    fun parseBudget_stopsParsingOnceTheDocumentWideValueOrByteCapIsReached() {
+        val values = PdfParseBudget(maxValues = 3, maxTokenBytes = 1_000)
+        val parsedValues = runCatching { PdfByteCursor("[1 2 3 4]".toByteArray(), budget = values).readValue() }
+        assertTrue(parsedValues.exceptionOrNull() is PdfBudgetExceeded)
+        val bytes = PdfParseBudget(maxValues = 100, maxTokenBytes = 4)
+        val parsedBytes = runCatching { PdfByteCursor("(hello)".toByteArray(), budget = bytes).readValue() }
+        assertTrue(parsedBytes.exceptionOrNull() is PdfBudgetExceeded)
+    }
+
     private fun buildClassicPdf(
         objects: List<Pair<Int, String>>,
         rootObjNum: Int,

@@ -49,12 +49,14 @@ internal fun PdfObj.asLongOrNull(): Long? = when (this) {
  * Linear, non-regex byte cursor for parsing PDF values defensively from untrusted input.
  *
  * Enforces [PDF_LINK_MAX_DEPTH], [PDF_LINK_MAX_TOKEN_BYTES], and [PDF_LINK_MAX_COLLECTION_ITEMS]
- * so malformed or hostile PDFs cannot trigger stack overflows, exponential backtracking, or OOM.
+ * so malformed or hostile PDFs cannot trigger stack overflows, exponential backtracking, or OOM, and
+ * charges every value it builds to [budget], which one document's cursors share.
  */
 internal class PdfByteCursor(
     val data: ByteArray,
     var pos: Int = 0,
     val end: Int = data.size,
+    val budget: PdfParseBudget = PdfParseBudget(),
 ) {
     fun skipWhitespaceAndComments() {
         while (pos < end) {
@@ -75,6 +77,12 @@ internal class PdfByteCursor(
     }
 
     fun readValue(depth: Int = 0): PdfObj? {
+        val value = readValueUncharged(depth) ?: return null
+        budget.charge(value)
+        return value
+    }
+
+    private fun readValueUncharged(depth: Int): PdfObj? {
         if (depth > PDF_LINK_MAX_DEPTH) return null
         skipWhitespaceAndComments()
         if (pos >= end) return null
@@ -327,7 +335,7 @@ internal class PdfByteCursor(
                 pos++
                 continue
             }
-            val key = readName().value
+            val key = readName().also(budget::charge).value
             val before = pos
             val value = readValue(depth)
             if (value != null) {
@@ -434,4 +442,34 @@ private fun hexNibble(b: Int): Int = when (b) {
     in 'a'.code..'f'.code -> 10 + (b - 'a'.code)
     in 'A'.code..'F'.code -> 10 + (b - 'A'.code)
     else -> -1
+}
+
+/** Values one document may parse in total, so entries that point into the same bytes cannot multiply work. */
+internal const val PDF_LINK_MAX_PARSED_VALUES: Int = 1_000_000
+
+/** Bytes one document may keep in parsed strings and names in total (16 MiB). */
+internal const val PDF_LINK_MAX_RETAINED_TOKEN_BYTES: Long = 16L * 1024 * 1024
+
+/** Thrown when a document passes its [PdfParseBudget]; the link reader then returns no links. */
+internal class PdfBudgetExceeded : RuntimeException("PDF parse budget exceeded", null, false, false)
+
+/** Document-wide count of parsed values and retained string and name bytes, shared by its cursors. */
+internal class PdfParseBudget(
+    private val maxValues: Int = PDF_LINK_MAX_PARSED_VALUES,
+    private val maxTokenBytes: Long = PDF_LINK_MAX_RETAINED_TOKEN_BYTES,
+) {
+    var values: Int = 0
+        private set
+    var tokenBytes: Long = 0
+        private set
+
+    fun charge(value: PdfObj) {
+        values += 1
+        tokenBytes += when (value) {
+            is PdfObj.Str -> value.bytes.size.toLong()
+            is PdfObj.Name -> value.value.length.toLong()
+            else -> 0L
+        }
+        if (values > maxValues || tokenBytes > maxTokenBytes) throw PdfBudgetExceeded()
+    }
 }

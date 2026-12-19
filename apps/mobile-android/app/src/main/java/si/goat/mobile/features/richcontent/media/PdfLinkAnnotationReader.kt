@@ -82,13 +82,15 @@ private data class PdfBox(
 internal fun extractPdfPageLinks(
     bytes: ByteArray,
     maxScanBytes: Int = PDF_LINK_SCAN_MAX_BYTES,
+    budget: PdfParseBudget = PdfParseBudget(),
 ): Map<Int, List<PdfPageLink>> {
-    return runCatching { extractPdfPageLinksOrThrow(bytes, maxScanBytes) }.getOrDefault(emptyMap())
+    return runCatching { extractPdfPageLinksOrThrow(bytes, maxScanBytes, budget) }.getOrDefault(emptyMap())
 }
 
 private fun extractPdfPageLinksOrThrow(
     bytes: ByteArray,
     maxScanBytes: Int,
+    budget: PdfParseBudget,
 ): Map<Int, List<PdfPageLink>> {
     if (bytes.isEmpty() || bytes.size > maxScanBytes) return emptyMap()
     val headerOffset = findMagicOffset(bytes, PDF_HEADER_MAGIC, 0, minOf(bytes.size, PDF_HEADER_SEARCH_WINDOW))
@@ -99,7 +101,7 @@ private fun extractPdfPageLinksOrThrow(
     var rootRef: PdfObj.Ref? = null
     var nextSeq = 1
 
-    val cursor = PdfByteCursor(bytes, pos = headerOffset)
+    val cursor = PdfByteCursor(bytes, pos = headerOffset, budget = budget)
     while (cursor.pos < bytes.size) {
         cursor.skipWhitespaceAndComments()
         if (cursor.pos >= bytes.size) break
@@ -161,7 +163,7 @@ private fun extractPdfPageLinksOrThrow(
         if (cursor.pos <= stepStart) cursor.pos = stepStart + 1
     }
 
-    decodeObjectStreams(bytes, rawObjStreams, objects)
+    decodeObjectStreams(bytes, rawObjStreams, objects, budget)
 
     val catalog = findCatalogDict(rootRef, objects) ?: return emptyMap()
     val pagesRoot = catalog["Pages"] ?: return emptyMap()
@@ -270,6 +272,7 @@ private fun decodeObjectStreams(
     bytes: ByteArray,
     rawObjStreams: List<RawObjectStream>,
     objects: HashMap<Int, IndexedPdfObj>,
+    budget: PdfParseBudget,
 ) {
     var totalInflatedBytes = 0
     for (stream in rawObjStreams) {
@@ -300,13 +303,17 @@ private fun decodeObjectStreams(
         if (count <= 0 || first < 0 || first > decoded.size) continue
 
         val boundedCount = minOf(count, PDF_LINK_MAX_OBJECTS)
-        val headerCursor = PdfByteCursor(decoded, pos = 0, end = first)
+        val headerCursor = PdfByteCursor(decoded, pos = 0, end = first, budget = budget)
         val entries = ArrayList<Pair<Int, Int>>(minOf(boundedCount, 256))
+        // Offsets in an object stream increase (ISO 32000-1, 7.5.7); a repeated or smaller one would parse the
+        // same bytes again, so it is dropped.
+        var lastOffset = -1
         for (i in 0 until boundedCount) {
             val objNum = headerCursor.readIntOrNull()?.toInt() ?: break
             val relOffset = headerCursor.readIntOrNull()?.toInt() ?: break
-            if (objNum > 0 && relOffset >= 0 && first + relOffset < decoded.size) {
+            if (objNum > 0 && relOffset > lastOffset && first + relOffset < decoded.size) {
                 entries.add(objNum to relOffset)
+                lastOffset = relOffset
             }
         }
 
@@ -314,7 +321,7 @@ private fun decodeObjectStreams(
             val existing = objects[objNum]
             if (existing != null && existing.seq > stream.seq) continue
             if (existing == null && objects.size >= PDF_LINK_MAX_OBJECTS) break
-            val itemCursor = PdfByteCursor(decoded, pos = first + relOffset, end = decoded.size)
+            val itemCursor = PdfByteCursor(decoded, pos = first + relOffset, end = decoded.size, budget = budget)
             val parsed = itemCursor.readValue(depth = 0) ?: continue
             objects[objNum] = IndexedPdfObj(seq = stream.seq, value = parsed)
         }
