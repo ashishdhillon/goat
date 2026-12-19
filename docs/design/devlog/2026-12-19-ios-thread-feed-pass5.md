@@ -9,7 +9,7 @@ row, except the three media rows, which share one viewer file and land in one co
 | P5A1-02 diff stat checkpoint | `setReviewSelectedSectionId(turn:<checkpointTurnCount>)` then `ThreadReview` with the thread only (`ThreadFeed.tsx:159-170`, `reviewModel.ts:506-510`) | `ThreadFeedCheckpoint.turnCount`; `ThreadReviewSelection` per thread; route unchanged, as in RN |
 | Biometric gate (in-thread) | None: `onRespondToApproval` sends the decision (`use-selected-thread-requests.ts:335-362`); biometrics only in `features/qr-approval` | Gate removed from `resolveInlineApproval`; `requiresBiometricApproval` kept on the model |
 | P5B1-04 workspace media | Images and video open the media viewer; only other files the file screen (`useThreadFeedMarkdown.tsx:196-206`) | `loadWorkspaceMedia(threadID:path:)` + `canLoadWorkspaceMedia` (throwing default; preview draws a PNG); alt text without a tap when no loader; prose media links open the viewer; the inline parser keeps schemeless and file: workspace links |
-| P5B1-05 gallery | Viewer pages the gallery, "n / total" (`MediaImagePreview.tsx:25-83`) | `ThreadMediaViewer` pages the paragraph's images |
+| P5B1-05 gallery | Viewer pages every image of the message, images only, each source once, the tapped one kept (`MessageImageGalleryScope.tsx:17-40` mounted per row at `renderThreadFeedRow.tsx:93`, `lib/messageImageGallery.ts`, `lib/filePreviewGallery.ts:38-51`); "n / total" (`MediaImagePreview.tsx:25-83`) | `ThreadMarkdownImage.all(in:)` collects the message's images outside fenced code; `ThreadMediaItem.viewerGallery` builds the pages; the loader caches by source so a page and its thumbnail load once; a video opens alone |
 | P5B1-06 media actions, swipe | Actions in viewer and thumbnail; swipe to close (`state/mediaActions.ts:168-236`) | Copy URL or Copy relative path, Copy image, Save or share; thumbnail long-press; downward swipe closes |
 | P5B1-01 Mermaid tap | Exports a PNG, opens the media viewer (`MermaidCodeBlock.tsx:153-198`) | Renders the drawn diagram to a PNG and opens `ThreadMediaViewer` |
 | P5B1-02 kept-output chips | Fetches the kept item (`TurnArtifactChip.tsx:14-24`) | `loadKeptItemOutput(threadID:itemID:)` (throwing default; preview resolves the demo chip) wired to the chip's `resolveOutput` |
@@ -22,7 +22,10 @@ row, except the three media rows, which share one viewer file and land in one co
 - `loadKeptItemOutput` omits RN's `revision` argument; `loadWorkspaceMedia` and `loadKeptItemOutput` need FFI bindings.
 - The file route line: GoatRoute.threadFile gains a line in #6561; this branch passes it once #6561 is on the trunk.
 - `ThreadReviewSelection` is read by the review screen when it registers.
-- The media gallery is the paragraph's images; RN's gallery may span the message.
+- The gallery holds the message text's images. RN also adds the message's image attachments; native message items carry
+  no attachments yet. Reference-style images (`![a][ref]`) are not drawn by the native feed, so they are not collected.
+- The paged viewer cannot be drawn headless (`ImageRenderer` cannot host its `TabView`); the evidence render composes its
+  header over a page loaded through the preview client.
 
 ## Verification
 
