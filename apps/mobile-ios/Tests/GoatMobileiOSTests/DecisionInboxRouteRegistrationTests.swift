@@ -36,6 +36,18 @@ final class DecisionInboxRouteRegistrationTests: XCTestCase {
         XCTAssertTrue(DecisionInboxRouteScreen.service(for: appWorkspace(client: UnconfiguredGoatCoreClient())) is ClientDecisionHistoryService)
     }
 
+    /// RN lists saved connections locally (SettingsDecisionInboxRouteScreen.tsx:62-71), so it never says "pair a
+    /// machine" while the network is down. Natively the known machines come from the workspace snapshot, so the
+    /// history only opens once that snapshot is loaded: loading waits, and a failed load shows its error with Retry.
+    func testHistoryOpensOnlyOnALoadedWorkspace() async throws {
+        XCTAssertEqual(DecisionInboxRouteScreen.content(for: .idle), .waiting)
+        XCTAssertEqual(DecisionInboxRouteScreen.content(for: .loading), .waiting)
+        XCTAssertEqual(DecisionInboxRouteScreen.content(for: .failed("Host unreachable")), .failed("Host unreachable"))
+        let workspace = WorkspaceViewModel(client: TestGoatCoreClient(), identity: .preview)
+        await workspace.refresh()
+        XCTAssertEqual(DecisionInboxRouteScreen.content(for: workspace.loadState), .history)
+    }
+
     /// Targets are the machines the workspace knows, so a network failure never reads as unpaired; the list call
     /// forwards to the client when it provides one and fails closed otherwise.
     func testShippingServiceUsesKnownMachinesAndForwards() async throws {

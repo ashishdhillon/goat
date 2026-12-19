@@ -40,17 +40,35 @@ public struct ClientDecisionHistoryService: DecisionHistoryService {
     }
 }
 
+/// What the route draws for the workspace's load state. RN reads saved connections from local storage
+/// (SettingsDecisionInboxRouteScreen.tsx:62-71), so its list never says "pair a machine" while a host is down.
+/// Natively the known machines come from the loaded workspace snapshot, so the history opens only on a loaded
+/// workspace: before that the route waits, and a failed load shows that error with Retry.
+public enum DecisionInboxRouteContent: Equatable, Sendable {
+    case waiting
+    case failed(String)
+    case history
+}
+
 /// The `SettingsDecisionInbox` route (RN `navigation.navigate("SettingsDecisionInbox")` from the Inbox clock,
 /// InboxTabScreen.tsx:384-387): DecisionHistoryScreenView (#6528) on the workspace's data source. The preview client
 /// gets the preview service; any other client gets the shipping one. Pair machine shows only once Add Environment
 /// is registered.
 public struct DecisionInboxRouteScreen: View {
     @State private var viewModel: DecisionHistoryViewModel
-    private let navigator: GoatNavigator
+    private let workspace: WorkspaceViewModel
 
     public init(workspace: WorkspaceViewModel) {
         _viewModel = State(initialValue: DecisionHistoryViewModel(service: Self.service(for: workspace)))
-        navigator = workspace.navigator
+        self.workspace = workspace
+    }
+
+    static func content(for loadState: WorkspaceLoadState) -> DecisionInboxRouteContent {
+        switch loadState {
+        case .idle, .loading: .waiting
+        case .failed(let message): .failed(message)
+        case .loaded: .history
+        }
     }
 
     static func service(for workspace: WorkspaceViewModel) -> any DecisionHistoryService {
@@ -61,13 +79,24 @@ public struct DecisionInboxRouteScreen: View {
     }
 
     public var body: some View {
-        DecisionHistoryScreenView(viewModel: viewModel, onPairMachine: pairMachine)
+        switch Self.content(for: workspace.loadState) {
+        case .waiting:
+            GoatLoadingSkeletonView(label: "Loading decisions", rowCount: 3)
+        case .failed(let message):
+            GoatErrorStateView(
+                title: "Decisions unavailable",
+                message: message,
+                onRetry: { [workspace] in Task { await workspace.refresh() } }
+            )
+        case .history:
+            DecisionHistoryScreenView(viewModel: viewModel, onPairMachine: pairMachine)
+        }
     }
 
     private var pairMachine: (() -> Void)? {
+        let navigator = workspace.navigator
         guard navigator.canOpen(.settingsEnvironmentNew),
               let route = GoatRoute.settingsPageRoute(.settingsEnvironmentNew) else { return nil }
-        let navigator = navigator
         return { navigator.openSettings(route) }
     }
 }
