@@ -152,11 +152,6 @@ private final class Wave7DControlledCoreClient: GoatCoreClientProtocol, @uncheck
         try await inner.answerDecision(decisionID: decisionID, answer: answer)
     }
 
-    func snoozeInboxItem(itemID: String, durationLabel: String) async throws { try await inner.snoozeInboxItem(itemID: itemID, durationLabel: durationLabel) }
-    func unsnoozeInboxItem(itemID: String) async throws { try await inner.unsnoozeInboxItem(itemID: itemID) }
-    func markInboxItemRead(itemID: String) async throws { try await inner.markInboxItemRead(itemID: itemID) }
-    func markAllInboxRead() async throws { try await inner.markAllInboxRead() }
-
     func loadThreadDetail(threadID: String, machineID: String?) async throws -> ThreadDetailSnapshot {
         let (shouldPause, shouldFail) = lock.withLock { () -> (Bool, Bool) in
             loadThreadDetailCallCount += 1

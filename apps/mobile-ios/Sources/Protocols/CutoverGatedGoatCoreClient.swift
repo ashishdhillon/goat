@@ -87,26 +87,6 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         try await underlying.answerDecision(decisionID: decisionID, answer: answer)
     }
 
-    public func snoozeInboxItem(itemID: String, durationLabel: String) async throws {
-        try await ensureCutoverAllowed(operation: "snoozing inbox item")
-        try await underlying.snoozeInboxItem(itemID: itemID, durationLabel: durationLabel)
-    }
-
-    public func unsnoozeInboxItem(itemID: String) async throws {
-        try await ensureCutoverAllowed(operation: "unsnoozing inbox item")
-        try await underlying.unsnoozeInboxItem(itemID: itemID)
-    }
-
-    public func markInboxItemRead(itemID: String) async throws {
-        try await ensureCutoverAllowed(operation: "marking inbox item read")
-        try await underlying.markInboxItemRead(itemID: itemID)
-    }
-
-    public func markAllInboxRead() async throws {
-        try await ensureCutoverAllowed(operation: "marking all inbox items read")
-        try await underlying.markAllInboxRead()
-    }
-
     public func loadThreadDetail(threadID: String, machineID: String?) async throws -> ThreadDetailSnapshot {
         try await ensureCutoverAllowed(operation: "loading thread detail")
         return try await underlying.loadThreadDetail(threadID: threadID, machineID: machineID)

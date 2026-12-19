@@ -306,58 +306,25 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
         XCTAssertFalse(BotActivityPresentation.shouldDisplayScheduleOutcome("   "))
         XCTAssertTrue(BotActivityPresentation.shouldDisplayScheduleOutcome("Paused by operator"))
 
-        // Inbox bucket headers: only needsYou uses attention; running is neutral; unreadDone & snoozed omit dots.
-        XCTAssertEqual(InboxBucketHeaderPresentation.presentation(for: .needsYou), InboxBucketHeaderPresentation(showsDot: true, tone: .attention))
-        XCTAssertEqual(InboxBucketHeaderPresentation.presentation(for: .running), InboxBucketHeaderPresentation(showsDot: true, tone: .neutral))
-        XCTAssertEqual(InboxBucketHeaderPresentation.presentation(for: .unreadDone), InboxBucketHeaderPresentation(showsDot: false, tone: .neutral))
-        XCTAssertEqual(InboxBucketHeaderPresentation.presentation(for: .snoozed), InboxBucketHeaderPresentation(showsDot: false, tone: .neutral))
-
-        // Inbox items: completedResult drops checkmark icon & unread dot, differentiates via semibold vs regular title.
-        let unreadDone = InboxDecisionItem(
-            id: "done-unread",
+        // Inbox kind chips follow RN labels and hide zero counts. Reviews/Updates buckets are gone.
+        let approval = InboxDecisionItem(
+            id: "appr",
             threadID: "t1",
-            kind: .completedResult,
-            title: "Finished build",
-            summary: "All green",
+            kind: .approval,
+            title: "Stored title",
+            summary: "Summary",
             sourceLabel: "mac-studio",
             ageLabel: "5m",
             requiresBiometricApproval: false,
-            bucket: .unreadDone,
-            isUnread: true
+            approval: InboxApprovalRequest(detail: "detail", appName: "codesign")
         )
-        let unreadDonePres = InboxItemPresentation.presentation(for: unreadDone)
-        XCTAssertNil(unreadDonePres.symbolName)
-        XCTAssertEqual(unreadDonePres.tone, .neutral)
-        XCTAssertFalse(unreadDonePres.showsUnreadDot)
-        XCTAssertTrue(unreadDonePres.usesSemiboldTitle)
-
-        let readDone = InboxDecisionItem(
-            id: "done-read",
-            threadID: "t1",
-            kind: .completedResult,
-            title: "Finished build",
-            summary: "All green",
-            sourceLabel: "mac-studio",
-            ageLabel: "5m",
-            requiresBiometricApproval: false,
-            bucket: .unreadDone,
-            isUnread: false
+        XCTAssertEqual(inboxItemTitle(approval), "codesign")
+        XCTAssertEqual(
+            inboxKindChips(in: [approval]).map(\.label),
+            ["All", "Approvals"]
         )
-        XCTAssertFalse(InboxItemPresentation.presentation(for: readDone).usesSemiboldTitle)
-
-        let failure = InboxDecisionItem(
-            id: "fail-1",
-            threadID: "t2",
-            kind: .runFailure,
-            title: "Build failed",
-            summary: "Exit 1",
-            sourceLabel: "mac-studio",
-            ageLabel: "2m",
-            requiresBiometricApproval: false,
-            bucket: .snoozed,
-            isUnread: false
-        )
-        XCTAssertEqual(InboxItemPresentation.presentation(for: failure).tone, .neutral)
+        XCTAssertEqual(inboxKindLabel(for: approval), "Approval")
+        XCTAssertFalse(inboxFilterStripVisible(queueCount: 1, machineCount: 1))
     }
 
     func testP1_1_And_P1_2_NoChromaticRunningFailedCompletedOrIdleNoise() throws {
@@ -868,10 +835,6 @@ private final class FailingPostResolveRefreshClient: GoatCoreClientProtocol, @un
     func setThreadPinned(threadID: String, isPinned: Bool) async throws -> ThreadSummary { try await inner.setThreadPinned(threadID: threadID, isPinned: isPinned) }
     func setThreadArchived(threadID: String, isArchived: Bool) async throws -> ThreadSummary { try await inner.setThreadArchived(threadID: threadID, isArchived: isArchived) }
     func answerDecision(decisionID: String, answer: String) async throws { try await inner.answerDecision(decisionID: decisionID, answer: answer) }
-    func snoozeInboxItem(itemID: String, durationLabel: String) async throws { try await inner.snoozeInboxItem(itemID: itemID, durationLabel: durationLabel) }
-    func unsnoozeInboxItem(itemID: String) async throws { try await inner.unsnoozeInboxItem(itemID: itemID) }
-    func markInboxItemRead(itemID: String) async throws { try await inner.markInboxItemRead(itemID: itemID) }
-    func markAllInboxRead() async throws { try await inner.markAllInboxRead() }
     func loadThreadDetail(threadID: String, machineID: String?) async throws -> ThreadDetailSnapshot { try await inner.loadThreadDetail(threadID: threadID, machineID: machineID) }
     func sendMessage(threadID: String, text: String, attachments: [ComposerAttachmentItem], configuration: ComposerConfiguration?) async throws -> ThreadMessageItem { try await inner.sendMessage(threadID: threadID, text: text, attachments: attachments, configuration: configuration) }
     func stopThreadRun(threadID: String) async throws -> ThreadDetailSnapshot { try await inner.stopThreadRun(threadID: threadID) }
@@ -971,10 +934,6 @@ private final class PausableLaunchClient: GoatCoreClientProtocol, @unchecked Sen
     func setThreadArchived(threadID: String, isArchived: Bool) async throws -> ThreadSummary { try await inner.setThreadArchived(threadID: threadID, isArchived: isArchived) }
     func resolveDecision(decisionID: String, action: InboxDecisionAction) async throws { try await inner.resolveDecision(decisionID: decisionID, action: action) }
     func answerDecision(decisionID: String, answer: String) async throws { try await inner.answerDecision(decisionID: decisionID, answer: answer) }
-    func snoozeInboxItem(itemID: String, durationLabel: String) async throws { try await inner.snoozeInboxItem(itemID: itemID, durationLabel: durationLabel) }
-    func unsnoozeInboxItem(itemID: String) async throws { try await inner.unsnoozeInboxItem(itemID: itemID) }
-    func markInboxItemRead(itemID: String) async throws { try await inner.markInboxItemRead(itemID: itemID) }
-    func markAllInboxRead() async throws { try await inner.markAllInboxRead() }
     func loadThreadDetail(threadID: String, machineID: String?) async throws -> ThreadDetailSnapshot { try await inner.loadThreadDetail(threadID: threadID, machineID: machineID) }
     func sendMessage(threadID: String, text: String, attachments: [ComposerAttachmentItem], configuration: ComposerConfiguration?) async throws -> ThreadMessageItem { try await inner.sendMessage(threadID: threadID, text: text, attachments: attachments, configuration: configuration) }
     func stopThreadRun(threadID: String) async throws -> ThreadDetailSnapshot { try await inner.stopThreadRun(threadID: threadID) }
@@ -1082,10 +1041,6 @@ private final class CanonicalMachineIDLaunchClient: GoatCoreClientProtocol, @unc
     func setThreadArchived(threadID: String, isArchived: Bool) async throws -> ThreadSummary { try await inner.setThreadArchived(threadID: threadID, isArchived: isArchived) }
     func resolveDecision(decisionID: String, action: InboxDecisionAction) async throws { try await inner.resolveDecision(decisionID: decisionID, action: action) }
     func answerDecision(decisionID: String, answer: String) async throws { try await inner.answerDecision(decisionID: decisionID, answer: answer) }
-    func snoozeInboxItem(itemID: String, durationLabel: String) async throws { try await inner.snoozeInboxItem(itemID: itemID, durationLabel: durationLabel) }
-    func unsnoozeInboxItem(itemID: String) async throws { try await inner.unsnoozeInboxItem(itemID: itemID) }
-    func markInboxItemRead(itemID: String) async throws { try await inner.markInboxItemRead(itemID: itemID) }
-    func markAllInboxRead() async throws { try await inner.markAllInboxRead() }
     func sendMessage(threadID: String, text: String, attachments: [ComposerAttachmentItem], configuration: ComposerConfiguration?) async throws -> ThreadMessageItem { try await inner.sendMessage(threadID: threadID, text: text, attachments: attachments, configuration: configuration) }
     func stopThreadRun(threadID: String) async throws -> ThreadDetailSnapshot { try await inner.stopThreadRun(threadID: threadID) }
     func updateComposerConfiguration(threadID: String, configuration: ComposerConfiguration) async throws -> ComposerConfiguration { try await inner.updateComposerConfiguration(threadID: threadID, configuration: configuration) }

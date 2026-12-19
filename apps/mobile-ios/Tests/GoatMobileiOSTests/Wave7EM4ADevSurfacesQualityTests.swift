@@ -800,12 +800,6 @@ private final class Wave7EControlledDevClient: GoatCoreClientProtocol, @unchecke
     func answerDecision(decisionID: String, answer: String) async throws {
         try await inner.answerDecision(decisionID: decisionID, answer: answer)
     }
-    func snoozeInboxItem(itemID: String, durationLabel: String) async throws {
-        try await inner.snoozeInboxItem(itemID: itemID, durationLabel: durationLabel)
-    }
-    func unsnoozeInboxItem(itemID: String) async throws { try await inner.unsnoozeInboxItem(itemID: itemID) }
-    func markInboxItemRead(itemID: String) async throws { try await inner.markInboxItemRead(itemID: itemID) }
-    func markAllInboxRead() async throws { try await inner.markAllInboxRead() }
     func loadThreadDetail(threadID: String, machineID: String?) async throws -> ThreadDetailSnapshot {
         try await inner.loadThreadDetail(threadID: threadID, machineID: machineID)
     }

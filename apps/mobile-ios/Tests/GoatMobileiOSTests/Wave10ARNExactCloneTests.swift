@@ -324,7 +324,7 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         XCTAssertTrue(tabSource.contains(".background(palette.primary.color)"), "Inbox header count badge must use bg-primary capsule")
         XCTAssertTrue(tabSource.contains("InboxViewMode.allCases"), "Inbox must render RN Grouped | Focus view mode toggle")
         XCTAssertTrue(tabSource.contains("InboxKindFilter.allCases"), "Inbox must render RN request-kind filter control")
-        XCTAssertTrue(tabSource.contains("Inbox machine filter"), "Inbox must render RN machine filter control")
+        XCTAssertTrue(tabSource.contains("WorkspaceMachinePill("), "Inbox must render the RN machine pill (shared native pill)")
         XCTAssertFalse(tabSource.contains("Divider()"), "Inbox tab must NOT render a full-width header divider")
         XCTAssertTrue(compSource.contains(".rnInboxCardStyle(palette, radius: 20)"), "Inbox decision cards must use 20pt rounded cardAlt surface")
         XCTAssertTrue(compSource.contains(".textFieldStyle(.plain)"), "Inbox custom answer TextField must use plain style")
@@ -467,11 +467,11 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         let items = snapshot?.inboxItems ?? PreviewGoatCoreFixtures.sampleInboxItems
         XCTAssertEqual(inboxVM.viewMode, .grouped)
         inboxVM.viewMode = .focus
-        let firstFocus = inboxVM.focusedItem(in: items, snapshot: snapshot)
+        let firstFocus = inboxVM.focusedItem(in: items)
         XCTAssertEqual(firstFocus?.position, 1)
         XCTAssertEqual(firstFocus?.total, 5)
-        inboxVM.advanceFocus(in: items, snapshot: snapshot)
-        XCTAssertEqual(inboxVM.focusedItem(in: items, snapshot: snapshot)?.position, 2)
+        inboxVM.advanceFocus(in: items)
+        XCTAssertEqual(inboxVM.focusedItem(in: items)?.position, 2)
 
         // Substring "mac" MUST NOT conflate "mac-studio" and "macbookpro2"
         inboxVM.selectedMachineID = "mac"
@@ -479,10 +479,10 @@ final class Wave10ARNExactCloneTests: XCTestCase {
 
         // Exact machineID "macbookpro2" matches only its own item
         inboxVM.selectedMachineID = "macbookpro2"
-        XCTAssertEqual(inboxVM.filteredItems(from: items, in: snapshot).map(\.id), ["dec-done-4"])
+        XCTAssertEqual(inboxVM.filteredItems(from: items, in: snapshot).map(\.id), ["dec-handoff-4", "dec-secret-5"])
 
         inboxVM.selectedMachineID = nil
-        inboxVM.kindFilter = .question
+        inboxVM.kindFilter = .userInput
         XCTAssertEqual(inboxVM.filteredItems(from: items, in: snapshot).map(\.id), ["dec-ask-2"])
         inboxVM.clearFilters()
         XCTAssertEqual(inboxVM.filteredItems(from: items, in: snapshot).count, 5)
@@ -524,7 +524,6 @@ final class Wave10ARNExactCloneTests: XCTestCase {
             sourceLabel: "GOAT · mac-studio",
             ageLabel: "1m",
             requiresBiometricApproval: true,
-            bucket: .needsYou
         )
         let ambiguousItem = InboxDecisionItem(
             id: "dec-dup-ambig",
@@ -535,7 +534,6 @@ final class Wave10ARNExactCloneTests: XCTestCase {
             sourceLabel: "GOAT",
             ageLabel: "2m",
             requiresBiometricApproval: false,
-            bucket: .needsYou
         )
 
         let orderA = WorkspaceSnapshot(
@@ -597,8 +595,8 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         let machineC = MachineSummary(id: "env-c", name: "Third", transportLabel: "Pen Relay", status: .online, activeThreadCount: 0)
         let threadA = ThreadSummary(id: "thr-ab", title: "A", projectName: "goat", machineName: "Studio", previewText: "", updatedRelativeLabel: "1m", runState: .idle, unreadCount: 0, isPinned: false, machineID: "env-a")
         let threadB = ThreadSummary(id: "thr-ab", title: "B", projectName: "goat", machineName: "Studio", previewText: "", updatedRelativeLabel: "1m", runState: .idle, unreadCount: 0, isPinned: false, machineID: "env-b")
-        let sameNameItem = InboxDecisionItem(id: "dec-same-name", threadID: "thr-ab", kind: .approval, title: "Studio approval", summary: "Verify", sourceLabel: "GOAT · Studio", ageLabel: "1m", requiresBiometricApproval: false, bucket: .needsYou)
-        let disjointSourceItem = InboxDecisionItem(id: "dec-disjoint", threadID: "thr-ab", kind: .approval, title: "Third approval", summary: "Verify", sourceLabel: "GOAT · Third", ageLabel: "1m", requiresBiometricApproval: false, bucket: .needsYou)
+        let sameNameItem = InboxDecisionItem(id: "dec-same-name", threadID: "thr-ab", kind: .approval, title: "Studio approval", summary: "Verify", sourceLabel: "GOAT · Studio", ageLabel: "1m", requiresBiometricApproval: false)
+        let disjointSourceItem = InboxDecisionItem(id: "dec-disjoint", threadID: "thr-ab", kind: .approval, title: "Third approval", summary: "Verify", sourceLabel: "GOAT · Third", ageLabel: "1m", requiresBiometricApproval: false)
 
         let machinesAB = WorkspaceSnapshot(accountInitials: "J", activeMachine: machineA, machines: [machineA, machineB, machineC], bots: [], threads: [threadA, threadB], inboxItems: [sameNameItem, disjointSourceItem], librarySections: [])
         let machinesBA = WorkspaceSnapshot(accountInitials: "J", activeMachine: machineB, machines: [machineB, machineA, machineC], bots: [], threads: [threadA, threadB], inboxItems: [sameNameItem, disjointSourceItem], librarySections: [])
@@ -627,7 +625,7 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         let studioPaired = MachineSummary(id: "paired-mac-studio", name: "mac-studio", transportLabel: "Pen Relay", status: .online, activeThreadCount: 1)
         let tPrimary = ThreadSummary(id: "thr-mixed", title: "P", projectName: "goat", machineName: "mac-studio", previewText: "", updatedRelativeLabel: "1m", runState: .idle, unreadCount: 0, isPinned: false, machineID: "mac-studio")
         let tPaired = ThreadSummary(id: "thr-mixed", title: "Q", projectName: "goat", machineName: "mac-studio", previewText: "", updatedRelativeLabel: "1m", runState: .idle, unreadCount: 0, isPinned: false, machineID: "paired-mac-studio")
-        let mixedItem = InboxDecisionItem(id: "dec-mixed", threadID: "thr-mixed", kind: .approval, title: "Mixed collision", summary: "Verify", sourceLabel: "GOAT · mac-studio", ageLabel: "1m", requiresBiometricApproval: false, bucket: .needsYou)
+        let mixedItem = InboxDecisionItem(id: "dec-mixed", threadID: "thr-mixed", kind: .approval, title: "Mixed collision", summary: "Verify", sourceLabel: "GOAT · mac-studio", ageLabel: "1m", requiresBiometricApproval: false)
 
         for machinesOrder in [[studioPrimary, studioPaired], [studioPaired, studioPrimary]] {
             for threadsOrder in [[tPrimary, tPaired], [tPaired, tPrimary]] {
