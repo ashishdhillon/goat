@@ -59,6 +59,7 @@ public actor PreviewRemoteBrowserService: RemoteBrowserServiceProtocol {
     private nonisolated let sessionEvents = PreviewSessionEvents()
     private nonisolated let surfaceCalls = PreviewSurfaceCalls()
     public nonisolated func recordedSurfaces() -> [String: [RemoteBrowserSurface]] { surfaceCalls.snapshot() }
+    private var testSubscribers: [UUID: AsyncStream<Void>.Continuation] = [:]
     private var sessionGeneration: UInt64 = 0
     private var capabilityCalls = 0
     public static let defaultTabs: [RemoteBrowserTab] = [
@@ -107,6 +108,18 @@ public actor PreviewRemoteBrowserService: RemoteBrowserServiceProtocol {
     }
 
     // MARK: Test hooks
+
+    /// Signals fixture mutations; tests check the corresponding state after each event.
+    public func testEvents() -> AsyncStream<Void> {
+        let id = UUID()
+        return AsyncStream { continuation in
+            testSubscribers[id] = continuation
+            continuation.onTermination = { _ in Task { await self.removeTestSubscriber(id) } }
+        }
+    }
+
+    private func removeTestSubscriber(_ id: UUID) { testSubscribers[id] = nil }
+    private func signalTestEvent() { for continuation in testSubscribers.values { continuation.yield(()) } }
 
     public func setOffline(_ offline: Bool) {
         guard isOffline != offline else { return }
@@ -256,6 +269,7 @@ public actor PreviewRemoteBrowserService: RemoteBrowserServiceProtocol {
         surfaceCalls.record("releaseControl", surface)
         try requireOnline()
         releases += 1
+        signalTestEvent()
         if releaseFailuresRemaining > 0 {
             releaseFailuresRemaining -= 1
             throw RemoteBrowserServiceError.failed("Could not release control.")
@@ -272,16 +286,17 @@ public actor PreviewRemoteBrowserService: RemoteBrowserServiceProtocol {
         surfaceCalls.record("sendInput", surface)
         try requireOnline()
         if pausesInput {
-            await withCheckedContinuation { pausedInputContinuations.append($0) }
+            await withCheckedContinuation { pausedInputContinuations.append($0); signalTestEvent() }
         }
         inputs.append(RemoteBrowserRecordedInput(tabId: tabId, event: event))
+        signalTestEvent()
     }
 
     public func navigate(threadId: String, tabId: String?, url: String) async throws -> RemoteBrowserControlState? {
         try requireOnline()
         navigationLog.append(RemoteBrowserRecordedNavigation(tabId: tabId, url: url))
         if pausesNavigation {
-            await withCheckedContinuation { pausedNavigationContinuations.append($0) }
+            await withCheckedContinuation { pausedNavigationContinuations.append($0); signalTestEvent() }
         }
         if navigationOpensNewTab {
             nextTabNumber += 1
@@ -346,6 +361,7 @@ public actor PreviewRemoteBrowserService: RemoteBrowserServiceProtocol {
         _ continuation: AsyncStream<RemoteBrowserFrameEvent>.Continuation
     ) {
         frameSubscribers[id] = (tabId, continuation)
+        signalTestEvent()
         if isOffline {
             continuation.yield(.unavailable(reason: "disconnected"))
             return
@@ -359,7 +375,7 @@ public actor PreviewRemoteBrowserService: RemoteBrowserServiceProtocol {
         continuation.yield(.frame(makeFrame(tabId: tab, seq: seq)))
     }
 
-    private func removeFrameSubscriber(_ id: UUID) { frameSubscribers[id] = nil }
+    private func removeFrameSubscriber(_ id: UUID) { frameSubscribers[id] = nil; signalTestEvent() }
 
     private func addControlSubscriber(
         _ id: UUID,

@@ -21,15 +21,33 @@ final class Wave11ARemoteBrowserTests: XCTestCase {
 
     private func waitUntil(
         _ message: String = "condition",
-        timeout: TimeInterval = 2,
         _ condition: () async -> Bool
     ) async throws {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
+        for _ in 0..<100_000 {
             if await condition() { return }
-            // discipline-allow: test-fixed-sleep bounded poll of the condition until the deadline; fails the test on timeout; no child process
-            try await Task.sleep(nanoseconds: 5_000_000)
+            await Task.yield()
         }
+        XCTFail("Timed out waiting for \(message)")
+    }
+
+    private func waitForFixture(
+        _ message: String,
+        service: PreviewRemoteBrowserService,
+        _ condition: @escaping @MainActor () async -> Bool
+    ) async throws {
+        let events = await service.testEvents()
+        var matched = false
+        let waiter = Task { @MainActor in
+            if await condition() { matched = true; return }
+            for await _ in events {
+                if await condition() { matched = true; return }
+            }
+        }
+        for _ in 0..<100_000 {
+            if matched { waiter.cancel(); return }
+            await Task.yield()
+        }
+        waiter.cancel()
         XCTFail("Timed out waiting for \(message)")
     }
 
@@ -136,7 +154,7 @@ final class Wave11ARemoteBrowserTests: XCTestCase {
             .click(x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, clickCount: 1),
             containerSize: container
         ))
-        try await waitUntil("two inputs") { await service.recordedInputs().count == 2 }
+        try await waitForFixture("two inputs", service: service) { await service.recordedInputs().count == 2 }
         let viewportWidth = viewModel.control?.viewportWidth ?? frame.viewportWidth ?? frame.width
         let viewportHeight = viewModel.control?.viewportHeight ?? frame.viewportHeight ?? frame.height
         let expectedX = Int((Double(viewportWidth) / 2 + 0.5).rounded(.down))
@@ -194,7 +212,7 @@ final class Wave11ARemoteBrowserTests: XCTestCase {
         await service.setPausesInput(true)
         XCTAssertTrue(viewModel.handle(.click(x: 50, y: 50, clickCount: 1), containerSize: container))
         XCTAssertTrue(viewModel.handle(.click(x: 120, y: 90, clickCount: 1), containerSize: container))
-        try await waitUntil("mouse-down in flight") { await service.pausedInputCount() == 1 }
+        try await waitForFixture("mouse-down in flight", service: service) { await service.pausedInputCount() == 1 }
         viewModel.selectTab(viewModel.tabs[1].id)
         await service.setPausesInput(false)
         await service.resumeInputs()
@@ -216,7 +234,7 @@ final class Wave11ARemoteBrowserTests: XCTestCase {
         _ = await viewModel.takeControl()
         await service.setPausesInput(true)
         XCTAssertTrue(viewModel.handle(.click(x: 50, y: 50, clickCount: 1), containerSize: container))
-        try await waitUntil("mouse-down in flight") { await service.pausedInputCount() == 1 }
+        try await waitForFixture("mouse-down in flight", service: service) { await service.pausedInputCount() == 1 }
         let stop = Task { await viewModel.emergencyStop() }
         await service.setPausesInput(false)
         await service.resumeInputs()
@@ -242,7 +260,7 @@ final class Wave11ARemoteBrowserTests: XCTestCase {
         XCTAssertEqual(viewModel.browserStoppedNotice, "Browser control stopped. The conversation keeps going. Resume on desktop.")
         let stops = await service.stopReasons()
         XCTAssertEqual(stops, ["Browser control stop requested from mobile live view"])
-        try await waitUntil("release sent") { await service.releaseCount() >= 1 }
+        try await waitForFixture("release sent", service: service) { await service.releaseCount() >= 1 }
         XCTAssertFalse(viewModel.handle(.click(x: 20, y: 20, clickCount: 1), containerSize: container), "late tap after stop")
         let afterStop = await service.recordedInputs()
         XCTAssertTrue(afterStop.isEmpty)
@@ -308,7 +326,7 @@ final class Wave11ARemoteBrowserTests: XCTestCase {
         await service.setPausesNavigation(true, openInNewTab: true)
         viewModel.addressDraft = "example.com"
         let pending = Task { await viewModel.navigate() }
-        try await waitUntil("navigation in flight") { await service.pausedNavigationCount() == 1 }
+        try await waitForFixture("navigation in flight", service: service) { await service.pausedNavigationCount() == 1 }
         let switched = viewModel.tabs[2].id
         viewModel.selectTab(switched)
         await service.resumeNavigations()
@@ -338,7 +356,7 @@ final class Wave11ARemoteBrowserTests: XCTestCase {
         viewModel.reload()
         viewModel.textDraft = "héllo"
         viewModel.sendText()
-        try await waitUntil("four inputs") { await service.recordedInputs().count == 4 }
+        try await waitForFixture("four inputs", service: service) { await service.recordedInputs().count == 4 }
         let events = await service.recordedInputs().map(\.event)
         XCTAssertEqual(events, [
             .history(.back), .history(.forward), .reload(ignoreCache: nil), .text("héllo"),
@@ -428,7 +446,7 @@ final class Wave11ARemoteBrowserTests: XCTestCase {
         viewModel.setForeground(false)
         XCTAssertNil(viewModel.frame)
         XCTAssertFalse(viewModel.hasControlLease)
-        try await waitUntil("release on background") { await service.releaseCount() >= 1 }
+        try await waitForFixture("release on background", service: service) { await service.releaseCount() >= 1 }
         viewModel.setForeground(true)
         try await waitUntil("frame on foreground") { viewModel.frame != nil }
     }
@@ -475,13 +493,13 @@ final class Wave11ARemoteBrowserTests: XCTestCase {
     func testSwitchingTabsFinishesThePreviousFrameStream() async throws {
         let (viewModel, service) = makeViewModel()
         try await loadLive(viewModel)
-        try await waitUntil("one subscription") { await service.frameSubscriberCount() == 1 }
+        try await waitForFixture("one subscription", service: service) { await service.frameSubscriberCount() == 1 }
         viewModel.selectTab(viewModel.tabs[1].id)
         viewModel.selectTab(viewModel.tabs[2].id)
         try await waitUntil("new tab frame") { viewModel.frame?.tabId == viewModel.tabs[2].id }
-        try await waitUntil("old streams terminated") { await service.frameSubscriberCount() == 1 }
+        try await waitForFixture("old streams terminated", service: service) { await service.frameSubscriberCount() == 1 }
         viewModel.teardown()
-        try await waitUntil("teardown terminates the stream") { await service.frameSubscriberCount() == 0 }
+        try await waitForFixture("teardown terminates the stream", service: service) { await service.frameSubscriberCount() == 0 }
     }
 
     // MARK: Unavailable copy, redaction, wire limits
