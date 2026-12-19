@@ -400,12 +400,9 @@ impl Runner {
         // The stored routine as the gate saw it: dispatch refuses the run if it changes before
         // any side effect (the same check a webhook delivery gets).
         let snapshot = task.clone();
-        let routing = match self
-            .store()
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .webhook_routing(&task.id)
-        {
+        // Read in its own statement: the store lock is released before retry_later takes it.
+        let routing_read = self.webhook_routing(&task.id);
+        let routing = match routing_read {
             Ok(routing) => routing.unwrap_or_default(),
             Err(err) => {
                 tracing::warn!(%err, "app event routine routing unreadable; batch kept");

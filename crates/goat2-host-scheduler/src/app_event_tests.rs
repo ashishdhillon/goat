@@ -720,3 +720,53 @@ async fn a_github_endpoint_registered_over_http_runs_a_github_routine_from_a_sig
     server.abort();
     host.shutdown().await;
 }
+
+/// Red first: an unreadable routing made the drain retry while it still held the store lock, so
+/// the scheduler deadlocked. The batch must be kept for a later retry instead.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unreadable_routing_keeps_the_batch_without_locking_up_the_drain() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = host_in(dir.path()).await;
+    install(
+        &host,
+        true,
+        vec![catalog_item(AppEventProvider::Email, "relay-1")],
+    );
+    let id = create(&host, AppEventProvider::Email, "relay-1", strict_email()).await;
+    let runner = host.scheduled_tasks().runner();
+    runner
+        .accept_webhook(
+            &host,
+            &email_delivery("d9", "relay-1", "ops@example.com", true),
+        )
+        .await
+        .unwrap();
+    rusqlite::Connection::open(dir.path().join("scheduled-tasks.sqlite"))
+        .unwrap()
+        .execute(
+            "UPDATE scheduled_tasks SET webhook_routing_json = '{not json' WHERE id = ?1",
+            [&id],
+        )
+        .unwrap();
+    let drained = {
+        let host = host.clone();
+        tokio::spawn(async move { runner.drain_once(&host, "epoch-1").await })
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(20), drained)
+        .await
+        .expect("the drain finished instead of deadlocking")
+        .unwrap();
+    assert!(firings(&host, &id).is_empty());
+    assert_eq!(attempts(&host, &id), [(O::Started, None)]);
+    assert!(
+        host.scheduled_tasks()
+            .store()
+            .lock()
+            .unwrap()
+            .earliest_app_event_due()
+            .unwrap()
+            .is_some(),
+        "the batch is kept for a retry"
+    );
+    host.shutdown().await;
+}
