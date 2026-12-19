@@ -475,6 +475,33 @@ final class ThreadGitTests: XCTestCase {
         XCTAssertEqual(spy.actionRequests.last, ThreadGitActionRequest(action: .commitPush, featureBranch: true))
     }
 
+    func testGitConfirmFeatureBranchGenerationReadsAllBranchPages() async {
+        let feedback = ThreadGitActionFeedbackStore()
+        let status = ThreadGitStatusSnapshot(isRepo: true, refName: "main", isDefaultRef: true, aheadCount: 1)
+        let page1 = ThreadGitBranchPage(
+            branches: [
+                ThreadGitBranchEntry(name: "main", current: true, isDefault: true),
+                ThreadGitBranchEntry(name: "feature/other"),
+            ],
+            nextCursor: "page-2"
+        )
+        let page2 = ThreadGitBranchPage(
+            branches: [
+                ThreadGitBranchEntry(name: "feature/update"),
+                ThreadGitBranchEntry(name: "feature/update-2"),
+            ],
+            nextCursor: nil
+        )
+        let spy = SpyGitCoreClient(status: status, branchPages: [nil: page1, "page-2": page2])
+
+        let pushVM = GitConfirmViewModel(thread: thread, confirmAction: .push, client: spy, feedbackStore: feedback)
+        await pushVM.load()
+        let outcome = await pushVM.continueOnFeatureBranch()
+        XCTAssertNotNil(outcome)
+        XCTAssertEqual(spy.createdBranches, ["feature/update-3"])
+        XCTAssertEqual(spy.actionRequests.last, ThreadGitActionRequest(action: .push, featureBranch: false))
+    }
+
     // MARK: - Fail-Closed Unconfigured Client & Zero Invented Git-Write Copy (U5-32)
 
     func testUnconfiguredClientFailsClosedAcrossAllGitViewModels() async {

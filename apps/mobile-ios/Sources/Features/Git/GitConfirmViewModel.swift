@@ -137,8 +137,7 @@ public final class GitConfirmViewModel {
         }
 
         do {
-            let page = try await client.loadThreadGitBranches(thread: thread, cursor: nil)
-            let localNames = page.branches.filter { !$0.isRemote }.map(\.name)
+            let localNames = try await loadAllLocalBranchNames()
             let newBranchName = ThreadGitActionsLogic.resolveAutoFeatureBranchName(
                 existingBranchNames: localNames
             )
@@ -157,5 +156,23 @@ public final class GitConfirmViewModel {
             )
             return nil
         }
+    }
+
+    private func loadAllLocalBranchNames() async throws -> [String] {
+        var localNames: [String] = []
+        var visitedCursors: Set<String> = []
+        var cursor: String?
+        for _ in 0..<50 {
+            let page = try await client.loadThreadGitBranches(thread: thread, cursor: cursor)
+            localNames.append(contentsOf: page.branches.filter { !$0.isRemote }.map(\.name))
+            guard let nextCursor = page.nextCursor,
+                  !nextCursor.isEmpty,
+                  visitedCursors.insert(nextCursor).inserted
+            else {
+                break
+            }
+            cursor = nextCursor
+        }
+        return localNames
     }
 }

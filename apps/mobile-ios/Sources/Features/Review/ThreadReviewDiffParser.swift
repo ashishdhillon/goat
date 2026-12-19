@@ -448,7 +448,7 @@ public enum ReviewDiffParser {
 
     private static func parseDiffGitHeader(_ line: String) -> (String?, String?) {
         let rest = String(line.dropFirst("diff --git ".count))
-        if rest.hasPrefix("\"") {
+        if rest.contains("\"") {
             let tokens = tokenizeQuotedHeader(rest)
             if tokens.count >= 2 {
                 return (stripGitPathPrefix(tokens[0]), stripGitPathPrefix(tokens[1]))
@@ -476,8 +476,10 @@ public enum ReviewDiffParser {
                 current.append(ch)
                 escaped = false
             } else if ch == "\\" && inQuotes {
+                current.append(ch)
                 escaped = true
             } else if ch == "\"" {
+                current.append(ch)
                 inQuotes.toggle()
             } else if ch == " " && !inQuotes {
                 if !current.isEmpty {
@@ -500,11 +502,54 @@ public enum ReviewDiffParser {
     private static func stripGitPathPrefix(_ raw: String) -> String {
         var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if cleaned.hasPrefix("\""), cleaned.hasSuffix("\""), cleaned.count >= 2 {
-            cleaned = String(cleaned.dropFirst().dropLast())
+            cleaned = decodeGitQuotedPath(String(cleaned.dropFirst().dropLast()))
         }
         if cleaned.hasPrefix("a/") || cleaned.hasPrefix("b/") {
             return String(cleaned.dropFirst(2))
         }
         return cleaned
+    }
+
+    private static func decodeGitQuotedPath(_ inner: String) -> String {
+        let utf8 = Array(inner.utf8)
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(utf8.count)
+        var index = 0
+        while index < utf8.count {
+            let byte = utf8[index]
+            if byte == 0x5C, index + 1 < utf8.count { // '\\'
+                let next = utf8[index + 1]
+                if index + 3 < utf8.count,
+                   let d0 = octalDigit(next), d0 <= 3,
+                   let d1 = octalDigit(utf8[index + 2]),
+                   let d2 = octalDigit(utf8[index + 3]) {
+                    bytes.append((d0 << 6) | (d1 << 3) | d2)
+                    index += 4
+                    continue
+                }
+                switch next {
+                case 0x61: bytes.append(0x07) // \a
+                case 0x62: bytes.append(0x08) // \b
+                case 0x66: bytes.append(0x0C) // \f
+                case 0x6E: bytes.append(0x0A) // \n
+                case 0x72: bytes.append(0x0D) // \r
+                case 0x74: bytes.append(0x09) // \t
+                case 0x76: bytes.append(0x0B) // \v
+                case 0x5C: bytes.append(0x5C) // \\
+                case 0x22: bytes.append(0x22) // \"
+                default: bytes.append(next)
+                }
+                index += 2
+                continue
+            }
+            bytes.append(byte)
+            index += 1
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    private static func octalDigit(_ byte: UInt8) -> UInt8? {
+        guard byte >= 0x30 && byte <= 0x37 else { return nil } // '0'...'7'
+        return byte - 0x30
     }
 }

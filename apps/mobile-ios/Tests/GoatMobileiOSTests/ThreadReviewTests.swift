@@ -400,6 +400,61 @@ final class ThreadReviewTests: XCTestCase {
         XCTAssertEqual(ReviewCommentFormatter.selectionLabel(for: unnumbered), "File comment")
     }
 
+    func testParserDecodesGitOctalUtf8AndEscapedQuotedPaths() {
+        // UTF-8 bytes for "한글" are E1? No: 한 = 0xED 0x95 0x9C (\355\225\234), 글 = 0xEA 0xB8 0x80 (\352\270\200)
+        let quotedDiff = #"""
+        diff --git "a/docs/\355\225\234\352\270\200 \"quote\"\\file.swift" "b/docs/\355\225\234\352\270\200 \"quote\"\\file.swift"
+        --- "a/docs/\355\225\234\352\270\200 \"quote\"\\file.swift"
+        +++ "b/docs/\355\225\234\352\270\200 \"quote\"\\file.swift"
+        @@ -1,1 +1,2 @@
+         let a = 1
+        +let b = 2
+        diff --git a/old.swift "b/docs/\355\225\234\352\270\200.test.swift"
+        rename from old.swift
+        rename to "docs/\355\225\234\352\270\200.test.swift"
+        """#
+        let section = ThreadReviewSectionPayload(
+            id: "turn:9",
+            kind: .turn,
+            title: "Turn 9",
+            turnNumber: 9,
+            diff: quotedDiff,
+            files: [
+                ThreadReviewFileMetadata(path: #"docs/한글 "quote"\file.swift"#, additions: 1, deletions: 0),
+                ThreadReviewFileMetadata(path: "docs/한글.test.swift", previousPath: "old.swift", additions: 0, deletions: 0),
+            ],
+            fileCount: 2,
+            additions: 1,
+            deletions: 0
+        )
+
+        let parsed = ThreadReviewDiffParser.parseSection(section)
+        XCTAssertEqual(parsed.files.map(\.path), [
+            #"docs/한글 "quote"\file.swift"#,
+            "docs/한글.test.swift",
+        ])
+        XCTAssertEqual(parsed.files[1].previousPath, "old.swift")
+
+        let filtered = ReviewFileVisibilityFilter.apply(files: parsed.files, hideTestFiles: true)
+        XCTAssertEqual(filtered.hiddenTestFileCount, 1)
+        XCTAssertEqual(filtered.visibleFiles.map(\.path), [#"docs/한글 "quote"\file.swift"#])
+
+        let firstLine = parsed.files[0].rows.compactMap { row -> ReviewRenderableLineRow? in
+            if case .line(let line) = row { return line }
+            return nil
+        }
+        let target = ReviewCommentTarget(
+            sectionId: "turn:9",
+            sectionTitle: "Turn 9",
+            filePath: parsed.files[0].path,
+            lines: firstLine,
+            startIndex: 0,
+            endIndex: 0
+        )
+        let xml = ReviewCommentFormatter.formatCommentContext(target: target, comment: "Check path")
+        XCTAssertTrue(xml.contains(#"filePath="docs/한글 &quot;quote&quot;\file.swift""#))
+    }
+
     // MARK: - Source Hygiene Gate (No Invented Labels)
 
     func testReviewSourcesContainZeroForbiddenInventedLabels() throws {
