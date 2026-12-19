@@ -179,6 +179,14 @@ Red on the baseline, green on the branch (`RUST_TEST_THREADS=4`):
   `pnpm check:ratchets` exit 0 (`host-core-src-lines` 91129, 23 below the merge base's 91152; placeholders 16/16;
   `rust-file-lines-over-1000` 133/134), `pnpm -r typecheck` exit 0, `apps/web` `src/settings/bot/` 59/59, discipline 0
   findings, `check-layers --manifests` 74 crates / 0 violations, `cargo fmt --all --check` clean.
+- After #6383 (W1-A webhook schedules) landed: `origin/goat2` `96ba69dc85` merged as `7332cf2af1`. Five conflicts, each side
+  removing its own refusals: `unshipped.rs` keeps only `CheckpointFork`, `CheckpointMergeBack` and `Feed`;
+  `validate.rs` and `mcp_ops.rs` drop both the `freshSession` and webhook refusals; the `schedule.json` guides take
+  #6383's webhook text with B-14's `freshSession` sentences; `mcp_schedule.rs` keeps #6383's webhook create and
+  update checks and drops the old `freshSession` refusals. Proofs: `pnpm check:ratchets` exit 0 (placeholders 11/16,
+  `host-core-src-lines` 91179/91495), clippy `-D warnings` on the 18 crates clean, `goat2-host-mcp` 325/325,
+  `goat2-host-ports` 399/399, `goat2-host-mcp-catalog` 36/36, `goat2-host --test mcp_schedule` 14/14, `apps/web`
+  `src/settings/bot/` 59/59, discipline 0, layers 74/0, fmt clean.
 - NOT RUN: `cargo test --workspace` (release-cut gate), Windows, opt-in CI (labels attached by Fleet Hub).
 
 ## Open Gaps
