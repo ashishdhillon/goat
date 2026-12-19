@@ -187,6 +187,9 @@ struct UsageColumnChart: View {
                 }
             }
         }
+        // Every column keeps its slot, idle hours and days included (RN draws one column per key,
+        // UsageDailyChart.tsx); without the domain Swift Charts only lays out keys that have a mark.
+        .chartXScale(domain: columns.map(\.key))
         .chartXAxis(.hidden)
         .chartOverlay { proxy in
             GeometryReader { geometry in
@@ -242,7 +245,7 @@ struct UsageHeatmapGrid: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 4) {
                 VStack(spacing: 0) {
-                    Color.clear.frame(height: 14)
+                    Color.clear.frame(width: CGFloat(heatmapLabelWidth), height: 14)
                     ForEach(0..<7, id: \.self) { row in
                         Text(row % 2 == 1 ? weekday(row) : "")
                             .font(.system(size: 9))
@@ -250,53 +253,20 @@ struct UsageHeatmapGrid: View {
                             .frame(width: CGFloat(heatmapLabelWidth), height: CGFloat(layout.step), alignment: .leading)
                     }
                 }
-                ScrollViewReader { reader in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ZStack(alignment: .topLeading) {
-                            Color.clear.frame(height: 14)
-                            ForEach(heatmap.months) { month in
-                                Text(monthName(month))
-                                    .font(.system(size: 9))
-                                    .foregroundStyle(palette.foregroundMuted.color)
-                                    .lineLimit(1)
-                                    .offset(x: CGFloat(month.week) * CGFloat(layout.step))
-                            }
-                        }
-                    HStack(alignment: .top, spacing: CGFloat(layout.gap)) {
-                        ForEach(0..<heatmap.weeks, id: \.self) { week in
-                            VStack(spacing: CGFloat(layout.gap)) {
-                                ForEach(days(in: week)) { day in
-                                    Button {
-                                        guard day.inRange else { return }
-                                        onTap(day.date)
-                                    } label: {
-                                        RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                            .fill(day.inRange ? palette.foreground.color.opacity(gradeOpacity[min(day.grade, 4)]) : Color.clear)
-                                            .frame(width: CGFloat(layout.cell), height: CGFloat(layout.cell))
-                                            .overlay {
-                                                if selectedDayKey == day.date {
-                                                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                                        .stroke(palette.foreground.color, lineWidth: 1)
-                                                }
-                                            }
-                                    }
-                                    .buttonStyle(.plain)
-                                    .disabled(!day.inRange)
-                                    .accessibilityLabel(day.inRange ? "\(UsageFormatting.formatDayLong(day.date)): \(value(day))" : "")
+                if layout.scrolls {
+                    // RN scrolls only a grid wider than the card and opens on the latest week (UsageTokenHeatmap.tsx:124-130).
+                    ScrollViewReader { reader in
+                        ScrollView(.horizontal, showsIndicators: false) { weeksGrid }
+                            .onAppear {
+                                if let week = heatmapInitialScrollWeek(weeks: heatmap.weeks) {
+                                    reader.scrollTo(week, anchor: .trailing)
                                 }
                             }
-                            .id(week)
-                        }
                     }
-                    }
+                } else {
+                    weeksGrid
                 }
-                .onAppear {
-                    if let week = heatmapInitialScrollWeek(weeks: heatmap.weeks) {
-                        reader.scrollTo(week, anchor: .trailing)
-                    }
-                }
-                }
+                Spacer(minLength: 0)
             }
             if let picked = heatmap.days.first(where: { $0.date == selectedDayKey && $0.inRange }) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -328,6 +298,48 @@ struct UsageHeatmapGrid: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("usage-token-heatmap")
+    }
+
+    private var weeksGrid: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                // Fixed like RN's month row (height 14, width gridWidth); a bare clear spacer takes the whole card.
+                Color.clear.frame(width: CGFloat(layout.width), height: 14)
+                ForEach(heatmap.months) { month in
+                    Text(monthName(month))
+                        .font(.system(size: 9))
+                        .foregroundStyle(palette.foregroundMuted.color)
+                        .lineLimit(1)
+                        .offset(x: CGFloat(month.week) * CGFloat(layout.step))
+                }
+            }
+            HStack(alignment: .top, spacing: CGFloat(layout.gap)) {
+                ForEach(0..<heatmap.weeks, id: \.self) { week in
+                    VStack(spacing: CGFloat(layout.gap)) {
+                        ForEach(days(in: week)) { day in
+                            Button {
+                                guard day.inRange else { return }
+                                onTap(day.date)
+                            } label: {
+                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                    .fill(day.inRange ? palette.foreground.color.opacity(gradeOpacity[min(day.grade, 4)]) : Color.clear)
+                                    .frame(width: CGFloat(layout.cell), height: CGFloat(layout.cell))
+                                    .overlay {
+                                        if selectedDayKey == day.date {
+                                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                                .stroke(palette.foreground.color, lineWidth: 1)
+                                        }
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!day.inRange)
+                            .accessibilityLabel(day.inRange ? "\(UsageFormatting.formatDayLong(day.date)): \(value(day))" : "")
+                        }
+                    }
+                    .id(week)
+                }
+            }
+        }
     }
 
     private func days(in week: Int) -> [UsageHeatmapDay] {

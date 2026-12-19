@@ -16,12 +16,15 @@ final class UsageSnapshotTests: XCTestCase {
         }
         let directory = URL(fileURLWithPath: path, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let snapshot = try await PreviewUsageService().loadUsage(window: usageRangeWindow(.sevenDays))
+        let now = Date(timeIntervalSince1970: 1_797_694_440)
+        let snapshot = try await PreviewUsageService().loadUsage(window: usageRangeWindow(.sevenDays, now: now, timeZone: .gmt))
+        // 1D shows what a 1D load returns: today's day and its hours.
+        let today = try await PreviewUsageService().loadUsage(window: usageRangeWindow(.oneDay, now: now, timeZone: .gmt))
         let names = ["usage-fleet", "usage-remaining", "usage-tokens-bar-7d", "usage-tokens-line-7d",
                      "usage-tokens-heatmap-30d", "usage-tokens-1d", "usage-empty"]
         for name in names {
-            let model = UsageViewModel(now: Date(timeIntervalSince1970: 1_797_694_440),
-                                       timeZone: .gmt, initialSnapshot: name == "usage-empty" ? .noEnvironments : snapshot)
+            let initial = name == "usage-empty" ? UsageSnapshot.noEnvironments : name == "usage-tokens-1d" ? today : snapshot
+            let model = UsageViewModel(now: now, timeZone: .gmt, initialSnapshot: initial)
             if name == "usage-remaining" { model.selectTab(.limits) }
             if name.hasPrefix("usage-tokens") || name == "usage-empty" { model.selectTab(.usage) }
             if name == "usage-tokens-line-7d" { model.selectChartKind(.line) }

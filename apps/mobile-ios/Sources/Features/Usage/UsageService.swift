@@ -18,19 +18,22 @@ public struct PreviewUsageService: UsageServiceProtocol {
     }
 
     public func loadUsage(window: UsageWindow) async throws -> UsageSnapshot {
-        _ = window
-        let codex = UsageProviderAmount(provider: .codex, totalTokens: 1_200_000, costUsd: 6.4)
-        let claude = UsageProviderAmount(provider: .claude, totalTokens: 800_000, costUsd: 4.1)
         let days = ["2026-12-13", "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18", "2026-12-19"]
-        let daily = days.enumerated().map { index, day in
-            UsageBucket(
-                key: day,
-                totalTokens: 200_000 + index * 40_000,
-                costUsd: 1.1 + Double(index) * 0.2,
-                sessions: 2 + index,
-                byProvider: [codex, claude]
-            )
+        let allDays = days.enumerated().map { index, day in
+            Self.bucket(key: day, tokens: 200_000 + index * 40_000, cost: 1.1 + Double(index) * 0.2, sessions: 2 + index)
         }
+        // A window answers with its own days only, as a host would (sinceDay...untilDay).
+        let daily = allDays.filter { $0.key >= window.sinceDay && $0.key <= window.untilDay }
+        let tokens = daily.reduce(0) { $0 + $1.totalTokens }
+        let cost = daily.reduce(0.0) { $0 + $1.costUsd }
+        let sessions = daily.reduce(0) { $0 + $1.sessions }
+        let today = daily.last
+        let hourly: [UsageBucket] = today.map { day in
+            [("09", 2, 5), ("11", 1, 4), ("14", 7, 20)].map { hour, numerator, denominator in
+                Self.bucket(key: "\(day.key)T\(hour):00:00.000Z", tokens: day.totalTokens * numerator / denominator,
+                            cost: day.costUsd * Double(numerator) / Double(denominator), sessions: 1)
+            }
+        } ?? []
         let environment = UsageEnvironmentRecord(
             id: "studio",
             label: "Mac Studio",
@@ -38,25 +41,24 @@ public struct PreviewUsageService: UsageServiceProtocol {
             connected: true,
             hubEnabled: true,
             daily: daily,
-            hourly: [UsageBucket(key: "2026-12-19T09:00:00.000Z", totalTokens: 3_000_000, costUsd: 20,
-                                 sessions: 4, byProvider: [codex, claude])],
+            hourly: hourly,
             totals: UsageTotals(
-                totalTokens: 2_000_000,
-                costUsd: 10.5,
-                sessions: 12,
-                cachedInputTokens: 900_000,
-                uncachedInputTokens: 400_000,
-                cacheCreationTokens: 20_000,
-                outputTokens: 300_000,
-                reasoningTokens: 40_000,
-                cacheSavingsUsd: 3.2,
+                totalTokens: tokens,
+                costUsd: cost,
+                sessions: sessions,
+                cachedInputTokens: tokens * 45 / 100,
+                uncachedInputTokens: tokens / 5,
+                cacheCreationTokens: tokens / 100,
+                outputTokens: tokens * 15 / 100,
+                reasoningTokens: tokens / 50,
+                cacheSavingsUsd: cost * 0.3,
                 unpricedShare: 0.04,
-                categoryCost: UsageCategoryCost(input: 3, cacheRead: 1, cacheWrite: 0.5, output: 6),
-                speedCost: UsageSpeedCost(standard: 8, fast: 2.5, premium: 0.5)
+                categoryCost: UsageCategoryCost(input: cost * 0.28, cacheRead: cost * 0.1, cacheWrite: cost * 0.05, output: cost * 0.57),
+                speedCost: UsageSpeedCost(standard: cost * 0.76, fast: cost * 0.2, premium: cost * 0.04)
             ),
-            providers: [codex, claude],
+            providers: Self.split(tokens: tokens, cost: cost),
             models: [
-                UsageModelRow(id: "codex:gpt", provider: .codex, model: "gpt-6.1", totalTokens: 1_200_000, costUsd: 6.4),
+                UsageModelRow(id: "codex:gpt", provider: .codex, model: "gpt-6.1", totalTokens: tokens * 3 / 5, costUsd: cost * 0.6),
             ],
             limits: [
                 UsageLimitAccount(
@@ -81,6 +83,18 @@ public struct PreviewUsageService: UsageServiceProtocol {
                 UsageFleetMachine(id: "laptop", name: "Laptop", online: true, statusLabel: "Connected"),
             ]
         )
+    }
+
+    /// Codex 60 percent, Claude Code 40 percent, so every column adds up to its own total.
+    private static func split(tokens: Int, cost: Double) -> [UsageProviderAmount] {
+        [
+            UsageProviderAmount(provider: .codex, totalTokens: tokens * 3 / 5, costUsd: cost * 0.6),
+            UsageProviderAmount(provider: .claude, totalTokens: tokens * 2 / 5, costUsd: cost * 0.4),
+        ]
+    }
+
+    private static func bucket(key: String, tokens: Int, cost: Double, sessions: Int) -> UsageBucket {
+        UsageBucket(key: key, totalTokens: tokens, costUsd: cost, sessions: sessions, byProvider: split(tokens: tokens, cost: cost))
     }
 }
 #endif
