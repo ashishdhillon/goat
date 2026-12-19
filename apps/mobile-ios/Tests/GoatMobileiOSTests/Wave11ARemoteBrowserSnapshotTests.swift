@@ -29,10 +29,12 @@ final class Wave11ARemoteBrowserSnapshotTests: XCTestCase {
             let viewModel = RemoteBrowserViewModel(service: service, threadId: "thr-remote-browser")
             await viewModel.load()
             let deadline = Date().addingTimeInterval(2)
+            // discipline-allow: test-fixed-sleep bounded 5 ms poll until the first preview frame arrives (2 s deadline); no child process
             while viewModel.frame == nil, Date() < deadline { try await Task.sleep(nanoseconds: 5_000_000) }
             if controlling { _ = await viewModel.takeControl() }
             if name.hasSuffix("curtain"), let tab = viewModel.activeTabId {
                 await service.pushUnavailable(tabId: tab, reason: "private")
+                // discipline-allow: test-fixed-sleep bounded 5 ms poll until the curtain state lands (same 2 s deadline); no child process
                 while viewModel.unavailableReason == nil, Date() < deadline { try await Task.sleep(nanoseconds: 5_000_000) }
             }
             let view = RemoteBrowserScreenView(viewModel: viewModel, onClose: {}, managesLifecycle: false)
