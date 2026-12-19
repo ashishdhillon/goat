@@ -56,6 +56,16 @@ struct ThreadMessageFooterView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(didCopy ? "Copied message" : "Copy message")
+                    // A user prompt's copy button also offers "Copy prompt link" on long-press when the prompt fits
+                    // (RN UserMessageCopyButton.tsx:30-45); tap still copies the text.
+                    .contextMenu {
+                        if alignment == .trailing, let link = ThreadPromptLink.link(forMessage: copyText) {
+                            Button("Copy prompt link", systemImage: "link") {
+                                copyToClipboard(link)
+                                haptics?.selectionTick()
+                            }
+                        }
+                    }
                 }
 
                 // RN order: copy, fork, read, time (`renderMessageEntry.tsx:650-681`).
