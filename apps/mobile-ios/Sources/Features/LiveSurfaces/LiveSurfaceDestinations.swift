@@ -16,7 +16,7 @@ public struct LiveSurfaceClients: Sendable {
         self.browser = browser
     }
 
-    /// The clients this build has. Release: none yet (core bridge pending). DEBUG -goat-preview-demo: the preview
+    /// The clients this build has. Release: none yet (core bridge pending). DEBUG preview-demo launch: the preview
     /// clients, so the simulator can open and record both screens.
     @MainActor public static var current: LiveSurfaceClients {
         #if DEBUG
