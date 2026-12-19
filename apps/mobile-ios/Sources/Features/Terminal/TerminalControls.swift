@@ -100,7 +100,7 @@ struct TerminalComposeView: View {
         guard !sending else { return }
         sending = true
         let payload = terminalBracketedPaste(text, sendEnter: enter)
-        viewModel.enqueueInput {
+        viewModel.enqueueInput(onDropped: { sending = false }) {
             let sent = await viewModel.writeTerminal(payload)
             sending = false
             if sent { dismiss() }

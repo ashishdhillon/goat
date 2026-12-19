@@ -36,4 +36,26 @@ final class TerminalThemeAndInputOrderTests: XCTestCase {
         await model.drainInput()
         XCTAssertEqual(order, ["modifier", "typed"])
     }
+
+    func testQueuedInputIsDroppedWhenTheTerminalChanges() async {
+        let model = TerminalViewModel(threadID: "t1", client: PreviewGoatCoreClient())
+        await model.loadRoute()
+        XCTAssertTrue(model.access.canOperate)
+        let sessions = model.snapshot?.sessions.map(\.sessionID) ?? []
+        guard sessions.count >= 2, let first = model.activeSession?.sessionID,
+              let other = sessions.first(where: { $0 != first }) else {
+            return XCTFail("the preview needs two terminals")
+        }
+        var ran: [String] = []
+        var dropped = 0
+        model.enqueueInput {
+            ran.append("slow write")
+            await model.openSession(other)
+        }
+        model.enqueueInput(onDropped: { dropped += 1 }) { ran.append("typed for the first terminal") }
+        await model.drainInput()
+        XCTAssertEqual(model.activeSession?.sessionID, other)
+        XCTAssertEqual(ran, ["slow write"])
+        XCTAssertEqual(dropped, 1)
+    }
 }

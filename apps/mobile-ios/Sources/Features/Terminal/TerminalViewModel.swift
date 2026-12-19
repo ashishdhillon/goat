@@ -147,10 +147,21 @@ public final class TerminalViewModel {
 
     /// Runs terminal writes one after another in the order they were asked for: keyboard text, toolbar keys and
     /// compose share this queue (RN serializes toolbar actions, ThreadTerminalRouteScreen.tsx:739-742).
-    public func enqueueInput(_ work: @escaping @MainActor () async -> Void) {
+    /// The work is tied to the terminal that was active when it was asked for; if another terminal is active by the
+    /// time it runs, it is dropped and `onDropped` runs instead (RN checks its target token,
+    /// ThreadTerminalRouteScreen.tsx:489-509). RN's action queue has no length bound either.
+    public func enqueueInput(
+        onDropped: (@MainActor () -> Void)? = nil,
+        _ work: @escaping @MainActor () async -> Void
+    ) {
+        let target = activeSession?.sessionID
         let previous = inputTail
-        inputTail = Task { @MainActor in
+        inputTail = Task { @MainActor [weak self] in
             await previous?.value
+            guard let self, self.activeSession?.sessionID == target else {
+                onDropped?()
+                return
+            }
             await work()
         }
     }
